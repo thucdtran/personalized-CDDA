@@ -40,7 +40,7 @@ Short version:
     which is saved.
   - Any draw-time change must keep those calls, in the same order and at the
     same moments.
-- **GPU: nothing worth doing now.**
+- **GPU (deferred): nothing worth doing now.**
   - Draw-time effects are already fragment shaders.
   - The simulation candidates either need serial order (reachability, field
     of view) or need per-tile game data that would have to be uploaded each
@@ -150,7 +150,11 @@ number. The answer then depends on how many rebuilds came before.
 - A fix (clearing zones that were not reached) would change behaviour in that
   corner case, so it was left alone.
 
-## 4. GPU
+## 4. GPU (deferred)
+
+Deferred by the owner: GPU work is postponed unless a case clearly pays off
+(several ms per turn that CPU threads cannot recover, exact, cheap to
+dispatch). None was found; the notes below are left as written.
 
 SDL3's GPU API exposes compute pipelines. The device the tiles renderer uses
 can be reached with `SDL_GetGPURendererDevice` (`src/sdl_wrappers.cpp`), and
