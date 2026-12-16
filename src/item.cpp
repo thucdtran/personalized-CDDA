@@ -4695,7 +4695,18 @@ void item::heat_up()
     // Also set the energy to match
     temperature = units::from_celsius( 60 );
     const std::map<material_id, int> &mats = made_of();
-    if( !fire_fast_paths::enabled || is_comestible() || mats.empty() ) {
+    const cata::value_ptr<islot_comestible> &comest = get_comestible();
+    if( !fire_fast_paths::enabled ) {
+        specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
+    } else if( comest ) {
+        // the getters' comestible branch, without asking is_comestible() and
+        // get_comestible() four times each
+        specific_energy = specific_energy_at( units::from_celsius( 60 ),
+                                              comestible_heat( comest->specific_heat_liquid, &islot_comestible::specific_heat_liquid ),
+                                              comestible_heat( comest->specific_heat_solid, &islot_comestible::specific_heat_solid ),
+                                              comestible_heat( comest->latent_heat, &islot_comestible::latent_heat ),
+                                              units::from_celsius( comest->freeze_point ) );
+    } else if( mats.empty() ) {
         specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
     } else {
         // The getters read the first of made_of_types(), a vector built from
