@@ -5,7 +5,6 @@
 #include <array>
 #include <bitset>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -41,7 +40,6 @@
 #include "point.h"
 #include "string_formatter.h"
 #include "submap.h"
-#include "sunlight_cache.h"
 #include "tileray.h"
 #include "type_id.h"
 #include "units.h"
@@ -157,29 +155,6 @@ void map::add_light_from_items( const tripoint_bub_ms &p, const item_stack &item
     }
 }
 
-// CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
-// view for a recast (tools/perf/FOV.md)
-static bool fov_trace()
-{
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
-}
-
-// CATA_PERF_FOV_TILE=x,y,z also prints what is on that tile at each build
-static bool fov_trace_what( const point_bub_ms &p, const int zlev )
-{
-    static const std::optional<tripoint> tile = []() -> std::optional<tripoint> {
-        const char *v = std::getenv( "CATA_PERF_FOV_TILE" );
-        tripoint t;
-        if( v != nullptr && std::sscanf( v, "%d,%d,%d", &t.x, &t.y, &t.z ) == 3 )
-        {
-            return t;
-        }
-        return std::nullopt;
-    }();
-    return tile && tile->x == p.x() && tile->y == p.y() && tile->z == zlev;
-}
-
 // TRANSLUCENT terrain or furniture passes light but blocks sight
 static bool blocks_sight( const ter_t &ter, const furn_t &furn )
 {
@@ -256,11 +231,6 @@ bool map::build_transparency_cache( const int zlev )
         changed |= tile_changed;
         // only a change where a cast reached alters what any cast sees
         if( tile_changed && cast_reached( tripoint_bub_ms( p, zlev ) ) ) {
-            if( fov_trace() && !map_cache.seen_cache_dirty ) {
-                fprintf( stderr, "FOV marked: transparency at (%d,%d,%d) light %g -> %g, sight %g -> %g\n",
-                         p.x(), p.y(), zlev, transparency_cache[p.x()][p.y()], light, sight_cache[p.x()][p.y()],
-                         sight );
-            }
             map_cache.seen_cache_dirty = true;
         }
         transparency_cache[p.x()][p.y()] = light;
@@ -287,15 +257,6 @@ bool map::build_transparency_cache( const int zlev )
                     const point_bub_ms p( sx + smx * SEEX, sy + smy * SEEY );
                     const ter_t &ter = cur_submap->get_ter( sp ).obj();
                     const furn_t &furn = cur_submap->get_furn( sp ).obj();
-                    if( fov_trace() && fov_trace_what( p, zlev ) ) {
-                        std::string flds;
-                        for( const auto &fld : cur_submap->get_field( sp ) ) {
-                            flds += fld.first.id().str() + ":" + std::to_string( fld.second.get_field_intensity() ) + " ";
-                        }
-                        fprintf( stderr, "FOV tile (%d,%d,%d): ter %s furn %s veh_opaque %d fields %s\n", p.x(), p.y(),
-                                 zlev, ter.id.str().c_str(), furn.id.str().c_str(), vehicle_opaque[p.x()][p.y()] ? 1 : 0,
-                                 flds.c_str() );
-                    }
                     if( vehicle_opaque[p.x()][p.y()] || !( ter.transparent && furn.transparent ) ) {
                         write( p, LIGHT_TRANSPARENCY_SOLID, false, LIGHT_TRANSPARENCY_SOLID, false );
                         continue;
@@ -445,8 +406,6 @@ void map::apply_character_light( Character &p )
         p.add_effect( effect_haslight, 1_turns );
     }
 }
-
-bool sunlight_incremental = true;
 
 namespace
 {
@@ -655,14 +614,12 @@ void map::build_sunlight_cache( const int from_z )
     // Start at the topmost populated zlevel to avoid unnecessary raycasting
     // Plus one zlevel to prevent clipping inside structures
     const int zlev_max = std::min( calc_max_populated_zlev() + 1, OVERMAP_HEIGHT );
-    // reference: rewrite every level and bump every revision, as upstream does
-    const bool keep_unchanged = !light_cast_reference_mode;
     // levels above that are open sky: one value each, no grid to fill
     for( int zlev = std::min( OVERMAP_HEIGHT, from_z ); zlev > zlev_max; zlev-- ) {
         level_cache &map_cache = get_cache( zlev );
         const float natural = g->natural_light_level( zlev );
         const float uniform = g->natural_light_level( 0 );
-        if( keep_unchanged && map_cache.natural_light_level_cache == natural &&
+        if( map_cache.natural_light_level_cache == natural &&
             map_cache.sun_uniform == uniform ) {
             continue;
         }
@@ -691,10 +648,6 @@ void map::build_sunlight_cache( const int from_z )
         fully_outside = sunlight_flags_in[first_z + OVERMAP_DEPTH].first;
         fully_inside = sunlight_flags_in[first_z + OVERMAP_DEPTH].second;
     }
-    // a level the slow path lights is built here first, then compared
-    static const std::unique_ptr<cata::mdarray<four_quadrants, point_bub_ms>> scratch_storage =
-                std::make_unique<cata::mdarray<four_quadrants, point_bub_ms>>();
-
     // Iterate top to bottom because sunlight cache needs to construct in that order.
     for( int zlev = first_z; zlev >= zlev_min; zlev-- ) {
         sunlight_flags_in[zlev + OVERMAP_DEPTH] = { fully_outside, fully_inside };
@@ -702,7 +655,7 @@ void map::build_sunlight_cache( const int from_z )
         const float natural = g->natural_light_level( zlev );
         // the level's sunlight is v in every quadrant of every tile
         const auto publish_fill = [&]( const float v ) {
-            if( keep_unchanged && map_cache.sun_fill == v && map_cache.sun_uniform < 0.0f &&
+            if( map_cache.sun_fill == v && map_cache.sun_uniform < 0.0f &&
                 map_cache.natural_light_level_cache == natural ) {
                 return;
             }
@@ -749,101 +702,20 @@ void map::build_sunlight_cache( const int from_z )
             continue;
         }
 
-        if( keep_unchanged && sunlight_incremental ) {
-            bool changed = false;
-            fully_inside = sunlight_slow_path_incremental( map_cache, get_cache_ref( zlev + 1 ),
-                           inside_light_level, get_weather().weather_id->sight_penalty, changed );
-            if( changed || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
-                map_cache.natural_light_level_cache != natural ) {
-                map_cache.sun_fill = -1.0f;
-                map_cache.natural_light_level_cache = natural;
-                map_cache.sun_revision = next_cache_generation();
-                map_cache.sun_uniform = -1.0f;
-            }
-            // what the state was built against, so the next pass can use it
-            sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
-            continue;
-        }
-
-        auto &lm = keep_unchanged ? *scratch_storage : map_cache.sun_lm;
-        // Replace this with a calculated shift based on time of day and date.
-        // At first compress the angle such that it takes no more than one tile of shift per level.
-        // To exceed that, we'll have to handle casting light from the side instead of the top.
-        const level_cache &prev_map_cache = get_cache_ref( zlev + 1 );
-        const auto &prev_lm = prev_map_cache.sun_lm;
-        const auto &prev_transparency_cache = prev_map_cache.transparency_cache;
-        const auto &prev_floor_cache = prev_map_cache.floor_cache;
-        const auto &outside_cache = map_cache.outside_cache;
-        const float sight_penalty = get_weather().weather_id->sight_penalty;
-        // TODO: Replace these with a lookup inside the four_quadrants class.
-        constexpr std::array<point, 5> cardinals = {
-            { point::zero, point::north, point::west, point::east, point::south }
-        };
-        constexpr std::array<std::array<quadrant, 2>, 5> dir_quadrants = {{
-                {{quadrant::NE, quadrant::NW}},
-                {{quadrant::NE, quadrant::NW}},
-                {{quadrant::SW, quadrant::NW}},
-                {{quadrant::SE, quadrant::NE}},
-                {{quadrant::SE, quadrant::SW}},
-            }
-        };
-
-        fully_inside = true; // recalculate
-
-        // Fall back to minimal light level if we don't find anything.
-        std::fill_n( &lm[0][0], MAPSIZE_X * MAPSIZE_Y, four_quadrants( inside_light_level ) );
-
-        for( int x = 0; x < MAPSIZE_X; ++x ) {
-            for( int y = 0; y < MAPSIZE_Y; ++y ) {
-                // Check center, then four adjacent cardinals.
-                for( int i = 0; i < 5; ++i ) {
-                    point prev( cardinals[i] + point( x, y ) );
-                    bool inbounds = prev.x >= 0 && prev.x < MAPSIZE_X &&
-                                    prev.y >= 0 && prev.y < MAPSIZE_Y;
-
-                    if( !inbounds ) {
-                        continue;
-                    }
-
-                    float prev_light_max;
-                    float prev_transparency = prev_transparency_cache[prev.x][prev.y];
-                    // This is pretty gross, this cancels out the per-tile transparency effect
-                    // derived from weather.
-                    if( outside_cache[x][y] ) {
-                        prev_transparency /= sight_penalty;
-                    }
-
-                    if( prev_transparency > LIGHT_TRANSPARENCY_SOLID &&
-                        !prev_floor_cache[prev.x][prev.y] &&
-                        ( prev_light_max = prev_lm[prev.x][prev.y].max() ) > 0.0 ) {
-                        const float light_level = clamp( prev_light_max * LIGHT_TRANSPARENCY_OPEN_AIR / prev_transparency,
-                                                         inside_light_level, prev_light_max );
-
-                        if( i == 0 ) {
-                            lm[x][y].fill( light_level );
-                            fully_inside &= light_level <= inside_light_level;
-                            break;
-                        } else {
-                            fully_inside &= light_level <= inside_light_level;
-                            lm[x][y][dir_quadrants[i][0]] = light_level;
-                            lm[x][y][dir_quadrants[i][1]] = light_level;
-                        }
-                    }
-                }
-            }
-        }
-        if( !keep_unchanged || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
-            map_cache.natural_light_level_cache != natural ||
-            std::memcmp( &lm[0][0], &map_cache.sun_lm[0][0],
-                         sizeof( four_quadrants ) * MAPSIZE_X * MAPSIZE_Y ) != 0 ) {
-            if( keep_unchanged ) {
-                map_cache.sun_lm = lm;
-            }
+        // Light comes down from the level above, redoing only the tiles whose
+        // inputs changed since this level's last pass.
+        bool changed = false;
+        fully_inside = sunlight_slow_path_incremental( map_cache, get_cache_ref( zlev + 1 ),
+                       inside_light_level, get_weather().weather_id->sight_penalty, changed );
+        if( changed || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
+            map_cache.natural_light_level_cache != natural ) {
             map_cache.sun_fill = -1.0f;
             map_cache.natural_light_level_cache = natural;
             map_cache.sun_revision = next_cache_generation();
             map_cache.sun_uniform = -1.0f;
         }
+        // what the state was built against, so the next pass can use it
+        sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
     }
 }
 
@@ -1500,8 +1372,6 @@ static const auto &trig_dist_2d_lut()
     ();
     return lut;
 }
-
-bool light_cast_reference_mode = false;
 
 int trig_dist_2d( point delta )
 {

@@ -578,7 +578,7 @@ void map::update_sunlight()
     const int zlev_max = std::min( calc_max_populated_zlev() + 1, OVERMAP_HEIGHT );
     const float sight_penalty = get_weather().weather_id->sight_penalty;
     int from_z = OVERMAP_HEIGHT;
-    if( !light_cast_reference_mode && natural_light == sunlight_natural_light &&
+    if( natural_light == sunlight_natural_light &&
         revisions.size() == sunlight_scene_revisions.size() && zlev_max == sunlight_zlev_max &&
         sight_penalty == sunlight_sight_penalty ) {
         int highest_changed = -OVERMAP_DEPTH;

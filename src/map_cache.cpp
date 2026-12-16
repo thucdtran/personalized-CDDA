@@ -9,8 +9,6 @@ This file is for the most important map cache operations only.
 #include <array>
 #include <bitset>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <list>
 #include <memory>
 #include <optional>
@@ -51,14 +49,6 @@ static const efftype_id effect_haslight( "haslight" );
 static const efftype_id effect_onfire( "onfire" );
 
 static const field_type_str_id field_fd_clairvoyant( "fd_clairvoyant" );
-
-// CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
-// view for a recast (tools/perf/FOV.md)
-static bool fov_trace()
-{
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
-}
 
 static level_cache nullcache; // Dummy cache for z-levels outside bounds
 
@@ -224,13 +214,8 @@ void map::build_map_cache( const int zlev, bool skip_lightmap )
     bool seen_cache_dirty = false;
     bool camera_cache_dirty = false;
     for( int z = minz; z <= maxz; z++ ) {
-        const bool level_dirty = get_cache( z ).seen_cache_dirty;
-        const bool overlay_changed = build_vision_transparency_cache( z );
-        if( fov_trace() && ( level_dirty || overlay_changed ) ) {
-            fprintf( stderr, "FOV recast cause: z=%d%s%s\n", z, level_dirty ? " level marked" : "",
-                     overlay_changed ? " vision overlay or transparency changed" : "" );
-        }
-        seen_cache_dirty |= level_dirty || overlay_changed;
+        seen_cache_dirty |= get_cache( z ).seen_cache_dirty;
+        seen_cache_dirty |= build_vision_transparency_cache( z );
     }
 
     avatar &u = get_avatar();
@@ -251,20 +236,8 @@ void map::build_map_cache( const int zlev, bool skip_lightmap )
     const float eye = inbounds( p ) ? eye_level( u ) : 0.0f;
     std::vector<int> vision_parts = inbounds( p ) ? vision_parts_key( get_bub( p ), sr ) :
                                     std::vector<int>();
-    if( fov_trace() ) {
-        if( avatar_fov_pos != p || sr != avatar_fov_range || eye != avatar_fov_eye_level ||
-            vision_parts != avatar_fov_vision_parts || camera_cache_dirty ) {
-            fprintf( stderr, "FOV recast cause:%s%s%s%s%s\n", avatar_fov_pos != p ? " position" : "",
-                     sr != avatar_fov_range ? " range" : "", eye != avatar_fov_eye_level ? " eye level" : "",
-                     vision_parts != avatar_fov_vision_parts ? " vehicle vision parts" : "",
-                     camera_cache_dirty ? " monster cameras" : "" );
-        }
-    }
     seen_cache_dirty |= avatar_fov_pos != p || sr != avatar_fov_range || eye != avatar_fov_eye_level ||
                         vision_parts != avatar_fov_vision_parts || camera_cache_dirty;
-    if( fov_trace() && seen_cache_dirty ) {
-        fprintf( stderr, "FOV recast\n" );
-    }
     if( seen_cache_dirty ) {
         // avatar cast writes vehicle cameras, all cameras merge into what's
         // left, so nothing an old camera saw may survive

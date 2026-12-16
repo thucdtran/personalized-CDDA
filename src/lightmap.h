@@ -129,9 +129,4 @@ inline std::ostream &operator<<( std::ostream &os, const lit_level &ll )
 // Exposed for testing: precomputed 2D integer euclidean distance.
 int trig_dist_2d( point delta );
 
-// Personal fork: when true, the sunlight pass takes its unoptimised reference
-// path (every level rebuilt, every level's revision bumped). Tests set it to
-// compare the two; the game never does.
-extern bool light_cast_reference_mode;
-
 #endif // CATA_SRC_LIGHTMAP_H

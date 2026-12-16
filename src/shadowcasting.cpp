@@ -72,9 +72,7 @@ struct span {
 
 /**
  * Exact shortcuts for the 3D cast (personal fork). Each skips work whose result
- * the loops would discard, so every tile gets the value the plain loops give;
- * tests/perf_fov_fields_test.cpp compares the cast with a frozen copy of the
- * plain one (src/shadowcasting_reference.cpp) on every tile of every level.
+ * the loops would discard, so every tile gets the value the plain loops give.
  */
 // first index i >= 0 whose tile does not lie before start, i.e. for which
 // !( start > slope( 2i + 1, 2 * distance - 1 ) ); the loops skip every smaller
