@@ -244,6 +244,8 @@ TEST_CASE( "light_cache_optimised_matches_reference", "[light][vision][perf_equi
         run_scene( day + 19_hours, true );
     }
     light_cast_reference_mode = false;
+    // leave no fire or smoke behind for later tests
+    clear_map_without_vision( -2, 2 );
 }
 
 // The optimisation is real: smoke moving at ground level redoes the sunlight
@@ -275,4 +277,5 @@ TEST_CASE( "sunlight_pass_skips_levels_a_change_cannot_reach", "[light][vision][
     CHECK( kept == OVERMAP_LAYERS );
     const light_snapshot opt = snapshot_light();
     check_same_light( opt, build_reference( 0 ), 0 );
+    clear_map_without_vision( -2, 2 );
 }
