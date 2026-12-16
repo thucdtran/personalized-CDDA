@@ -1,13 +1,16 @@
 #include "init.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "achievement.h"
@@ -798,6 +801,45 @@ void DynamicDataLoader::unload_data()
     zone_type::reset();
 }
 
+
+namespace
+{
+using named_entry = std::pair<std::string, std::function<void()>>;
+
+/**
+ * Run each loading phase in order, timing it.  The per-phase times (and the
+ * total) are written to debug.log, slowest first, so a slow load can be
+ * attributed without a profiler.  Behaviour is otherwise identical to calling
+ * the phases in order.
+ */
+void run_timed_load_phases( const std::string &stage, const std::vector<named_entry> &entries )
+{
+    using clock = std::chrono::steady_clock;
+    std::vector<std::pair<double, std::string>> times;
+    times.reserve( entries.size() );
+    const clock::time_point stage_start = clock::now();
+    for( const named_entry &e : entries ) {
+        loading_ui::show( stage, e.first );
+        const clock::time_point start = clock::now();
+        e.second();
+        times.emplace_back( std::chrono::duration<double, std::milli>( clock::now() - start ).count(),
+                            e.first );
+    }
+    const double total = std::chrono::duration<double, std::milli>( clock::now() - stage_start ).count();
+    std::stable_sort( times.begin(), times.end(), []( const auto & a, const auto & b ) {
+        return a.first > b.first;
+    } );
+    std::ostream &out = DebugLog( D_INFO, D_MAIN );
+    out << "Load phase timings: " << stage << " total " << static_cast<long long>( total ) << " ms";
+    for( const std::pair<double, std::string> &t : times ) {
+        if( t.first < 1.0 ) {
+            break;
+        }
+        out << "\n    " << static_cast<long long>( t.first ) << " ms  " << t.second;
+    }
+}
+} // namespace
+
 // void DynamicDataLoader::finalize_loaded_data()
 // {
 //     // Create a dummy that will not display anything
@@ -816,7 +858,6 @@ void DynamicDataLoader::finalize_loaded_data()
     } );
     stream_cache = std::make_unique<cached_streams>();
 
-    using named_entry = std::pair<std::string, std::function<void()>>;
     const std::vector<named_entry> entries = {{
             { _( "Flags" ), &json_flag::finalize_all },
             { _( "Option sliders" ), &option_slider::finalize_all },
@@ -944,10 +985,7 @@ void DynamicDataLoader::finalize_loaded_data()
         }
     };
 
-    for( const named_entry &e : entries ) {
-        loading_ui::show( _( "Finalizing" ), e.first );
-        e.second();
-    }
+    run_timed_load_phases( _( "Finalizing" ), entries );
 
     if( !get_option<bool>( "SKIP_VERIFICATION" ) ) {
         check_consistency();
@@ -957,7 +995,6 @@ void DynamicDataLoader::finalize_loaded_data()
 
 void DynamicDataLoader::check_consistency()
 {
-    using named_entry = std::pair<std::string, std::function<void()>>;
     const std::vector<named_entry> entries = {{
             { _( "Flags" ), &json_flag::check_consistency },
             { _( "Option sliders" ), &option_slider::check_consistency },
@@ -1056,8 +1093,5 @@ void DynamicDataLoader::check_consistency()
         }
     };
 
-    for( const named_entry &e : entries ) {
-        loading_ui::show( _( "Verifying" ), e.first );
-        e.second();
-    }
+    run_timed_load_phases( _( "Verifying" ), entries );
 }

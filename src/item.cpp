@@ -3208,10 +3208,30 @@ const mtype *item::get_mtype() const
     return corpse;
 }
 
+// Option FOOD_NO_MATERIAL_DEFAULT_HEAT, cached by options_manager::update_options_cache().
+// A comestible's heat values are the average over its materials, so one that lists no
+// materials gets 0/0 = NaN; such food sits at its freezing point forever and redoes its
+// temperature update every time it is processed. When set, those foods use the
+// islot_comestible defaults (water-like values) instead. Off by default: original behaviour.
+bool food_no_material_default_heat = false;
+
+namespace
+{
+float comestible_heat( float value, float islot_comestible::*field )
+{
+    if( food_no_material_default_heat && std::isnan( value ) ) {
+        static const islot_comestible defaults{};
+        return defaults.*field;
+    }
+    return value;
+}
+} // namespace
+
 float item::get_specific_heat_liquid() const
 {
     if( is_comestible() ) {
-        return get_comestible()->specific_heat_liquid;
+        return comestible_heat( get_comestible()->specific_heat_liquid,
+                                &islot_comestible::specific_heat_liquid );
     }
     return made_of_types()[0]->specific_heat_liquid();
 }
@@ -3219,7 +3239,8 @@ float item::get_specific_heat_liquid() const
 float item::get_specific_heat_solid() const
 {
     if( is_comestible() ) {
-        return get_comestible()->specific_heat_solid;
+        return comestible_heat( get_comestible()->specific_heat_solid,
+                                &islot_comestible::specific_heat_solid );
     }
     return made_of_types()[0]->specific_heat_solid();
 }
@@ -3227,7 +3248,7 @@ float item::get_specific_heat_solid() const
 float item::get_latent_heat() const
 {
     if( is_comestible() ) {
-        return get_comestible()->latent_heat;
+        return comestible_heat( get_comestible()->latent_heat, &islot_comestible::latent_heat );
     }
     return made_of_types()[0]->latent_heat();
 }
@@ -4252,8 +4273,12 @@ void item::calc_temp( const units::temperature &temp, const float insulation,
     }
     const float mass = to_gram( weight() ); // g
 
-    // If item has negative energy set to environment temperature (it not been processed ever)
-    if( units::to_joule_per_gram( specific_energy ) < 0 ) {
+    // If item has negative energy set to environment temperature (it not been processed ever).
+    // Energy left NaN by a food without materials is reset the same way once its heat values
+    // are valid, only with FOOD_NO_MATERIAL_DEFAULT_HEAT on; with it off nothing changes here.
+    const float stored_energy = units::to_joule_per_gram( specific_energy );
+    if( stored_energy < 0 || ( food_no_material_default_heat && std::isnan( stored_energy ) &&
+                               !std::isnan( get_specific_heat_solid() ) ) ) {
         set_item_temperature( temp );
         return;
     }

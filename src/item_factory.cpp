@@ -1686,6 +1686,9 @@ void Item_factory::finalize_item_blacklist()
     // And clear the blacklists we made in-between
     item_blacklist.sub_blacklist.clear();
 
+    // Recipes are removed in one pass per kind below, rather than one pass over all
+    // recipes per blacklisted or migrated item; nothing in between reads recipes.
+    std::unordered_set<itype_id> blacked_out_results;
     for( const itype_id &blackout : item_blacklist.blacklist ) {
         auto candidate = find_template_list_const( blackout );
         if( !candidate.has_value() ) {
@@ -1703,8 +1706,11 @@ void Item_factory::finalize_item_blacklist()
         }
 
         // remove any recipes used to craft the blacklisted item
-        recipe_dictionary::delete_if( [&blackout]( const recipe & r ) {
-            return r.result() == blackout;
+        blacked_out_results.insert( blackout );
+    }
+    if( !blacked_out_results.empty() ) {
+        recipe_dictionary::delete_if( [&blacked_out_results]( const recipe & r ) {
+            return blacked_out_results.count( r.result() ) > 0;
         } );
     }
     for( const vehicle_prototype &const_prototype : vehicles::get_all_prototypes() ) {
@@ -1757,6 +1763,7 @@ void Item_factory::finalize_item_blacklist()
         const_cast<requirement_data &>( r.second ).replace_items( replacements );
     }
 
+    std::unordered_set<itype_id> migrated_results;
     for( const std::pair<const itype_id, std::vector<migration>> &migrate : migrations ) {
         const migration *parent = nullptr;
         for( const migration &migrant : migrate.second ) {
@@ -1780,11 +1787,9 @@ void Item_factory::finalize_item_blacklist()
             continue;
         }
 
-        // remove any recipes used to craft the migrated item
+        // remove any recipes used to craft the migrated item (after this loop)
         // if there's a valid recipe, it will be for the replacement
-        recipe_dictionary::delete_if( [&migrate]( const recipe & r ) {
-            return !r.obsolete && r.result() == migrate.first;
-        } );
+        migrated_results.insert( migrate.first );
 
         // If the default ammo of an ammo_type gets migrated, we migrate all guns using that ammo
         // type to the ammo type of whatever that default ammo was migrated to.
@@ -1812,6 +1817,11 @@ void Item_factory::finalize_item_blacklist()
                           parent->replace.str(), migrate.first.str() );
             }
         }
+    }
+    if( !migrated_results.empty() ) {
+        recipe_dictionary::delete_if( [&migrated_results]( const recipe & r ) {
+            return !r.obsolete && migrated_results.count( r.result() ) > 0;
+        } );
     }
     for( const vehicle_prototype &const_prototype : vehicles::get_all_prototypes() ) {
         vehicle_prototype &prototype = const_cast<vehicle_prototype &>( const_prototype );

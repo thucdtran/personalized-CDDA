@@ -3035,6 +3035,14 @@ void options_manager::add_options_debug()
     add_empty_line();
 #endif
 
+    add( "FOOD_NO_MATERIAL_DEFAULT_HEAT", "debug",
+         to_translation( "Default heat values for foods without materials" ),
+         to_translation( "Foods that list no materials (gum, cigarettes, fried chicken, bleach and about 55 others) get invalid heat values and stay at their freezing point forever.  If enabled, they use the default food heat values instead, so they warm, cool and freeze like other food (and are cheaper to process).  Takes effect immediately." ),
+         false
+       );
+
+    add_empty_line();
+
     add( "SKIP_VERIFICATION", "debug", to_translation( "Skip verification step during loading" ),
          to_translation( "If enabled, this skips the JSON verification step during loading.  This may give a faster loading time, but risks JSON errors not being caught until runtime." ),
 #if defined(EMSCRIPTEN)
@@ -4274,10 +4282,14 @@ std::string options_manager::migrateOptionValue( const std::string &name,
     return iter_val != iter->second.second.end() ? iter_val->second : val;
 }
 
+// Defined in item.cpp; declared here to keep it out of the widely included headers.
+extern bool food_no_material_default_heat;
+
 void options_manager::update_options_cache()
 {
     // cache to global due to heavy usage.
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
+    food_no_material_default_heat = ::get_option<bool>( "FOOD_NO_MATERIAL_DEFAULT_HEAT" );
     use_tiles = ::get_option<bool>( "USE_TILES" );
 
     // Since these are external options they aren't loaded before the first time

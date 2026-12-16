@@ -1,6 +1,7 @@
 # Performance tooling (personal fork)
 
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
+Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how
@@ -201,3 +202,21 @@ Measure: `./tests/cata_test "perf_save_cycle"` (turns pass between saves, so
 every bubble submap really changed; prints reference vs accelerated and the
 files written/skipped) and `perf_save_cost` (back-to-back saves, nothing
 changed in between). `CATA_PERF_SAVE_TOTALS=N` picks one item count.
+
+### Per-turn item processing probes (`tests/perf_item_processing_test.cpp`)
+
+```bash
+./tests/cata_test "[perf][processing]"
+```
+
+Times `map::process_items()` / `Character::process_items()` per turn, averaged
+over a full 10-minute processing cycle, for perishables lying loose, in bags,
+in van cargo, in fridge appliances, carried, and for killed-zombie corpses and
+fires; plus the raw cost of one heat-radiation scan (`perf_heat_radiation_cost`).
+The probes set `g->new_game = false`: during new-game setup `get_temperature()`
+ignores heat sources, so a probe without it misses most of the real cost.
+
+The item-processing fast paths (`src/item_processing_fastpath.h`) can be
+switched off for A/B timing with `CATA_NO_ITEM_FASTPATH=1`; with it set the
+original code runs. `tests/item_processing_equivalence_test.cpp` (normal tags
+`[item_processing]`) runs both and compares the results exactly.
