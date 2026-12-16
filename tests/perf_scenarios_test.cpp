@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "coordinates.h"
+#include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
 #include "field.h"
 #include "game.h"
@@ -569,6 +571,14 @@ void learn_all_recipes( avatar &u )
     }
 }
 
+// CATA_PERF_NO_QUALITY_INDEX=1 measures the crafting probes the old way (every tool-quality
+// question walks all items) for before/after numbers from one binary.
+void apply_crafting_switches()
+{
+    const char *v = std::getenv( "CATA_PERF_NO_QUALITY_INDEX" );
+    temp_crafting_inventory::quality_index_enabled() = !( v && *v && *v != '0' );
+}
+
 // What the crafting menu computes when switching to a tab.
 double crafting_tab_ms( avatar &u, const char *category )
 {
@@ -636,6 +646,7 @@ int box_items( const tripoint_bub_ms &center, const itype_id &type, int n, int r
 // crafting Food tab 9 s, Armor tab 15 s.
 TEST_CASE( "perf_issue_87034_salt", "[.][perf][items][issue]" )
 {
+    apply_crafting_switches();
     printf( "\n#87034: N seasoning salt (k = fitted exponent)\n" );
     const tripoint_bub_ms center( 60, 60, 0 );
     probe inv{ "inventory menu: add_character_items, N carried", {} };
@@ -689,6 +700,7 @@ TEST_CASE( "perf_issue_87034_salt", "[.][perf][items][issue]" )
 // Same N items loose vs boxed; the container case should not cost much more.
 TEST_CASE( "perf_issue_89633_boxes", "[.][perf][items][issue]" )
 {
+    apply_crafting_switches();
     printf( "\n#89633: N welding rods loose vs in wooden boxes (k = fitted exponent)\n" );
     const tripoint_bub_ms center( 60, 60, 0 );
     probe loose{ "crafting tab switch ARMOR, N rods loose nearby", {} };
@@ -936,6 +948,12 @@ TEST_CASE( "perf_save_cycle", "[.][perf][save]" )
         auto cycle = [&]( bool accel ) {
             save_accel::set_skip_unchanged( accel );
             save_accel::set_parallel_compress( accel );
+            // reference = the original code, without mapbuffer's batching path either
+            if( accel ) {
+                unsetenv( "CATA_SAVE_THREADS" );
+            } else {
+                setenv( "CATA_SAVE_THREADS", "1", 1 );
+            }
             double total = 0;
             const int reps = 3;
             for( int i = 0; i < reps; ++i ) {
@@ -952,6 +970,7 @@ TEST_CASE( "perf_save_cycle", "[.][perf][save]" )
         };
         const double ref = cycle( false );
         const double acc = cycle( true );
+        unsetenv( "CATA_SAVE_THREADS" );
         const save_accel::counters q = save_accel::quad_counters();
         const save_accel::counters o = save_accel::overmap_counters();
         save_accel::set_skip_unchanged( true );
@@ -1170,5 +1189,146 @@ TEST_CASE( "perf_fire_over_items", "[.][perf][fire]" )
         printf( "%-30s %10.3f %10.3f %12.3f %12.3f %18llx\n", label.c_str(), turn_mean, turn_max,
                 fields_mean, fields_max, static_cast<unsigned long long>( h ) );
         fflush( stdout );
+    }
+}
+
+namespace
+{
+
+// A model of one crafting-menu session (select_crafter_and_crafting_recipe):
+// one query_cache_scope and one availability cache for the whole session, the
+// recipe list rebuilt per tab / per filter keystroke (recalculate_recipes), and
+// the per-frame work of the recipe info panel for the selected line.
+struct crafting_menu_model {
+    avatar &u;
+    temp_crafting_inventory::query_cache_scope scope;
+    std::map<const recipe *, availability> cache;
+    const recipe_subset *available = nullptr;
+    recipe_list_data list;
+
+    explicit crafting_menu_model( avatar &who ) : u( who ) {
+        u.invalidate_crafting_inventory();
+        available = &u.get_group_available_recipes();
+    }
+    void show( std::vector<const recipe *> picking ) {
+        list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
+                                  cache, *available );
+    }
+    void tab( const char *category ) {
+        show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
+    }
+    void filter( const std::string &qry ) {
+        const recipe_subset found = filter_recipes( *available, qry, u, {} );
+        show( std::vector<const recipe *>( found.begin(), found.end() ) );
+    }
+    // what draw_recipe_info_panel asks the game for on every frame
+    void frame( size_t line ) const {
+        if( list.entries.empty() ) {
+            return;
+        }
+        line = std::min( line, list.entries.size() - 1 );
+        const recipe &r = *list.entries[line];
+        if( !r.is_nested() ) {
+            ( void )u.expected_time_to_craft( r, 1 );
+            ( void )u.recipe_success_chance( r );
+        }
+        if( !u.knows_recipe( &r ) ) {
+            ( void )u.get_books_for_recipe( u.crafting_inventory(), &r );
+        }
+    }
+};
+
+double ms_since( std::chrono::steady_clock::time_point start )
+{
+    return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+            start ).count();
+}
+
+// best of `reps` single shots; each shot gets a fresh menu session from make()
+double best_of( int reps, const std::function<double()> &shot )
+{
+    double best = 1e300;
+    for( int i = 0; i < reps; ++i ) {
+        best = std::min( best, shot() );
+    }
+    return best;
+}
+
+} // namespace
+
+// The crafting menu, operation by operation, against N items carried, loose
+// nearby, or boxed nearby: open (inventory + recipe set + first tab), switch
+// tab, one frame of the info panel (every cursor move redraws it), and typing a
+// search filter one letter at a time.
+TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
+{
+    apply_crafting_switches();
+    printf( "\ncrafting menu operations (k = fitted exponent)\n" );
+    const tripoint_bub_ms center( 60, 60, 0 );
+    struct layout {
+        const char *name;
+        std::function<void( avatar &, int )> place;
+    };
+    const std::vector<layout> layouts = {
+        { "salt carried", []( avatar & u, int n ) { carry_items( u, itype_seasoning_salt, n ); } },
+        { "salt nearby", [&]( avatar &, int n ) { spread_items( center, itype_seasoning_salt, n, 1 ); } },
+        { "rods boxed", [&]( avatar &, int n ) { box_items( center, itype_welding_rod_steel, n, 6 ); } },
+    };
+    std::vector<int> ns = { 1000, 4000, 16000 };
+    if( const char *v = std::getenv( "CATA_PERF_MENU_N" ) ) {
+        ns = { std::max( 1, std::atoi( v ) ) };
+    }
+    for( const layout &l : layouts ) {
+        probe open{ std::string( "open (FOOD tab), " ) + l.name, {} };
+        probe tab{ std::string( "tab switch FOOD->ARMOR, " ) + l.name, {} };
+        probe frame{ std::string( "info panel frame, " ) + l.name, {} };
+        probe search{ std::string( "type filter \"salt\" (4 keys), " ) + l.name, {} };
+        for( int n : ns ) {
+            setup_world();
+            avatar &u = get_avatar();
+            learn_all_recipes( u );
+            l.place( u, n );
+            get_map().build_map_cache( 0, true );
+            open.points.emplace_back( n, best_of( 3, [&]() {
+                const auto t0 = std::chrono::steady_clock::now();
+                crafting_menu_model m( u );
+                m.tab( "CC_FOOD" );
+                m.frame( 0 );
+                return ms_since( t0 );
+            } ) );
+            tab.points.emplace_back( n, best_of( 3, [&]() {
+                crafting_menu_model m( u );
+                m.tab( "CC_FOOD" );
+                m.frame( 0 );
+                const auto t0 = std::chrono::steady_clock::now();
+                m.tab( "CC_ARMOR" );
+                m.frame( 0 );
+                return ms_since( t0 );
+            } ) );
+            {
+                crafting_menu_model m( u );
+                m.tab( "CC_FOOD" );
+                size_t line = 0;
+                frame.points.emplace_back( n, time_per_call( [&]() {
+                    m.frame( line++ % 16 );
+                } ) );
+            }
+            search.points.emplace_back( n, best_of( 3, [&]() {
+                crafting_menu_model m( u );
+                m.tab( "CC_FOOD" );
+                m.frame( 0 );
+                const auto t0 = std::chrono::steady_clock::now();
+                for( const char *q : { "s", "sa", "sal", "salt" } ) {
+                    m.filter( q );
+                    m.frame( 0 );
+                }
+                return ms_since( t0 );
+            } ) );
+        }
+        for( const probe *p : {
+                 &open, &tab, &frame, &search
+             } ) {
+            print_probe( *p );
+        }
     }
 }

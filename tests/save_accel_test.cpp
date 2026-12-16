@@ -135,14 +135,19 @@ std::filesystem::path dict_path( const char *name )
     return ( PATH_INFO::world_base_save_path() / name ).get_unrelative_path();
 }
 
+// Both off is the original code: CATA_SAVE_THREADS=1 also keeps mapbuffer's
+// batching path (tests/save_compression_threads_test.cpp) out of it.
 struct save_switches {
     bool old_skip = save_accel::skip_unchanged();
     bool old_parallel = save_accel::parallel_compress();
     save_switches( bool skip, bool parallel ) {
         save_accel::set_skip_unchanged( skip );
         save_accel::set_parallel_compress( parallel );
+        // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
+        setenv( "CATA_SAVE_THREADS", "1", 1 );
     }
     ~save_switches() {
+        unsetenv( "CATA_SAVE_THREADS" );
         save_accel::set_skip_unchanged( old_skip );
         save_accel::set_parallel_compress( old_parallel );
     }
