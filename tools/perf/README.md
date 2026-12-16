@@ -113,7 +113,8 @@ The first records until Ctrl-C; the second records for 20 seconds. Output:
 `top-self.txt` (where CPU time is spent), `top-inclusive.txt` (which callers
 own it), `callers.txt`, `folded.txt`, and `flamegraph.svg` when
 [FlameGraph](https://github.com/brendangregg/FlameGraph) is available
-(`FLAMEGRAPH_DIR=...`). `folded.txt` also loads directly into
+(`FLAMEGRAPH_DIR=...`; `shorten-frames.pl` drops C++ argument and template
+lists first, and FlameGraph's `difffolded.pl` compares two runs). `folded.txt` also loads directly into
 <https://www.speedscope.app>.
 
 If attaching is refused: `sudo sysctl kernel.perf_event_paranoid=1`.
