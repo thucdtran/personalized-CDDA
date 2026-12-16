@@ -1,7 +1,8 @@
 # Lighting and sight as data-parallel work (personal fork)
 
 The question: can light and sight be vectorised, run on several cores or run
-on the GPU, without changing the game? Light and sight feed the simulation
+on the GPU (thought of as CUDA-style map-reduce; on a Mac that means Metal
+compute), without changing the game? Light and sight feed the simulation
 (monster and NPC vision, stealth, what the player sees). Any change to a value
 changes the game, and same-seed runs must stay deterministic
 ([DETERMINISM.md](DETERMINISM.md)). So the bar for anything on the main path is
@@ -19,24 +20,37 @@ Short answer:
   break shadowcasting rows into spans 1–2 tiles wide, so there is nothing to
   fill the vector lanes with. The per-tile passes are dominated by gathers
   (submap field lists, several caches), not arithmetic.
-- **GPU: not for anything the simulation reads.** The results would have to be
-  identical on every vendor, read back every turn, and duplicated for curses
-  builds. Display-only colour light could move to the GPU, but it is only about
-  7% of the cast cost.
+- **GPU (Metal compute on a Mac, CUDA-style map-reduce): possible in
+  principle, not worth it.** The map step (one work item per source × octant)
+  and the reduce (an atomic `max` on the bit patterns of positive floats) are
+  exact and order-free. Bit-identity with the CPU would need Metal's safe math
+  mode, no FMA contraction and a check on each GPU and OS version. Unified
+  memory makes the readback cheap. But about 3–5 ms of work is only 3–4× the
+  cost of a dispatch plus wait, and the 4-thread CPU path already takes it to
+  about 2.9 ms. Curses builds and other platforms would keep the CPU path, so
+  there would be two implementations to keep bit-identical.
 
 Machine for all numbers below: 4 hardware threads (Intel Xeon @ 2.30 GHz VM),
 `RELEASE=1`, curses build.
 
-## 1. What is parallel, and what is sequential
+## 1. Map-reduce view
 
-| work | per turn in the user's burning save | independent units | combine | exact in parallel? |
+For each part: the **map** (independent work items), the **reduce** (how their
+outputs combine, and whether that is exact and order-free), and what
+**blocks** a wide (many-core or GPU) version: path-dependent state, RNG order,
+pointer-heavy data versus flat arrays, and problem size versus dispatch and
+sync overhead.
+
+| part (cost in the user's burning save) | map | reduce | exact, order-free? | blockers |
 |---|---|---|---|---|
-| lightmap: buffered source casts (`castLight` from `apply_light_source`) | 3.2 ms of `generate_lightmap` 4.9 | each source, and each of its ≤8 octants | `max` into `lm`, `sm` and colour; one `+=` (below) | **yes** (prototype 1) |
-| lightmap: per-tile setup (outside/inside light, items, terrain, fields → buffer) | ~1.7 ms | tiles | writes to the source buffer: `max` for luminance, **`+=` for colour** | colour sum is order dependent: needs a fixed-order reduction |
-| `build_transparency_cache` | 2.3 ms | submaps, tiles | per-tile product of field translucencies, in the field list's order | yes per tile; side effects (`changed`, `seen_cache_dirty`, the trace) are ORs |
-| `update_visibility_cache` / `apparent_light_at` | ~2.5 ms (with draw-time calls) | tiles | per-submap count of lit tiles (integers) | **yes** (prototype 2) |
-| `build_sunlight_cache` | 2.6 ms (already incremental) | tiles of a level; levels top-down | each level reads the one above | across tiles yes; across levels no |
-| `cast_zlight` (avatar FOV) | 0.2 ms here; 27% of a quiet 6 ms pulping turn | 24 segments (8 lateral down, 8 lateral up, 8 vertical) | `max` into the seen caches | yes, with private buffers (not prototyped) |
+| lightmap: buffered source casts, `castLight` (3.2 ms of `generate_lightmap` 4.9) | one item per buffered source (8k), or per source × octant (≤64k) | `max` into `lm`, `sm` and colour, plus one colour `+=` per coloured source tile | `max`: yes. `+=`: exact if each write is split into before/after the source's index (below) | **path-dependent state inside a cast** (rows depend on earlier rows; a running mean per span), so an item is a whole cast, irregular in size (0 to ~6k tiles). Inputs are flat arrays (`transparency_cache`, source buffer). No RNG. **Prototype 1.** |
+| lightmap: per-tile setup (~1.7 ms) | tiles | source buffer: `max` for luminance, **`+=` for colour** | the colour `+=` order is fixed by the scan order (float addition is not associative) | **pointer-heavy**: submap item stacks, field maps, the vehicle list. No RNG. |
+| `build_transparency_cache` (2.3 ms) | tiles (per dirty submap) | none per tile; flags are ORed (`changed`, `seen_cache_dirty`) | yes | **pointer-heavy**: each tile's field list, and the product must keep the list's order. A flat per-tile translucency kept by the field code would make it a trivial map. |
+| `update_visibility_cache` / `apparent_light_at` (~2.5 ms, with draw-time calls) | tiles | per-submap count of lit tiles (integer sum) | yes | reads the avatar and a field lookup per tile; a lazily built aim cache. **Prototype 2.** |
+| `build_sunlight_cache` (2.6 ms, already incremental) | tiles of one level | none; level *z* reads level *z+1* | yes per level | sequential **across levels** (top-down dependency); only 21 steps of 17k tiles, already incremental |
+| `cast_zlight`, avatar FOV (0.2 ms here; 27% of a quiet 6 ms turn) | 24 segments | `max` into 21 seen caches | yes | path-dependent inside a segment; **problem size**: 24 items; outputs overlap, so each worker needs private buffers (not prototyped) |
+| monster and NPC FOV | one item per creature | none (each has its own result) | yes | goes through `map::sees` and caches; RNG-free, but the calls are interleaved with AI that does use RNG, so it would need batching before the AI runs |
+| reachability flood fill (12.6 ms of the burning turn, §3b) | tiles, as labels | union of neighbouring tiles (`min` label) | membership yes; **visit order no** | the consumers depend on visit order (§3b) |
 
 **Sequential inside one cast.** Recursive shadowcasting walks rows outward.
 Row *r+1*'s spans are the parts of row *r*'s spans that were not blocked, so
@@ -107,24 +121,58 @@ contiguous along `y`. For castLight, the cheap octants are the four whose rows
 step along `y`. A per-quadrant struct-of-arrays `lm` (4 × `float[x][y]`)
 would make those stores contiguous.
 
-## 3. GPU
+## 3. GPU: Metal compute on Apple Silicon
 
-**Anything the simulation reads (lm, sm, transparency, seen caches): no.**
+**The kernel would be the CPU prototype, made wider.** The map step is one
+thread per (source, octant): up to 64k threads, each running the recursive
+cast with an explicit stack instead of recursion. The reduce: `lm`, `sm` and
+colour are positive floats, and a positive float's bit pattern orders the
+same way as a `uint`, so `atomic_fetch_max_explicit` on `atomic_uint` is an
+exact, order-free `max`. That removes the per-worker buffers. Colour writes to
+the tiles that have a `+=` still go to before/after slots by source index, and
+a second tiny kernel (or the CPU) applies the `+=`. Nothing here depends on
+thread order.
 
-- **Identical floats on every vendor.** Vulkan, Metal and D3D only require
-  `a/b` to be accurate to about 2.5 ULP, not correctly rounded. Fast-math
-  defaults differ between drivers, and FMA contraction is up to the compiler.
-  `light_calc` has two divisions per tile, and the running mean has one more
-  per row. Any difference in the last bit changes `light_check` decisions at
-  the `LIGHT_AMBIENT_LOW` edge, and from there what a monster sees. Same-seed
-  runs would then differ between machines, and replays would break.
-- **A readback every turn.** `lm` is 132×132×16 B = 279 KB per level, and the
-  monster AI reads it on the CPU in the same turn. A synchronous GPU round
-  trip costs about 0.1–1 ms and needs a GPU context in the simulation thread.
-- **Curses builds have no GPU,** so the CPU path stays and two
-  implementations would have to agree bit for bit.
-- **Recursive shadowcasting is a poor fit for a GPU.** It branches heavily and
-  the work per source is irregular.
+**Could it be bit-identical to the CPU?** Possibly, under conditions that
+would have to be checked on every device:
+
+- **Fast math is on by default in Metal.** It has to be off: the safe math
+  mode, either through `MTLCompileOptions.mathMode` or the older
+  `fastMathEnabled = NO`. Otherwise `x / y` and the conversions are
+  approximate. With fast math off, I believe division is correctly rounded,
+  and the `metal::precise::` functions are available, but this is from memory
+  and must be confirmed by a test run on the device.
+- **FMA contraction.** `fastexp` computes `6051102 * x + 1056478197`, and
+  `light_calc` computes `transparency * distance`. Our x86 `-O2` build does not
+  contract these into FMA, but the Metal compiler may. It has to be forbidden
+  (an `fp contract(off)` pragma where available, or splitting the multiply and
+  add with an intermediate the compiler can't fuse), and checked in the
+  generated code.
+- **Float-to-int conversion** (`static_cast<long long>` in `fastexp`)
+  truncates toward zero on both. The values stay well within range.
+- **Denormals.** Apple GPUs may flush them to zero. The intensities here are
+  far above the denormal range; the cutoff is `LIGHT_AMBIENT_LOW`.
+- **Every macOS update can change the shader compiler,** so a bit-identity
+  test against the CPU would have to run at start-up, or at least in CI on
+  the target machines. A mismatch must fall back to the CPU, never silently
+  diverge, because same-seed determinism and replays depend on it.
+
+**Dispatch versus work.** On Apple Silicon memory is unified, so
+`transparency_cache` and the source buffer need no copy (`MTLStorageModeShared`),
+and the readback is free. But the turn can't go on until the kernel has
+finished, because monster AI reads `lm` in the same turn. Encode, commit and
+`waitUntilCompleted` for a small compute pass typically costs on the order of
+0.1–0.3 ms; I haven't measured it on this code. The work to replace is 3–5 ms
+of single-thread casting per lightmap build (6.9 ms for the synthetic city).
+A GPU might bring that to about 0.3–1 ms, given the divergence between
+threads. The 4-thread CPU prototype already gets 2.9 ms. So the extra gain
+over the CPU prototype is about 1.5–2.5 ms per build, under 3% of a 93 ms
+turn. The costs: a second implementation, a GPU context on the simulation
+thread, and a bit-identity check per OS update.
+
+**Verdict:** not worth it for the lightmap. It becomes interesting only if the
+lightmap is rebuilt several times a turn (several levels, or NPC-specific
+light), or if the model changes to one that suits a GPU, below.
 
 **What a GPU-native model would change.** The natural GPU formulations are:
 
@@ -160,6 +208,43 @@ optimisation.
   reads it. Skipping the colour casts and the blur there (`#if !defined(TILES)`)
   saves the same ~6–7% with no change to any simulation value. Not done, since
   the user plays tiles.
+
+### 3b. Same pattern elsewhere: the reachability flood fill (analysis only)
+
+`creature_tracker::flood_fill_zone` costs about 12.6 ms of the burning turn.
+It assigns every creature a reachability zone: one 10-connected scanline flood
+per zone over all levels, using a passability predicate (`transparent_cache_wo_fields`
+or `passable`, and floor checks between levels).
+
+That is **connected-components labelling**, the same map-reduce shape:
+
+- **Map:** compute a flat passability bitmap per level and the vertical links,
+  each a pure per-tile function. Today the predicate reads `maptile`s through
+  the map (pointer-heavy). Flat bitmaps are the precondition for anything
+  wide.
+- **Reduce:** union the labels of neighbouring passable tiles, either with
+  parallel union-find (link, then compress) or by label propagation where
+  each tile takes the `min` of its neighbours' labels until nothing changes.
+  Using the minimum tile index as the label is **canonical**: it doesn't
+  depend on which thread linked what first, so it is deterministic. Run-based
+  labelling over the bitsets (366k tiles) should take well under 1 ms on one
+  core (an estimate, not measured); a GPU is not needed.
+
+**What blocks an exact swap is order, not membership.** Zone membership
+would come out identical, and zone numbers can still be handed out in
+first-query order. But `creatures_by_zone_and_faction_` lists the creatures in
+the flood's visit order from the first creature that asked. That order follows
+the span stack and the levels, top-down. `find_reachable` returns the first
+match in that list, so which monster is picked as a target depends on it.
+Labelling doesn't produce that order. Options:
+
+- run the old flood only to order the creatures (no saving);
+- prove that every consumer is independent of order (for example,
+  `for_each_reachable` callers that only collect);
+- adopt a canonical order such as tile index, which is deterministic but
+  changes which target is found first, and so changes the game.
+
+Whichever is chosen, it is a decision about behaviour, not an optimisation.
 
 ## 4. The prototypes
 
@@ -301,9 +386,15 @@ about 13 ms of a 44 ms rebuild.
 - Don't pursue SIMD for `castLight` or the per-tile passes without first
   changing the layout (a per-quadrant `lm`, per-tile field translucency). The
   measured ceiling is about 1.0×.
-- Don't put simulation light on the GPU. If smoother or cheaper coloured
-  light is wanted, a display-only GPU colour pass is the place, with about
-  7% of the cast cost to gain. The free version of that saving is skipping
-  colour in curses builds.
+- Don't put simulation light on Metal now. It might be possible bit-exact
+  (safe math, no contraction, a per-OS check), but the remaining gain over 4
+  CPU threads is about 2 ms per build. If smoother or cheaper coloured light
+  is wanted, a display-only GPU colour pass is the place, with about 7% of
+  the cast cost to gain. The free version of that saving is skipping colour
+  in curses builds.
+- For the reachability flood fill (12.6 ms), first decide whether creature
+  order within a zone may become canonical. If it may, flat passability
+  bitmaps plus run-based labelling could be worth more (by estimate) than everything in this
+  document combined.
 - If quiet-scene FOV matters more, `cast_zlight` per-segment parallelism is
   the next exact step, worth about 1 ms of a 6 ms pulping turn.
