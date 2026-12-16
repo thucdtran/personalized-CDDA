@@ -697,7 +697,8 @@ void map::scent_blockers( std::array<std::array<bool, MAPSIZE_X>, MAPSIZE_Y> &bl
                        fill_values );
     } else {
         // Same per-tile result as fill_values, but each terrain / furniture type's flags are
-        // looked up once per call instead of once or twice per tile.
+        // looked up once per call instead of once or twice per tile. An id outside the tables
+        // (never expected) is looked up directly, as the reference does.
         // Terrain code: -1 unknown, 0 neither flag, 1 NO_SCENT, 2 REDUCE_SCENT (and not NO_SCENT).
         std::vector<int8_t> ter_code( ter_t::count(), -1 );
         std::vector<int8_t> furn_reduces( furn_t::count(), -1 );
@@ -705,7 +706,9 @@ void map::scent_blockers( std::array<std::array<bool, MAPSIZE_X>, MAPSIZE_Y> &bl
         const point_sm_ms & lp ) {
             const point_sm_ms p = lp + coords::project_to<coords::ms>( gp.xy() );
             const ter_id t = sm->get_ter( lp );
-            int8_t &tc = ter_code[t.to_i()];
+            const size_t ti = static_cast<size_t>( t.to_i() );
+            int8_t scratch_t = -1;
+            int8_t &tc = ti < ter_code.size() ? ter_code[ti] : scratch_t;
             if( tc < 0 ) {
                 const ter_t &tt = t.obj();
                 tc = tt.has_flag( block ) ? 1 : ( tt.has_flag( reduce ) ? 2 : 0 );
@@ -714,7 +717,9 @@ void map::scent_blockers( std::array<std::array<bool, MAPSIZE_X>, MAPSIZE_Y> &bl
             bool reduces = tc == 2;
             if( tc == 0 ) {
                 const furn_id f = sm->get_furn( lp );
-                int8_t &fc = furn_reduces[f.to_i()];
+                const size_t fi = static_cast<size_t>( f.to_i() );
+                int8_t scratch_f = -1;
+                int8_t &fc = fi < furn_reduces.size() ? furn_reduces[fi] : scratch_f;
                 if( fc < 0 ) {
                     fc = f.obj().has_flag( reduce ) ? 1 : 0;
                 }
