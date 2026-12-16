@@ -1,14 +1,20 @@
 #include "shadowcasting.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
+#include <type_traits>
+#include <vector>
 
 #include "coordinates.h"
 #include "cuboid_rectangle.h"
 #include "fragment_cloud.h" // IWYU pragma: keep
 #include "line.h"
 #include "list.h"
+#include "map_scale_constants.h"
 #include "point.h"
 
 // historically 8 bits is enough for rise and run, as a shadowcasting radius of 60
@@ -62,6 +68,124 @@ struct span {
     T cumulative_value;
     bool skip_first_row;
     bool skip_first_column;
+};
+
+/**
+ * Exact shortcuts for the 3D cast (personal fork). Each skips work whose result
+ * the loops would discard, so every tile gets the value the plain loops give;
+ * tests/perf_fov_fields_test.cpp compares the cast with a frozen copy of the
+ * plain one (src/shadowcasting_reference.cpp) on every tile of every level.
+ */
+// first index i >= 0 whose tile does not lie before start, i.e. for which
+// !( start > slope( 2i + 1, 2 * distance - 1 ) ); the loops skip every smaller
+// index with no other effect. distance + 1 if there is none up to distance.
+inline int first_not_before( const slope &start, const int distance )
+{
+    const int run = 2 * distance - 1;
+    // start > slope( 2i + 1, run ) <=> ( 2i + 1 ) * start.run < start.rise * run,
+    // as operator< computes it (run is positive, so the slope keeps its sign)
+    const int sr = start.run;
+    const int k = start.rise * run;
+    const auto before = [&]( const int i ) {
+        return ( 2 * i + 1 ) * sr < k;
+    };
+    int i = k > sr ? ( k + sr - 1 ) / ( 2 * sr ) : 0;
+    i = std::min( i, distance + 1 );
+    // settle on the exact answer (the estimate already is it)
+    while( i > 0 && !before( i - 1 ) ) {
+        --i;
+    }
+    while( i <= distance && before( i ) ) {
+        ++i;
+    }
+    return i;
+}
+
+// narrows [first, last] to the indices i for which base + step * i lies in
+// [lo, hi], step being -1, 0 or 1; the loops skip any other index unchanged
+void clip_to_bounds( const int base, const int step, const int lo, const int hi, int &first,
+                     int &last )
+{
+    if( step == 0 ) {
+        if( base < lo || base > hi ) {
+            first = 1;
+            last = 0;
+        }
+    } else if( step > 0 ) {
+        first = std::max( first, lo - base );
+        last = std::min( last, hi - base );
+    } else {
+        first = std::max( first, base - hi );
+        last = std::min( last, base - lo );
+    }
+}
+
+// int( trig_dist ) from the origin to a delta whose components are, in any
+// order, ( d, o, x ), each 0..MAX_VIEW_DISTANCE; the sum of squares is exact in
+// double whatever the order, so this is the rl_dist the plain loops compute with
+// circular distances. Laid out with x, the inner loop's index, innermost.
+constexpr int dist_side = MAX_VIEW_DISTANCE + 1;
+const std::vector<std::uint8_t> &trig_dist_table()
+{
+    static const std::vector<std::uint8_t> table = []() {
+        std::vector<std::uint8_t> t( static_cast<size_t>( dist_side ) * dist_side * dist_side );
+        for( int d = 0; d < dist_side; ++d ) {
+            for( int o = 0; o < dist_side; ++o ) {
+                for( int x = 0; x < dist_side; ++x ) {
+                    const int dist = trig_dist( tripoint::zero, tripoint( x, d, o ) );
+                    t[( d * dist_side + o ) * dist_side + x] = static_cast<std::uint8_t>( dist );
+                }
+            }
+        }
+        return t;
+    }
+    ();
+    return table;
+}
+
+// rl_dist( tripoint_rel_ms::zero, delta ) for a cast delta whose components are
+// all >= 0: d is the cast distance, o the other index of the row, x the inner one
+struct cast_distance {
+    const std::uint8_t *trig = trigdist ? trig_dist_table().data() : nullptr;
+    int operator()( const tripoint_rel_ms &delta, const int d, const int o, const int x ) const {
+        if( trig != nullptr && d < dist_side && o < dist_side && x < dist_side ) {
+            return trig[( d * dist_side + o ) * dist_side + x];
+        }
+        return rl_dist( tripoint_rel_ms::zero, delta );
+    }
+};
+
+// calc( numerator, cumulative, dist ) for one cast, by dist. calc depends on
+// nothing else, and spans split from one another carry the same cumulative
+// value, so an entry whose cumulative value matches bit for bit holds exactly
+// what calc would return.
+template<typename T, T( *calc )( const T &, const T &, const int & )>
+class calc_cache
+{
+    public:
+        static_assert( std::is_trivially_copyable_v<T> );
+        explicit calc_cache( const T &numerator ) : numerator( numerator ) {}
+        T operator()( const T &cumulative, const int dist ) {
+            if( dist < 0 || dist >= size ) {
+                return calc( numerator, cumulative, dist );
+            }
+            entry &e = entries[dist];
+            if( !e.valid || std::memcmp( &e.cumulative, &cumulative, sizeof( T ) ) != 0 ) {
+                e.value = calc( numerator, cumulative, dist );
+                e.cumulative = cumulative;
+                e.valid = true;
+            }
+            return e.value;
+        }
+    private:
+        static constexpr int size = 256;
+        struct entry {
+            T cumulative;
+            T value;
+            bool valid = false;
+        };
+        const T numerator;
+        std::array<entry, size> entries;
 };
 } // namespace
 
@@ -170,7 +294,7 @@ static void cast_horizontal_zlight_segment(
     const array_of_grids_of<const T> &input_arrays,
     const array_of_grids_of<const bool> &floor_caches,
     const tripoint_bub_ms &offset, const int offset_distance,
-    const T numerator )
+    calc_cache<T, calc> &intensity_of, cata::list<span<T>> &spans )
 {
     const int radius = MAX_VIEW_DISTANCE - offset_distance;
 
@@ -184,17 +308,20 @@ static void cast_horizontal_zlight_segment(
     T last_intensity( 0.0 );
     tripoint_rel_ms delta;
     tripoint_bub_ms current;
+    const cast_distance distance_to;
+    // calc of the last tile, reused while its span and distance stay the same
+    int memo_dist = -1;
+    T memo_intensity( 0.0 );
 
     // We start out with one span covering the entire horizontal and vertical space
     // we are interested in.  Then as changes in transparency are encountered, we truncate
     // that initial span and insert new spans before/after it in the list, removing any that
     // are no longer needed as we go.
-    cata::list<span<T>> spans = { {
-            slope( 0, 1 ), slope( 1, 1 ),
-            slope( 0, 1 ), slope( 1, 1 ),
-            T( LIGHT_TRANSPARENCY_OPEN_AIR )
-        }
-    };
+    // the caller's list, so its memory serves every segment of the cast
+    spans.clear();
+    spans.emplace_back( slope( 0, 1 ), slope( 1, 1 ),
+                        slope( 0, 1 ), slope( 1, 1 ),
+                        T( LIGHT_TRANSPARENCY_OPEN_AIR ) );
     // At each "depth", a.k.a. distance from the origin, we iterate once over the list of spans,
     // possibly splitting them.
     for( int distance = 1; distance <= radius; distance++ ) {
@@ -203,8 +330,13 @@ static void cast_horizontal_zlight_segment(
 
         for( auto this_span = spans.begin(); this_span != spans.end(); ) {
             bool started_block = false;
-            // TODO: Precalculate min/max delta.z based on start/end and distance
-            for( delta.z() = 0; delta.z() <= distance; delta.z()++ ) {
+            // the span's cumulative value only changes after its loops
+            memo_dist = -1;
+            // rows before the span or off the map would only be skipped
+            int z_first = first_not_before( this_span->start_major, distance );
+            int z_last = distance;
+            clip_to_bounds( offset.z(), z_transform, min_z, max_z, z_first, z_last );
+            for( delta.z() = z_first; delta.z() <= z_last; delta.z()++ ) {
                 // Shadowcasting sweeps from the cardinal to the most extreme edge of the octant
                 // XXXX
                 // --->
@@ -251,7 +383,13 @@ static void cast_horizontal_zlight_segment(
 
                 bool started_span = false;
                 const int z_index = current.z() + OVERMAP_DEPTH;
-                for( delta.x() = 0; delta.x() <= distance; delta.x()++ ) {
+                int x_first = first_not_before( this_span->start_minor, distance );
+                int x_last = distance;
+                clip_to_bounds( offset.x() + delta.y() * xy_transform, xx_transform, 0, MAPSIZE_X - 1,
+                                x_first, x_last );
+                clip_to_bounds( offset.y() + delta.y() * yy_transform, yx_transform, 0, MAPSIZE_Y - 1,
+                                x_first, x_last );
+                for( delta.x() = x_first; delta.x() <= x_last; delta.x()++ ) {
                     current.x() = offset.x() + delta.x() * xx_transform + delta.y() * xy_transform;
                     current.y() = offset.y() + delta.x() * yx_transform + delta.y() * yy_transform;
                     // See definition of trailing_edge_major and leading_edge_major for clarification.
@@ -302,8 +440,12 @@ static void cast_horizontal_zlight_segment(
                         current_transparency = new_transparency;
                     }
 
-                    const int dist = rl_dist( tripoint_rel_ms::zero, delta ) + offset_distance;
-                    last_intensity = calc( numerator, this_span->cumulative_value, dist );
+                    const int dist = distance_to( delta, distance, delta.z(), delta.x() ) + offset_distance;
+                    if( dist != memo_dist ) {
+                        memo_intensity = intensity_of( this_span->cumulative_value, dist );
+                        memo_dist = dist;
+                    }
+                    last_intensity = memo_intensity;
 
                     if( !floor_block ) {
                         ( *output_caches[z_index] )[current.x()][current.y()] =
@@ -367,7 +509,7 @@ static void cast_vertical_zlight_segment(
     const array_of_grids_of<const T> &input_arrays,
     const array_of_grids_of<const bool> &floor_caches,
     const tripoint_bub_ms &offset, const int offset_distance,
-    const T numerator )
+    calc_cache<T, calc> &intensity_of, cata::list<span<T>> &spans )
 {
     const int radius = MAX_VIEW_DISTANCE - offset_distance;
 
@@ -379,17 +521,20 @@ static void cast_vertical_zlight_segment(
     T last_intensity( 0.0 );
     tripoint_rel_ms delta;
     tripoint_bub_ms current;
+    const cast_distance distance_to;
+    // calc of the last tile, reused while its span and distance stay the same
+    int memo_dist = -1;
+    T memo_intensity( 0.0 );
 
     // We start out with one span covering the entire horizontal and vertical space
     // we are interested in.  Then as changes in transparency are encountered, we truncate
     // that initial span and insert new spans before/after it in the list, removing any that
     // are no longer needed as we go.
-    cata::list<span<T>> spans = { {
-            slope( 0, 1 ), slope( 1, 1 ),
-            slope( 0, 1 ), slope( 1, 1 ),
-            T( LIGHT_TRANSPARENCY_OPEN_AIR )
-        }
-    };
+    // the caller's list, so its memory serves every segment of the cast
+    spans.clear();
+    spans.emplace_back( slope( 0, 1 ), slope( 1, 1 ),
+                        slope( 0, 1 ), slope( 1, 1 ),
+                        T( LIGHT_TRANSPARENCY_OPEN_AIR ) );
     // At each "depth", a.k.a. distance from the origin, we iterate once over the list of spans,
     // possibly splitting them.
     for( int distance = 1; distance <= radius; distance++ ) {
@@ -398,7 +543,12 @@ static void cast_vertical_zlight_segment(
 
         for( auto this_span = spans.begin(); this_span != spans.end(); ) {
             bool started_block = false;
-            for( delta.y() = 0; delta.y() <= distance; delta.y()++ ) {
+            // the span's cumulative value only changes after its loops
+            memo_dist = -1;
+            int y_first = first_not_before( this_span->start_major, distance );
+            int y_last = distance;
+            clip_to_bounds( offset.y(), y_transform, 0, MAPSIZE_Y - 1, y_first, y_last );
+            for( delta.y() = y_first; delta.y() <= y_last; delta.y()++ ) {
                 // See comment above trailing_edge_major and leading_edge_major in above function.
                 const slope trailing_edge_major( delta.y() * 2 - 1, delta.z() * 2 + 1 );
                 const slope leading_edge_major( delta.y() * 2 + 1, delta.z() * 2 - 1 );
@@ -429,7 +579,11 @@ static void cast_vertical_zlight_segment(
                 }
 
                 bool started_span = false;
-                for( delta.x() = 0; delta.x() <= distance; delta.x()++ ) {
+                int x_first = first_not_before( this_span->start_minor, distance );
+                int x_last = distance;
+                clip_to_bounds( offset.x(), x_transform, 0, MAPSIZE_X - 1, x_first, x_last );
+                clip_to_bounds( offset.z() + delta.z() * z_transform, 0, min_z, max_z, x_first, x_last );
+                for( delta.x() = x_first; delta.x() <= x_last; delta.x()++ ) {
                     current.x() = offset.x() + delta.x() * x_transform;
                     current.z() = offset.z() + delta.z() * z_transform;
                     // See comment above trailing_edge_major and leading_edge_major in above function.
@@ -474,8 +628,12 @@ static void cast_vertical_zlight_segment(
                         current_transparency = new_transparency;
                     }
 
-                    const int dist = rl_dist( tripoint_rel_ms::zero, delta ) + offset_distance;
-                    last_intensity = calc( numerator, this_span->cumulative_value, dist );
+                    const int dist = distance_to( delta, distance, delta.y(), delta.x() ) + offset_distance;
+                    if( dist != memo_dist ) {
+                        memo_intensity = intensity_of( this_span->cumulative_value, dist );
+                        memo_dist = dist;
+                    }
+                    last_intensity = memo_intensity;
 
                     if( !floor_block ) {
                         ( *output_caches[z_index] )[current.x()][current.y()] =
@@ -540,66 +698,80 @@ void cast_zlight(
     const tripoint_bub_ms &origin, const int offset_distance, const T numerator,
     vertical_direction dir )
 {
+    calc_cache<T, calc> intensity_of( numerator );
+    cata::list<span<T>> spans;
     if( dir == vertical_direction::DOWN || dir == vertical_direction::BOTH ) {
         // Down lateral
         // @..
         //  ..
         //   .
         cast_horizontal_zlight_segment < 0, 1, 1, 0, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // @
         // ..
         // ...
         cast_horizontal_zlight_segment < 1, 0, 0, 1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         //   .
         //  ..
         // @..
         cast_horizontal_zlight_segment < 0, -1, 1, 0, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ...
         // ..
         // @
         cast_horizontal_zlight_segment < -1, 0, 0, 1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ..@
         // ..
         // .
         cast_horizontal_zlight_segment < 0, 1, -1, 0, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         //   @
         //  ..
         // ...
         cast_horizontal_zlight_segment < 1, 0, 0, -1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // .
         // ..
         // ..@
         cast_horizontal_zlight_segment < 0, -1, -1, 0, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ...
         //  ..
         //   @
         cast_horizontal_zlight_segment < -1, 0, 0, -1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
 
         // Straight down
         // @.
         // ..
         cast_vertical_zlight_segment < 1, 1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ..
         // @.
         cast_vertical_zlight_segment < 1, -1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // .@
         // ..
         cast_vertical_zlight_segment < -1, 1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ..
         // .@
         cast_vertical_zlight_segment < -1, -1, -1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
     }
 
     if( dir == vertical_direction::UP || dir == vertical_direction::BOTH ) {
@@ -608,60 +780,72 @@ void cast_zlight(
         //  ..
         //   .
         cast_horizontal_zlight_segment < 0, 1, 1, 0, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // @
         // ..
         // ...
         cast_horizontal_zlight_segment < 1, 0, 0, 1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ..@
         // ..
         // .
         cast_horizontal_zlight_segment < 0, -1, 1, 0, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         //   @
         //  ..
         // ...
         cast_horizontal_zlight_segment < -1, 0, 0, 1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         //   .
         //  ..
         // @..
         cast_horizontal_zlight_segment < 0, 1, -1, 0, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ...
         // ..
         // @
         cast_horizontal_zlight_segment < 1, 0, 0, -1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // .
         // ..
         // ..@
         cast_horizontal_zlight_segment < 0, -1, -1, 0, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ...
         //  ..
         //   @
         cast_horizontal_zlight_segment < -1, 0, 0, -1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
 
         // Straight up
         // @.
         // ..
         cast_vertical_zlight_segment < 1, 1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ..
         // @.
         cast_vertical_zlight_segment < 1, -1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // .@
         // ..
         cast_vertical_zlight_segment < -1, 1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
         // ..
         // .@
         cast_vertical_zlight_segment < -1, -1, 1, T, calc, is_transparent, accumulate > (
-            output_caches, input_arrays, floor_caches, origin, offset_distance, numerator );
+            output_caches, input_arrays, floor_caches, origin, offset_distance,
+            intensity_of, spans );
     }
 }
 
