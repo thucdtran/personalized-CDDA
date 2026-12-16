@@ -133,7 +133,6 @@ TEST_CASE( "heat_radiation_fast_path_matches_reference", "[temperature][item_pro
 {
     setup_scene_base();
     build_heat_scene();
-    map &here = get_map();
     fastpath_switch on( true );
 
     int heated_tiles = 0;

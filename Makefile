@@ -622,9 +622,16 @@ endif
 # OSX
 ifeq ($(NATIVE), osx)
   DEFINES += -DMACOSX
-  CXXFLAGS += -mmacosx-version-min=10.15
-  CFLAGS += -mmacosx-version-min=10.15
-  LDFLAGS += -mmacosx-version-min=10.15 -framework CoreFoundation -Wl,-headerpad_max_install_names
+  # Minimum macOS version. Recent Xcode libc++ rejects 10.15 ("The selected
+  # platform is no longer supported by libc++", fatal with -Werror), so local
+  # builds target the running macOS; pass OSX_MIN=... to override.
+  OSX_MIN ?= $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1-2)
+  ifeq ($(OSX_MIN),)
+    OSX_MIN = 10.15
+  endif
+  CXXFLAGS += -mmacosx-version-min=$(OSX_MIN)
+  CFLAGS += -mmacosx-version-min=$(OSX_MIN)
+  LDFLAGS += -mmacosx-version-min=$(OSX_MIN) -framework CoreFoundation -Wl,-headerpad_max_install_names
   # doesn't use GNU ar
   THIN_AR=0
   ifeq ($(UNIVERSAL_BINARY), 1)

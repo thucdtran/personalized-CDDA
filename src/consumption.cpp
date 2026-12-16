@@ -53,6 +53,7 @@
 #include "monster.h"
 #include "mutation.h"
 #include "npc.h"
+#include "npc_craft_cache.h"
 #include "options.h"
 #include "pickup.h"
 #include "pimpl.h"
@@ -1041,11 +1042,33 @@ ret_val<edible_rating> Character::will_eat( const item &food, bool interactive )
     const bool saprophage = has_trait( trait_SAPROPHAGE );
     const auto &comest = food.get_comestible();
 
+    // fast path (npc_craft_cache): item::has_vitamin recomputes the food's default nutrients on
+    // every call; compute them once here and answer every vitamin question from them, the same
+    // way has_vitamin does. food is comestible here, as has_vitamin requires.
+    const bool fast = npc_craft_cache::enabled;
+    std::optional<nutrients> default_nutrients;
+    const auto food_has_vitamin = [&]( const vitamin_id & vit ) {
+        if( !fast ) {
+            return food.has_vitamin( vit );
+        }
+        if( !default_nutrients ) {
+            default_nutrients = default_character_compute_effective_nutrients( food );
+        }
+        for( auto const& [vit_id, amount] : default_nutrients->vitamins() ) {
+            if( vit_id == vit ) {
+                return amount > 0;
+            }
+        }
+        return false;
+    };
+
     // To avoid hardcoding a check for mutant_toxin we instead iterate all vitamin types.
     // Break this out into its own function?
     for( const auto &v : vitamin::all() ) {
-        if( v.first->type() == vitamin_type::TOXIN ) {
-            if( food.has_vitamin( v.first ) ) {
+        // the map holds the vitamin itself: no need to look it up by id (fast path)
+        const vitamin_type vtype = fast ? v.second.type() : v.first->type();
+        if( vtype == vitamin_type::TOXIN ) {
+            if( food_has_vitamin( v.first ) ) {
                 // NOTE: Purely visual information. Nausea is not actually a symptom of consuming mutant toxin.
                 add_consequence( _( "This is disgusting!" ), NAUSEA );
             }
@@ -1060,7 +1083,7 @@ ret_val<edible_rating> Character::will_eat( const item &food, bool interactive )
     }
 
     const bool carnivore = has_flag( json_flag_CARNIVORE_DIET );
-    const bool food_is_human_flesh = food.has_vitamin( vitamin_human_flesh_vitamin ) ||
+    const bool food_is_human_flesh = food_has_vitamin( vitamin_human_flesh_vitamin ) ||
                                      ( food.has_flag( flag_STRICT_HUMANITARIANISM ) &&
                                        !has_flag( json_flag_STRICT_HUMANITARIAN ) );
     if( ( food_is_human_flesh && empathizes_with_species( species_HUMAN ) ) &&
