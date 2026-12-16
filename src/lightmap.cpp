@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,7 @@
 #include "point.h"
 #include "string_formatter.h"
 #include "submap.h"
+#include "sunlight_cache.h"
 #include "tileray.h"
 #include "type_id.h"
 #include "units.h"
@@ -406,6 +408,205 @@ void map::apply_character_light( Character &p )
     }
 }
 
+bool sunlight_incremental = true;
+
+namespace
+{
+
+// What the slow sunlight path of a level last read and wrote, so the next pass
+// redoes only the tiles whose inputs changed. A tile's sunlight reads the
+// transparency, floor and sunlight of the tile above and its four neighbours,
+// and its own outside flag.
+struct sun_level_state {
+    // the level's sun_revision when this was saved; any other writer of
+    // sun_lm (a fill, clear()) changes the revision, which voids the state
+    uint64_t sun_revision = 0;
+    float inside_light_level = 0.0f;
+    float sight_penalty = 0.0f;
+    cata::mdarray<float, point_bub_ms> above_transparency;
+    cata::mdarray<float, point_bub_ms> above_light_max;
+    // the level above's sun_revision when above_light_max was taken
+    uint64_t above_sun_revision = 0;
+    cata::mdarray<bool, point_bub_ms> above_floor;
+    cata::mdarray<bool, point_bub_ms> outside;
+    // the tile got light above the indoor level, so the level isn't fully inside
+    cata::mdarray<bool, point_bub_ms> lit;
+    int lit_count = 0;
+};
+
+// level caches are pooled and outlive maps; the revision check voids a state
+// whose cache was cleared or rewritten since
+std::unordered_map<const level_cache *, std::unique_ptr<sun_level_state>> &sun_level_states()
+{
+    static std::unordered_map<const level_cache *, std::unique_ptr<sun_level_state>> states;
+    return states;
+}
+
+bool same_bits( const float a, const float b )
+{
+    return std::memcmp( &a, &b, sizeof( float ) ) == 0;
+}
+
+// The slow path's sunlight of one tile, exactly as build_sunlight_cache's
+// loop computes it; returns whether any light it took exceeds the indoor level.
+bool sunlight_tile( const int x, const int y, four_quadrants &out, const level_cache &above,
+                    const cata::mdarray<bool, point_bub_ms> &outside_cache,
+                    const float inside_light_level, const float sight_penalty )
+{
+    constexpr std::array<point, 5> cardinals = {
+        { point::zero, point::north, point::west, point::east, point::south }
+    };
+    constexpr std::array<std::array<quadrant, 2>, 5> dir_quadrants = {{
+            {{quadrant::NE, quadrant::NW}},
+            {{quadrant::NE, quadrant::NW}},
+            {{quadrant::SW, quadrant::NW}},
+            {{quadrant::SE, quadrant::NE}},
+            {{quadrant::SE, quadrant::SW}},
+        }
+    };
+    bool lit = false;
+    out = four_quadrants( inside_light_level );
+    for( int i = 0; i < 5; ++i ) {
+        point prev( cardinals[i] + point( x, y ) );
+        bool inbounds = prev.x >= 0 && prev.x < MAPSIZE_X &&
+                        prev.y >= 0 && prev.y < MAPSIZE_Y;
+        if( !inbounds ) {
+            continue;
+        }
+        float prev_light_max;
+        float prev_transparency = above.transparency_cache[prev.x][prev.y];
+        if( outside_cache[x][y] ) {
+            prev_transparency /= sight_penalty;
+        }
+        if( prev_transparency > LIGHT_TRANSPARENCY_SOLID &&
+            !above.floor_cache[prev.x][prev.y] &&
+            ( prev_light_max = above.sun_lm[prev.x][prev.y].max() ) > 0.0 ) {
+            const float light_level = clamp( prev_light_max * LIGHT_TRANSPARENCY_OPEN_AIR / prev_transparency,
+                                             inside_light_level, prev_light_max );
+            lit |= !( light_level <= inside_light_level );
+            if( i == 0 ) {
+                out.fill( light_level );
+                break;
+            } else {
+                out[dir_quadrants[i][0]] = light_level;
+                out[dir_quadrants[i][1]] = light_level;
+            }
+        }
+    }
+    return lit;
+}
+
+// The slow sunlight path for a level, redoing only the tiles whose inputs
+// changed since the state was saved (all of them without a valid state).
+// Writes sun_lm in place; returns whether the level is fully inside and sets
+// changed if any tile's sunlight changed.
+bool sunlight_slow_path_incremental( level_cache &map_cache, const level_cache &above,
+                                     const float inside_light_level, const float sight_penalty, bool &changed )
+{
+    std::unique_ptr<sun_level_state> &slot = sun_level_states()[&map_cache];
+    if( !slot ) {
+        slot = std::make_unique<sun_level_state>();
+    }
+    sun_level_state &st = *slot;
+    const bool valid = st.sun_revision == map_cache.sun_revision && map_cache.sun_fill < 0.0f &&
+                       map_cache.sun_uniform < 0.0f && same_bits( st.inside_light_level, inside_light_level ) &&
+                       same_bits( st.sight_penalty, sight_penalty );
+    const auto &outside_cache = map_cache.outside_cache;
+    auto &lm = map_cache.sun_lm;
+    changed = false;
+    const auto redo = [&]( const int x, const int y ) {
+        four_quadrants v;
+        const bool lit = sunlight_tile( x, y, v, above, outside_cache, inside_light_level, sight_penalty );
+        if( std::memcmp( &v, &lm[x][y], sizeof( v ) ) != 0 ) {
+            changed = true;
+            lm[x][y] = v;
+        }
+        if( lit != st.lit[x][y] ) {
+            st.lit_count += lit ? 1 : -1;
+            st.lit[x][y] = lit;
+        }
+    };
+    if( !valid ) {
+        st.lit.fill( false );
+        st.lit_count = 0;
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                redo( x, y );
+            }
+        }
+    } else {
+        // which inputs changed at all; the sunlight above changed only if its
+        // revision moved
+        const bool t_changed = std::memcmp( &above.transparency_cache, &st.above_transparency,
+                                            sizeof( st.above_transparency ) ) != 0;
+        const bool f_changed = std::memcmp( &above.floor_cache, &st.above_floor,
+                                            sizeof( st.above_floor ) ) != 0;
+        const bool o_changed = std::memcmp( &outside_cache, &st.outside, sizeof( st.outside ) ) != 0;
+        const bool m_changed = above.sun_revision != st.above_sun_revision;
+        if( t_changed || f_changed || o_changed || m_changed ) {
+            // tiles whose own inputs changed: above's (the tile and its four
+            // neighbours read it), or the tile's outside flag
+            cata::mdarray<bool, point_bub_ms, MAPSIZE_X + 2, MAPSIZE_Y + 2> todo;
+            todo.fill( false );
+            for( int x = 0; x < MAPSIZE_X; ++x ) {
+                // a column whose inputs are all as before has nothing to mark
+                if( !m_changed &&
+                    ( !t_changed || std::memcmp( &above.transparency_cache[x][0], &st.above_transparency[x][0],
+                                                 sizeof( float ) * MAPSIZE_Y ) == 0 ) &&
+                    ( !f_changed || std::memcmp( &above.floor_cache[x][0], &st.above_floor[x][0],
+                                                 sizeof( bool ) * MAPSIZE_Y ) == 0 ) &&
+                    ( !o_changed || std::memcmp( &outside_cache[x][0], &st.outside[x][0],
+                                                 sizeof( bool ) * MAPSIZE_Y ) == 0 ) ) {
+                    continue;
+                }
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    if( !same_bits( above.transparency_cache[x][y], st.above_transparency[x][y] ) ||
+                        above.floor_cache[x][y] != st.above_floor[x][y] ||
+                        ( m_changed && !same_bits( above.sun_lm[x][y].max(), st.above_light_max[x][y] ) ) ) {
+                        // padded indices
+                        todo[x + 1][y + 1] = true;
+                        todo[x][y + 1] = true;
+                        todo[x + 2][y + 1] = true;
+                        todo[x + 1][y] = true;
+                        todo[x + 1][y + 2] = true;
+                    }
+                    if( outside_cache[x][y] != st.outside[x][y] ) {
+                        todo[x + 1][y + 1] = true;
+                    }
+                }
+            }
+            for( int x = 0; x < MAPSIZE_X; ++x ) {
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    if( todo[x + 1][y + 1] ) {
+                        redo( x, y );
+                    }
+                }
+            }
+        }
+        if( !m_changed && !t_changed && !f_changed && !o_changed ) {
+            st.inside_light_level = inside_light_level;
+            st.sight_penalty = sight_penalty;
+            return st.lit_count == 0;
+        }
+    }
+    if( !valid || above.sun_revision != st.above_sun_revision ) {
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                st.above_light_max[x][y] = above.sun_lm[x][y].max();
+            }
+        }
+        st.above_sun_revision = above.sun_revision;
+    }
+    st.above_transparency = above.transparency_cache;
+    st.above_floor = above.floor_cache;
+    st.outside = outside_cache;
+    st.inside_light_level = inside_light_level;
+    st.sight_penalty = sight_penalty;
+    return st.lit_count == 0;
+}
+
+} // namespace
+
 // This function raytraces starting at the upper limit of the simulated area descending
 // toward the lower limit. Since it's sunlight, the rays are parallel.
 // Each layer consults the next layer up to determine the intensity of the light that reaches it.
@@ -507,6 +708,22 @@ void map::build_sunlight_cache( const int from_z )
                                                      this_floor_cache[x][y] );
                 }
             }
+            continue;
+        }
+
+        if( keep_unchanged && sunlight_incremental ) {
+            bool changed = false;
+            fully_inside = sunlight_slow_path_incremental( map_cache, get_cache_ref( zlev + 1 ),
+                           inside_light_level, get_weather().weather_id->sight_penalty, changed );
+            if( changed || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
+                map_cache.natural_light_level_cache != natural ) {
+                map_cache.sun_fill = -1.0f;
+                map_cache.natural_light_level_cache = natural;
+                map_cache.sun_revision = next_cache_generation();
+                map_cache.sun_uniform = -1.0f;
+            }
+            // what the state was built against, so the next pass can use it
+            sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
             continue;
         }
 
