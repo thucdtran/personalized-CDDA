@@ -84,16 +84,20 @@ std::pair<outcome, outcome> run_both( const std::function<void( outcome & )> &sc
 {
     std::pair<outcome, outcome> res;
     const bool was_enabled = map::add_items_batch_enabled;
-    for( bool enabled : {
-             false, true
-         } ) {
+    // A discarded warm-up pass first: some code does one-time setup that draws from
+    // the RNG (null_item_reference()'s static item, for one, is built on the first
+    // call and item() picks a variant). Without it the first compared pass would
+    // draw extra rolls the second doesn't, whichever mode goes first.
+    for( int pass = 0; pass < 3; ++pass ) {
+        const bool enabled = pass == 2;
         map::add_items_batch_enabled = enabled;
         clear_map_without_vision();
         if( setup ) {
             setup();
         }
         rng_set_engine_seed( 1234567 );
-        outcome &o = enabled ? res.second : res.first;
+        outcome warm_up;
+        outcome &o = pass == 0 ? warm_up : enabled ? res.second : res.first;
         scenario( o );
         o.next_roll = rng( 0, 1000000000 );
     }
@@ -183,6 +187,26 @@ TEST_CASE( "add_items_batch_spawn_items_matches_unbatched", "[map][items][add_it
             snapshot( here, center, 3, o );
         } ) );
     }
+    SECTION( "non-food items onto a nearly full tile (memo stays live)" ) {
+        check_same( run_both( [&]( outcome & o ) {
+            map &here = get_map();
+            const item rock( itype_rock );
+            while( here.free_volume( center ) >= rock.volume() * 40 ) {
+                here.add_item( center, rock );
+            }
+            std::vector<item> v;
+            for( int i = 0; i < 400; ++i ) {
+                v.emplace_back( i % 3 == 0 ? itype_jeans : i % 3 == 1 ? itype_rock : itype_welding_rod_steel );
+                if( i % 50 == 0 ) {
+                    v.emplace_back( itype_nail, calendar::turn, 9 );
+                }
+            }
+            for( item *it : here.spawn_items( center, v ) ) {
+                o.returned.push_back( describe( *it ) );
+            }
+            snapshot( here, center, 3, o );
+        } ) );
+    }
     SECTION( "furniture with a small volume limit" ) {
         check_same( run_both( [&]( outcome & o ) {
             map &here = get_map();
@@ -236,12 +260,13 @@ TEST_CASE( "add_items_batch_radio_tower_blueprint_matches_unbatched",
 {
     std::pair<outcome, outcome> res;
     const bool was_enabled = map::add_items_batch_enabled;
-    for( bool enabled : {
-             false, true
-         } ) {
+    // Pass 0 is a discarded warm-up, as in run_both().
+    for( int pass = 0; pass < 3; ++pass ) {
+        const bool enabled = pass == 2;
         map::add_items_batch_enabled = enabled;
         rng_set_engine_seed( 7654321 );
-        outcome &o = enabled ? res.second : res.first;
+        outcome warm_up;
+        outcome &o = pass == 0 ? warm_up : enabled ? res.second : res.first;
         small_fake_map tmp_map( ter_str_id( "t_dirt" ).id() );
         mapgendata base_md( *tmp_map.cast_to_map(), mapgendata::dummy_settings );
         mapgendata md( base_md, mapgen_arguments{} );
