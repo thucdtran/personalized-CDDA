@@ -442,7 +442,21 @@ std::optional<zzip> zzip::load(
 
 bool zzip::add_file( std::filesystem::path const &zzip_relative_path, std::string_view content )
 {
-    size_t estimated_size = ZSTD_compressBound( content.length() );
+    return add_file_impl( zzip_relative_path, content, content.length(), false );
+}
+
+bool zzip::add_compressed_file( std::filesystem::path const &zzip_relative_path,
+                                std::string_view compressed, size_t content_size )
+{
+    return add_file_impl( zzip_relative_path, compressed, content_size, true );
+}
+
+bool zzip::add_file_impl( std::filesystem::path const &zzip_relative_path,
+                          std::string_view content, size_t content_size, bool content_is_compressed )
+{
+    // Sized from the uncompressed size either way, so the file grows exactly as it would
+    // have when compressing here.
+    size_t estimated_size = ZSTD_compressBound( content_size );
 
     JsonObject footer_copy = copy_footer();
     footer_copy.allow_omitted_members();
@@ -465,7 +479,8 @@ bool zzip::add_file( std::filesystem::path const &zzip_relative_path, std::strin
         return false;
     }
 
-    size_t final_size = write_file_at( relative_path_string, content, old_content_end );
+    size_t final_size = write_file_at( relative_path_string, content, old_content_end, std::nullopt,
+                                       content_is_compressed );
 
     if( ZSTD_isError( final_size ) ) {
         return false;
@@ -699,7 +714,7 @@ size_t zzip::ensure_capacity_for( size_t bytes )
 
 // Actually performs the compression and encoding of a file into the zzip.
 size_t zzip::write_file_at( std::string_view filename, std::string_view content, size_t offset,
-                            std::optional<uint64_t> force_checksum )
+                            std::optional<uint64_t> force_checksum, bool content_is_compressed )
 {
     // The format of a compressed entry is a series of zstd frames.
     // There are an unbounded number of leading skippable frames of unspecified content.
@@ -727,13 +742,23 @@ size_t zzip::write_file_at( std::string_view filename, std::string_view content,
     offset += header_size;
     // Make room for the checksum frame before the file.
     offset += kEntryChecksumFrameSize;
-    size_t file_size = ZSTD_compress2(
-                           ctx_->cctx,
-                           file_base_plus( offset ),
-                           file_capacity_at( offset ),
-                           content.data(),
-                           content.size()
-                       );
+    size_t file_size = 0;
+    if( content_is_compressed ) {
+        // Already compressed by a zzip_compressor with this zzip's dictionary.
+        if( content.size() > file_capacity_at( offset ) ) {
+            return static_cast<size_t>( -ZSTD_error_dstSize_tooSmall );
+        }
+        memcpy( file_base_plus( offset ), content.data(), content.size() );
+        file_size = content.size();
+    } else {
+        file_size = ZSTD_compress2(
+                        ctx_->cctx,
+                        file_base_plus( offset ),
+                        file_capacity_at( offset ),
+                        content.data(),
+                        content.size()
+                    );
+    }
     if( ZSTD_isError( file_size ) ) {
         return file_size;
     }
@@ -1215,4 +1240,36 @@ size_t zzip::file_capacity_at( size_t offset ) const
         return 0;
     }
     return file_->len() - offset;
+}
+
+zzip_compressor::zzip_compressor( std::filesystem::path const &dictionary )
+{
+    // Set up exactly like the compression context zzip::load caches, so compress()
+    // produces the bytes add_file would.
+    cctx_ = ZSTD_createCCtx();
+    ZSTD_CCtx_setParameter( cctx_, ZSTD_c_compressionLevel, 7 );
+    if( !dictionary.empty() ) {
+        std::shared_ptr<const mmap_file> dictionary_file = mmap_file::map_file( dictionary );
+        dictionary_.resize( dictionary_file->len() );
+        memcpy( dictionary_.data(), dictionary_file->base(), dictionary_file->len() );
+        ZSTD_CCtx_loadDictionary_byReference( cctx_, dictionary_.data(), dictionary_.size() );
+    }
+}
+
+zzip_compressor::~zzip_compressor()
+{
+    ZSTD_freeCCtx( cctx_ );
+}
+
+std::optional<std::string> zzip_compressor::compress( std::string_view content )
+{
+    std::string out;
+    out.resize( ZSTD_compressBound( content.size() ) );
+    const size_t size = ZSTD_compress2( cctx_, out.data(), out.size(), content.data(),
+                                        content.size() );
+    if( ZSTD_isError( size ) ) {
+        return std::nullopt;
+    }
+    out.resize( size );
+    return out;
 }

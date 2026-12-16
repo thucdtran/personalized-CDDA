@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
@@ -16,6 +17,7 @@
 
 class mmap_file;
 struct std_fs_path_hash;
+struct ZSTD_CCtx_s;
 /**
  * A 'zstandard zip'. A basic implementation of an archive consisting of independently decompressable entries.
  * The archive is implemented as concatenated zstd frames with a flexbuffer footer describing the contents.
@@ -86,6 +88,15 @@ class zzip
          * we can't until c++20.
          */
         bool add_file( std::filesystem::path const &zzip_relative_path, std::string_view content );
+
+        /**
+         * Same as add_file( zzip_relative_path, content ), with the compression already done:
+         * @p compressed must be what zzip_compressor::compress( content ) returned for a
+         * compressor made with this zzip's dictionary, and @p content_size the size of
+         * content. The zzip then ends up byte for byte as add_file would leave it.
+         */
+        bool add_compressed_file( std::filesystem::path const &zzip_relative_path,
+                                  std::string_view compressed, size_t content_size );
 
         /**
          * Directly copies compressed entries from one zzip to another, keeping the same path.
@@ -216,7 +227,10 @@ class zzip
         JsonObject copy_footer() const;
         size_t ensure_capacity_for( size_t bytes );
         size_t write_file_at( std::string_view filename, std::string_view content, size_t offset,
-                              std::optional<uint64_t> force_checksum = std::nullopt );
+                              std::optional<uint64_t> force_checksum = std::nullopt,
+                              bool content_is_compressed = false );
+        bool add_file_impl( std::filesystem::path const &zzip_relative_path, std::string_view content,
+                            size_t content_size, bool content_is_compressed );
 
         bool update_footer( JsonObject const &original_footer, size_t content_end,
                             const std::vector<compressed_entry> &entries, bool shrink_to_fit = false );
@@ -231,6 +245,28 @@ class zzip
 
         struct context;
         std::unique_ptr<context> ctx_;
+};
+
+/**
+ * Compresses file contents into exactly the bytes zzip::add_file writes for a zzip loaded
+ * with the same dictionary, without touching any zzip, so the work can run off the main
+ * thread (see mapbuffer::save). Each compressor owns its zstd context: separate compressors
+ * may run on separate threads at once, but one compressor must not be shared.
+ */
+class zzip_compressor
+{
+    public:
+        explicit zzip_compressor( std::filesystem::path const &dictionary = {} );
+        ~zzip_compressor();
+        zzip_compressor( const zzip_compressor & ) = delete;
+        zzip_compressor &operator=( const zzip_compressor & ) = delete;
+
+        /** The compressed zstd frame, or std::nullopt on error. */
+        std::optional<std::string> compress( std::string_view content );
+
+    private:
+        std::vector<char> dictionary_;
+        ZSTD_CCtx_s *cctx_ = nullptr;
 };
 
 #endif // CATA_SRC_ZZIP_H
