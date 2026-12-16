@@ -3,24 +3,31 @@
 // the same item, once with the original reference code and once with the fast
 // path, and requires the results to be identical.
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <list>
+#include <regex>
 #include <string>
 #include <vector>
 
 #include "calendar.h"
 #include "cata_catch.h"
+#include "cata_utility.h"
 #include "effect.h"
+#include "fire.h"
 #include "flag.h"
 #include "item.h"
 #include "item_factory.h"
+#include "item_pocket.h"
 #include "item_lookup_reference.h"
 #include "itype.h"
+#include "json.h"
 #include "monstergenerator.h"
 #include "mtype.h"
 #include "pocket_type.h"
 #include "ret_val.h"
+#include "rng.h"
 #include "type_id.h"
 #include "units.h"
 
@@ -292,4 +299,125 @@ TEST_CASE( "effect_type_lookup_fast_matches_reference", "[effect][lookup]" )
     }
     CAPTURE( compared );
     CHECK( compared == static_cast<int>( ids.size() ) * 2 );
+}
+
+namespace
+{
+// Serialized item, minus the per-copy unique ids (every copy gets its own).
+std::string item_json( const item &it )
+{
+    static const std::regex uid( "\"uid\":[0-9]+," );
+    return std::regex_replace( serialize_wrapper( [&it]( JsonOut & jsout ) {
+        it.serialize( jsout );
+    } ), uid, "" );
+}
+
+// Burn a copy of `it` on each path from the same RNG state: burn_amount() and
+// apply_burn() (which heats the contents) must agree exactly, and leave
+// byte-identical items. Returns the fast path's result item.
+item check_burn_same( const item &it, int intensity )
+{
+    item ref( it );
+    item fast( it );
+    float ref_amount;
+    float fast_amount;
+    bool ref_gone;
+    bool fast_gone;
+    fire_data ref_frd( intensity, false );
+    fire_data fast_frd( intensity, false );
+    {
+        item_lookup_reference::scope s( true );
+        rng_set_engine_seed( 4242 );
+        ref_amount = ref.burn_amount( ref_frd );
+        // burn at least a little so contents get heated even for fireproof items
+        ref_gone = ref.apply_burn( std::max( ref_amount, 0.5f ) );
+    }
+    {
+        item_lookup_reference::scope s( false );
+        rng_set_engine_seed( 4242 );
+        fast_amount = fast.burn_amount( fast_frd );
+        fast_gone = fast.apply_burn( std::max( fast_amount, 0.5f ) );
+    }
+    INFO( it.typeId().str() );
+    CHECK( ref_amount == fast_amount );
+    CHECK( ref_frd.fuel_produced == fast_frd.fuel_produced );
+    CHECK( ref_frd.smoke_produced == fast_frd.smoke_produced );
+    CHECK( ref_gone == fast_gone );
+    CHECK( item_json( ref ) == item_json( fast ) );
+    return fast;
+}
+} // namespace
+
+TEST_CASE( "item_burn_fast_matches_reference", "[item][fire][lookup]" )
+{
+    static const itype_id itype_meat_cooked( "meat_cooked" );
+    static const itype_id itype_milk( "milk" );
+    static const itype_id itype_2x4( "2x4" );
+    static const itype_id itype_bag_plastic( "bag_plastic" );
+    int compared = 0;
+
+    // food in nested containers: what apply_burn's heat_up changes
+    item bottle( itype_bottle_plastic );
+    bottle.put_in( item( itype_milk, calendar::turn_zero, 2 ), pocket_type::CONTAINER );
+    item pack( itype_backpack );
+    pack.put_in( item( itype_meat_cooked ), pocket_type::CONTAINER );
+    pack.put_in( item( itype_can_beans ), pocket_type::CONTAINER );
+    pack.put_in( bottle, pocket_type::CONTAINER );
+    item sawn( itype_shotgun_d );
+    sawn.put_in( item( itype_stock_none ), pocket_type::MOD );
+    pack.put_in( sawn, pocket_type::CONTAINER );
+    for( const int intensity : { 1, 2, 3 } ) {
+        const item burnt = check_burn_same( pack, intensity );
+        CHECK( burnt.has_item_with( []( const item & x ) {
+            return x.has_own_flag( flag_HOT );
+        } ) );
+        check_burn_same( bottle, intensity );
+        compared += 2;
+    }
+
+    // An item whose type has no CONTAINER pocket, given one by an attached
+    // pocket item: its contents must still be heated.
+    item rock( itype_2x4 );
+    REQUIRE( !rock.count_by_charges() );
+    for( const pocket_data &pd : rock.type->pockets ) {
+        REQUIRE( pd.type != pocket_type::CONTAINER );
+        REQUIRE( pd.type != pocket_type::MOD );
+    }
+    rock.get_contents().add_pocket( item( itype_bag_plastic ) );
+    REQUIRE( rock.get_contents().has_additional_pockets() );
+    REQUIRE( rock.put_in( item( itype_meat_cooked ), pocket_type::CONTAINER ).success() );
+    const item burnt_rock = check_burn_same( rock, 2 );
+    CHECK( burnt_rock.has_item_with( []( const item & x ) {
+        return x.has_own_flag( flag_HOT );
+    } ) );
+    ++compared;
+
+    // UNBREAKABLE given to an item rather than its type
+    item shirt( itype_jeans );
+    shirt.set_flag( flag_UNBREAKABLE );
+    check_burn_same( shirt, 2 );
+    ++compared;
+
+    // every itype as spawned, and every container itype with food in it
+    for( const itype *type : item_controller->all() ) {
+        const item sample( type, calendar::turn_zero );
+        check_burn_same( sample, 2 );
+        ++compared;
+        if( sample.is_container() ) {
+            item filled( sample );
+            const item meat( itype_meat_cooked );
+            if( filled.can_contain( meat ).success() &&
+                filled.put_in( meat, pocket_type::CONTAINER ).success() ) {
+                check_burn_same( filled, 2 );
+                ++compared;
+            }
+        }
+    }
+    // corpses
+    for( const mtype &mt : MonsterGenerator::generator().get_all_mtypes() ) {
+        check_burn_same( item::make_corpse( mt.id, calendar::turn_zero ), 2 );
+        ++compared;
+    }
+    CAPTURE( compared );
+    CHECK( compared > 1000 );
 }

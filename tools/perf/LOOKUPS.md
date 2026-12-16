@@ -51,6 +51,7 @@ appear**: the per-type fire burn cache took weight out of the burning path.
 | A. `item::weight`: walk gunmods only for items whose type has a MOD pocket (guns, tools, JSON-declared), and once instead of three times (multiplier loop + two `gunmod_find`s, each building a vector) | `src/item.cpp` | `weight(false)` **1.9–2.95x** faster (161 → 74 ns/item at 6/tile; 422 → 220 at 40/tile) |
 | B. ammo-belt linkage weight from one cached prototype per linkage type instead of constructing a temporary `item` per call (dropped when the item factory reloads) | `src/item.cpp` | part of A/B numbers; belts are 1/6 of the scenario items |
 | C. `item_pocket::item_weight_modifier`: empty pockets return at once; the MOD check and multiplier are read once per pocket, not once per contained item | `src/item_pocket.cpp` | `weight(true)` **1.15–1.7x** faster (284 → 188 ns/item at 6/tile) |
+| E. `item::apply_burn`: skip heating contents (a walk over every pocket) for items whose type has neither a CONTAINER nor a MOD pocket and that have no attached pocket items. Those are the only ways to get a CONTAINER pocket, and only CONTAINER pockets are heated. Corpses, wood, belts and scrap skip the walk; clothes and bags still walk | `src/item_degrade.cpp` | burn path (`burn_amount` + `apply_burn`) **1.05–1.18x** faster per item (e.g. 546 → 462 ns/item at 40/tile) |
 | D. `string_id<effect_type>::obj()` / `is_valid()`: hash index over the `std::map` of effect types (pointers into the map, rebuilt lazily, cleared on every change) | `src/effect.cpp` | `has_effect_with_flag` **1.78x** faster (126 → 71 ns/call, 11 effects) |
 
 Equivalence tests (`tests/item_lookup_equivalence_test.cpp`, tag `[lookup]`):
@@ -66,6 +67,12 @@ Equivalence tests (`tests/item_lookup_equivalence_test.cpp`, tag `[lookup]`):
   sample of types (all on `mon_zombie`). 1,358.
 * `..._containers`: a deeply nested backpack (sawn-off gun, belt, bottle of
   water, inner backpack) and every container type with contents. 1,326.
+* `item_burn_fast_matches_reference`: `burn_amount` and `apply_burn` from the
+  same RNG state on both paths, comparing return values, fuel/smoke and the
+  whole serialized item (uids stripped): every itype as spawned, every
+  container with food in it, every monster's corpse, food nested in bottles in
+  backpacks, and a 2x4 (no CONTAINER pocket in its type) given an attached
+  plastic bag with meat inside, checked to come out HOT. 12,657 items.
 * `effect_type_lookup_fast_matches_reference`: `is_valid()` and `obj()` address
   for every effect type plus missing ids, twice (cold and cached). 1,322.
 
@@ -81,8 +88,21 @@ Equivalence tests (`tests/item_lookup_equivalence_test.cpp`, tag `[lookup]`):
 * **`item_contents::heat_up`** (8% of a burning turn via `is_type`). Testing
   `pocket.empty()` before `is_type()` is exact but only moved the cache miss
   from the `pocket_data` read to the pocket list node; no measurable gain, so it
-  was reverted.
-* **`item::will_explode_in_fire`**, **`item::has_temperature`**,
+  was reverted. E (skip the walk by type) is what helped.
+* **A per-type side table** (hash map from `itype *` to precomputed "type has
+  UNBREAKABLE", "type can hold container items" bits, cleared on item factory
+  reload) was **slower** than reading the type directly: 0.88–0.96x on the
+  burn path. The hash probe plus the reload check cost more than the type reads
+  they replace, because the few burning types' data is already in cache. So
+  `burn_amount`'s `has_flag( UNBREAKABLE )` stays as is. A per-type bit only
+  pays if it lives in `itype` itself (an `itype.h` change, full rebuild). Even
+  then the saving is the item's first touch of its type, which the next check
+  pays anyway.
+* **`item::will_explode_in_fire`** (2.7% self in the real-save profile) is the
+  first function to touch each item on a burning tile. Its self time is that
+  item's cache miss plus its type's. A "never explodes" bit would only move
+  the miss to `burn_amount` on the next line.
+* **`item::has_temperature`** (heating contents of bags and clothes) and
   **`processing_speed`**: their self time is the first touch of each item (and
   its itype) in a pile, not the logic. Nothing exact to gain from the lookup.
 * **Turn level.** On this synthetic base, full-turn means are within noise
@@ -103,13 +123,14 @@ constructor's `type->item_variables`, migration `reset_item_vars`), plus
 `weight()` samples in the profile and most of `get_var`'s on items without vars. Medium
 risk: `cata::heap` deliberately never holds null today.
 
-**F. Burning containers' `heat_up`.** The cost is walking every pocket of every
-burning item each turn. Exact options: skip items whose type has no CONTAINER
-pocket *and* that have no additional (MOLLE) pockets *and* no pocket-adding mods
-(`update_modified_pockets` can add container pockets), or keep a per-item
-"holds anything in a CONTAINER pocket" bit maintained by
-`item_pocket::insert_item`/erase paths. Estimated 5–10% of a burning turn.
-Medium risk (many insert/erase paths in `item_pocket.cpp`).
+**F. Burning containers' `heat_up`, the rest.** E removed the walk for items
+that can't hold anything. Clothes and bags still walk every pocket every turn,
+mostly finding them empty: 22–24% of `process_fields` in the synthetic base.
+Exact option: a per-item count of items held in CONTAINER pockets, maintained
+by the `item_pocket` insert/erase/spill/restack paths, so empty containers skip
+the walk. Estimated up to ~20% of `process_fields` while clothes burn. Medium
+risk: many insert/erase paths in `item_pocket.cpp`, plus `item.h`/`item_contents.h`
+layout changes.
 
 **G. `field::find_field` / `get_all_field_types`** (gas session's area).
 Per-tile `std::map<field_type_id, field_entry>`; a sorted small vector would be
