@@ -32,6 +32,38 @@ cata_default_random_engine::result_type rng_get_first_seed();
 cata_default_random_engine &rng_get_engine();
 unsigned int rng_bits();
 
+// Per-item random seed (item::seed: tile layering variety, weather noise in
+// temperature catch-up). Drawn from its own engine, re-seeded with the world
+// engine, so that constructing an item (including temporaries made by UI and
+// cache code) does not consume numbers from the world simulation's stream.
+int rng_item_seed();
+
+// Presentation-only randomness (sprite variants, popup placement, map colours,
+// sound playback). Own engine per thread, never re-seeded: whether and how
+// often the UI draws must not change the world simulation's random stream
+// (replays, equivalence checks).
+int rng_cosmetic( int lo, int hi );
+unsigned int rng_cosmetic_bits();
+double rng_cosmetic_float( double lo, double hi );
+inline bool one_in_cosmetic( int chance )
+{
+    return chance <= 1 || rng_cosmetic( 0, chance - 1 ) == 0;
+}
+
+// Determinism debugging (off by default). While enabled, every access to the
+// global engine records the engine state and the caller's stack, as offsets
+// into the executable, so the draw sequences of two runs from one seed can be
+// diffed to the first differing draw. tools/perf/rng-trace-diff.sh symbolises.
+struct rng_trace_entry {
+    unsigned int state;
+    int turn;
+    std::array<std::ptrdiff_t, 10> frames;
+};
+void rng_trace_enable( bool enable );
+std::vector<rng_trace_entry> &rng_trace();
+// load address of the executable; the frames above are relative to it
+std::ptrdiff_t rng_trace_base_offset();
+
 int rng( int lo, int hi );
 double rng_float( double lo, double hi );
 

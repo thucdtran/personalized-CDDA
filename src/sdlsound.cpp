@@ -746,7 +746,7 @@ void sfx::play_variant_sound( std::string_view id, std::string_view variant,
                   get_option<int>( "SOUND_EFFECT_VOLUME" ) * volume / ( 100 * 100 );
     opts.angle_deg = static_cast<int>( to_degrees( angle ) );
     opts.positional = true;
-    opts.pitch = is_pitched ? static_cast<float>( rng_float( pitch_min, pitch_max ) ) : 1.0f;
+    opts.pitch = is_pitched ? static_cast<float>( rng_cosmetic_float( pitch_min, pitch_max ) ) : 1.0f;
     sound_backend::play_oneshot( effect_to_play, opts );
 }
 

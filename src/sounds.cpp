@@ -1487,7 +1487,7 @@ void sfx::sound_thread::operator()() const
     // This is function is run in a separate thread. One must be careful and not access game data
     // that might change (e.g. g->u.weapon, the character could switch weapons while this thread
     // runs).
-    std::this_thread::sleep_for( std::chrono::milliseconds( rng( 1, 2 ) ) );
+    std::this_thread::sleep_for( std::chrono::milliseconds( rng_cosmetic( 1, 2 ) ) );
     const season_type seas = season_of_year( calendar::turn );
     const std::string seas_str = season_str( seas );
     const bool indoors = !is_creature_outside( get_player_character() );
@@ -1517,7 +1517,7 @@ void sfx::sound_thread::operator()() const
     }
 
     if( hit ) {
-        const int sleep_time = weapon_volume * ( targ_mon ? rng( 12, 16 ) : rng( 9, 12 ) );
+        const int sleep_time = weapon_volume * ( targ_mon ? rng_cosmetic( 12, 16 ) : rng_cosmetic( 9, 12 ) );
         std::string melee_hit_material = ( targ_mon &&
                                            material == "steel" ) ? "melee_hit_metal" : "melee_hit_flesh";
 
