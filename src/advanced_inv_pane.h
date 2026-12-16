@@ -4,7 +4,6 @@
 
 #include <array>
 #include <functional>
-#include <list>
 #include <string>
 #include <vector>
 
@@ -16,17 +15,6 @@
 
 class item;
 struct advanced_inv_pane_save_state;
-
-/**
- * Groups items held in @p parent into AIM display stacks: in list order, each
- * item not yet grouped starts a stack holding it and every later item it
- * display-stacks with. See display_stack_key.h.
- */
-std::vector<std::vector<item_location>> item_list_to_stack(
-        const item_location &parent, const std::list<item *> &item_list );
-/** The original all-pairs version of item_list_to_stack, kept as its reference. */
-std::vector<std::vector<item_location>> item_list_to_stack_reference(
-        const item_location &parent, std::list<item *> item_list );
 
 enum advanced_inv_sortby {
     SORTBY_NONE,

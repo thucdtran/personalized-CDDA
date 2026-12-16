@@ -242,17 +242,13 @@ void item_tab_data::init( const Character &you, map &m )
     }
 }
 
-bool item_tab_data::use_name_index = true;
-
 void item_tab_data::add_item_recursive( std::vector<std::string> &item_order,
                                         std::unordered_set<std::string> &known, const item *it,
                                         const tripoint_rel_ms &relative_pos )
 {
     const std::string name = it->tname();
 
-    const bool is_new = use_name_index ? known.insert( name ).second :
-                        std::find( item_order.begin(), item_order.end(), name ) == item_order.end();
-    if( is_new ) {
+    if( known.insert( name ).second ) {
         item_order.push_back( name );
 
         items[name] = map_entity_stack<item>( it, relative_pos, it->count() );

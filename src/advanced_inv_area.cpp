@@ -9,7 +9,6 @@
 #include "character.h"
 #include "character_attire.h"
 #include "debug.h"
-#include "display_stack_key.h"
 #include "enums.h"
 #include "field.h"
 #include "field_type.h"
@@ -270,10 +269,7 @@ vehicle_stack advanced_inv_area::get_vehicle_stack() const
 template <typename T>
 advanced_inv_area::itemstack advanced_inv_area::i_stacked( T items )
 {
-    if( !display_stacking::use_keys ) {
-        return i_stacked_reference( items );
-    }
-    // Same result as i_stacked_reference: an item joins the first stack (in
+    // Same result as comparing with every stack of the type: an item joins the first stack (in
     // creation order) holding a member it display-stacks with. Items in one
     // stack all share their founder's display_stack_key() (an item only joins
     // when it stacks with a member, and stacking items share keys), so only
@@ -310,51 +306,9 @@ advanced_inv_area::itemstack advanced_inv_area::i_stacked( T items )
     return stacks;
 }
 
-template <typename T>
-advanced_inv_area::itemstack advanced_inv_area::i_stacked_reference( T items )
-{
-    //create a new container for our stacked items
-    advanced_inv_area::itemstack stacks;
-    // used to recall indices we stored `itype_id' item at in itemstack
-    std::unordered_map<itype_id, std::set<int>> cache;
-    // iterate through and create stacks
-    for( item &elem : items ) {
-        const itype_id id = elem.typeId();
-        auto iter = cache.find( id );
-        bool got_stacked = false;
-        // cache entry exists
-        if( iter != cache.end() ) {
-            // check to see if it stacks with each item in a stack, not just front()
-            for( const int &idx : iter->second ) {
-                for( item *&it : stacks[idx] ) {
-                    if( ( got_stacked = it->display_stacked_with( elem ) ) ) {
-                        stacks[idx].push_back( &elem );
-                        break;
-                    }
-                }
-                if( got_stacked ) {
-                    break;
-                }
-            }
-        }
-        if( !got_stacked ) {
-            cache[id].insert( stacks.size() );
-            stacks.push_back( { &elem } );
-        }
-    }
-    return stacks;
-}
-
 // instantiate the template
 template
 advanced_inv_area::itemstack advanced_inv_area::i_stacked<vehicle_stack>( vehicle_stack items );
 
 template
 advanced_inv_area::itemstack advanced_inv_area::i_stacked<map_stack>( map_stack items );
-
-template
-advanced_inv_area::itemstack advanced_inv_area::i_stacked_reference<vehicle_stack>
-( vehicle_stack items );
-
-template
-advanced_inv_area::itemstack advanced_inv_area::i_stacked_reference<map_stack>( map_stack items );

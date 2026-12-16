@@ -98,10 +98,6 @@ class item_tab_data : public tab_data
         void priority_popup( bool high ) override;
         void set_filter_active( bool active ) const override;
 
-        // Kill switch: false finds names with the original linear search
-        // (kept as the reference for tests/display_stack_key_test.cpp).
-        static bool use_name_index;
-
     private:
         std::map<std::string, map_entity_stack<item>> items;
         void find_nearby_items( const Character &you, map &m );

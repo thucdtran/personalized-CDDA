@@ -17,7 +17,6 @@
 #include "character_attire.h"
 #include "cuboid_rectangle.h"
 #include "debug.h"
-#include "display_stack_key.h"
 #include "enum_conversions.h"
 #include "enums.h"
 #include "flag.h"
@@ -1396,9 +1395,6 @@ struct inventory_column::add_index {
 void inventory_column::begin_bulk_add()
 {
     bulk_index.reset();
-    if( !display_stacking::use_keys ) {
-        return;
-    }
     std::shared_ptr<add_index> idx = std::make_shared<add_index>();
     for( bool hidden : {
              false, true
@@ -1433,9 +1429,9 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
     // Resolving item locations is costly (a weak reference lock each), and both
     // searches below compare the new entry with every entry of the column. The
     // key path first compares the cached first item and display_stack_key()
-    // of each entry, which are necessary for a match (see display_stack_key.h).
+    // of each entry, which are necessary for a match (see item::display_stack_key).
     const item *const entry_front = entry.is_item() ? entry.locations.front().get_item() : nullptr;
-    const bool use_keys = display_stacking::use_keys && entry_front != nullptr;
+    const bool use_keys = entry_front != nullptr;
     // During a bulk add the index lists the only entries that can match.
     add_index::side *indexed = nullptr;
     if( bulk_index ) {

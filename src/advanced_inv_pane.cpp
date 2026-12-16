@@ -13,7 +13,6 @@
 #include "cata_assert.h"
 #include "character.h"
 #include "character_attire.h"
-#include "display_stack_key.h"
 #include "enums.h"
 #include "flag.h"
 #include "item.h"
@@ -104,35 +103,11 @@ bool advanced_inventory_pane::is_filtered( const item &it ) const
     return !filter_function( it );
 }
 
-/** converts a raw list of items to "stacks" - items that are not count_by_charges that otherwise stack go into one stack.
- * The original version, kept as the reference for item_list_to_stack (see display_stack_key.h). */
-std::vector<std::vector<item_location>> item_list_to_stack_reference(
-        const item_location &parent, std::list<item *> item_list )
-{
-    std::vector<std::vector<item_location>> ret;
-    for( auto iter_outer = item_list.begin(); iter_outer != item_list.end(); ++iter_outer ) {
-        std::vector<item_location> item_stack( { item_location( parent, *iter_outer ) } );
-        for( auto iter_inner = std::next( iter_outer ); iter_inner != item_list.end(); ) {
-            if( ( *iter_outer )->display_stacked_with( **iter_inner ) ) {
-                item_stack.emplace_back( parent, *iter_inner );
-                iter_inner = item_list.erase( iter_inner );
-            } else {
-                ++iter_inner;
-            }
-        }
-        ret.push_back( item_stack );
-    }
-    return ret;
-}
-
 /** converts a raw list of items to "stacks" - items that are not count_by_charges that otherwise stack go into one stack */
-std::vector<std::vector<item_location>> item_list_to_stack(
-        const item_location &parent, const std::list<item *> &item_list )
+static std::vector<std::vector<item_location>> item_list_to_stack(
+            const item_location &parent, const std::list<item *> &item_list )
 {
-    if( !display_stacking::use_keys ) {
-        return item_list_to_stack_reference( parent, item_list );
-    }
-    // Same result as item_list_to_stack_reference: in list order, each item not
+    // Same result as comparing every pair: in list order, each item not
     // yet taken starts a stack and takes every later untaken item it
     // display-stacks with. Items that stack share display_stack_key(), so only
     // later items with the same key are compared.

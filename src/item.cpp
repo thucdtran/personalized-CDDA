@@ -30,7 +30,6 @@
 #include "craft_reservation.h"
 #include "creature.h"
 #include "debug.h"
-#include "display_stack_key.h"
 #include "effect.h" // for weed_msg
 #include "enum_bitset.h"
 #include "enums.h"
@@ -886,11 +885,6 @@ size_t stacking_var_value_hash( const diag_value &v )
     return h;
 }
 } // namespace
-
-namespace display_stacking
-{
-bool use_keys = std::getenv( "CATA_NO_DISPLAY_STACK_KEY" ) == nullptr;
-} // namespace display_stacking
 
 size_t item::display_stack_key() const
 {
