@@ -50,6 +50,12 @@
 
 static const activity_id ACT_TARGET_PRACTICE( "ACT_TARGET_PRACTICE" );
 
+// Full-screen redraws requested by animations (counted even in test mode,
+// where nothing is drawn); read by the fight perf scene.
+extern int animation_frames_requested;
+int animation_frames_requested = 0;
+
+
 namespace
 {
 
@@ -61,6 +67,7 @@ class basic_animation
         }
 
         void draw() const {
+            ++animation_frames_requested;
             static_popup popup;
             popup
             .wait_message( "%s", _( "Hang on a bit…" ) )
@@ -562,6 +569,7 @@ namespace
 void hit_animation( const avatar &u, const tripoint_bub_ms &center, nc_color cColor,
                     const std::string &cTile )
 {
+    ++animation_frames_requested;
     const tripoint_rel_ms init_pos = relative_view_pos( u, center );
     // Only show animation if initially visible
     if( init_pos.z() == 0 && is_valid_in_w_terrain( init_pos.xy() ) ) {
