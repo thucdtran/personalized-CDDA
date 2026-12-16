@@ -97,13 +97,9 @@ class mapbuffer
         submap *unserialize_submaps( const tripoint_abs_sm &p );
         bool submap_file_exists( const tripoint_abs_sm &p );
         void deserialize( const JsonArray &ja );
-        void save_quad(
-            const cata_path &dirname, const cata_path &filename,
-            const tripoint_abs_omt &om_addr, std::list<tripoint_abs_sm> &submaps_to_delete,
-            bool delete_after_save );
-        // Split form of save_quad (see save_accel.h): prepare serialises on the
-        // main thread, compression may run off-thread, commit does the same file
-        // operations save_quad does, in the same order.
+        // Saving a quad (see save_accel.h): prepare serialises on the main
+        // thread, compression may run off-thread, commit does the file
+        // operations, in the original order.
         struct quad_job {
             cata_path dirname;
             cata_path filename;
@@ -114,7 +110,6 @@ class mapbuffer
             bool write = false;
             bool delete_file = false;
         };
-        void save_reference( bool delete_after_save );
         quad_job prepare_quad( const cata_path &dirname, const cata_path &filename,
                                const tripoint_abs_omt &om_addr, std::list<tripoint_abs_sm> &submaps_to_delete,
                                bool delete_after_save, std::map<std::string, std::optional<zzip>> &zzips );

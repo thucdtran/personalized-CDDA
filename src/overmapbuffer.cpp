@@ -249,20 +249,11 @@ void overmapbuffer::fix_npcs( overmap &new_overmap )
 
 void overmapbuffer::save()
 {
-    if( !save_accel::skip_unchanged() && !save_accel::parallel_compress() ) {
-        // Reference path.
-        for( auto &omp : overmaps ) {
-            // Note: this may throw io errors from std::ofstream
-            omp.second->save();
-        }
-        return;
-    }
     // Serialise everything first (main thread) while workers compress what is
-    // already serialised (pure), then do the same file operations as the loop
-    // above, in the same order.
+    // already serialised (pure), then do the original file operations in the
+    // same order. Note: this may throw io errors from std::ofstream
     std::deque<overmap::save_job> jobs;
-    const bool compress_ahead = world_generator->active_world->has_compression_enabled() &&
-                                save_accel::parallel_compress();
+    const bool compress_ahead = world_generator->active_world->has_compression_enabled();
     const std::filesystem::path dict = ( PATH_INFO::world_base_save_path() /
                                          "overmaps.dict" ).get_unrelative_path();
     {

@@ -468,13 +468,11 @@ class overmap
         //TODO: extend pre-determined lake generation so we know instead of guess
         static bool guess_has_lake( const point_abs_om &p, double noise_threshold, int tile_count );
 
-        void save() const;
-
         /**
-         * Split form of save() used by overmapbuffer::save (see save_accel.h):
+         * Saving, as overmapbuffer::save does it (see save_accel.h):
          * prepare_save serialises on the calling thread and decides what is
          * unchanged; the caller may fill compressed off-thread; commit_save
-         * then performs exactly the file operations save() would, in order.
+         * then performs the original save's file operations, in order.
          */
         struct save_job {
             std::string view;

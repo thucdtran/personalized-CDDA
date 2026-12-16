@@ -181,10 +181,6 @@ bool mapbuffer::submap_exists_approx( const tripoint_abs_sm &p )
 
 void mapbuffer::save( bool delete_after_save )
 {
-    if( !save_accel::skip_unchanged() && !save_accel::parallel_compress() ) {
-        save_reference( delete_after_save );
-        return;
-    }
     assure_dir_exist( PATH_INFO::current_dimension_save_path() / "maps" );
     int num_saved_submaps = 0;
     int num_total_submaps = submaps.size();
@@ -193,8 +189,8 @@ void mapbuffer::save( bool delete_after_save )
 
     static_popup popup;
 
-    // Same walk as save_reference, but save_quad is split: serialise every quad
-    // first, compress them in parallel, then do the file operations in order.
+    // Serialise every quad first, compress them in parallel, then do the file
+    // operations in order.
     std::set<tripoint_abs_omt> saved_submaps;
     std::list<tripoint_abs_sm> submaps_to_delete;
     static constexpr std::chrono::milliseconds update_interval( 500 );
@@ -207,8 +203,7 @@ void mapbuffer::save( bool delete_after_save )
     // Segment zzips opened read-only for the existence checks; all closed
     // again before anything is written.
     std::map<std::string, std::optional<zzip>> zzips;
-    const bool compress_ahead = world_generator->active_world->has_compression_enabled() &&
-                                save_accel::parallel_compress();
+    const bool compress_ahead = world_generator->active_world->has_compression_enabled();
     const std::filesystem::path dict = ( PATH_INFO::world_base_save_path() /
                                          "maps.dict" ).get_unrelative_path();
     // Declared after jobs: destroyed (and drained) before them.
@@ -401,23 +396,22 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
     job.write = true;
     job.delete_file = all_uniform && reverted_to_uniform;
 
-    if( save_accel::skip_unchanged() && !job.delete_file && file_exists && stored_size > 0 ) {
+    if( !job.delete_file && file_exists && stored_size > 0 ) {
         auto it = quad_hashes.find( filename.generic_u8string() );
         if( it != quad_hashes.end() && it->second.second == stored_size &&
             ( compressed || stored_size == job.content.size() ) &&
             it->second.first == job.content_hash ) {
             // The file already holds exactly these bytes.
             job.write = false;
-            save_accel::quad_counters().skipped++;
         }
     }
     return job;
 }
 
-// The tail of save_quad: the same file operations in the same order.
+// Writes one serialised quad: the file operations the original one-quad-at-a-time
+// save did, in the same order.
 void mapbuffer::commit_quad( quad_job &job )
 {
-    save_accel::quad_counters().written++;
     const std::string key = job.filename.generic_u8string();
     std::optional<zzip> z;
     cata_path zzip_name = job.dirname;
@@ -454,194 +448,6 @@ void mapbuffer::commit_quad( quad_job &job )
             std::filesystem::remove( job.filename.get_unrelative_path() );
         }
         quad_hashes.erase( key );
-    }
-    if( z ) {
-        cata_path tmp_path = zzip_name + ".tmp";
-        if( z->compact_to( tmp_path.get_unrelative_path(), 2.0 ) ) {
-            z.reset();
-            rename_file( tmp_path, zzip_name );
-        }
-    }
-}
-
-// The original save: serialise, compress and write one quad at a time.
-void mapbuffer::save_reference( bool delete_after_save )
-{
-    // This path does not track what it writes; forget what we knew.
-    quad_hashes.clear();
-    assure_dir_exist( PATH_INFO::current_dimension_save_path() / "maps" );
-    int num_saved_submaps = 0;
-    int num_total_submaps = submaps.size();
-
-    map &here = get_map();
-
-    static_popup popup;
-
-    // A set of already-saved submaps, in global overmap coordinates.
-    std::set<tripoint_abs_omt> saved_submaps;
-    std::list<tripoint_abs_sm> submaps_to_delete;
-    static constexpr std::chrono::milliseconds update_interval( 500 );
-    std::chrono::steady_clock::time_point last_update = std::chrono::steady_clock::now();
-
-    for( auto &elem : submaps ) {
-        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        if( last_update + update_interval < now ) {
-            popup.message( _( "Please wait as the map saves [%d/%d]" ),
-                           num_saved_submaps, num_total_submaps );
-            ui_manager::redraw();
-            refresh_display();
-            inp_mngr.pump_events();
-            last_update = now;
-        }
-        // Whatever the coordinates of the current submap are,
-        // we're saving a 2x2 quad of submaps at a time.
-        // Submaps are generated in quads, so we know if we have one member of a quad,
-        // we have the rest of it, if that assumption is broken we have REAL problems.
-        const tripoint_abs_omt om_addr = project_to<coords::omt>( elem.first );
-        if( saved_submaps.count( om_addr ) != 0 ) {
-            // Already handled this one.
-            continue;
-        }
-        saved_submaps.insert( om_addr );
-
-        // A segment is a chunk of 32x32 submap quads.
-        // We're breaking them into subdirectories so there aren't too many files per directory.
-        // Might want to make a set for this one too so it's only checked once per save().
-        const cata_path dirname = find_dirname( om_addr );
-        const cata_path quad_path = dirname / quad_file_name( om_addr );
-
-        bool inside_reality_bubble = here.inbounds( om_addr );
-        // delete_on_save deletes everything, otherwise delete submaps
-        // outside the current map.
-        save_quad( dirname, quad_path, om_addr, submaps_to_delete,
-                   delete_after_save || !inside_reality_bubble );
-        num_saved_submaps += 4;
-    }
-    for( auto &elem : submaps_to_delete ) {
-        remove_submap( elem );
-    }
-}
-
-void mapbuffer::save_quad(
-    const cata_path &dirname, const cata_path &filename, const tripoint_abs_omt &om_addr,
-    std::list<tripoint_abs_sm> &submaps_to_delete, bool delete_after_save )
-{
-    std::vector<point_rel_sm> offsets;
-    std::vector<tripoint_abs_sm> submap_addrs;
-    offsets.reserve( 4 );
-    submap_addrs.reserve( 4 );
-    offsets.push_back( point_rel_sm::zero );
-    offsets.push_back( point_rel_sm::south );
-    offsets.push_back( point_rel_sm::east );
-    offsets.push_back( point_rel_sm::south_east );
-
-    bool all_uniform = true;
-    bool reverted_to_uniform = false;
-    bool file_exists = false;
-
-    std::optional<zzip> z;
-    cata_path zzip_name = dirname;
-    zzip_name += zzip_suffix;
-    // The number of uniform submaps is so enormous that the filesystem overhead
-    // for this step of just checking if the quad exists approaches 70% of the
-    // total cost of saving the mapbuffer, in one test save I had.
-    if( world_generator->active_world->has_compression_enabled() ) {
-        z = zzip::load( zzip_name.get_unrelative_path(),
-                        ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() );
-        if( !z ) {
-            throw std::runtime_error( "Failed opening compressed save file " +
-                                      zzip_name.generic_u8string() );
-        }
-        file_exists = z->has_file( filename.get_relative_path().filename() );
-    } else {
-        file_exists = std::filesystem::exists( filename.get_unrelative_path() );
-    }
-
-    for( point_rel_sm &offsets_offset : offsets ) {
-        tripoint_abs_sm submap_addr = project_to<coords::sm>( om_addr );
-        submap_addr += offsets_offset.raw(); // TODO: Make += etc. available to relative parameters as well.
-        submap_addrs.push_back( submap_addr );
-        submap *sm = submaps[submap_addr].get();
-        if( sm != nullptr ) {
-            if( !sm->is_uniform() ) {
-                all_uniform = false;
-            } else if( sm->reverted ) {
-                reverted_to_uniform = file_exists;
-            }
-        }
-    }
-
-    if( all_uniform ) {
-        // Nothing to save - this quad will be regenerated faster than it would be re-read
-        if( delete_after_save ) {
-            for( auto &submap_addr : submap_addrs ) {
-                if( submaps.count( submap_addr ) > 0 && submaps[submap_addr] != nullptr ) {
-                    submaps_to_delete.push_back( submap_addr );
-                }
-            }
-        }
-
-        // deleting the file might fail on some platforms in some edge cases so force serialize this
-        // uniform quad
-        if( !reverted_to_uniform ) {
-            return;
-        }
-    }
-
-    std::stringstream stringout;
-    JsonOut jsout( stringout );
-    jsout.start_array();
-    for( auto &submap_addr : submap_addrs ) {
-        if( submaps.count( submap_addr ) == 0 ) {
-            continue;
-        }
-
-        submap *sm = submaps[submap_addr].get();
-
-        if( sm == nullptr ) {
-            continue;
-        }
-
-        jsout.start_object();
-
-        jsout.member( "version", savegame_version );
-        jsout.member( "coordinates" );
-
-        jsout.start_array();
-        jsout.write( submap_addr.x() );
-        jsout.write( submap_addr.y() );
-        jsout.write( submap_addr.z() );
-        jsout.end_array();
-
-        sm->store( jsout );
-
-        jsout.end_object();
-
-        if( delete_after_save ) {
-            submaps_to_delete.push_back( submap_addr );
-        }
-    }
-
-    jsout.end_array();
-
-    std::string s = std::move( stringout ).str();
-
-    if( z ) {
-        z->add_file( filename.get_relative_path().filename(), s );
-    } else {
-        // Don't create the directory if it would be empty
-        assure_dir_exist( dirname );
-        write_to_file( filename, [&]( std::ostream & fout ) {
-            fout << s;
-        } );
-    }
-
-    if( all_uniform && reverted_to_uniform ) {
-        if( z ) {
-            z->delete_files( { filename.get_relative_path().filename() } );
-        } else {
-            std::filesystem::remove( filename.get_unrelative_path() );
-        }
     }
     if( z ) {
         cata_path tmp_path = zzip_name + ".tmp";

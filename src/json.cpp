@@ -2367,7 +2367,7 @@ void JsonOut::write( std::string_view val )
     }
     stream->put( '"' );
     // Characters that need no escape are written in runs rather than one
-    // put() each; the output is the same (tests/save_accel_test.cpp compares
+    // put() each; the output is the same (tests compared
     // it with the per-character version).
     const char *run = val.data();
     const char *const end = val.data() + val.size();

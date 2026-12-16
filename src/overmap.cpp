@@ -3749,56 +3749,6 @@ void overmap::open( overmap_special_batch &enabled_specials )
     generate( neighbors, enabled_specials );
 }
 
-// Note: this may throw io errors from std::ofstream
-void overmap::save() const
-{
-    // This path does not track what it writes; forget what we knew.
-    saved_view_hash.reset();
-    saved_terrain_hash.reset();
-    write_to_file( overmapbuffer::player_filename( loc ), [&]( std::ostream & stream ) {
-        serialize_view( stream );
-    } );
-
-    if( world_generator->active_world->has_compression_enabled() ) {
-        const std::string terfilename = overmapbuffer::terrain_filename( loc );
-        const std::filesystem::path terfilename_path = std::filesystem::u8path( terfilename );
-        const cata_path overmaps_folder = PATH_INFO::current_dimension_save_path() / zzip_overmap_directory;
-        assure_dir_exist( overmaps_folder );
-        const cata_path zzip_path = overmaps_folder / terfilename_path + zzip_suffix;
-        std::optional<zzip> z = zzip::load( zzip_path.get_unrelative_path(),
-                                            ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path()
-                                          );
-        if( !z ) {
-            throw std::runtime_error(
-                string_format(
-                    "Failed to open %s",
-                    zzip_path.generic_u8string()
-                )
-            );
-        }
-
-        std::stringstream s;
-        serialize( s );
-
-        if( !z->add_file( terfilename_path, s.str() ) ) {
-            throw std::runtime_error( string_format( "Failed to save omap %d.%d to %s", loc.x(),
-                                      loc.y(), zzip_path.generic_u8string() ) );
-        }
-        cata_path tmp_path = zzip_path + ".tmp";
-        if( z->compact_to( tmp_path.get_unrelative_path(), 2.0 ) ) {
-            z.reset();
-            rename_file( tmp_path, zzip_path );
-        }
-    } else {
-        write_to_file( PATH_INFO::current_dimension_save_path() /
-                       overmapbuffer::terrain_filename(
-                           loc ), [&](
-        std::ostream & stream ) {
-            serialize( stream );
-        } );
-    }
-}
-
 overmap::save_job overmap::prepare_save() const
 {
     save_job job;
@@ -3811,9 +3761,6 @@ overmap::save_job overmap::prepare_save() const
         std::ostringstream terrain;
         serialize( terrain );
         job.terrain = std::move( terrain ).str();
-    }
-    if( !save_accel::skip_unchanged() ) {
-        return job;
     }
     const cata_path plrfilename = overmapbuffer::player_filename( loc );
     if( saved_view_hash && saved_view_hash->second == job.view.size() &&
@@ -3843,25 +3790,19 @@ overmap::save_job overmap::prepare_save() const
     return job;
 }
 
-// Same file operations, in the same order, as save(); only the serialisation
-// (prepare_save) and possibly the compression were done beforehand.
+// The original save's file operations, in the same order; only the
+// serialisation (prepare_save) and possibly the compression were done beforehand.
 void overmap::commit_save( save_job &job ) const
 {
-    save_accel::counters &cnt = save_accel::overmap_counters();
     if( job.write_view ) {
         write_to_file( overmapbuffer::player_filename( loc ), [&]( std::ostream & stream ) {
             stream << job.view;
         } );
         saved_view_hash.emplace( save_accel::content_hash( job.view ), job.view.size() );
-        cnt.written++;
-    } else {
-        cnt.skipped++;
     }
     if( !job.write_terrain ) {
-        cnt.skipped++;
         return;
     }
-    cnt.written++;
 
     if( world_generator->active_world->has_compression_enabled() ) {
         const std::string terfilename = overmapbuffer::terrain_filename( loc );
