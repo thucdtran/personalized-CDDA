@@ -33,7 +33,6 @@
 #include "mapdata.h"
 #include "mdarray.h"
 #include "point.h"
-#include "scent_map.h"
 #include "submap.h"
 #include "type_id.h"
 #include "veh_type.h"
@@ -697,31 +696,9 @@ void map::scent_blockers( std::array<std::array<bool, MAPSIZE_X>, MAPSIZE_Y> &bl
 {
     ter_furn_flag reduce = ter_furn_flag::TFLAG_REDUCE_SCENT;
     ter_furn_flag block = ter_furn_flag::TFLAG_NO_SCENT;
-    auto fill_values = [&]( const tripoint_rel_sm & gp, const submap * sm, const point_sm_ms & lp ) {
-        // We need to generate the x/y coordinates, because we can't get them "for free"
-        const point_sm_ms p = lp + coords::project_to<coords::ms>( gp.xy() );
-        if( sm->get_ter( lp ).obj().has_flag( block ) ) {
-            blocks_scent[p.x()][p.y()] = true;
-            reduces_scent[p.x()][p.y()] = false;
-        } else if( sm->get_ter( lp ).obj().has_flag( reduce ) ||
-                   sm->get_furn( lp ).obj().has_flag( reduce ) ) {
-            blocks_scent[p.x()][p.y()] = false;
-            reduces_scent[p.x()][p.y()] = true;
-        } else {
-            blocks_scent[p.x()][p.y()] = false;
-            reduces_scent[p.x()][p.y()] = false;
-        }
-
-        return ITER_CONTINUE;
-    };
-
-    if( scent_map::use_reference_update ) {
-        function_over( tripoint_bub_ms( min, abs_sub.z() ), tripoint_bub_ms( max, abs_sub.z() ),
-                       fill_values );
-    } else {
-        // Same per-tile result as fill_values, but each terrain / furniture type's flags are
-        // looked up once per call instead of once or twice per tile. An id outside the tables
-        // (never expected) is looked up directly, as the reference does.
+    {
+        // Each terrain / furniture type's flags are looked up once per call instead of once
+        // or twice per tile. An id outside the tables (never expected) is looked up directly.
         // Terrain code: -1 unknown, 0 neither flag, 1 NO_SCENT, 2 REDUCE_SCENT (and not NO_SCENT).
         std::vector<int8_t> ter_code( ter_t::count(), -1 );
         std::vector<int8_t> furn_reduces( furn_t::count(), -1 );

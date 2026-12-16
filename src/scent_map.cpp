@@ -166,14 +166,6 @@ bool scent_map::inbounds( const point_bub_ms &p ) const
     return scent_map_boundaries.contains( p );
 }
 
-static bool scent_reference_from_env()
-{
-    const char *v = std::getenv( "CATA_SCENT_REFERENCE" );
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-}
-
-bool scent_map::use_reference_update = scent_reference_from_env();
-
 void scent_map::update( const tripoint_bub_ms &center, map &m )
 {
     // Stop updating scent after X turns of the player not moving.
@@ -185,26 +177,22 @@ void scent_map::update( const tripoint_bub_ms &center, map &m )
         return;
     }
 
-    if( use_reference_update ) {
-        update_reference( center, m );
-    } else {
-        update_fast( center, m );
-    }
+    update_fast( center, m );
 }
 
-// Fast path. Produces exactly the same grscent as update_reference():
+// Fast path. Produces exactly the same grscent as the original diffusion loop:
 //
-// * The reference reads scent from the window W = [min-1, max+1]^2 and writes every cell of
+// * The original reads scent from the window W = [min-1, max+1]^2 and writes every cell of
 //   the output window O = [min, max]^2. An output cell whose own scent and all 8 neighbours'
 //   scent are zero gets temp_scent = 0 and an inflow sum of 0, so it is written 0 again
 //   (blocked cells are written 0 too). Such cells are therefore left alone here: only cells
 //   within one tile of the bounding box of non-zero scent in W are recomputed, and the
-//   blocker cache is only built for that box plus one tile (all the cells the reference reads
+//   blocker cache is only built for that box plus one tile (all the cells the original reads
 //   flags from for those outputs). If W holds no scent at all, nothing changes and nothing
 //   is computed.
-// * The arithmetic per cell is the reference's, term for term, in the same order and the same
+// * The arithmetic per cell is the original's, term for term, in the same order and the same
 //   int type. A blocked neighbour contributes weight 0, a REDUCE_SCENT one 2, others 10:
-//   adding w * scent with w == 0 is the reference skipping that neighbour.
+//   adding w * scent with w == 0 is the original skipping that neighbour.
 // * Intermediate sums are stored [x][y] like grscent (y contiguous) instead of transposed,
 //   so the inner loops run over contiguous memory and vectorise.
 void scent_map::update_fast( const tripoint_bub_ms &center, map &m )
@@ -305,97 +293,6 @@ void scent_map::update_fast( const tripoint_bub_ms &center, map &m )
             const int diffused = ( temp_scent
                                    + this_diffusivity * ( ss_l[y] + ss_c[y] + ss_r[y] ) ) / ( 1000 * 10 );
             out[y] = blk[y] ? 0 : diffused;
-        }
-    }
-}
-
-void scent_map::update_reference( const tripoint_bub_ms &center, map &m )
-{
-    // note: the next four intermediate matrices need to be at least
-    // [2*SCENT_RADIUS+3][2*SCENT_RADIUS+1] in size to hold enough data
-    // The code I'm modifying used [MAPSIZE_X]. I'm staying with that to avoid new bugs.
-
-    // These two matrices are transposed so that x addresses are contiguous in memory
-    scent_array<int> sum_3_scent_y;
-    scent_array<int> squares_used_y;
-
-    // these are for caching flag lookups
-    scent_array<bool> blocks_scent; // currently only ter_furn_flag::TFLAG_NO_SCENT blocks scent
-    scent_array<bool> reduces_scent;
-
-    // for loop constants
-    const int scentmap_minx = center.x() - SCENT_RADIUS;
-    const int scentmap_maxx = center.x() + SCENT_RADIUS;
-    const int scentmap_miny = center.y() - SCENT_RADIUS;
-    const int scentmap_maxy = center.y() + SCENT_RADIUS;
-
-    // decrease this to reduce gas spread. Keep it under 125 for
-    // stability. This is essentially a decimal number * 1000.
-    const int diffusivity = 100;
-
-    // The new scent flag searching function. Should be wayyy faster than the old one.
-    m.scent_blockers( blocks_scent, reduces_scent, point_bub_ms( scentmap_minx - 1, scentmap_miny - 1 ),
-                      point_bub_ms( scentmap_maxx + 1, scentmap_maxy + 1 ) );
-    // Sum neighbors in the y direction.  This way, each square gets called 3 times instead of 9
-    // times. This cost us an extra loop here, but it also eliminated a loop at the end, so there
-    // is a net performance improvement over the old code. Could probably still be better.
-    // note: this method needs an array that is one square larger on each side in the x direction
-    // than the final scent matrix. I think this is fine since SCENT_RADIUS is less than
-    // MAPSIZE_X, but if that changes, this may need tweaking.
-    for( int x = scentmap_minx - 1; x <= scentmap_maxx + 1; ++x ) {
-        for( int y = scentmap_miny; y <= scentmap_maxy; ++y ) {
-            // remember the sum of the scent val for the 3 neighboring squares that can defuse into
-            sum_3_scent_y[y][x] = 0;
-            squares_used_y[y][x] = 0;
-            for( int i = y - 1; i <= y + 1; ++i ) {
-                if( !blocks_scent[x][i] ) {
-                    if( reduces_scent[x][i] ) {
-                        // only 20% of scent can diffuse on REDUCE_SCENT squares
-                        sum_3_scent_y[y][x] += 2 * grscent[x][i];
-                        squares_used_y[y][x] += 2;
-                    } else {
-                        sum_3_scent_y[y][x] += 10 * grscent[x][i];
-                        squares_used_y[y][x] += 10;
-                    }
-                }
-            }
-        }
-    }
-
-    // Rest of the scent map
-    for( int x = scentmap_minx; x <= scentmap_maxx; ++x ) {
-        for( int y = scentmap_miny; y <= scentmap_maxy; ++y ) {
-            int &scent_here = grscent[x][y];
-            if( !blocks_scent[x][y] ) {
-                // to how many neighboring squares do we diffuse out? (include our own square
-                // since we also include our own square when diffusing in)
-                const int squares_used = squares_used_y[y][x - 1]
-                                         + squares_used_y[y][x]
-                                         + squares_used_y[y][x + 1];
-
-                int this_diffusivity;
-                if( !reduces_scent[x][y] ) {
-                    this_diffusivity = diffusivity;
-                } else {
-                    this_diffusivity = diffusivity / 5; //less air movement for REDUCE_SCENT square
-                }
-                // take the old scent and subtract what diffuses out
-                int temp_scent = scent_here * ( 10 * 1000 - squares_used * this_diffusivity );
-                // neighboring REDUCE_SCENT squares absorb some scent
-                temp_scent -= scent_here * this_diffusivity * ( 90 - squares_used ) / 5;
-                // we've already summed neighboring scent values in the y direction in the previous
-                // loop. Now we do it for the x direction, multiply by diffusion, and this is what
-                // diffuses into our current square.
-                scent_here =
-                    ( temp_scent
-                      + this_diffusivity * ( sum_3_scent_y[y][x - 1]
-                                             + sum_3_scent_y[y][x]
-                                             + sum_3_scent_y[y][x + 1] )
-                    ) / ( 1000 * 10 );
-            } else {
-                // this cell blocks scent via NO_SCENT (in json)
-                scent_here = 0;
-            }
         }
     }
 }
