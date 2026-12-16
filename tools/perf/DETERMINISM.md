@@ -82,6 +82,12 @@ valid) outcomes.
    facing first (`map_vehicle.cpp`). This one came from reading the code; the
    test scene's parked cars pass either way.
 
+Test suite: the full default suite fails the same three cases on this branch
+as on the commit before it (`memorials`, `available_reloadables`,
+`monster_speed_description`). Run alone, `available_reloadables` is
+seed-sensitive on both: the avatar isn't reset, so for some seeds its
+expected cost of 322 comes out as 289 or 354.
+
 ### Test-process carry-over (harness only, not game bugs)
 
 The earlier report of "not reproducible even single-threaded, diverges at
