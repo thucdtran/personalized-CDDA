@@ -129,6 +129,9 @@ struct cata_timer {
 
         /** Accumulated compute time (excluding wait time) of a top-level timer, in microseconds. */
         static uint64_t compute_time_us( std::string_view top_level_name );
+
+        /** Same, for a nested timer named by its path from the top level, e.g. { "Game Turn", "monmove" }. */
+        static uint64_t compute_time_us_path( const std::vector<std::string_view> &path );
     private:
         timers_map::iterator timer;
         std::chrono::steady_clock::time_point current_start = std::chrono::steady_clock::now();
