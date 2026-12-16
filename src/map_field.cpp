@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <chrono>
+#include <cstdint>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -30,6 +32,7 @@
 #include "emit.h"
 #include "enums.h"
 #include "field.h"
+#include "field_perf_probe.h"
 #include "field_type.h"
 #include "fire_burn.h"
 #include "fire.h"
@@ -162,8 +165,34 @@ int map::burn_body_part( Character &you, field_entry &cur, const bodypart_id &bp
     return total_damage;
 }
 
+namespace
+{
+field_perf_probe *active_field_probe = nullptr;
+
+int64_t probe_now_ns()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+field_perf_probe::per_type &probe_slot( field_perf_probe &probe, const field_type_id &id )
+{
+    const size_t i = static_cast<size_t>( id.to_i() );
+    if( probe.types.size() <= i ) {
+        probe.types.resize( i + 1 );
+    }
+    return probe.types[i];
+}
+} // namespace
+
+void set_field_perf_probe( field_perf_probe *probe )
+{
+    active_field_probe = probe;
+}
+
 void map::process_fields()
 {
+    const int64_t probe_t0 = active_field_probe ? probe_now_ns() : 0;
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
         auto &field_cache = get_cache( z ).field_cache;
         for( int x = 0; x < my_MAPSIZE; x++ ) {
@@ -181,6 +210,10 @@ void map::process_fields()
                 }
             }
         }
+    }
+    if( active_field_probe ) {
+        active_field_probe->total_ns += probe_now_ns() - probe_t0;
+        active_field_probe->calls++;
     }
 }
 
@@ -651,6 +684,12 @@ void map::process_fields_in_submap( submap *const current_submap,
         &( *fd_null )
     };
 
+    field_perf_probe *const probe = active_field_probe;
+    if( probe ) {
+        probe->submaps++;
+        probe->tiles_scanned += SEEX * SEEY;
+    }
+
     // Loop through all tiles in this submap indicated by current_submap
     for( locx = 0; locx < SEEX; locx++ ) {
         for( locy = 0; locy < SEEY; locy++ ) {
@@ -666,6 +705,9 @@ void map::process_fields_in_submap( submap *const current_submap,
 
             // This is a translation from local coordinates to submap coordinates.
             const tripoint_bub_ms p{sm_offset + rebase_rel( map_tile.pos() ), submap.z()};
+            if( probe ) {
+                probe->tiles_with_fields++;
+            }
 
             for( auto it = curfield.begin(); it != curfield.end(); ) {
                 // Iterating through all field effects in the submap's field.
@@ -677,6 +719,9 @@ void map::process_fields_in_submap( submap *const current_submap,
 
                 // The field might have been killed by processing a neighbor field
                 if( prev_intensity == 0 ) {
+                    if( probe ) {
+                        probe_slot( *probe, pd.cur_fd_type_id ).removed++;
+                    }
                     on_field_modified( p, *pd.cur_fd_type );
                     --current_submap->field_count;
                     curfield.remove_field( it++ );
@@ -685,6 +730,9 @@ void map::process_fields_in_submap( submap *const current_submap,
 
                 // Don't process "newborn" fields. This gives the player time to run if they need to.
                 if( cur.get_field_age() == 0_turns ) {
+                    if( probe ) {
+                        probe_slot( *probe, pd.cur_fd_type_id ).newborn++;
+                    }
                     cur.do_decay();
                     if( !cur.is_field_alive() || cur.get_field_intensity() != prev_intensity ) {
                         on_field_modified( p, *pd.cur_fd_type );
@@ -693,13 +741,22 @@ void map::process_fields_in_submap( submap *const current_submap,
                     continue;
                 }
 
+                const int64_t t_proc = probe ? probe_now_ns() : 0;
                 for( const FieldProcessorPtr &proc : pd.cur_fd_type->get_processors() ) {
                     proc( p, cur, pd );
                 }
+                const int64_t t_decay = probe ? probe_now_ns() : 0;
 
                 cur.do_decay();
                 if( !cur.is_field_alive() || cur.get_field_intensity() != prev_intensity ) {
                     on_field_modified( p, *pd.cur_fd_type );
+                }
+                if( probe ) {
+                    field_perf_probe::per_type &slot = probe_slot( *probe, pd.cur_fd_type_id );
+                    const int64_t t_end = probe_now_ns();
+                    slot.entries++;
+                    slot.process_ns += t_decay - t_proc;
+                    slot.decay_ns += t_end - t_decay;
                 }
                 ++it;
             }
