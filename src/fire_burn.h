@@ -29,4 +29,16 @@ void clear_burn_simulation_cache();
 /** Tests compare cached and uncached results; the game leaves this on. */
 void set_burn_simulation_cache_enabled( bool enabled );
 
+/**
+ * Kill switch for the fire processing fast paths (fire tiles skip an empty
+ * spawn_items, map::get_neighbors' one-submap lookup, item::heat_up's single
+ * flag cache rebuild, item::burn_amount's inert-item and front-cache lookups).
+ * Tests turn it off to run the original code alongside; the game leaves it on.
+ * Not thread safe: only flip it from single-threaded test code.
+ */
+namespace fire_fast_paths
+{
+extern bool enabled;
+} // namespace fire_fast_paths
+
 #endif // CATA_SRC_FIRE_BURN_H
