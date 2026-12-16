@@ -102,21 +102,6 @@ uint64_t cata_timer::compute_time_us( std::string_view top_level_name )
     return it == top.end() ? 0 : compute_time( it->second );
 }
 
-uint64_t cata_timer::compute_time_us_path( const std::vector<std::string_view> &path )
-{
-    const timers_map *level = &top_level_timer_map();
-    const timer_stats *found = nullptr;
-    for( const std::string_view name : path ) {
-        const auto it = level->find( name );
-        if( it == level->end() ) {
-            return 0;
-        }
-        found = &it->second;
-        level = &found->child_timers;
-    }
-    return found == nullptr ? 0 : compute_time( *found );
-}
-
 std::string cata_timer::stats_report( double min_percent )
 {
     std::string out;
