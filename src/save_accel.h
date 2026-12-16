@@ -23,6 +23,9 @@
  *
  * Both default on. Environment variables CATA_SAVE_NO_SKIP=1 and
  * CATA_SAVE_NO_PARALLEL=1 turn them off (the reference path).
+ * CATA_SAVE_THREADS=N sets the number of threads compressing, the main thread
+ * included (default: hardware threads, at most 16; 1 = all on the main thread,
+ * still ahead of the writes).
  */
 namespace save_accel
 {
@@ -31,6 +34,10 @@ bool skip_unchanged();
 void set_skip_unchanged( bool on );
 bool parallel_compress();
 void set_parallel_compress( bool on );
+/** Threads compressing, main thread included (CATA_SAVE_THREADS, else hardware). */
+int threads();
+/** 0 = back to CATA_SAVE_THREADS / hardware default. */
+void set_threads( int n );
 
 /** 64-bit content hash (XXH64) used to recognise unchanged serialised text. */
 uint64_t content_hash( std::string_view content );

@@ -36,6 +36,7 @@
 #include "json.h"
 #include "map.h"
 #include "map_helpers.h"
+#include "mapbuffer.h"
 #include "map_helpers_tests.h"
 #include "mmap_file.h"
 #include "path_info.h"
@@ -135,19 +136,15 @@ std::filesystem::path dict_path( const char *name )
     return ( PATH_INFO::world_base_save_path() / name ).get_unrelative_path();
 }
 
-// Both off is the original code: CATA_SAVE_THREADS=1 also keeps mapbuffer's
-// batching path (tests/save_compression_threads_test.cpp) out of it.
+// Both off is the original code.
 struct save_switches {
     bool old_skip = save_accel::skip_unchanged();
     bool old_parallel = save_accel::parallel_compress();
     save_switches( bool skip, bool parallel ) {
         save_accel::set_skip_unchanged( skip );
         save_accel::set_parallel_compress( parallel );
-        // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
-        setenv( "CATA_SAVE_THREADS", "1", 1 );
     }
     ~save_switches() {
-        unsetenv( "CATA_SAVE_THREADS" );
         save_accel::set_skip_unchanged( old_skip );
         save_accel::set_parallel_compress( old_parallel );
     }
@@ -277,8 +274,11 @@ void compare_maps( const std::map<std::string, std::string> &a,
 
 TEST_CASE( "save_accel_detached_compression_is_byte_identical", "[save][zzip]" )
 {
-    const std::filesystem::path dict = std::filesystem::u8path( "data/raw/compression/maps.dict" );
-    REQUIRE( std::filesystem::exists( dict ) );
+    // With the maps dictionary and with none.
+    const std::filesystem::path maps_dict = std::filesystem::u8path( "data/raw/compression/maps.dict" );
+    REQUIRE( std::filesystem::exists( maps_dict ) );
+    const std::filesystem::path dict = GENERATE_COPY( maps_dict, std::filesystem::path() );
+    CAPTURE( dict.generic_u8string() );
     std::vector<std::string> texts;
     for( int i = 0; i < 24; ++i ) {
         texts.push_back( sample_text( i * i * 17, i ) );
@@ -355,11 +355,16 @@ static void check_game_save_matches_reference()
     }
     REQUIRE( !reference.empty() );
 
-    restore( s0 );
-    {
+    // Any number of compressing threads: the same files.
+    for( int threads : { 1, 2, 4 } ) {
+        restore( s0 );
+        CAPTURE( threads );
         INFO( "parallel compression only: every file identical (zzips: all readable bytes)" );
         save_switches sw( false, true );
-        REQUIRE( g->save() );
+        save_accel::set_threads( threads );
+        const bool saved = g->save();
+        save_accel::set_threads( 0 );
+        REQUIRE( saved );
         compare_maps( visible_scope( world_dir() ), reference );
     }
     const std::map<std::string, std::string> reference_logical = logical_scope( world_dir() );
@@ -582,4 +587,33 @@ TEST_CASE( "save_accel_item_json_matches_previous_build", "[save][json]" )
         R"golden(es":1,"bday":277200,"item_vars":{"note \"quoted\"":{"str":"a/b\\c"}},"active":true,"templa)golden"
         R"golden(te_traits":[],"ethereal":false}])golden";
     CHECK( got == expected );
+}
+
+// The skip-unchanged cache holds one entry per quad file this session wrote or
+// read, and drops it when the quad leaves memory (saved from outside the
+// reality bubble, or delete_after_save). Going somewhere and saving must not
+// leave entries behind for quads that are no longer loaded.
+TEST_CASE( "save_accel_cache_dropped_for_evicted_quads", "[save]" )
+{
+    clear_avatar();
+    clear_map_without_vision();
+    map &here = get_map();
+    const tripoint_bub_ms c = get_avatar().pos_bub();
+    for( int i = 0; i < 50; ++i ) {
+        here.add_item( c + tripoint( i % 10, i / 10, 0 ), item( itype_rock ) );
+    }
+    REQUIRE( g->save() );
+    REQUIRE( g->save() );
+    const size_t settled = MAPBUFFER.save_cache_size();
+    CHECK( settled > 0 );
+    // Load far-away submaps (as NPCs, vehicles or camps do), then save:
+    // they are written and evicted.
+    {
+        tinymap far;
+        far.load( project_to<coords::omt>( get_avatar().pos_abs() ) + tripoint( 40, 40, 0 ), false );
+    }
+    save_accel::reset_counters();
+    REQUIRE( g->save() );
+    CHECK( save_accel::quad_counters().written > 0 );
+    CHECK( MAPBUFFER.save_cache_size() == settled );
 }

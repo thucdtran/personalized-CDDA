@@ -37,6 +37,7 @@
 #include "item_wakeup.h"
 #include "map.h"
 #include "map_helpers.h"
+#include "mapbuffer.h"
 #include "map_helpers_tests.h"
 #include "options_helpers.h"
 #include "perf.h"
@@ -948,12 +949,6 @@ TEST_CASE( "perf_save_cycle", "[.][perf][save]" )
         auto cycle = [&]( bool accel ) {
             save_accel::set_skip_unchanged( accel );
             save_accel::set_parallel_compress( accel );
-            // reference = the original code, without mapbuffer's batching path either
-            if( accel ) {
-                unsetenv( "CATA_SAVE_THREADS" );
-            } else {
-                setenv( "CATA_SAVE_THREADS", "1", 1 );
-            }
             double total = 0;
             const int reps = 3;
             for( int i = 0; i < reps; ++i ) {
@@ -970,13 +965,13 @@ TEST_CASE( "perf_save_cycle", "[.][perf][save]" )
         };
         const double ref = cycle( false );
         const double acc = cycle( true );
-        unsetenv( "CATA_SAVE_THREADS" );
         const save_accel::counters q = save_accel::quad_counters();
         const save_accel::counters o = save_accel::overmap_counters();
         save_accel::set_skip_unchanged( true );
         save_accel::set_parallel_compress( true );
-        printf( "%-34s %8d %11.1f %11.1f %8.2fx %6d/%-6d %6d/%-6d\n", sc.label.c_str(), items, ref, acc,
-                ref / std::max( acc, 0.001 ), q.written, q.skipped, o.written, o.skipped );
+        printf( "%-34s %8d %11.1f %11.1f %8.2fx %6d/%-6d %6d/%-6d  cache entries %zu\n",
+                sc.label.c_str(), items, ref, acc, ref / std::max( acc, 0.001 ), q.written, q.skipped,
+                o.written, o.skipped, MAPBUFFER.save_cache_size() );
         fflush( stdout );
         if( items > 0 ) {
             ref_pts.emplace_back( items, ref );

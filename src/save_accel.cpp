@@ -80,13 +80,32 @@ void reset_counters()
     quad_counters() = counters();
 }
 
+static int &thread_override()
+{
+    static int n = [] {
+        const char *v = std::getenv( "CATA_SAVE_THREADS" );
+        return v != nullptr ? std::max( 0, std::atoi( v ) ) : 0;
+    }();
+    return n;
+}
+
+int threads()
+{
+    if( thread_override() > 0 ) {
+        return std::min( thread_override(), 64 );
+    }
+    const unsigned int hw = std::thread::hardware_concurrency();
+    return std::clamp( static_cast<int>( hw ), 1, 16 );
+}
+
+void set_threads( int n )
+{
+    thread_override() = std::max( 0, n );
+}
+
 void parallel_for( size_t n, const std::function<void( size_t )> &fn )
 {
-    unsigned int hw = std::thread::hardware_concurrency();
-    if( hw == 0 ) {
-        hw = 2;
-    }
-    const size_t workers = std::min<size_t>( { static_cast<size_t>( hw ), n, 16 } );
+    const size_t workers = std::min<size_t>( static_cast<size_t>( threads() ), n );
     if( !parallel_compress() || workers < 2 ) {
         for( size_t i = 0; i < n; ++i ) {
             fn( i );
@@ -174,9 +193,8 @@ task_pool::task_pool() : p( std::make_unique<impl>() )
     if( !parallel_compress() ) {
         return;
     }
-    unsigned int hw = std::thread::hardware_concurrency();
-    // The main thread keeps serialising, so leave it its core.
-    const size_t workers = std::min<size_t>( hw > 1 ? hw - 1 : 0, 15 );
+    // The main thread keeps serialising (and helps in wait()), so it counts as one.
+    const size_t workers = static_cast<size_t>( threads() - 1 );
     for( size_t i = 0; i < workers; ++i ) {
         p->threads.emplace_back( [this] {
             p->worker();
