@@ -9,6 +9,7 @@
 #include "character.h"
 #include "character_attire.h"
 #include "debug.h"
+#include "display_stack_key.h"
 #include "enums.h"
 #include "field.h"
 #include "field_type.h"
@@ -269,6 +270,49 @@ vehicle_stack advanced_inv_area::get_vehicle_stack() const
 template <typename T>
 advanced_inv_area::itemstack advanced_inv_area::i_stacked( T items )
 {
+    if( !display_stacking::use_keys ) {
+        return i_stacked_reference( items );
+    }
+    // Same result as i_stacked_reference: an item joins the first stack (in
+    // creation order) holding a member it display-stacks with. Items in one
+    // stack all share their founder's display_stack_key() (an item only joins
+    // when it stacks with a member, and stacking items share keys), so only
+    // stacks with the item's own key can match; the others are skipped.
+    advanced_inv_area::itemstack stacks;
+    // display_stack_key -> indices of stacks with that key, ascending
+    std::unordered_map<size_t, std::vector<int>> cache;
+    for( item &elem : items ) {
+        std::vector<int> &candidates = cache[elem.display_stack_key()];
+        bool got_stacked = false;
+        // Charge-counted items never display-stack (a type property: every
+        // candidate of this type is charge-counted too, other types never match).
+        if( elem.count_by_charges() ) {
+            stacks.push_back( { &elem } );
+            continue;
+        }
+        for( const int idx : candidates ) {
+            for( item *it : stacks[idx] ) {
+                if( it->display_stacked_with( elem ) ) {
+                    stacks[idx].push_back( &elem );
+                    got_stacked = true;
+                    break;
+                }
+            }
+            if( got_stacked ) {
+                break;
+            }
+        }
+        if( !got_stacked ) {
+            candidates.push_back( static_cast<int>( stacks.size() ) );
+            stacks.push_back( { &elem } );
+        }
+    }
+    return stacks;
+}
+
+template <typename T>
+advanced_inv_area::itemstack advanced_inv_area::i_stacked_reference( T items )
+{
     //create a new container for our stacked items
     advanced_inv_area::itemstack stacks;
     // used to recall indices we stored `itype_id' item at in itemstack
@@ -307,3 +351,10 @@ advanced_inv_area::itemstack advanced_inv_area::i_stacked<vehicle_stack>( vehicl
 
 template
 advanced_inv_area::itemstack advanced_inv_area::i_stacked<map_stack>( map_stack items );
+
+template
+advanced_inv_area::itemstack advanced_inv_area::i_stacked_reference<vehicle_stack>
+( vehicle_stack items );
+
+template
+advanced_inv_area::itemstack advanced_inv_area::i_stacked_reference<map_stack>( map_stack items );

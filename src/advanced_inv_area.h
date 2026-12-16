@@ -95,6 +95,10 @@ class advanced_inv_area
 
         template <typename T>
         advanced_inv_area::itemstack i_stacked( T items );
+        // The original grouping, kept as the reference for i_stacked (see
+        // display_stack_key.h); i_stacked uses it when the kill switch is off.
+        template <typename T>
+        static advanced_inv_area::itemstack i_stacked_reference( T items );
         int get_item_count() const;
         // Other area is actually the same item source, e.g. dragged vehicle to the south and AIM_SOUTH
         bool is_same( const advanced_inv_area &other ) const;

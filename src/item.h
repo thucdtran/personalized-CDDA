@@ -699,6 +699,15 @@ class item
          */
         bool display_stacked_with( const item &rhs, bool check_components = false ) const;
         /**
+         * A hash of properties that display_stacked_with() requires to be equal
+         * (type, variant, charges, damage, tags, vars, corpse, freshness...; the
+         * list is in item.cpp).
+         * If a.display_stacked_with( b ) then a.display_stack_key() == b.display_stack_key().
+         * Different keys mean the items never display-stack, so list builders can
+         * skip the full comparison; equal keys mean nothing (compare as usual).
+         */
+        size_t display_stack_key() const;
+        /**
          * Check whether each element of tname::segments stacks, ie. whether the respective
          * pieces of information are considered equal for display purposes
          *
