@@ -31,6 +31,7 @@
 #include "enums.h"
 #include "field.h"
 #include "field_type.h"
+#include "fire_burn.h"
 #include "fire.h"
 #include "fungal_effects.h"
 #include "game.h"
@@ -1008,27 +1009,18 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
         int max_consume = cur.get_field_intensity() * 2;
 
         for( auto fuel = items_here.begin(); fuel != items_here.end() && consumed < max_consume; ) {
-            // An item that takes no burn (fire-immune, unbreakable, nothing to
-            // burn) is left exactly as it is, so its weight can't change and it
-            // can't be destroyed: skip the two weight() calls, which walk the
-            // item's contents. Most items on a long-burning tile are like this
-            // (metal, glass, stone), and they were re-weighed every turn.
-            const float burn_added = fuel->burn_amount( frd );
-            if( burn_added <= 0 ) {
+            // burn_item_in_fire() skips weighing items that take no burn (they
+            // are left exactly as they are) and items whose weight can't change
+            // until they are destroyed. Most items on a long-burning tile take
+            // no burn (metal, glass, stone), and they were re-weighed every turn.
+            const fire_item_burn burn = burn_item_in_fire( *fuel, frd );
+            if( !burn.took_burn ) {
                 ++fuel;
                 continue;
             }
-            // `item::burn` modifies the charges in order to simulate some of them getting
-            // destroyed by the fire, this changes the item weight, but may not actually
-            // destroy it. We need to spawn products anyway.
-            const units::mass old_weight = fuel->weight( false );
-            bool destroyed = fuel->apply_burn( burn_added );
-            // If the item is considered destroyed, it may have negative charge count,
-            // see `item::burn?. This in turn means `item::weight` returns a negative value,
-            // which we can not use, so only call `weight` when it's still an existing item.
-            const units::mass new_weight = destroyed ? 0_gram : fuel->weight( false );
-            if( old_weight != new_weight ) {
-                here.create_burnproducts( p, *fuel, old_weight - new_weight );
+            const bool destroyed = burn.destroyed;
+            if( burn.burned_mass != 0_gram ) {
+                here.create_burnproducts( p, *fuel, burn.burned_mass );
             }
 
             if( destroyed ) {

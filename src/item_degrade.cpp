@@ -5,6 +5,7 @@
 #include "item.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -33,6 +35,7 @@
 #include "enums.h"
 #include "fault.h"
 #include "fire.h"
+#include "fire_burn.h"
 #include "flag.h"
 #include "flexbuffer_json.h"
 #include "game.h"
@@ -1126,13 +1129,13 @@ std::set<fault_id> item::faults_potential_of_type( const std::string &fault_type
     return res;
 }
 
-float item::simulate_burn( fire_data &frd ) const
+static float simulate_burn_uncached( const item &it, fire_data &frd )
 {
-    const std::map<material_id, int> &mats = made_of();
+    const std::map<material_id, int> &mats = it.made_of();
     float smoke_added = 0.0f;
     float time_added = 0.0f;
     float burn_added = 0.0f;
-    const units::volume vol = base_volume();
+    const units::volume vol = it.base_volume();
     const int effective_intensity = frd.contained ? 3 : frd.fire_intensity;
     for( const auto &m : mats ) {
         const mat_burn_data &bd = m.first->burn_data( effective_intensity );
@@ -1153,10 +1156,10 @@ float item::simulate_burn( fire_data &frd ) const
             burn_added += bd.burn * volume_burn_rate * m.second;
         }
     }
-    const int mat_total = type->mat_portion_total == 0 ? 1 : type->mat_portion_total;
+    const int mat_total = it.type->mat_portion_total == 0 ? 1 : it.type->mat_portion_total;
 
     // Liquids that don't burn well smother fire well instead
-    if( made_of( phase_id::LIQUID ) && time_added < 200 ) {
+    if( it.made_of( phase_id::LIQUID ) && time_added < 200 ) {
         time_added -= rng( 400.0 * to_liter( vol ), 1200.0 * to_liter( vol ) );
     } else if( mats.size() > 1 ) {
         // Average the materials
@@ -1169,8 +1172,8 @@ float item::simulate_burn( fire_data &frd ) const
     }
 
     // Fire will depend on amount of fuel if stackable
-    if( count_by_charges() ) {
-        int stack_burnt = std::max( 1, count() / type->stack_size );
+    if( it.count_by_charges() ) {
+        int stack_burnt = std::max( 1, it.count() / it.type->stack_size );
         time_added *= stack_burnt;
         smoke_added *= stack_burnt;
         burn_added *= stack_burnt;
@@ -1180,6 +1183,88 @@ float item::simulate_burn( fire_data &frd ) const
     frd.smoke_produced += smoke_added;
     return burn_added;
 }
+
+namespace
+{
+// simulate_burn() for an item whose materials, volume and phase all come from
+// its type is a fixed function of (type, effective intensity). Cache it.
+struct burn_simulation {
+    bool known = false;
+    float time_added = 0.0f;
+    float smoke_added = 0.0f;
+    float burn_added = 0.0f;
+};
+constexpr int burn_cache_intensities = 8;
+std::unordered_map<const itype *, std::array<burn_simulation, burn_cache_intensities>>
+burn_simulation_cache;
+bool burn_simulation_cache_enabled = true;
+} // namespace
+
+void clear_burn_simulation_cache()
+{
+    burn_simulation_cache.clear();
+}
+
+void set_burn_simulation_cache_enabled( const bool enabled )
+{
+    burn_simulation_cache_enabled = enabled;
+    burn_simulation_cache.clear();
+}
+
+fire_item_burn burn_item_in_fire( item &fuel, fire_data &frd )
+{
+    fire_item_burn ret;
+    const float burn_added = fuel.burn_amount( frd );
+    if( burn_added <= 0 ) {
+        // nothing changes: same weight, not destroyed, no products
+        return ret;
+    }
+    ret.took_burn = true;
+    // An item's own weight (weight( false )) depends on its type, item vars,
+    // charges and corpse type, not on how burnt it is. Burning changes
+    // charges (count_by_charges) or may turn a corpse into another monster's
+    // corpse; anything else weighs the same until it is destroyed.
+    const bool weight_can_change = fuel.count_by_charges() || fuel.is_corpse();
+    const units::mass old_weight = weight_can_change ? fuel.weight( false ) : 0_gram;
+    ret.destroyed = fuel.apply_burn( burn_added );
+    if( ret.destroyed ) {
+        // `item::burn` may leave a negative charge count on a destroyed item,
+        // so only weigh what's still a whole item
+        ret.burned_mass = weight_can_change ? old_weight : fuel.weight( false );
+    } else if( weight_can_change ) {
+        ret.burned_mass = old_weight - fuel.weight( false );
+    }
+    return ret;
+}
+
+float item::simulate_burn( fire_data &frd ) const
+{
+    const int cache_intensity = frd.contained ? 3 : frd.fire_intensity;
+    burn_simulation *cached = nullptr;
+    if( burn_simulation_cache_enabled && cache_intensity >= 1 &&
+        cache_intensity < burn_cache_intensities && !is_corpse() &&
+        !is_craft() && !count_by_charges() && !made_of( phase_id::LIQUID ) ) {
+        cached = &burn_simulation_cache[type][cache_intensity];
+        if( cached->known ) {
+            frd.fuel_produced += cached->time_added;
+            frd.smoke_produced += cached->smoke_added;
+            return cached->burn_added;
+        }
+    }
+    const float burn_added = simulate_burn_uncached( *this, frd );
+    if( cached != nullptr ) {
+        // simulate_burn_uncached() added exactly these to frd; recompute them
+        // from a fresh fire_data so the cache holds the per-item amounts
+        // (no random rolls on this path: liquids aren't cached)
+        fire_data probe( frd.fire_intensity, frd.contained );
+        cached->burn_added = simulate_burn_uncached( *this, probe );
+        cached->time_added = probe.fuel_produced;
+        cached->smoke_added = probe.smoke_produced;
+        cached->known = true;
+    }
+    return burn_added;
+}
+
 
 float item::burn_amount( fire_data &frd ) const
 {

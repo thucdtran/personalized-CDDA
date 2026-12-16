@@ -50,6 +50,7 @@
 #include "field_type.h"
 #include "mapgen_post_process.h"
 #include "filesystem.h"
+#include "fire_burn.h"
 #include "flag.h"
 #include "flexbuffer_json.h"
 #include "gates.h"
@@ -645,6 +646,8 @@ void DynamicDataLoader::load_all_from_json( const JsonValue &jsin, const std::st
 void DynamicDataLoader::unload_data()
 {
     finalized = false;
+
+    clear_burn_simulation_cache();
 
     achievement::reset();
     activity_type::reset();
