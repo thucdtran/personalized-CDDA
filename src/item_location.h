@@ -66,6 +66,13 @@ class item_location : public visitable
         item_location( const map_cursor &mc, item *which );
         item_location( const vehicle_cursor &vc, item *which );
         item_location( const item_location &container, item *which );
+        /**
+         * Like item_location( container, which ), for a caller that already knows
+         * @p direct_pocket, the pocket of @p container that holds @p which at the top
+         * level. parent_pocket() then answers without searching the container's
+         * contents, which is O(contents) per item. Passing the wrong pocket is a bug.
+         */
+        item_location( const item_location &container, item *which, item_pocket *direct_pocket );
         item_location( temp_crafting_inventory &inv, item *which );
 
 

@@ -760,6 +760,14 @@ class item_location::impl::item_in_container : public item_location::impl
         item_in_container( const item_location &container, item *which ) :
             impl( which ), container( container ) {}
 
+        // Resolves parent_pocket() now with the same rule it uses lazily, taking
+        // the caller's direct pocket in place of the contained_where() search.
+        item_in_container( const item_location &container, item *which, item_pocket *direct_pocket ) :
+            impl( which ), container( container ) {
+            std::vector<item_pocket *> const pkts = this->container->get_standard_pockets();
+            container_pkt = pkts.size() == 1 ? pkts.front() : direct_pocket;
+        }
+
         void serialize( JsonOut &js ) const override {
             if( !target() ) {
                 item_location::nowhere.serialize( js );
@@ -1015,6 +1023,10 @@ item_location::item_location( const vehicle_cursor &vc, item *which )
 
 item_location::item_location( const item_location &container, item *which )
     : ptr( new impl::item_in_container( container, which ) ) {}
+
+item_location::item_location( const item_location &container, item *which,
+                              item_pocket *direct_pocket )
+    : ptr( new impl::item_in_container( container, which, direct_pocket ) ) {}
 
 item_location::item_location( temp_crafting_inventory &inv, item *which )
     : ptr( new impl::item_in_crafting_inventory( inv, which ) )

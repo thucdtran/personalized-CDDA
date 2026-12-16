@@ -2126,10 +2126,24 @@ bool inventory_selector::add_contained_items( item_location &container, inventor
         }
     }
 
+    // Which pocket holds each item directly. Without this every child's
+    // parent_pocket() searches the whole container (#87034: O(n^2) menus).
+    std::unordered_map<const item *, item_pocket *> direct_pocket;
+    for( item_pocket *pocket : container->get_pockets( []( const item_pocket & ) {
+    return true;
+} ) ) {
+        for( item *top : pocket->all_items_top() ) {
+            direct_pocket.emplace( top, pocket );
+        }
+    }
+
     bool vis_top = false;
     inventory_column temp( preset );
     for( item *it : items ) {
-        item_location child( container, it );
+        const auto found = direct_pocket.find( it );
+        item_location child = found != direct_pocket.end()
+                              ? item_location( container, it, found->second )
+                              : item_location( container, it );
         item_category const *hacked_cat = custom_category;
         inventory_column *hacked_col = &column;
         if( is_worn_ablative( container, child ) ) {
