@@ -45,6 +45,7 @@
 #include "coordinates.h"
 #include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
+#include "do_turn.h"
 #include "creature_tracker.h"
 #include "effect.h"
 #include "field.h"
@@ -67,6 +68,7 @@
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"
+#include "npc.h"
 #include "options.h"
 #include "options_helpers.h"
 #include "player_activity.h"
@@ -1480,5 +1482,263 @@ TEST_CASE( "slim_equivalence_item_processing", "[.][slim_equivalence]" )
         }
         CHECK( units::to_kelvin( here.i_at( tripoint_bub_ms( 51, 52, 0 ) ).begin()->temperature ) >
                units::to_kelvin( get_weather().get_temperature( tripoint_bub_ms( 20, 100, 0 ) ) ) + 5 );
+    }
+}
+
+namespace
+{
+
+// Long runs of identical items broken by odd ones out, a run of the first kind
+// again after them, and interleaved near-identical items.
+std::vector<item> identical_runs( int scale )
+{
+    std::vector<item> ret;
+    const itype_id plank( "2x4" );
+    const itype_id rod( "welding_rod_steel" );
+    const auto add = [&ret]( const itype_id & id, int n ) {
+        for( int i = 0; i < n; ++i ) {
+            ret.emplace_back( id );
+        }
+    };
+    add( plank, 12 * scale );
+    ret.emplace_back( itype_id( "jeans" ) );
+    add( plank, 6 * scale );
+    add( itype_id( "rock" ), 4 * scale );
+    for( int i = 0; i < 2 * scale; ++i ) {
+        item it( plank );
+        it.set_degradation( ( i % 2 ) * 500 );
+        ret.push_back( it );
+    }
+    add( rod, 3 * scale );
+    item labelled( rod );
+    labelled.set_var( "label", std::string( "odd" ) );
+    ret.push_back( labelled );
+    add( rod, scale );
+    add( plank, 2 * scale );
+    return ret;
+}
+
+std::string npc_item_str( const item_location &loc )
+{
+    return string_format( "%s@%s", loc->typeId().str(), loc.pos_bub( get_map() ).to_string() );
+}
+
+std::vector<std::string> npc_scans( npc &guy )
+{
+    std::vector<std::string> v;
+    const auto items = [&v]( const char *what, const std::vector<npc::scored_item> &r ) {
+        v.emplace_back( what );
+        for( const npc::scored_item &s : r ) {
+            v.push_back( string_format( "%s:%.4f", npc_item_str( s.loc ), s.score ) );
+        }
+    };
+    items( "food any", guy.find_nearby_food( npc::consume_filter::any ) );
+    items( "food only", guy.find_nearby_food( npc::consume_filter::food_only ) );
+    items( "drink only", guy.find_nearby_food( npc::consume_filter::drink_only ) );
+    items( "clothing", guy.find_nearby_warm_clothing() );
+    v.emplace_back( "water" );
+    for( const npc::scored_water_source &s : guy.find_nearby_water_sources() ) {
+        v.push_back( string_format( "%s:%d", s.pos.to_string(), s.dist ) );
+    }
+    return v;
+}
+
+// A stockpile of mostly junk with food and clothing scattered through it, part
+// of it behind a wall, pools of water, and a shopping cart with food and a coat.
+void npc_stockpile( const tripoint_bub_ms &c )
+{
+    map &here = get_map();
+    const std::vector<itype_id> filler = { itype_id( "rock" ), itype_id( "scrap" ), itype_id( "stick" ) };
+    int i = 0;
+    for( const tripoint_bub_ms &p : here.points_in_radius( c, 6 ) ) {
+        if( p == c ) {
+            continue;
+        }
+        const int n = ( i * 7 ) % 13;
+        for( int k = 0; k < n; ++k ) {
+            here.add_item( p, item( filler[( i + k ) % filler.size()], calendar::turn ) );
+        }
+        if( i % 9 == 0 ) {
+            here.add_item( p, item( itype_id( i % 2 ? "apple" : "bread" ), calendar::turn ) );
+        }
+        if( i % 11 == 0 ) {
+            here.add_item( p, item( itype_id( i % 2 ? "tshirt" : "jeans" ), calendar::turn ) );
+        }
+        ++i;
+    }
+    for( int dy = -6; dy <= 6; ++dy ) {
+        here.ter_set( c + point( 3, dy ), dy == 0 ? ter_str_id( "t_water_sh" ) : ter_t_wall );
+    }
+    here.ter_set( c + point( -4, -2 ), ter_str_id( "t_water_sh" ) );
+    here.ter_set( c + point( 2, 5 ), ter_str_id( "t_water_sh" ) );
+    here.ter_set( c + point( 5, 1 ), ter_str_id( "t_water_sh" ) );
+    here.add_item( c + point( 5, 2 ), item( itype_id( "bread" ), calendar::turn ) );
+    vehicle *cart = here.add_vehicle( vproto_id( "shopping_cart" ), c + point( -2, 3 ), 0_degrees,
+                                      0, veh_spawn_status::UNDAMAGED );
+    REQUIRE( cart != nullptr );
+    const std::optional<vpart_reference> cargo = here.veh_at( c + point( -2, 3 ) ).cargo();
+    REQUIRE( cargo );
+    cart->add_item( here, cargo->part(), item( itype_id( "apple" ), calendar::turn ) );
+    cart->add_item( here, cargo->part(), item( itype_id( "coat_winter" ), calendar::turn ) );
+    cart->add_item( here, cargo->part(), item( itype_id( "rock" ), calendar::turn ) );
+    here.invalidate_map_cache( c.z() );
+    here.build_map_cache( c.z() );
+}
+
+} // namespace
+
+TEST_CASE( "slim_equivalence_identical_piles", "[.][slim_equivalence]" )
+{
+    scene_timer tm( "identical_piles" );
+    map &here = get_map();
+    size_t rows = 0;
+    for( const int scale : {
+             1, 20
+         } ) {
+        const std::string sfx = std::to_string( scale );
+        {
+            items_world();
+            const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
+            for( item &it : identical_runs( scale ) ) {
+                here.add_item( p, it );
+            }
+            for( item &it : identical_runs( 1 ) ) {
+                here.add_item( p + tripoint::north, it );
+            }
+            const std::map<const item *, int> idx = index_items();
+            advanced_inventory advinv;
+            advinv.init();
+            advinv.process_action( "ITEMS_E" );
+            put_digest( "ident_aim_tile_" + sfx, pane_digest( advinv, idx, rows ) );
+            CHECK( rows >= 6 );
+            advinv.process_action( "ITEMS_AROUND" );
+            put_digest( "ident_aim_all_" + sfx, pane_digest( advinv, idx, rows ) );
+            eq_pickup ps( get_avatar() );
+            ps.add_map_items( p );
+            put_digest( "ident_menu_pickup_" + sfx, menu_digest( ps, idx ) );
+            eq_selector sel( get_avatar() );
+            sel.add_nearby_items( 1 );
+            put_digest( "ident_menu_nearby_" + sfx, menu_digest( sel, idx ) );
+        }
+        {
+            items_world();
+            const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
+            item &bag = here.add_item( p, item( itype_id( "debug_backpack" ) ) );
+            for( item &it : identical_runs( scale ) ) {
+                REQUIRE( bag.put_in( it, pocket_type::CONTAINER ).success() );
+            }
+            const std::map<const item *, int> idx = index_items();
+            advanced_inventory advinv;
+            advinv.init();
+            advanced_inventory_pane &pane = advinv.get_pane( advinv.get_src() );
+            pane.container = item_location( map_cursor( here.get_abs( p ) ), &bag );
+            pane.container_base_loc = AIM_EAST;
+            pane.set_area( advinv.get_one_square( AIM_CONTAINER ) );
+            put_digest( "ident_aim_container_" + sfx, pane_digest( advinv, idx, rows ) );
+            CHECK( rows >= 4 );
+            item_location loc( map_cursor( here.get_abs( p ) ), &bag );
+            eq_examiner ex( get_avatar(), loc );
+            ex.add_contained_items( loc );
+            put_digest( "ident_menu_examine_" + sfx, menu_digest( ex, idx ) );
+        }
+        {
+            items_world();
+            avatar &u = get_avatar();
+            u.worn.wear_item( u, item( itype_id( "debug_backpack" ) ), false, false );
+            for( item &it : identical_runs( scale ) ) {
+                u.i_add( it );
+            }
+            const std::map<const item *, int> idx = index_items();
+            advanced_inventory advinv;
+            advinv.init();
+            advinv.process_action( "ITEMS_INVENTORY" );
+            put_digest( "ident_aim_carried_" + sfx, pane_digest( advinv, idx, rows ) );
+            eq_selector sel( u );
+            sel.add_character_items( u );
+            put_digest( "ident_menu_carried_" + sfx, menu_digest( sel, idx ) );
+        }
+    }
+}
+
+TEST_CASE( "slim_equivalence_npc_needs", "[.][slim_equivalence]" )
+{
+    scene_timer tm( "npc_needs" );
+    override_option food_on( "NO_NPC_FOOD", "false" );
+    map &here = get_map();
+    // the scans themselves
+    {
+        reset_world( 9001, calendar::turn_zero + 12_hours );
+        const tripoint_bub_ms c = get_avatar().pos_bub() + point( 0, 10 );
+        npc &guy = spawn_npc( c.xy(), "test_talker" );
+        clear_character( guy, true );
+        guy.setpos( here, c );
+        guy.set_hunger( 300 );
+        guy.set_thirst( 300 );
+        guy.set_stored_kcal( guy.get_healthy_kcal() / 2 );
+        npc_stockpile( c );
+        rng_set_engine_seed( 9001 );
+        const std::vector<std::string> v = npc_scans( guy );
+        put_digest( "npc_scans", hash_lines( v ) );
+        put_digest( "npc_scans_rng", next_roll() );
+        CHECK( v.size() > 10 );
+    }
+    // hungry, thirsty followers living next to the stockpile for a while
+    for( const bool cold : {
+             false, true
+         } ) {
+        const std::string pfx = cold ? "npc_turns_cold" : "npc_turns";
+        reset_world( 4711, cold ? calendar::turn_zero + 30_days * 3 + 2_hours :
+                     calendar::turn_zero + 12_hours );
+        const tripoint_bub_ms c = get_avatar().pos_bub() + point( 0, 10 );
+        npc_stockpile( c );
+        std::vector<npc *> npcs;
+        for( int i = 0; i < 3; ++i ) {
+            const point_bub_ms at = c.xy() + point( i - 1, 1 );
+            npc &guy = spawn_npc( at, "test_talker" );
+            clear_character( guy, true );
+            guy.setpos( here, tripoint_bub_ms( at, c.z() ) );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.set_hunger( 300 + 100 * i );
+            guy.set_thirst( 300 + 50 * i );
+            guy.set_stored_kcal( guy.get_healthy_kcal() / 2 );
+            npcs.push_back( &guy );
+        }
+        rng_set_engine_seed( 4711 );
+        const auto snapshot = [&]() {
+            std::vector<std::string> v;
+            for( const npc *guy : npcs ) {
+                std::string s = string_format( "npc %s pos=%s moves=%d hunger=%d thirst=%d act=%s",
+                                               guy->get_name(), guy->pos_bub().to_string(), guy->get_moves(),
+                                               guy->get_hunger(), guy->get_thirst(), guy->activity.id().str() );
+                guy->visit_items( [&s]( const item_location & it ) {
+                    s += " " + it->typeId().str();
+                    return VisitResponse::NEXT;
+                } );
+                v.push_back( s );
+            }
+            for( const tripoint_bub_ms &p : here.points_in_radius( c, 7 ) ) {
+                for( const item &it : here.i_at( p ) ) {
+                    v.push_back( p.to_string() + " " + it.typeId().str() + "/" + std::to_string( it.charges ) );
+                }
+            }
+            return v;
+        };
+        for( int t = 0; t < 60; ++t ) {
+            for( npc *guy : npcs ) {
+                process_npc_turn( here, *guy );
+            }
+            calendar::turn += 1_turns;
+            if( t % 20 == 19 ) {
+                put_digest( string_format( "%s_t%02d", pfx, t + 1 ), hash_lines( snapshot() ) );
+            }
+        }
+        std::vector<std::string> msgs;
+        for( const std::pair<std::string, std::string> &m : Messages::recent_messages( 0 ) ) {
+            msgs.push_back( m.first + "|" + m.second );
+        }
+        put_digest( pfx + "_messages", hash_lines( msgs ) );
+        put_digest( pfx + "_rng", next_roll() );
     }
 }
