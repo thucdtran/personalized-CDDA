@@ -88,6 +88,7 @@
 #include "vpart_position.h"
 #include "vpart_range.h"
 #include "weather.h"
+#include "zone_perf.h"
 
 static const activity_id ACT_BUILD( "ACT_BUILD" );
 static const activity_id ACT_FETCH_REQUIRED( "ACT_FETCH_REQUIRED" );
@@ -1028,10 +1029,14 @@ bool route_to_destination( Character &you, player_activity &act,
     return true;
 }
 
+static bool sort_skip_item_at_dest( const zone_manager &mgr, const item *it,
+                                    const zone_type_id &zt_id, const tripoint_abs_ms &src,
+                                    const faction_id &fac_id );
+
 bool sort_skip_item( Character &you, const item *it,
                      const std::vector<item_location> &other_activity_items,
                      bool ignore_favorite, const tripoint_abs_ms &src,
-                     bool *spillable_skipped )
+                     bool *spillable_skipped, std::optional<zone_type_id> *dest_type )
 {
     const zone_manager &mgr = zone_manager::get_manager();
 
@@ -1079,8 +1084,25 @@ bool sort_skip_item( Character &you, const item *it,
     }
 
     const faction_id fac_id = _fac_id( you );
-    const zone_type_id zt_id = mgr.get_near_zone_type_for_item( *it, you.pos_abs(),
-                               MAX_VIEW_DISTANCE, fac_id );
+    // the caller's answer for the same item and position, when it has one
+    if( zone_perf::legacy && dest_type != nullptr ) {
+        dest_type->reset();
+    }
+    if( dest_type == nullptr || !dest_type->has_value() ) {
+        const zone_type_id computed = mgr.get_near_zone_type_for_item( *it, you.pos_abs(),
+                                      MAX_VIEW_DISTANCE, fac_id );
+        if( dest_type == nullptr ) {
+            return sort_skip_item_at_dest( mgr, it, computed, src, fac_id );
+        }
+        *dest_type = computed;
+    }
+    return sort_skip_item_at_dest( mgr, it, **dest_type, src, fac_id );
+}
+
+static bool sort_skip_item_at_dest( const zone_manager &mgr, const item *it,
+                                    const zone_type_id &zt_id, const tripoint_abs_ms &src,
+                                    const faction_id &fac_id )
+{
     // Skip items already at their destination regardless of whether the zone
     // is bound to terrain or vehicle cargo. Delivery tries cargo first, so
     // items often land in vehicle storage even at terrain-bound zones (e.g.,
@@ -1245,6 +1267,8 @@ bool has_items_to_sort( Character &you, const tripoint_abs_ms &src,
     const zone_manager &mgr = zone_manager::get_manager();
     const faction_id fac_id = _fac_id( you );
     const tripoint_abs_ms &abspos = you.pos_abs();
+    // this scan changes nothing: filtered zones can answer once per item
+    const zone_perf::filter_memo_scope filter_memo;
 
     *pickup_failure = false;
 
@@ -1303,8 +1327,13 @@ bool has_items_to_sort( Character &you, const tripoint_abs_ms &src,
             }
         }
 
+        // same item, position and faction: reuse the answer above
+        std::optional<zone_type_id> known_dest;
+        if( !zone_perf::legacy ) {
+            known_dest = dest_zone_type_id;
+        }
         if( sort_skip_item( you, it, other_activity_items,
-                            zone_unload_options.ignore_favorite, src, spillable_skipped ) ) {
+                            zone_unload_options.ignore_favorite, src, spillable_skipped, &known_dest ) ) {
             continue;
         }
 

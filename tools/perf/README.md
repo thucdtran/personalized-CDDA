@@ -156,3 +156,32 @@ Probes: dropping N items on a tile, `find_item_by_uid` (hinted and stale),
 crafting-inventory rebuild and query, carrying and visiting N items, and the
 cost of one world turn with N inert items nearby or carried (should be k≈0).
 Use them before and after a change to show it actually changed the scaling.
+
+### Zone sorting in a large base (`tests/perf_zones_test.cpp`)
+
+```bash
+./tests/cata_test "perf_zone_sort_scaling"
+```
+
+```bash
+CATA_PERF_ZONE_LEGACY=1 ./tests/cata_test "perf_zone_sort_scaling"
+```
+
+```bash
+CATA_PERF_ZONE_DEBUG=1 CATA_PERF_ZONE_ONLY=20000,20,1 ./tests/cata_test "perf_zone_sort_scaling"
+```
+
+Builds a synthetic base (`tests/zone_base_fixture.*`): a 7×7 unsorted pile next
+to the avatar (who wears a backpack) and Z destination zones of 3×3 tiles
+(category zones plus `LOOT_CUSTOM` filters), then times the sort-loot activity.
+"scan" is the first dispatch (finding work); "per-turn" is the activity's time
+per player turn over `CATA_PERF_ZONE_TURNS` turns (default 40; walking is not
+timed). The unsortable variant leaves out the zones the pile could go to, so
+the scan has to look at every item.
+
+The first runs N = 1k–20k items at Z = 20 and Z = 10–50 at N = 5k. The second
+runs the same with the pre-change code paths (`src/zone_perf.h` kill switch) for
+before/after numbers. The third runs one configuration, printing each turn
+(N, Z, sortable 1/0), and is the one to profile.
+`zone_sort_equivalence_test.cpp` (not hidden) runs both code paths and compares
+every dispatch, the final item layout, messages and the next random roll.

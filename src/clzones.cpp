@@ -48,6 +48,7 @@
 #include "talker.h"
 #include "talker_zone.h"
 #include "study_zone_ui.h"
+#include "zone_perf.h"
 
 static const faction_id faction_your_followers( "your_followers" );
 
@@ -83,6 +84,101 @@ static const zone_type_id zone_type_STRIP_CORPSES( "STRIP_CORPSES" );
 static const zone_type_id zone_type_STUDY_ZONE( "STUDY_ZONE" );
 static const zone_type_id zone_type_UNLOAD_ALL( "UNLOAD_ALL" );
 
+bool zone_perf::legacy = false;
+
+namespace
+{
+struct zone_item_hash {
+    size_t operator()( const std::pair<const zone_data *, const item *> &k ) const {
+        return std::hash<const void *>()( k.first ) * 31 + std::hash<const void *>()( k.second );
+    }
+};
+int filter_memo_depth = 0;
+std::unordered_map<std::pair<const zone_data *, const item *>, bool, zone_item_hash>
+filter_memo_shared;
+
+using zone_tile_cache = std::unordered_map<std::string, std::unordered_set<tripoint_abs_ms>>;
+struct type_lookup_key {
+    const zone_tile_cache *cache;
+    zone_type_id type;
+    faction_id fac;
+    bool operator==( const type_lookup_key &o ) const {
+        return cache == o.cache && type == o.type && fac == o.fac;
+    }
+};
+struct type_lookup_hash {
+    size_t operator()( const type_lookup_key &k ) const {
+        return ( std::hash<const void *>()( k.cache ) * 31 + std::hash<zone_type_id>()( k.type ) ) * 31 +
+               std::hash<faction_id>()( k.fac );
+    }
+};
+std::unordered_map<type_lookup_key, zone_tile_cache::const_iterator, type_lookup_hash>
+type_lookup_memo;
+
+struct zone_type_fac_hash {
+    size_t operator()( const std::pair<zone_type_id, faction_id> &k ) const {
+        return std::hash<zone_type_id>()( k.first ) * 31 + std::hash<faction_id>()( k.second );
+    }
+};
+// zones (then vehicle zones) of a type and faction, in zone order
+std::unordered_map<std::pair<zone_type_id, faction_id>, std::vector<const zone_data *>,
+    zone_type_fac_hash> type_zones_memo;
+
+void drop_query_memos()
+{
+    filter_memo_shared.clear();
+    type_lookup_memo.clear();
+    type_zones_memo.clear();
+}
+} // namespace
+
+zone_perf::filter_memo_scope::filter_memo_scope()
+{
+    ++filter_memo_depth;
+}
+
+zone_perf::filter_memo_scope::~filter_memo_scope()
+{
+    if( --filter_memo_depth == 0 ) {
+        drop_query_memos();
+    }
+}
+
+static const std::unordered_set<tripoint_abs_ms> no_zone_points;
+
+// zone_data::make_type_hash( type, fac ), built in a reused buffer: the zone
+// queries look these up several times per item
+static const std::string &type_key( const zone_type_id &type, const faction_id &fac )
+{
+    thread_local std::string key;
+    key.assign( type.c_str() );
+    key += type_fac_hash_str;
+    key += fac.c_str();
+    return key;
+}
+
+static zone_tile_cache::const_iterator find_type( const zone_tile_cache &cache,
+        const zone_type_id &type, const faction_id &fac )
+{
+    if( zone_perf::legacy ) {
+        return cache.find( zone_data::make_type_hash( type, fac ) );
+    }
+    if( filter_memo_depth > 0 ) {
+        // the caches only change through cache_data, cache_vzones and clear,
+        // which drop this memo
+        const type_lookup_key key{ &cache, type, fac };
+        const auto found = type_lookup_memo.find( key );
+        if( found != type_lookup_memo.end() ) {
+            return found->second;
+        }
+        const zone_tile_cache::const_iterator it = cache.find( type_key( type, fac ) );
+        type_lookup_memo.emplace( key, it );
+        return it;
+    }
+    return cache.find( type_key( type, fac ) );
+}
+
+
 const std::vector<zone_type_id> ignorable_zone_types = {
     zone_type_AUTO_EAT,
     zone_type_AUTO_DRINK,
@@ -112,6 +208,7 @@ void zone_manager::clear()
     // Do not clear types since it is needed for the next games.
     area_cache.clear();
     vzone_cache.clear();
+    drop_query_memos();
     filter_cache.clear();
 }
 
@@ -1013,12 +1110,13 @@ bool zone_manager::has_type( const zone_type_id &type ) const
 
 bool zone_manager::has_defined( const zone_type_id &type, const faction_id &fac ) const
 {
-    const auto &type_iter = area_cache.find( zone_data::make_type_hash( type, fac ) );
+    const auto &type_iter = find_type( area_cache, type, fac );
     return type_iter != area_cache.end();
 }
 
 void zone_manager::cache_data( bool update_avatar )
 {
+    drop_query_memos();
     area_cache.clear();
     avatar &player_character = get_avatar();
     tripoint_abs_ms cached_shift = player_character.pos_abs();
@@ -1074,6 +1172,8 @@ void zone_manager::cache_avatar_location()
 
 void zone_manager::cache_vzones( map *pmap )
 {
+    // vehicle zones are rebuilt: remembered answers may name dead zones
+    drop_query_memos();
     vzone_cache.clear();
     map &here = pmap == nullptr ? get_map() : *pmap;
     auto vzones = here.get_vehicle_zones( here.get_abs_sub().z() );
@@ -1095,12 +1195,12 @@ void zone_manager::cache_vzones( map *pmap )
     }
 }
 
-std::unordered_set<tripoint_abs_ms> zone_manager::get_point_set( const zone_type_id &type,
+const std::unordered_set<tripoint_abs_ms> &zone_manager::get_point_set( const zone_type_id &type,
         const faction_id &fac ) const
 {
-    const auto &type_iter = area_cache.find( zone_data::make_type_hash( type, fac ) );
+    const auto &type_iter = find_type( area_cache, type, fac );
     if( type_iter == area_cache.end() ) {
-        return std::unordered_set<tripoint_abs_ms>();
+        return no_zone_points;
     }
 
     return type_iter->second;
@@ -1154,13 +1254,13 @@ std::unordered_set<tripoint_bub_ms> zone_manager::get_point_set_loot( const trip
     return res;
 }
 
-std::unordered_set<tripoint_abs_ms> zone_manager::get_vzone_set( const zone_type_id &type,
+const std::unordered_set<tripoint_abs_ms> &zone_manager::get_vzone_set( const zone_type_id &type,
         const faction_id &fac ) const
 {
     //Only regenerate the vehicle zone cache if any vehicles have moved
-    const auto &type_iter = vzone_cache.find( zone_data::make_type_hash( type, fac ) );
+    const auto &type_iter = find_type( vzone_cache, type, fac );
     if( type_iter == vzone_cache.end() ) {
-        return std::unordered_set<tripoint_abs_ms>();
+        return no_zone_points;
     }
 
     return type_iter->second;
@@ -1169,14 +1269,14 @@ std::unordered_set<tripoint_abs_ms> zone_manager::get_vzone_set( const zone_type
 bool zone_manager::has_terrain( const zone_type_id &type, const tripoint_abs_ms &where,
                                 const faction_id &fac ) const
 {
-    const auto &it = area_cache.find( zone_data::make_type_hash( type, fac ) );
+    const auto &it = find_type( area_cache, type, fac );
     return it != area_cache.end() && it->second.count( where ) > 0;
 }
 
 bool zone_manager::has_vehicle( const zone_type_id &type, const tripoint_abs_ms &where,
                                 const faction_id &fac ) const
 {
-    const auto &it = vzone_cache.find( zone_data::make_type_hash( type, fac ) );
+    const auto &it = find_type( vzone_cache, type, fac );
     return it != vzone_cache.end() && it->second.count( where ) > 0;
 }
 
@@ -1189,6 +1289,28 @@ bool zone_manager::has( const zone_type_id &type, const tripoint_abs_ms &where,
 bool zone_manager::has_near( const zone_type_id &type, const tripoint_abs_ms &where, int range,
                              const faction_id &fac ) const
 {
+    if( zone_perf::legacy ) {
+        // the pre-change cost: each query copied both tile sets
+        const std::unordered_set<tripoint_abs_ms> point_set = get_point_set( type, fac );
+        for( const tripoint_abs_ms &point : point_set ) {
+            if( square_dist( point, where ) <= range ) {
+                return true;
+            }
+        }
+        const std::unordered_set<tripoint_abs_ms> vzone_set = get_vzone_set( type, fac );
+        for( const tripoint_abs_ms &point : vzone_set ) {
+            if( point.z() == where.z() ) {
+                if( square_dist( point, where ) <= range ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if( range == 0 ) {
+        // square_dist is 3D Chebyshev: within 0 means the tile itself
+        return has( type, where, fac );
+    }
     const auto &point_set = get_point_set( type, fac );
     for( const tripoint_abs_ms &point : point_set ) {
         if( square_dist( point, where ) <= range ) {
@@ -1333,36 +1455,198 @@ bool zone_manager::custom_loot_has( const tripoint_abs_ms &where, const item *it
 std::unordered_set<tripoint_abs_ms> zone_manager::get_near( const zone_type_id &type,
         const tripoint_abs_ms &where, int range, const item *it, const faction_id &fac ) const
 {
-    const auto &point_set = get_point_set( type, fac );
     std::unordered_set<tripoint_abs_ms> near_point_set;
-    // filtered zone answers the same for every tile it covers, and one zone can
-    // cover hundreds of them
-    std::unordered_map<const zone_data *, bool> filter_memo;
+    near_points( type, where, range, it, fac, &near_point_set );
+    return near_point_set;
+}
 
-    for( const tripoint_abs_ms &point : point_set ) {
-        if( square_dist( point, where ) <= range ) {
-            if( ( type != zone_type_LOOT_CUSTOM && type != zone_type_LOOT_ITEM_GROUP ) ||
-                ( it != nullptr && custom_loot_has( point, it, type, fac, std::nullopt,
-                                                    &filter_memo ) ) ) {
-                near_point_set.insert( point );
-            }
-        }
-    }
+bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms &where,
+                                int range, const item *it, const faction_id &fac,
+                                std::unordered_set<tripoint_abs_ms> *out ) const
+{
+    const bool filtered = type == zone_type_LOOT_CUSTOM || type == zone_type_LOOT_ITEM_GROUP;
+    if( zone_perf::legacy ) {
+        const std::unordered_set<tripoint_abs_ms> point_set = get_point_set( type, fac );
+        std::unordered_set<tripoint_abs_ms> near_point_set;
+        // filtered zone answers the same for every tile it covers, and one zone can
+        // cover hundreds of them
+        std::unordered_map<const zone_data *, bool> filter_memo;
 
-    const auto &vzone_set = get_vzone_set( type, fac );
-    for( const tripoint_abs_ms &point : vzone_set ) {
-        if( point.z() == where.z() ) {
+        for( const tripoint_abs_ms &point : point_set ) {
             if( square_dist( point, where ) <= range ) {
-                if( ( type != zone_type_LOOT_CUSTOM && type != zone_type_LOOT_ITEM_GROUP ) ||
+                if( !filtered ||
                     ( it != nullptr && custom_loot_has( point, it, type, fac, std::nullopt,
                                                         &filter_memo ) ) ) {
                     near_point_set.insert( point );
                 }
             }
         }
+
+        const std::unordered_set<tripoint_abs_ms> vzone_set = get_vzone_set( type, fac );
+        for( const tripoint_abs_ms &point : vzone_set ) {
+            if( point.z() == where.z() ) {
+                if( square_dist( point, where ) <= range ) {
+                    if( !filtered ||
+                        ( it != nullptr && custom_loot_has( point, it, type, fac, std::nullopt,
+                                                            &filter_memo ) ) ) {
+                        near_point_set.insert( point );
+                    }
+                }
+            }
+        }
+        const bool any = !near_point_set.empty();
+        if( out != nullptr ) {
+            *out = std::move( near_point_set );
+        }
+        return any;
     }
 
-    return near_point_set;
+    // Filtered types: custom_loot_has( point ) scanned every zone (and asked the
+    // map for its vehicle zones) for every tile. Gather the zones of this type
+    // and faction once, at the moment custom_loot_has would first have asked
+    // the map for vehicle zones, then test only those per tile, in the same
+    // order, with the same per-zone memo: the same filters run in the same
+    // order and the same tiles match.
+    map &here = get_map();
+    bool zones_gathered = false;
+    std::vector<const zone_data *> type_zones;
+    std::unordered_map<const zone_data *, bool> filter_memo;
+    const auto tile_matches = [&]( const tripoint_abs_ms & point ) {
+        if( !zones_gathered ) {
+            zones_gathered = true;
+            const auto memo_key = std::make_pair( type, fac );
+            const auto memo = filter_memo_depth > 0 ? type_zones_memo.find( memo_key ) :
+                              type_zones_memo.end();
+            if( memo != type_zones_memo.end() ) {
+                // gathered earlier in this unchanging stretch; asking the map
+                // again would refresh nothing
+                type_zones = memo->second;
+            } else {
+                // may rebuild the vehicle zone cache (and drop the memos)
+                const std::vector<zone_data *> vzones = here.get_vehicle_zones( here.get_abs_sub().z() );
+                for( const zone_data &zone : zones ) {
+                    if( zone.get_type() == type && zone.get_faction() == fac ) {
+                        type_zones.push_back( &zone );
+                    }
+                }
+                for( const zone_data *zone : vzones ) {
+                    if( zone->get_type() == type && zone->get_faction() == fac ) {
+                        type_zones.push_back( zone );
+                    }
+                }
+                if( filter_memo_depth > 0 ) {
+                    type_zones_memo.emplace( memo_key, type_zones );
+                }
+            }
+        }
+        for( const zone_data *zone : type_zones ) {
+            if( !zone->has_inside( point ) ) {
+                continue;
+            }
+            if( !zone->get_enabled() ) {
+                continue;
+            }
+            const auto cached = filter_memo.find( zone );
+            if( cached != filter_memo.end() ) {
+                if( cached->second ) {
+                    return true;
+                }
+                continue;
+            }
+            if( filter_memo_depth > 0 ) {
+                const auto shared = filter_memo_shared.find( { zone, it } );
+                if( shared != filter_memo_shared.end() ) {
+                    filter_memo.emplace( zone, shared->second );
+                    if( shared->second ) {
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            // as custom_loot_has
+            item const *const check_it = it->this_or_single_content();
+            const loot_options &options = dynamic_cast<const loot_options &>( zone->get_options() );
+            const std::string filter_string = options.get_mark();
+            bool has = false;
+            if( type == zone_type_LOOT_CUSTOM ) {
+                const std::function<bool( const item & )> &z = cached_item_filter( filter_string );
+                has = z( *check_it ) || ( check_it != it && z( *it ) );
+            } else if( type == zone_type_LOOT_ITEM_GROUP ) {
+                has = item_group::group_contains_item( item_group_id( filter_string ),
+                                                       check_it->typeId() ) ||
+                      ( check_it != it &&
+                        item_group::group_contains_item( item_group_id( filter_string ),
+                                it->typeId() ) );
+            }
+            filter_memo.emplace( zone, has );
+            if( filter_memo_depth > 0 ) {
+                filter_memo_shared.emplace( std::make_pair( zone, it ), has );
+            }
+            if( has ) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    bool any = false;
+    if( range == 0 ) {
+        // only the tile itself is in range (square_dist is 3D Chebyshev): look it
+        // up instead of walking every tile of the type. Same tests, same order
+        if( get_point_set( type, fac ).count( where ) > 0 &&
+            ( !filtered || ( it != nullptr && tile_matches( where ) ) ) ) {
+            any = true;
+            if( out == nullptr ) {
+                return true;
+            }
+            out->insert( where );
+        }
+        if( get_vzone_set( type, fac ).count( where ) > 0 &&
+            ( !filtered || ( it != nullptr && tile_matches( where ) ) ) ) {
+            any = true;
+            if( out == nullptr ) {
+                return true;
+            }
+            out->insert( where );
+        }
+        return any;
+    }
+    for( const tripoint_abs_ms &point : get_point_set( type, fac ) ) {
+        if( square_dist( point, where ) <= range ) {
+            if( !filtered || ( it != nullptr && tile_matches( point ) ) ) {
+                any = true;
+                if( out == nullptr ) {
+                    return true;
+                }
+                out->insert( point );
+            }
+        }
+    }
+
+    // custom_loot_has would first ask the map for vehicle zones inside this
+    // loop, and that can rebuild vzone_cache: iterate a snapshot then, as before
+    std::unordered_set<tripoint_abs_ms> vzone_snapshot;
+    const bool may_rebuild = filtered && it != nullptr && !zones_gathered &&
+                             here.check_vehicle_zones( here.get_abs_sub().z() );
+    if( may_rebuild ) {
+        vzone_snapshot = get_vzone_set( type, fac );
+    }
+    const std::unordered_set<tripoint_abs_ms> &vzone_set = may_rebuild ? vzone_snapshot :
+            get_vzone_set( type, fac );
+    for( const tripoint_abs_ms &point : vzone_set ) {
+        if( point.z() == where.z() ) {
+            if( square_dist( point, where ) <= range ) {
+                if( !filtered || ( it != nullptr && tile_matches( point ) ) ) {
+                    any = true;
+                    if( out == nullptr ) {
+                        return true;
+                    }
+                    out->insert( point );
+                }
+            }
+        }
+    }
+    return any;
 }
 
 std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &type,
@@ -1374,7 +1658,12 @@ std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &ty
 
     tripoint_abs_ms nearest_pos( INT_MIN, INT_MIN, INT_MIN );
     int nearest_dist = range + 1;
-    const std::unordered_set<tripoint_abs_ms> &point_set = get_point_set( type, fac );
+    std::unordered_set<tripoint_abs_ms> legacy_copy;
+    if( zone_perf::legacy ) {
+        legacy_copy = get_point_set( type, fac );
+    }
+    const std::unordered_set<tripoint_abs_ms> &point_set = zone_perf::legacy ? legacy_copy :
+            get_point_set( type, fac );
     for( const tripoint_abs_ms &p : point_set ) {
         int cur_dist = square_dist( p, where );
         if( cur_dist < nearest_dist ) {
@@ -1386,7 +1675,12 @@ std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &ty
         }
     }
 
-    const std::unordered_set<tripoint_abs_ms> &vzone_set = get_vzone_set( type, fac );
+    std::unordered_set<tripoint_abs_ms> legacy_vcopy;
+    if( zone_perf::legacy ) {
+        legacy_vcopy = get_vzone_set( type, fac );
+    }
+    const std::unordered_set<tripoint_abs_ms> &vzone_set = zone_perf::legacy ? legacy_vcopy :
+            get_vzone_set( type, fac );
     for( const tripoint_abs_ms &p : vzone_set ) {
         int cur_dist = square_dist( p, where );
         if( cur_dist < nearest_dist ) {
@@ -1409,12 +1703,12 @@ zone_type_id zone_manager::get_near_zone_type_for_item( const item &it,
     const item_category &cat = it.get_category_of_contents();
 
     if( has_near( zone_type_LOOT_CUSTOM, where, range, fac ) ) {
-        if( !get_near( zone_type_LOOT_CUSTOM, where, range, &it, fac ).empty() ) {
+        if( near_points( zone_type_LOOT_CUSTOM, where, range, &it, fac, nullptr ) ) {
             return zone_type_LOOT_CUSTOM;
         }
     }
     if( has_near( zone_type_LOOT_ITEM_GROUP, where, range, fac ) ) {
-        if( !get_near( zone_type_LOOT_ITEM_GROUP, where, range, &it, fac ).empty() ) {
+        if( near_points( zone_type_LOOT_ITEM_GROUP, where, range, &it, fac, nullptr ) ) {
             return zone_type_LOOT_ITEM_GROUP;
         }
     }
@@ -1477,29 +1771,29 @@ zone_type_id zone_manager::get_near_zone_type_for_item( const item &it,
         if( it_food.valid() ) {
             if( it_food->get_comestible()->comesttype == "DRINK" ) {
                 if( perishable && has_near( zone_type_LOOT_PDRINK, where, range, fac ) ) {
-                    if( !get_near( zone_type_LOOT_PDRINK, where, range, &it, fac ).empty() ) {
+                    if( near_points( zone_type_LOOT_PDRINK, where, range, &it, fac, nullptr ) ) {
                         return zone_type_LOOT_PDRINK;
                     }
                 } else if( has_near( zone_type_LOOT_DRINK, where, range, fac ) ) {
-                    if( !get_near( zone_type_LOOT_DRINK, where, range, &it, fac ).empty() ) {
+                    if( near_points( zone_type_LOOT_DRINK, where, range, &it, fac, nullptr ) ) {
                         return zone_type_LOOT_DRINK;
                     }
                 }
             }
 
             if( perishable && has_near( zone_type_LOOT_PFOOD, where, range, fac ) ) {
-                if( !get_near( zone_type_LOOT_PFOOD, where, range, &it, fac ).empty() ) {
+                if( near_points( zone_type_LOOT_PFOOD, where, range, &it, fac, nullptr ) ) {
                     return zone_type_LOOT_PFOOD;
                 }
             }
         }
-        if( !get_near( zone_type_LOOT_FOOD, where, range, &it, fac ).empty() ) {
+        if( near_points( zone_type_LOOT_FOOD, where, range, &it, fac, nullptr ) ) {
             return zone_type_LOOT_FOOD;
         }
     }
 
     if( has_near( zone_type_LOOT_DEFAULT, where, range, fac ) ) {
-        if( !get_near( zone_type_LOOT_DEFAULT, where, range, &it, fac ).empty() ) {
+        if( near_points( zone_type_LOOT_DEFAULT, where, range, &it, fac, nullptr ) ) {
             return zone_type_LOOT_DEFAULT;
         }
     }
