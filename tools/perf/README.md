@@ -156,3 +156,14 @@ Probes: dropping N items on a tile, `find_item_by_uid` (hinted and stale),
 crafting-inventory rebuild and query, carrying and visiting N items, and the
 cost of one world turn with N inert items nearby or carried (should be k≈0).
 Use them before and after a change to show it actually changed the scaling.
+
+Item-list menus (`tests/perf_aim_test.cpp`): `./tests/cata_test "perf_aim_scaling"`
+times the advanced inventory manager (open a pane, re-sort, filter, move one
+item and refresh) on one tile, all nine tiles, a container and vehicle cargo,
+plus the container examine menu, the pickup menu and the `V` list, at 1k, 4k
+and 16k items that are identical, of 10 kinds, labelled (no two stack) or two
+interleaved variants. `CATA_PERF_AIM_NS=500,2000` changes the item counts,
+`CATA_PERF_AIM_SECTION=1|2|3` runs one group, and `CATA_PERF_AIM_REFERENCE=1`
+times the original code paths (the kill switches in `src/display_stack_key.h`
+and `item_tab_data::use_name_index` off) for before/after numbers from one
+binary. In the game, `CATA_NO_DISPLAY_STACK_KEY=1` turns the stacking key off.
