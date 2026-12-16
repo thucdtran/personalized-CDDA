@@ -138,6 +138,13 @@ template <typename T, typename W> struct weighted_list {
             }
         }
         const T *pick() const {
+            // no draw when there is nothing to pick: callers (e.g. every
+            // default-constructed item) would otherwise consume a number from
+            // the world RNG, so whether a temporary was built would shift the
+            // whole simulation's random stream
+            if( total_weight <= 0 ) {
+                return nullptr;
+            }
             return pick( rng_bits() );
         }
 
@@ -155,6 +162,10 @@ template <typename T, typename W> struct weighted_list {
             }
         }
         T *pick() {
+            // see the const overload
+            if( total_weight <= 0 ) {
+                return nullptr;
+            }
             return pick( rng_bits() );
         }
 

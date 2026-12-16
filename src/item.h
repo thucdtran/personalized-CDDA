@@ -3737,7 +3737,7 @@ class item
         int player_id = -1;        // Only give a mission to the right player!
         int wetness = 0;           // Turns until this item is completely dry.
 
-        int seed = rng( 0, INT_MAX );  // A random seed for layering and other options
+        int seed = rng_item_seed();  // A random seed for layering and other options
 
         harvest_drop_type_id dropped_from =
             harvest_drop_type_id::NULL_ID(); // The drop type this item spawned from

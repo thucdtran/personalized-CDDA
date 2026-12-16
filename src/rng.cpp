@@ -2,7 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <dlfcn.h>
+#include <execinfo.h>
+#endif
 
 #include "calendar.h"
 #include "cata_assert.h"
@@ -204,17 +210,112 @@ cata_default_random_engine::result_type rng_get_first_seed()
     return static_cast<cata_default_random_engine::result_type>( seed );
 }
 
+namespace
+{
+bool rng_tracing = false;
+} // namespace
+
+std::vector<rng_trace_entry> &rng_trace()
+{
+    static std::vector<rng_trace_entry> trace;
+    return trace;
+}
+
+void rng_trace_enable( bool enable )
+{
+    rng_tracing = enable;
+}
+
+std::ptrdiff_t rng_trace_base_offset()
+{
+#if defined(__linux__) || defined(__APPLE__)
+    Dl_info info;
+    if( dladdr( reinterpret_cast<void *>( &rng_trace_enable ), &info ) != 0 ) {
+        return reinterpret_cast<std::ptrdiff_t>( info.dli_fbase );
+    }
+#endif
+    return 0;
+}
+
+static void rng_trace_record( const cata_default_random_engine &eng )
+{
+    rng_trace_entry e{};
+    cata_default_random_engine copy = eng;
+    // the next value is a function of the state alone
+    e.state = static_cast<unsigned int>( copy() );
+    e.turn = to_turns<int>( calendar::turn - calendar::turn_zero );
+#if defined(__linux__) || defined(__APPLE__)
+    static const std::ptrdiff_t base = rng_trace_base_offset();
+    std::array<void *, 12> raw{};
+    const int n = backtrace( raw.data(), static_cast<int>( raw.size() ) );
+    // skip this function and rng_get_engine
+    for( int i = 2; i < n && i - 2 < static_cast<int>( e.frames.size() ); ++i ) {
+        e.frames[i - 2] = reinterpret_cast<std::ptrdiff_t>( raw[i] ) - base;
+    }
+#endif
+    rng_trace().push_back( e );
+}
+
 cata_default_random_engine &rng_get_engine()
 {
     // NOLINTNEXTLINE(cata-determinism)
     static cata_default_random_engine eng( rng_get_first_seed() );
+    if( rng_tracing ) {
+        rng_trace_record( eng );
+    }
     return eng;
+}
+
+static cata_default_random_engine &rng_item_seed_engine()
+{
+    // NOLINTNEXTLINE(cata-determinism)
+    static cata_default_random_engine eng( rng_get_first_seed() ^ 0x5eed17e3U );
+    return eng;
+}
+
+int rng_item_seed()
+{
+    static std::uniform_int_distribution<int> dist( 0, INT_MAX );
+    return dist( rng_item_seed_engine() );
+}
+
+static cata_default_random_engine &rng_cosmetic_engine()
+{
+    // thread_local: the sound effect thread uses it too
+    // NOLINTNEXTLINE(cata-determinism)
+    thread_local cata_default_random_engine eng( rng_get_first_seed() ^ 0xc05e71c5U );
+    return eng;
+}
+
+double rng_cosmetic_float( double lo, double hi )
+{
+    if( lo > hi ) {
+        std::swap( lo, hi );
+    }
+    std::uniform_real_distribution<double> dist( lo, hi );
+    return dist( rng_cosmetic_engine() );
+}
+
+int rng_cosmetic( int lo, int hi )
+{
+    if( lo > hi ) {
+        std::swap( lo, hi );
+    }
+    std::uniform_int_distribution<int> dist( lo, hi );
+    return dist( rng_cosmetic_engine() );
+}
+
+unsigned int rng_cosmetic_bits()
+{
+    std::uniform_int_distribution<unsigned int> dist;
+    return dist( rng_cosmetic_engine() );
 }
 
 void rng_set_engine_seed( unsigned int seed )
 {
     if( seed != 0 ) {
         rng_get_engine().seed( seed );
+        rng_item_seed_engine().seed( seed ^ 0x5eed17e3U );
     }
 }
 
