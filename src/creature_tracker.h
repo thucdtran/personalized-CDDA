@@ -133,6 +133,11 @@ class creature_tracker
             dirty_ = true;
         }
 
+        // If the creature is in the tracker.
+        bool is_present( Creature *creature ) const;
+        // The original lookup, kept as the reference for is_present (tests compare them).
+        bool is_present_by_lookup( const Creature *creature ) const;
+
     private:
         /** Remove the monsters entry in @ref monsters_by_location */
         void remove_from_location_map( const monster &critter );
@@ -141,8 +146,14 @@ class creature_tracker
 
         void rebuild_cache();
 
-        // If the creature is in the tracker.
-        bool is_present( Creature *creature ) const;
+        // All writes to monsters_by_location go through these, so that each
+        // monster's tracker_loc stays in step with the map.
+        void loc_set( const tripoint_abs_ms &pos, const shared_ptr_fast<monster> &mon );
+        void loc_erase( std::unordered_map<tripoint_abs_ms, shared_ptr_fast<monster>>::iterator it );
+        void loc_clear();
+        void loc_added( monster &mon, const tripoint_abs_ms &pos );
+        void loc_removed( monster &mon );
+
 
         std::list<shared_ptr_fast<npc>> active_npc; // NOLINT(cata-serialize)
         std::vector<shared_ptr_fast<monster>> monsters_list;

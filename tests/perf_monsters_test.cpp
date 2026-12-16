@@ -9,12 +9,15 @@
 //   CATA_PERF_VERBOSE=1                  print the cata_timer breakdown per count
 //
 // The scene mimics a city fight: an avatar standing still, N hostile monsters
-// spread 12..45 tiles around them, half of them ferals (PARROT_AT_DANGER with
+// spread 15..47 tiles around them, half of them ferals (PARROT_AT_DANGER with
 // cooldown 0), and a few fires burning between them. The real game loop
 // (game::do_turn) runs, so monster planning, movement, special attacks and
 // effects are all measured as the game runs them.
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <stdexcept>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -84,14 +87,14 @@ std::vector<std::string> mix_from_env()
              "mon_zombie_tough", "mon_feral_human_crowbar" };
 }
 
-// Deterministic spread of n spots 12..45 tiles from center, on free tiles.
+// Deterministic spread of n spots 15..47 tiles from center, on free tiles.
 std::vector<tripoint_bub_ms> monster_spots( const tripoint_bub_ms &center, int n )
 {
     std::vector<tripoint_bub_ms> out;
     map &here = get_map();
     for( int i = 0; static_cast<int>( out.size() ) < n && i < n * 50; ++i ) {
         const double angle = i * 2.399963; // golden angle
-        const double r = 12.0 + std::fmod( i * 7.31, 33.0 );
+        const double r = 15.0 + std::fmod( i * 7.31, 32.0 );
         const tripoint_bub_ms p = center + tripoint( static_cast<int>( std::lround( r * std::cos(
                                       angle ) ) ), static_cast<int>( std::lround( r * std::sin( angle ) ) ), 0 );
         if( !here.inbounds( p ) || !here.passable( p ) ||
@@ -109,7 +112,9 @@ struct mon_run {
     double monmove_ms = 0;
 };
 
-mon_run run_monster_scene( int n, int turns, bool fire, bool walls )
+// Builds the scene: cleared map, avatar at center, optional walls and fires,
+// n monsters. Returns the number placed.
+int build_monster_scene( int n, bool fire, bool walls )
 {
     g->ensure_gamemode();
     clear_avatar();
@@ -144,37 +149,47 @@ mon_run run_monster_scene( int n, int turns, bool fire, bool walls )
     for( size_t i = 0; i < spots.size(); ++i ) {
         spawn_test_monster( mix[i % mix.size()], spots[i] );
     }
+    return static_cast<int>( spots.size() );
+}
 
-    avatar &u = get_avatar();
-    u.assign_activity( wait_activity_actor( time_duration::from_turns( turns + 10 ) ) );
-    // warm-up turn (first flood fill, caches)
-    g->do_turn();
-    cata_timer::reset_stats();
-    double total = 0;
-    for( int t = 0; t < turns; ++t ) {
-        u.set_all_parts_hp_to_max();
-        u.set_stamina( u.get_stamina_max() );
-        if( !u.activity ) {
-            u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
-        }
-        const auto start = std::chrono::steady_clock::now();
-        try {
-            g->do_turn();
-        } catch( const std::runtime_error & ) {
-            // the wait got interrupted and the loop asked for input
-            u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
-        }
-        total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
-                 start ).count();
-    }
+// Rounds of at most 10 turns, each on a freshly built scene, so the monsters
+// (15+ tiles away at the start) never get to kill the avatar.
+mon_run run_monster_scene( int n, int turns, bool fire, bool walls )
+{
+    constexpr int round_turns = 10;
     mon_run r;
-    r.n = static_cast<int>( spots.size() );
-    r.turn_ms = total / turns;
-    r.monmove_ms = static_cast<double>( cata_timer::compute_time_us_path( { "Game Turn", "monmove" } ) )
-                   / 1000.0 / turns;
-    if( std::getenv( "CATA_PERF_VERBOSE" ) ) {
-        printf( "--- breakdown N=%d ---\n%s\n", r.n, cata_timer::stats_report( 1.0 ).c_str() );
+    double total = 0;
+    uint64_t monmove_us = 0;
+    for( int done = 0; done < turns; done += round_turns ) {
+        r.n = build_monster_scene( n, fire, walls );
+        avatar &u = get_avatar();
+        u.assign_activity( wait_activity_actor( time_duration::from_turns( round_turns + 10 ) ) );
+        // warm-up turn (first flood fill, caches)
+        g->do_turn();
+        cata_timer::reset_stats();
+        const int this_round = std::min( round_turns, turns - done );
+        for( int t = 0; t < this_round; ++t ) {
+            u.set_stamina( u.get_stamina_max() );
+            if( !u.activity ) {
+                u.assign_activity( wait_activity_actor( time_duration::from_turns( round_turns ) ) );
+            }
+            const auto start = std::chrono::steady_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+                // the wait got interrupted and the loop asked for input
+            }
+            total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                     start ).count();
+        }
+        monmove_us += cata_timer::compute_time_us_path( { "Game Turn", "monmove" } );
+        if( std::getenv( "CATA_PERF_VERBOSE" ) && done == 0 ) {
+            printf( "--- breakdown N=%d (first round) ---\n%s\n", r.n,
+                    cata_timer::stats_report( 1.0 ).c_str() );
+        }
     }
+    r.turn_ms = total / turns;
+    r.monmove_ms = static_cast<double>( monmove_us ) / 1000.0 / turns;
     return r;
 }
 

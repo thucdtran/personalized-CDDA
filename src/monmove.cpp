@@ -37,6 +37,7 @@
 #include "monfaction.h"
 #include "mongroup.h"
 #include "monster_oracle.h"
+#include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"
@@ -108,6 +109,8 @@ static const ter_str_id ter_t_lava( "t_lava" );
 static const ter_str_id ter_t_pit( "t_pit" );
 static const ter_str_id ter_t_pit_glass( "t_pit_glass" );
 static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
+
+bool monster_perf::reference_paths = false;
 
 bool monster::is_immune_field( const field_type_id &fid ) const
 {
@@ -371,12 +374,15 @@ bool monster::can_move_to( const tripoint_bub_ms &p ) const
     return can_reach_to( p ) && will_move_to( p );
 }
 
-float monster::rate_target( Creature &c, float best, bool smart ) const
+// known_seen: the caller has just checked self.sees( here, c ) and nothing has
+// changed since, so asking again would give the same answer.
+static float rate_target_impl( const monster &self, Creature &c, float best, bool smart,
+                               bool known_seen )
 {
     const map &here = get_map();
 
     const FastDistanceApproximation d =
-        rl_dist_fast( pos_bub( here ), c.pos_bub( here ) );
+        rl_dist_fast( self.pos_bub( here ), c.pos_bub( here ) );
     if( d <= 0 ) {
         return FLT_MAX;
     }
@@ -386,7 +392,7 @@ float monster::rate_target( Creature &c, float best, bool smart ) const
         return FLT_MAX;
     }
 
-    if( !sees( here, c ) ) {
+    if( ( !known_seen || monster_perf::reference_paths ) && !self.sees( here, c ) ) {
         return FLT_MAX;
     }
 
@@ -398,7 +404,7 @@ float monster::rate_target( Creature &c, float best, bool smart ) const
     monster *mon = dynamic_cast<monster *>( &c );
     // Their attitude to us and not ours to them, so that bobcats won't get gunned
     // down
-    if( mon != nullptr && mon->attitude_to( *this ) == Attitude::HOSTILE ) {
+    if( mon != nullptr && mon->attitude_to( self ) == Creature::Attitude::HOSTILE ) {
         power += 2;
     }
 
@@ -407,6 +413,11 @@ float monster::rate_target( Creature &c, float best, bool smart ) const
     }
 
     return FLT_MAX;
+}
+
+float monster::rate_target( Creature &c, float best, bool smart ) const
+{
+    return rate_target_impl( *this, c, best, smart, false );
 }
 
 struct monster_plan {
@@ -512,6 +523,11 @@ void monster::anger_cub_threatened( monster_plan &mon_plan )
         // return early, not angered by cubs being threatened
         return;
     }
+    // Without a baby type nothing below can match: the loop has no effect.
+    if( !monster_perf::reference_paths && type->baby_type.baby_monster.is_null() &&
+        type->baby_type.baby_monster_group.is_null() ) {
+        return;
+    }
 
     for( monster &tmp : g->all_monsters() ) {
         bool is_baby = false;
@@ -573,8 +589,8 @@ void monster::plan( bool check_moving_vehicles )
     if( friendly == 0 &&
         seen_levels.test( player_character.posz() + OVERMAP_DEPTH ) &&
         sees( here, player_character ) ) {
-        mon_plan.dist =
-            rate_target( player_character, mon_plan.dist, mon_plan.smart_planning );
+        mon_plan.dist = rate_target_impl( *this, player_character, mon_plan.dist,
+                                          mon_plan.smart_planning, true );
         mon_plan.fleeing = mon_plan.fleeing || is_fleeing( player_character );
         mon_plan.target = &player_character;
         if( !mon_plan.fleeing && anger <= 20 ) {

@@ -20,6 +20,7 @@
 #include "maptile_fwd.h"
 #include "mongroup.h"
 #include "monster.h"
+#include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
 #include "point.h"
@@ -98,7 +99,7 @@ bool creature_tracker::add( const shared_ptr_fast<monster> &critter_ptr )
     }
 
     monsters_list.emplace_back( critter_ptr );
-    monsters_by_location[critter.pos_abs()] = critter_ptr;
+    loc_set( critter.pos_abs(), critter_ptr );
     return true;
 }
 
@@ -135,8 +136,11 @@ bool creature_tracker::update_pos( const monster &critter, const tripoint_abs_ms
         return ptr.get() == &critter;
     } );
     if( iter != monsters_list.end() ) {
-        monsters_by_location.erase( old_pos );
-        monsters_by_location[new_pos] = *iter;
+        if( const auto old_iter = monsters_by_location.find( old_pos );
+            old_iter != monsters_by_location.end() ) {
+            loc_erase( old_iter );
+        }
+        loc_set( new_pos, *iter );
         return true;
     } else {
         // We're changing the x/y/z coordinates of a zombie that hasn't been added
@@ -153,7 +157,7 @@ void creature_tracker::remove_from_location_map( const monster &critter )
 {
     const auto pos_iter = monsters_by_location.find( critter.pos_abs() );
     if( pos_iter != monsters_by_location.end() && pos_iter->second.get() == &critter ) {
-        monsters_by_location.erase( pos_iter );
+        loc_erase( pos_iter );
         return;
     }
 
@@ -164,7 +168,7 @@ void creature_tracker::remove_from_location_map( const monster &critter )
         return v.second.get() == &critter;
     } );
     if( iter != monsters_by_location.end() ) {
-        monsters_by_location.erase( iter );
+        loc_erase( iter );
     }
 }
 
@@ -187,7 +191,7 @@ void creature_tracker::remove( const monster &critter )
 void creature_tracker::clear()
 {
     monsters_list.clear();
-    monsters_by_location.clear();
+    loc_clear();
     removed_this_turn_.clear();
     creatures_by_zone_and_faction_.clear();
     invalidate_reachability_cache();
@@ -195,13 +199,90 @@ void creature_tracker::clear()
 
 void creature_tracker::rebuild_cache()
 {
-    monsters_by_location.clear();
+    loc_clear();
     for( const shared_ptr_fast<monster> &mon_ptr : monsters_list ) {
-        monsters_by_location[mon_ptr->pos_abs()] = mon_ptr;
+        loc_set( mon_ptr->pos_abs(), mon_ptr );
     }
 }
 
+void creature_tracker::loc_added( monster &mon, const tripoint_abs_ms &pos )
+{
+    if( mon.tracker_loc.count++ == 0 ) {
+        mon.tracker_loc.key = pos;
+    }
+}
+
+void creature_tracker::loc_removed( monster &mon )
+{
+    if( --mon.tracker_loc.count == 1 ) {
+        // Was filed under two keys, now one: find which one is left. Only
+        // happens if the map was already inconsistent, so it's rare.
+        for( const auto &[pos, ptr] : monsters_by_location ) {
+            if( ptr.get() == &mon ) {
+                mon.tracker_loc.key = pos;
+                break;
+            }
+        }
+    }
+}
+
+void creature_tracker::loc_set( const tripoint_abs_ms &pos, const shared_ptr_fast<monster> &mon )
+{
+    shared_ptr_fast<monster> &slot = monsters_by_location[pos];
+    if( slot == mon ) {
+        return;
+    }
+    shared_ptr_fast<monster> displaced = std::move( slot );
+    slot = mon;
+    if( mon ) {
+        loc_added( *mon, pos );
+    }
+    if( displaced ) {
+        loc_removed( *displaced );
+    }
+}
+
+void creature_tracker::loc_erase(
+    std::unordered_map<tripoint_abs_ms, shared_ptr_fast<monster>>::iterator it )
+{
+    shared_ptr_fast<monster> removed = it->second;
+    monsters_by_location.erase( it );
+    if( removed ) {
+        loc_removed( *removed );
+    }
+}
+
+void creature_tracker::loc_clear()
+{
+    for( const auto &[pos, ptr] : monsters_by_location ) {
+        if( ptr ) {
+            ptr->tracker_loc.count = 0;
+        }
+    }
+    monsters_by_location.clear();
+}
+
 bool creature_tracker::is_present( Creature *creature ) const
+{
+    if( monster_perf::reference_paths ) {
+        return is_present_by_lookup( creature );
+    }
+    if( const monster *mon = creature->as_monster() ) {
+        // Same answer as the lookup below: the entry at the monster's position
+        // is the monster exactly when the monster is filed under that key.
+        switch( mon->tracker_loc.count ) {
+            case 0:
+                return false;
+            case 1:
+                return mon->tracker_loc.key == mon->pos_abs() && !mon->is_dead();
+            default:
+                return is_present_by_lookup( creature );
+        }
+    }
+    return is_present_by_lookup( creature );
+}
+
+bool creature_tracker::is_present_by_lookup( const Creature *creature ) const
 {
     if( creature->is_monster() ) {
         if( const auto iter = monsters_by_location.find( creature->pos_abs() );
@@ -240,13 +321,13 @@ void creature_tracker::swap_positions( monster &first, monster &second )
     shared_ptr_fast<monster> first_ptr;
     if( first_iter != monsters_by_location.end() ) {
         first_ptr = first_iter->second;
-        monsters_by_location.erase( first_iter );
+        loc_erase( first_iter );
     }
 
     shared_ptr_fast<monster> second_ptr;
     if( second_iter != monsters_by_location.end() ) {
         second_ptr = second_iter->second;
-        monsters_by_location.erase( second_iter );
+        loc_erase( second_iter );
     }
     // implied: (first_ptr != second_ptr) or (first_ptr == nullptr && second_ptr == nullptr)
 
@@ -256,10 +337,10 @@ void creature_tracker::swap_positions( monster &first, monster &second )
 
     // If the pointers have been taken out of the list, put them back in.
     if( first_ptr ) {
-        monsters_by_location[first.pos_abs()] = first_ptr;
+        loc_set( first.pos_abs(), first_ptr );
     }
     if( second_ptr ) {
-        monsters_by_location[second.pos_abs()] = second_ptr;
+        loc_set( second.pos_abs(), second_ptr );
     }
 }
 
