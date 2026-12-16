@@ -277,6 +277,10 @@ void map::gas_spread_to( field_entry &cur, maptile &dst, const tripoint_bub_ms &
 void map::spread_gas( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
                       const time_duration &outdoor_age_speedup, scent_block &sblk, const oter_id &om_ter )
 {
+    if( field_fast_paths_enabled() ) {
+        spread_gas_fast( cur, p, percent_spread, outdoor_age_speedup, sblk, om_ter );
+        return;
+    }
     const bool sheltered = g->is_sheltered( p );
     weather_manager &weather = get_weather();
     const int winddirection = weather.winddirection;
@@ -370,6 +374,120 @@ void map::spread_gas( field_entry &cur, const tripoint_bub_ms &p, int percent_sp
     }
 }
 
+// Same as the reference path in spread_gas() above, with the same random
+// rolls in the same order, minus work whose result goes unused:
+// - shelter and local wind are looked up only once the field can spread
+//   (intensity > 1); neither lookup has side effects or rolls dice;
+// - candidate lists live on the stack instead of in heap vectors (picked
+//   with the same rng( 0, size - 1 ) roll random_entry() makes);
+// - scent is neutralised over the 3x3 block with plain loops instead of a
+//   tripoint_range.
+void map::spread_gas_fast( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
+                           const time_duration &outdoor_age_speedup, scent_block &sblk, const oter_id &om_ter )
+{
+    const int current_intensity = cur.get_field_intensity();
+    const field_type_id ft_id = cur.get_field_type();
+
+    const int scent_neutralize = ft_id->get_intensity_level( current_intensity -
+                                 1 ).scent_neutralization;
+
+    if( scent_neutralize > 0 ) {
+        // modify scents by neutralization value (minus); the same points in
+        // the same order as points_in_radius( p, 1 ), without its generator
+        const int max_xy = SEEX * my_MAPSIZE - 1;
+        const int x0 = std::max( 0, p.x() - 1 );
+        const int x1 = std::min( max_xy, p.x() + 1 );
+        const int y0 = std::max( 0, p.y() - 1 );
+        const int y1 = std::min( max_xy, p.y() + 1 );
+        for( int y = y0; y <= y1; ++y ) {
+            for( int x = x0; x <= x1; ++x ) {
+                sblk.apply_gas( tripoint_bub_ms( x, y, p.z() ), scent_neutralize );
+            }
+        }
+    }
+
+    // Dissipate faster outdoors.
+    if( is_outside( p ) ) {
+        const time_duration current_age = cur.get_field_age();
+        cur.set_field_age( current_age + outdoor_age_speedup );
+    }
+
+    if( current_intensity <= 1 ) {
+        return;
+    }
+
+    const bool sheltered = g->is_sheltered( p );
+    weather_manager &weather = get_weather();
+    const int winddirection = weather.winddirection;
+    const int windpower = get_local_windpower( weather.windspeed, om_ter, get_abs( p ),
+                          winddirection,
+                          sheltered );
+
+    // Bail out if we don't meet the spread chance.
+    if( rng( 1, 100 - windpower ) > percent_spread ) {
+        return;
+    }
+
+    // First check if we can fall
+    if( p.z() > -OVERMAP_DEPTH ) {
+        const tripoint_bub_ms down = p + tripoint_rel_ms::below;
+        maptile down_tile = maptile_at_internal( down );
+        if( gas_can_spread_to( cur, down_tile ) && valid_move( p, down, true, true ) ) {
+            gas_spread_to( cur, down_tile, down );
+            return;
+        }
+    }
+
+    auto neighs = get_neighbors( p );
+    constexpr size_t num_neighs = std::tuple_size<decltype( neighs )>::value;
+    const size_t end_it = static_cast<size_t>( rng( 0, num_neighs - 1 ) );
+    std::array<size_t, num_neighs> spread;
+    size_t spread_count = 0;
+    for( size_t i = ( end_it + 1 ) % num_neighs, count = 0;
+         count != num_neighs;
+         i = ( i + 1 ) % num_neighs, count++ ) {
+        if( gas_can_spread_to( cur, neighs[i].second ) ) {
+            spread[spread_count++] = i;
+        }
+    }
+
+    if( spread_count != 0 && one_in( spread_count ) ) {
+        if( sheltered || windpower < 5 ) {
+            std::pair<tripoint_bub_ms, maptile> &n = neighs[ spread[rng( 0, spread_count - 1 )] ];
+            gas_spread_to( cur, n.second, n.first );
+        } else {
+            std::array<size_t, num_neighs> neighbour_vec;
+            size_t neighbour_count = 0;
+            auto maptiles = get_wind_blockers( winddirection, p );
+            // Three map tiles that are facing the wind direction.
+            const maptile &remove_tile = std::get<0>( maptiles );
+            const maptile &remove_tile2 = std::get<1>( maptiles );
+            const maptile &remove_tile3 = std::get<2>( maptiles );
+            for( size_t k = 0; k < spread_count; ++k ) {
+                const size_t i = spread[k];
+                const maptile &neigh = neighs[i].second;
+                if( ( neigh.pos_ != remove_tile.pos_ &&
+                      neigh.pos_ != remove_tile2.pos_ &&
+                      neigh.pos_ != remove_tile3.pos_ ) ||
+                    x_in_y( 1, std::max( 2, windpower ) ) ) {
+                    neighbour_vec[neighbour_count++] = i;
+                }
+            }
+            if( neighbour_count != 0 ) {
+                std::pair<tripoint_bub_ms, maptile> &n = neighs[ neighbour_vec[rng( 0,
+                                           neighbour_count - 1 )] ];
+                gas_spread_to( cur, n.second, n.first );
+            }
+        }
+    } else if( p.z() < OVERMAP_HEIGHT ) {
+        const tripoint_bub_ms up = p + tripoint_rel_ms::above;
+        maptile up_tile = maptile_at_internal( up );
+        if( gas_can_spread_to( cur, up_tile ) && valid_move( p, up, true, true ) ) {
+            gas_spread_to( cur, up_tile, up );
+        }
+    }
+}
+
 void map::furniture_terrain_emit_fields()
 {
     if( calendar::once_every( 10_seconds ) ) {
@@ -412,9 +530,50 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
             return;
     }
 
+    const field_type &fd_type = *hot_air;
+    // The fast path is map::add_field( dst, hot_air, 1 ) with the checks that
+    // are fixed for this type answered once per call instead of once per add:
+    // hot air is a gas (open air and water don't stop it), isn't electricity,
+    // and takes intensity 1. Anything else (e.g. changed JSON) takes the
+    // original loop. The rolls for the destinations are the same expression
+    // in the same order.
+    if( !field_fast_paths_enabled() || fd_type.phase != phase_id::GAS ||
+        fd_type.id == fd_electricity || fd_type.id == fd_electricity_unlit ||
+        fd_type.get_max_intensity() < 1 ) {
+        for( int counter = 0; counter < 5; counter++ ) {
+            tripoint_bub_ms dst( p + point( rng( -1, 1 ), rng( -1, 1 ) ) );
+            add_field( dst, hot_air, 1 );
+        }
+        return;
+    }
+
+    const bool in_reality_bubble = g != nullptr && this == &reality_bubble();
     for( int counter = 0; counter < 5; counter++ ) {
         tripoint_bub_ms dst( p + point( rng( -1, 1 ), rng( -1, 1 ) ) );
-        add_field( dst, hot_air, 1 );
+        if( !inbounds( dst ) ) {
+            continue;
+        }
+        point_sm_ms l;
+        submap *const current_submap = unsafe_get_submap_at( dst, l );
+        if( current_submap == nullptr ) {
+            debugmsg( "Tried to add field at (%d,%d) but the submap is not loaded", l.x(), l.y() );
+            continue;
+        }
+        current_submap->ensure_nonuniform();
+        invalidate_max_populated_zlev( dst.z() );
+        if( current_submap->get_field( l ).add_field( hot_air, 1, 0_turns, effect_source() ) ) {
+            if( !current_submap->field_count++ ) {
+                get_cache( dst.z() ).field_cache.set(
+                    static_cast<size_t>( dst.x() / SEEX ) + ( ( dst.y() / SEEX ) * MAPSIZE ) );
+            }
+        }
+        if( in_reality_bubble ) {
+            Character &player_character = get_player_character();
+            if( dst == player_character.pos_bub() ) {
+                creature_in_field( player_character );
+            }
+        }
+        on_field_modified( dst, fd_type );
     }
 }
 

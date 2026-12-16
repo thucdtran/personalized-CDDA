@@ -1261,3 +1261,151 @@ TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
         }
     }
 }
+
+// Gas and hot-air field processing at scale: a square block of burning tiles
+// (fuel on every tile) under a blanket of smoke, the way a burning city block
+// looks. Times map::process_fields only (the field update the game runs each
+// turn) for a fixed number of turns, and fits time ~ N^k over block sizes.
+// CATA_PERF_GAS_SIDES="20,40,60" picks block sides, CATA_PERF_FIRE_TURNS the
+// number of turns, CATA_PERF_GAS_INDOOR=1 puts the block under a roof,
+// CATA_PERF_GAS_ONLY=1 replaces the fire with hot air (gas spread alone),
+// CATA_PERF_FIELD_REFERENCE=1 times the original field code (kill switch),
+// CATA_PERF_FIELD_ALTERNATE=1 alternates original and fast turn by turn.
+TEST_CASE( "perf_gas_spread", "[.][perf][fire][gas]" )
+{
+    static const field_type_str_id field_fd_smoke( "fd_smoke" );
+    static const ter_str_id ter_t_floor( "t_floor" );
+    static const ter_str_id ter_t_concrete_roof( "t_concrete_roof" );
+    override_option no_autosave( "AUTOSAVE", "false" );
+    std::vector<int> sides = { 20, 40, 60, 80 };
+    if( const char *v = std::getenv( "CATA_PERF_GAS_SIDES" ) ) {
+        sides.clear();
+        std::string s( v );
+        size_t pos = 0;
+        while( pos < s.size() ) {
+            const size_t comma = s.find( ',', pos );
+            sides.push_back( std::atoi( s.substr( pos, comma - pos ).c_str() ) );
+            pos = comma == std::string::npos ? s.size() : comma + 1;
+        }
+    }
+    const bool indoor = std::getenv( "CATA_PERF_GAS_INDOOR" ) != nullptr;
+    // CATA_PERF_GAS_ONLY=1: no fire, hot air and smoke on every tile instead
+    const bool gas_only = std::getenv( "CATA_PERF_GAS_ONLY" ) != nullptr;
+    // CATA_PERF_FIELD_REFERENCE=1: run the original (pre-fast-path) field code
+    set_field_fast_paths_enabled( std::getenv( "CATA_PERF_FIELD_REFERENCE" ) == nullptr );
+    static const field_type_str_id field_fd_hot_air3( "fd_hot_air3" );
+    const int turns = std::getenv( "CATA_PERF_FIRE_TURNS" ) ?
+                      std::atoi( std::getenv( "CATA_PERF_FIRE_TURNS" ) ) : 50;
+    printf( "\n%-34s %10s %10s %10s %10s %18s\n", "scene", "field tiles", "fields ms", "fields max",
+            "ms/ktile", "digest" );
+    std::vector<std::pair<double, double>> fit;
+    for( const int side : sides ) {
+        setup_world();
+        calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+        avatar &u = get_avatar();
+        map &here = get_map();
+        const tripoint_bub_ms c = u.pos_bub();
+        const tripoint_bub_ms block = c + tripoint( -side / 2, -side / 2, 0 );
+        for( int dx = -4; dx < side + 4; ++dx ) {
+            for( int dy = -4; dy < side + 4; ++dy ) {
+                const tripoint_bub_ms p = block + tripoint( dx, dy, 0 );
+                if( !here.inbounds( p ) || p == c ) {
+                    continue;
+                }
+                if( indoor ) {
+                    here.ter_set( p, ter_t_floor );
+                    here.ter_set( p + tripoint::above, ter_t_concrete_roof );
+                }
+                here.add_field( p, field_fd_smoke, 3 );
+                if( gas_only ) {
+                    here.add_field( p, field_fd_hot_air3, 3 );
+                    here.add_field( p + tripoint::above, field_fd_hot_air3, 3 );
+                } else if( dx >= 0 && dy >= 0 && dx < side && dy < side ) {
+                    here.add_item( p, item( itype_2x4 ) );
+                    here.add_item( p, item( itype_2x4 ) );
+                    here.add_field( p, field_fd_fire, 2 );
+                }
+            }
+        }
+        here.build_map_cache( 0, true );
+        rng_set_engine_seed( 4242 );
+        std::vector<double> ms;
+        // CATA_PERF_FIELD_ALTERNATE=1: odd turns on the original code, even
+        // turns on the fast path, over the same scene (both give the same
+        // fields), so load on the machine hits both alike
+        // (=2: fast on odd turns instead, to check the split has no bias)
+        const bool alternate = std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) != nullptr;
+        const int fast_parity = alternate &&
+                                std::atoi( std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) ) == 2 ? 1 : 0;
+        std::vector<double> ms_ref;
+        std::vector<double> ms_fast;
+        for( int t = 0; t < turns; ++t ) {
+            if( alternate ) {
+                set_field_fast_paths_enabled( t % 2 == fast_parity );
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            here.process_fields();
+            ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                          t0 ).count() );
+            if( t >= 6 ) {
+                ( t % 2 == fast_parity ? ms_fast : ms_ref ).push_back( ms.back() );
+            }
+            calendar::turn += 1_turns;
+        }
+        if( alternate ) {
+            const double ref_sum = std::accumulate( ms_ref.begin(), ms_ref.end(), 0.0 );
+            const double fast_sum = std::accumulate( ms_fast.begin(), ms_fast.end(), 0.0 );
+            printf( "  alternating turns: reference %.3f ms, fast %.3f ms, fast/reference %.3f\n",
+                    ref_sum / ms_ref.size(), fast_sum / ms_fast.size(), fast_sum / ref_sum );
+            set_field_fast_paths_enabled( true );
+        }
+        uint64_t h = 1469598103934665603ULL;
+        const auto mix = [&h]( uint64_t v ) {
+            h ^= v;
+            h *= 1099511628211ULL;
+        };
+        int field_tiles = 0;
+        for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+            for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
+                bool any = false;
+                for( const auto &fe : here.field_at( p ) ) {
+                    any = true;
+                    mix( static_cast<uint64_t>( p.x() * 1000 + p.y() * 10 + z ) );
+                    mix( static_cast<uint64_t>( fe.first.to_i() ) );
+                    mix( static_cast<uint64_t>( fe.second.get_field_intensity() ) );
+                    mix( static_cast<uint64_t>( to_turns<int>( fe.second.get_field_age() ) ) );
+                }
+                field_tiles += any;
+            }
+        }
+        mix( static_cast<uint64_t>( rng( 0, 1 << 30 ) ) );
+        // skip the first turns: newborn fields are not processed yet
+        const size_t skip = std::min<size_t>( 5, ms.size() / 2 );
+        const double mean = std::accumulate( ms.begin() + skip, ms.end(), 0.0 ) / ( ms.size() - skip );
+        const double mx = *std::max_element( ms.begin(), ms.end() );
+        fit.emplace_back( std::log( static_cast<double>( side * side ) ), std::log( mean ) );
+        const std::string label = string_format( "%s %s %dx%d + smoke", indoor ? "indoor" : "outdoor",
+                                  gas_only ? "hot air" : "fire", side, side );
+        printf( "%-34s %10d %10.3f %10.3f %10.3f %18llx\n", label.c_str(), field_tiles, mean, mx,
+                mean * 1000.0 / std::max( 1, field_tiles ), static_cast<unsigned long long>( h ) );
+        fflush( stdout );
+    }
+    if( fit.size() >= 2 ) {
+        double mx = 0;
+        double my = 0;
+        for( const auto &p : fit ) {
+            mx += p.first;
+            my += p.second;
+        }
+        mx /= fit.size();
+        my /= fit.size();
+        double sxy = 0;
+        double sxx = 0;
+        for( const auto &p : fit ) {
+            sxy += ( p.first - mx ) * ( p.second - my );
+            sxx += ( p.first - mx ) * ( p.first - mx );
+        }
+        printf( "fitted exponent k (fields ms ~ burning tiles^k): %.2f\n", sxy / sxx );
+    }
+    set_field_fast_paths_enabled( true );
+}
