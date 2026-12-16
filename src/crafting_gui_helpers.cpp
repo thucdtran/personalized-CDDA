@@ -27,6 +27,7 @@
 #include "iteminfo_query.h"
 #include "itype.h"
 #include "localized_comparator.h"
+#include "name_perf.h"
 #include "output.h"
 #include "recipe.h"
 #include "recipe_dictionary.h"
@@ -312,12 +313,15 @@ craft_confirm_result can_start_craft(
     return craft_confirm_result::ok;
 }
 
-bool recipe_sort_compare(
+// recipe_sort_compare() with the result names supplied by the caller.  get_name( r ) must return
+// r->result_name().
+template<typename NameFn>
+static bool recipe_sort_compare_impl(
     const recipe *a, const recipe *b,
     const availability &avail_a, const availability &avail_b,
     const Character &crafter, const crafting_cost_context &ctx,
     bool a_read, bool b_read,
-    bool unread_first )
+    bool unread_first, const NameFn &get_name )
 {
     if( unread_first ) {
         if( a_read != b_read ) {
@@ -330,12 +334,30 @@ bool recipe_sort_compare(
     if( b->difficulty != a->difficulty ) {
         return b->difficulty < a->difficulty;
     }
-    const std::string a_name = a->result_name();
-    const std::string b_name = b->result_name();
+    const std::string &a_name = get_name( a );
+    const std::string &b_name = get_name( b );
     if( a_name != b_name ) {
         return localized_compare( a_name, b_name );
     }
     return b->time_to_craft( crafter, ctx ) < a->time_to_craft( crafter, ctx );
+}
+
+bool recipe_sort_compare(
+    const recipe *a, const recipe *b,
+    const availability &avail_a, const availability &avail_b,
+    const Character &crafter, const crafting_cost_context &ctx,
+    bool a_read, bool b_read,
+    bool unread_first )
+{
+    // built on demand, a's first, as before
+    std::string names[2];
+    int asked = 0;
+    return recipe_sort_compare_impl( a, b, avail_a, avail_b, crafter, ctx, a_read, b_read,
+    unread_first, [&]( const recipe * r ) -> const std::string & {
+        std::string &slot = names[std::min( asked++, 1 )];
+        slot = r->result_name();
+        return slot;
+    } );
 }
 
 static std::string craft_success_chance_string( const recipe &recp, const Character &guy )
@@ -1126,15 +1148,45 @@ recipe_list_data build_recipe_list(
     if( !skip_sort ) {
         const bool want_unread = highlight_unread && unread_first;
         const crafting_cost_context sort_ctx{ crafter.book_bonuses_nearby(), {} };
-        std::stable_sort( result.entries.begin(), result.entries.end(), [
-                       &crafter, &availability_cache, want_unread, &sort_ctx
-        ]( const recipe * const a, const recipe * const b ) {
-            const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
-            const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
-            return recipe_sort_compare( a, b,
-                                        availability_cache.at( a ), availability_cache.at( b ),
-                                        crafter, sort_ctx, a_read, b_read, want_unread );
-        } );
+        if( name_fastpath::enabled ) {
+            // The same comparison, with each recipe's availability, read state and name looked
+            // up once instead of on every comparison.
+            struct sort_entry {
+                const recipe *r;
+                const availability *avail;
+                bool read;
+                std::string name;
+            };
+            std::vector<sort_entry> keyed;
+            keyed.reserve( result.entries.size() );
+            for( const recipe *r : result.entries ) {
+                keyed.push_back( { r, &availability_cache.at( r ),
+                                   !want_unread || uistate.read_recipes.count( r->ident() ) > 0,
+                                   r->result_name() } );
+            }
+            std::stable_sort( keyed.begin(), keyed.end(), [&crafter, want_unread, &sort_ctx](
+            const sort_entry & a, const sort_entry & b ) {
+                return recipe_sort_compare_impl( a.r, b.r, *a.avail, *b.avail, crafter, sort_ctx,
+                                                 a.read, b.read, want_unread,
+                [&a, &b]( const recipe * r ) -> const std::string & {
+                    // only ever asked about a.r or b.r (equal names if they are the same)
+                    return r == a.r ? a.name : b.name;
+                } );
+            } );
+            for( size_t i = 0; i < keyed.size(); ++i ) {
+                result.entries[i] = keyed[i].r;
+            }
+        } else {
+            std::stable_sort( result.entries.begin(), result.entries.end(), [
+                           &crafter, &availability_cache, want_unread, &sort_ctx
+            ]( const recipe * const a, const recipe * const b ) {
+                const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
+                const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
+                return recipe_sort_compare( a, b,
+                                            availability_cache.at( a ), availability_cache.at( b ),
+                                            crafter, sort_ctx, a_read, b_read, want_unread );
+            } );
+        }
     }
 
     // Set up indents and expand nested categories (must happen after sort)

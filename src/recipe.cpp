@@ -5,6 +5,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -40,6 +41,7 @@
 #include "mapgen_functions.h"
 #include "mapgen_parameter.h"
 #include "mapgendata.h"
+#include "name_perf.h"
 #include "math_defines.h"
 #include "npc.h"
 #include "output.h"
@@ -50,6 +52,7 @@
 #include "string_formatter.h"
 #include "string_id_utils.h"
 #include "temp_crafting_inventory.h"
+#include "translation_cache.h"
 #include "translations.h"
 #include "type_id.h"
 #include "uistate.h"
@@ -1829,7 +1832,62 @@ std::string recipe::batch_savings_string() const
     return batch_info.savings_string();
 }
 
+namespace
+{
+// recipe::result_name() without decoration, remembered per recipe.  The name
+// depends only on the recipe's name_, result_ and variant_, the item type
+// definitions and the language: a freshly made item carries no game state that
+// the base_item_name / item_identity_name segments print.  Each entry keeps the
+// inputs it was made from and is used only if they still match, so a recipe
+// object at a reused address never gets a stale name; the whole cache is dropped
+// when recipes are reset (data reload).
+struct result_name_entry {
+    int language_version;
+    itype_id result;
+    std::string variant;
+    translation name;
+    std::string value;
+};
+std::mutex result_name_mutex;
+std::unordered_map<const recipe *, result_name_entry> result_name_cache;
+} // namespace
+
+void clear_recipe_name_cache()
+{
+    std::lock_guard<std::mutex> lock( result_name_mutex );
+    result_name_cache.clear();
+}
+
 std::string recipe::result_name( const bool decorated ) const
+{
+    std::string name;
+    if( name_fastpath::enabled ) {
+        const int lang = detail::get_current_language_version();
+        {
+            std::lock_guard<std::mutex> lock( result_name_mutex );
+            const auto it = result_name_cache.find( this );
+            if( it != result_name_cache.end() && it->second.language_version == lang &&
+                it->second.result == result_ && it->second.variant == variant_ &&
+                it->second.name == name_ ) {
+                name = it->second.value;
+            }
+        }
+        if( name.empty() ) {
+            name = result_name_uncached();
+            std::lock_guard<std::mutex> lock( result_name_mutex );
+            result_name_cache.insert_or_assign( this, result_name_entry{ lang, result_, variant_, name_, name } );
+        }
+    } else {
+        name = result_name_uncached();
+    }
+    if( decorated &&
+        uistate.favorite_recipes.find( this->ident() ) != uistate.favorite_recipes.end() ) {
+        name = "* " + name;
+    }
+    return name;
+}
+
+std::string recipe::result_name_uncached() const
 {
     std::string name;
     if( !name_.empty() ) {
@@ -1848,10 +1906,6 @@ std::string recipe::result_name( const bool decorated ) const
             segs = tname::item_identity_name;
         }
         name = temp_item.tname( 1, segs );
-    }
-    if( decorated &&
-        uistate.favorite_recipes.find( this->ident() ) != uistate.favorite_recipes.end() ) {
-        name = "* " + name;
     }
     return name;
 }

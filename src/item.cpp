@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -64,6 +65,7 @@
 #include "martialarts.h"
 #include "math_parser_diag_value.h"
 #include "material.h"
+#include "name_perf.h"
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"
@@ -90,6 +92,7 @@
 #include "text_snippets.h"
 #include "trait_group.h"
 #include "translation.h"
+#include "translation_cache.h"
 #include "translations.h"
 #include "trap.h"
 #include "units.h"
@@ -5406,9 +5409,70 @@ std::string item::nname( const itype_id &id, unsigned int quantity )
     return t->nname( quantity );
 }
 
+namespace
+{
+// item::tname( id, quantity, segments ) for segments within base_item_name,
+// remembered per type, quantity and segments.  Those segments of a freshly
+// made item print only its type's name, flag prefixes / suffixes and static
+// variables, so the name depends on nothing but the type definitions and the
+// language (tests/names_equivalence_test.cpp checks every type).  Cleared when
+// the language changes and when item types are reloaded.
+struct type_tname_key {
+    itype_id id;
+    unsigned int quantity;
+    int segs;
+    bool operator==( const type_tname_key &o ) const {
+        return id == o.id && quantity == o.quantity && segs == o.segs;
+    }
+};
+struct type_tname_key_hash {
+    size_t operator()( const type_tname_key &k ) const {
+        return std::hash<itype_id>()( k.id ) ^ ( static_cast<size_t>( k.quantity ) << 3 ) ^
+               static_cast<size_t>( k.segs );
+    }
+};
+std::mutex type_tname_mutex;
+int type_tname_language = INVALID_LANGUAGE_VERSION;
+std::unordered_map<type_tname_key, std::string, type_tname_key_hash> type_tname_cache;
+} // namespace
+
+void clear_type_tname_cache()
+{
+    std::lock_guard<std::mutex> lock( type_tname_mutex );
+    type_tname_cache.clear();
+}
+
 std::string item::tname( const itype_id &id, unsigned int quantity,
                          const tname::segment_bitset &segments )
 {
+    if( name_fastpath::enabled && ( segments | tname::base_item_name ) == tname::base_item_name ) {
+        const type_tname_key key{ id, quantity,
+                                  ( segments[tname::segments::CUSTOM_ITEM_PREFIX] ? 1 : 0 ) |
+                                  ( segments[tname::segments::TYPE] ? 2 : 0 ) |
+                                  ( segments[tname::segments::CUSTOM_ITEM_SUFFIX] ? 4 : 0 ) };
+        const int lang = detail::get_current_language_version();
+        {
+            std::lock_guard<std::mutex> lock( type_tname_mutex );
+            if( type_tname_language != lang ) {
+                type_tname_cache.clear();
+                type_tname_language = lang;
+            }
+            const auto it = type_tname_cache.find( key );
+            if( it != type_tname_cache.end() ) {
+                return it->second;
+            }
+        }
+        item item_temp( id );
+        std::string name = item_temp.tname( quantity, segments );
+        std::lock_guard<std::mutex> lock( type_tname_mutex );
+        if( type_tname_language == lang ) {
+            if( type_tname_cache.size() > 100000 ) {
+                type_tname_cache.clear();
+            }
+            type_tname_cache.emplace( key, name );
+        }
+        return name;
+    }
     item item_temp( id );
     return item_temp.tname( quantity, segments );
 }

@@ -1,0 +1,323 @@
+// The name fast paths (src/name_perf.h) must not change any string or any
+// filter answer.  Each check builds the same results with
+// name_fastpath::enabled off (the original code) and on, and compares them.
+
+#include <cstddef>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "avatar.h"
+#include "calendar.h"
+#include "cata_catch.h"
+#include "cata_utility.h"
+#include "crafting_gui_helpers.h"
+#include "item.h"
+#include "item_factory.h"
+#include "item_search.h"
+#include "item_tname.h"
+#include "itype.h"
+#include "map_helpers.h"
+#include "name_perf.h"
+#include "player_helpers.h"
+#include "recipe.h"
+#include "recipe_dictionary.h"
+#include "rng.h"
+#include "skill.h"
+#include "uistate.h"
+
+std::vector<item> perf_names_corpus( int n );
+
+namespace
+{
+struct fastpath_switch {
+    bool was;
+    explicit fastpath_switch( bool on ) : was( name_fastpath::enabled ) {
+        name_fastpath::enabled = on;
+    }
+    ~fastpath_switch() {
+        name_fastpath::enabled = was;
+    }
+    fastpath_switch( const fastpath_switch & ) = delete;
+    fastpath_switch &operator=( const fastpath_switch & ) = delete;
+};
+
+std::vector<std::string> sample_strings()
+{
+    std::vector<std::string> out = {
+        "", "a", "A", "rod", "ROD", "Steel Welding Rod", "welding rod (steel)", "2x4", "x",
+        "can of beans (sealed)", "|. jeans (filthy)", "<color_red>red</color>", "tab\there",
+        "Bō staff", "BÖ", "crème brûlée", "Ёлка", "ёлка", "Яблоко", "苹果", "ﬁ ligature", "ß",
+        "ẞIG", "naïve café", "\xff\xfe broken utf8", "half \xe2\x82", std::string( "nul\0in", 6 ),
+        "aaaaab", "abababac", "MiXeD CaSe 123 !@#"
+    };
+    for( const itype *t : item_controller->all() ) {
+        out.push_back( t->nname( 1 ) );
+        out.push_back( t->nname( 2 ) );
+    }
+    return out;
+}
+
+std::vector<std::string> sample_queries()
+{
+    return {
+        "", "a", "A", "rod", "ROD", "Rod", "steel", "ste", "l", "z", "(", " ", "2x", "o", "bo",
+        "Bō", "bö", "brûlée", "brulee", "cafe", "ёл", "Ёл", "е", "яб", "苹", "ß", "ẞ", "\xff",
+        std::string( "\0", 1 ), "ab", "abac", "aaaab", "rod (", "x y", "beans (sealed)",
+        "welding rod (steel)!"
+    };
+}
+} // namespace
+
+TEST_CASE( "lcmatch_ascii_fastpath_same_answers", "[names][item]" )
+{
+    const std::vector<std::string> strs = sample_strings();
+    const std::vector<std::string> qrys = sample_queries();
+    size_t checked = 0;
+    size_t matched = 0;
+    for( const std::string &q : qrys ) {
+        for( const std::string &s : strs ) {
+            bool orig;
+            bool fast;
+            {
+                fastpath_switch off( false );
+                orig = lcmatch( s, q );
+            }
+            {
+                fastpath_switch on( true );
+                fast = lcmatch( s, q );
+            }
+            if( orig != fast ) {
+                CAPTURE( s, q, orig, fast );
+                FAIL_CHECK( "lcmatch differs" );
+            }
+            matched += orig ? 1 : 0;
+            ++checked;
+        }
+    }
+    // random ASCII strings and queries, biased toward letters so there are matches
+    for( int i = 0; i < 20000; ++i ) {
+        const auto rand_ascii = []( int len ) {
+            std::string r;
+            for( int k = 0; k < len; ++k ) {
+                const int pick = rng( 0, 9 );
+                r += pick < 4 ? static_cast<char>( rng( 'a', 'd' ) ) : pick < 8 ?
+                     static_cast<char>( rng( 'A', 'D' ) ) : static_cast<char>( rng( 0, 127 ) );
+            }
+            return r;
+        };
+        const std::string s = rand_ascii( rng( 0, 12 ) );
+        const std::string q = rand_ascii( rng( 0, 4 ) );
+        bool orig;
+        bool fast;
+        {
+            fastpath_switch off( false );
+            orig = lcmatch( s, q );
+        }
+        {
+            fastpath_switch on( true );
+            fast = lcmatch( s, q );
+        }
+        if( orig != fast ) {
+            CAPTURE( s, q, orig, fast );
+            FAIL_CHECK( "lcmatch differs (random)" );
+        }
+        matched += orig ? 1 : 0;
+        ++checked;
+    }
+    CHECK( checked > 10000 );
+    CHECK( matched > 1000 );
+}
+
+TEST_CASE( "item_filter_compiled_once_same_answers", "[names][item][advanced_inv][inventory]" )
+{
+    clear_avatar();
+    clear_map_without_vision();
+    const std::vector<item> corpus = perf_names_corpus( 200 );
+    for( const char *q : {
+             "rod", "-rod", "rod,-steel", "-rod,-jeans", "b:rod;steel", "b:jean;-filthy", "-b:rod;steel",
+             "-c:food", "-c:food,-m:cotton", "-m:steel", "-q:hammer", "--rod", "-", "-,rod", "-d:steel",
+             "-n:lucky", "-f:FILTHY", "-v:legs", "-e:outer", "-V:250ml", "-L:10cm", "-M:1kg", "{-rod}",
+             "b:c:food;-m:veggy", "-s:gun", "jeans,-b:jean;filthy", "-Rod"
+         } ) {
+        std::vector<bool> orig;
+        std::vector<bool> fast;
+        {
+            fastpath_switch off( false );
+            const auto fn = item_filter_from_string( q );
+            for( const item &it : corpus ) {
+                orig.push_back( fn( it ) );
+            }
+        }
+        {
+            fastpath_switch on( true );
+            const auto fn = item_filter_from_string( q );
+            for( const item &it : corpus ) {
+                fast.push_back( fn( it ) );
+            }
+        }
+        CAPTURE( q );
+        CHECK( orig == fast );
+    }
+}
+
+TEST_CASE( "recipe_result_name_memo_same_names", "[names][crafting]" )
+{
+    clear_avatar();
+    // favourite a few recipes so the decorated form is checked both ways
+    int fav = 0;
+    for( const auto &[id, rec] : recipe_dict ) {
+        if( fav++ % 7 == 0 ) {
+            uistate.favorite_recipes.insert( id );
+        }
+    }
+    const auto all_names = []( bool decorated ) {
+        std::vector<std::string> out;
+        for( const auto &[id, rec] : recipe_dict ) {
+            out.push_back( rec.result_name( decorated ) );
+        }
+        for( const recipe *r : recipe_dict.all_blueprints() ) {
+            out.push_back( r->result_name( decorated ) );
+        }
+        return out;
+    };
+    std::vector<std::string> orig;
+    std::vector<std::string> orig_dec;
+    {
+        fastpath_switch off( false );
+        orig = all_names( false );
+        orig_dec = all_names( true );
+    }
+    REQUIRE( orig.size() > 1000 );
+    fastpath_switch on( true );
+    clear_recipe_name_cache();
+    // first pass fills the cache, the second reads it
+    CHECK( all_names( false ) == orig );
+    CHECK( all_names( false ) == orig );
+    CHECK( all_names( true ) == orig_dec );
+    // names don't depend on the time of day or date
+    calendar::turn += 3_days + 7_hours;
+    CHECK( all_names( false ) == orig );
+    {
+        fastpath_switch off( false );
+        CHECK( all_names( false ) == orig );
+    }
+    // the uncraft recipes go through the same code
+    for( const auto &[id, rec] : recipe_dict ) {
+        const recipe &un = recipe_dictionary::get_uncraft( rec.result() );
+        if( !un ) {
+            continue;
+        }
+        std::string a;
+        {
+            fastpath_switch off( false );
+            a = un.result_name( true );
+        }
+        CHECK( un.result_name( true ) == a );
+    }
+    uistate.favorite_recipes.clear();
+}
+
+TEST_CASE( "type_tname_memo_same_names", "[names][item]" )
+{
+    const std::vector<tname::segment_bitset> seg_sets = {
+        tname::base_item_name,
+        tname::segment_bitset( 1ULL << static_cast<size_t>( tname::segments::TYPE ) ),
+        tname::segment_bitset( 1ULL << static_cast<size_t>( tname::segments::CUSTOM_ITEM_PREFIX ) |
+                               1ULL << static_cast<size_t>( tname::segments::TYPE ) ),
+    };
+    const auto all_names = [&]() {
+        std::vector<std::string> out;
+        for( const itype *t : item_controller->all() ) {
+            for( const unsigned int q : {
+                     1u, 2u, 5u
+                 } ) {
+                for( const tname::segment_bitset &segs : seg_sets ) {
+                    out.push_back( item::tname( t->get_id(), q, segs ) );
+                }
+            }
+        }
+        return out;
+    };
+    std::vector<std::string> orig;
+    {
+        fastpath_switch off( false );
+        orig = all_names();
+    }
+    REQUIRE( orig.size() > 10000 );
+    fastpath_switch on( true );
+    clear_type_tname_cache();
+    CHECK( all_names() == orig );
+    CHECK( all_names() == orig );
+    calendar::turn += 11_days + 5_hours;
+    CHECK( all_names() == orig );
+    // segments outside base_item_name are not remembered, and still agree
+    std::vector<std::string> full_orig;
+    std::vector<std::string> full_fast;
+    int i = 0;
+    for( const itype *t : item_controller->all() ) {
+        if( i++ % 10 != 0 ) {
+            continue;
+        }
+        if( !t->variants.empty() ) {
+            continue; // a random variant is picked for each temporary item
+        }
+        {
+            fastpath_switch off( false );
+            full_orig.push_back( item::tname( t->get_id(), 1, tname::default_tname ) );
+        }
+        full_fast.push_back( item::tname( t->get_id(), 1, tname::default_tname ) );
+    }
+    CHECK( full_orig == full_fast );
+}
+
+TEST_CASE( "crafting_list_sort_same_order", "[names][crafting]" )
+{
+    avatar &u = get_avatar();
+    clear_avatar();
+    clear_map_without_vision();
+    int k = 0;
+    for( const auto &[id, rec] : recipe_dict ) {
+        u.learn_recipe( &rec, true );
+        if( k++ % 11 == 0 ) {
+            uistate.read_recipes.insert( id );
+        }
+    }
+    for( const Skill &sk : Skill::skills ) {
+        u.set_skill_level( sk.ident(), k % 3 == 0 ? 2 : 6 );
+    }
+    const recipe_subset &available = u.get_group_available_recipes();
+    std::map<const recipe *, availability> cache;
+    const auto list_of = [&]( const std::string & qry, bool unread_first ) {
+        recipe_subset filtered = qry.empty() ? available : filter_recipes( available, qry, u, {} );
+        std::vector<const recipe *> picking( filtered.begin(), filtered.end() );
+        recipe_list_data d = build_recipe_list( std::move( picking ), false, false, u, false, nullptr,
+                                                unread_first, unread_first, cache, available );
+        std::vector<std::string> out;
+        for( size_t i = 0; i < d.entries.size(); ++i ) {
+            out.push_back( d.entries[i]->ident().str() + "|" + std::to_string( d.indent[i] ) + "|" +
+                           d.entries[i]->result_name( true ) + "|" +
+                           std::to_string( d.available[i].can_craft_recipe ) );
+        }
+        return out;
+    };
+    for( const std::string qry : {
+             "", "rod", "steel", "-rod", "c:plank", "t:hammer", "s:tailor", "a"
+         } ) {
+        for( const bool unread_first : {
+                 false, true
+             } ) {
+            std::vector<std::string> orig;
+            {
+                fastpath_switch off( false );
+                orig = list_of( qry, unread_first );
+            }
+            const std::vector<std::string> fast = list_of( qry, unread_first );
+            CAPTURE( qry, unread_first );
+            CHECK( orig.size() == fast.size() );
+            CHECK( orig == fast );
+        }
+    }
+    uistate.read_recipes.clear();
+}
