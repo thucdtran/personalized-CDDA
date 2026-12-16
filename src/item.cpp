@@ -3220,7 +3220,7 @@ namespace
 float comestible_heat( float value, float islot_comestible::*field )
 {
     if( food_no_material_default_heat && std::isnan( value ) ) {
-        static const islot_comestible defaults;
+        static const islot_comestible defaults{};
         return defaults.*field;
     }
     return value;
