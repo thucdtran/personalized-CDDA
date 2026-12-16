@@ -156,3 +156,48 @@ Probes: dropping N items on a tile, `find_item_by_uid` (hinted and stale),
 crafting-inventory rebuild and query, carrying and visiting N items, and the
 cost of one world turn with N inert items nearby or carried (should be k≈0).
 Use them before and after a change to show it actually changed the scaling.
+
+## 6. Save / autosave cost (`src/save_accel.*`)
+
+A save used to spend about 60% of its time in zstd (level 7) compressing
+overmaps and submap quads, one after another, and rewrote every loaded overmap
+even when nothing in it had changed. Now:
+
+- **Parallel compression.** Each overmap and quad is serialised on the main
+  thread as before; compressing the text (a pure function of text, dictionary
+  and level) runs on worker threads while the main thread serialises the next
+  one. All file operations then happen on the main thread in the original
+  order. Nothing reads game state off the main thread.
+- **Skip unchanged.** If an overmap's view or terrain text, or a quad's text,
+  hashes (XXH64) the same as what this session last wrote to or read from that
+  file, and the stored size still matches, the file is not rewritten. Submaps in
+  the reality bubble are rewritten anyway: their `turn_last_touched` changes
+  each turn.
+- **Cheaper JSON output.** `JsonOut::write( string_view )` writes unescaped
+  runs in one call; the item output archive takes member names as
+  `string_view`.
+
+Kill switches: `CATA_SAVE_NO_PARALLEL=1` and `CATA_SAVE_NO_SKIP=1`. With both set,
+the original code paths run (`mapbuffer::save_reference`, `overmap::save`).
+
+Equivalence (regular tests, `./tests/cata_test "save_accel_*"`):
+
+| test | checks |
+|---|---|
+| `save_accel_detached_compression_is_byte_identical` | zzip built from off-thread frames == zzip built by `add_file`: same layout, same bytes everywhere a reader looks; byte-identical after compaction |
+| `save_accel_game_save_matches_reference` | whole `g->save()`: reference vs parallel → every quad/overmap file identical (zzips: every readable byte); with skipping → every stored file has identical content; also after changing one tile |
+| `save_accel_game_save_matches_reference_uncompressed` | the same with world compression off (plain files, byte-identical) |
+| `save_accel_json_string_escaping_matches_reference` | new `JsonOut::write` vs the old per-character code on all bytes and 2000 random strings |
+| `save_accel_item_json_matches_previous_build` | item JSON for a fixed set of items == text captured from the build before the archive change |
+
+The one byte-level difference: when zstd compresses in place inside the zzip
+it can leave scratch bytes in the unused slack between the last entry and the
+footer. No reader looks there (the footer is found from the frame at the start
+of the file; entries by the offsets in the footer), and compaction drops it.
+With skipping on, a skipped file is not appended to again, so the zzip holds
+one copy of the entry instead of two; the content is the same.
+
+Measure: `./tests/cata_test "perf_save_cycle"` (turns pass between saves, so
+every bubble submap really changed; prints reference vs accelerated and the
+files written/skipped) and `perf_save_cost` (back-to-back saves, nothing
+changed in between). `CATA_PERF_SAVE_TOTALS=N` picks one item count.

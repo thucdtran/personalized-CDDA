@@ -154,7 +154,8 @@ bool in_scope( const std::filesystem::path &rel )
     const std::string s = rel.generic_u8string();
     return s.rfind( "maps/", 0 ) == 0 || s.find( "/maps/" ) != std::string::npos ||
            s.rfind( "overmaps/", 0 ) == 0 || s.find( "/overmaps/" ) != std::string::npos ||
-           rel.filename().generic_u8string().find( ".seen." ) != std::string::npos;
+           rel.filename().generic_u8string().find( ".seen." ) != std::string::npos ||
+           rel.filename().generic_u8string().rfind( "o.", 0 ) == 0;
 }
 
 std::filesystem::path world_dir()
@@ -318,9 +319,8 @@ TEST_CASE( "save_accel_detached_compression_is_byte_identical", "[save][zzip]" )
 }
 
 // One game save, reference vs accelerated, compared file by file.
-TEST_CASE( "save_accel_game_save_matches_reference", "[save]" )
+static void check_game_save_matches_reference()
 {
-    REQUIRE( world_generator->active_world->has_compression_enabled() );
     clear_avatar();
     clear_map_without_vision();
     map &here = get_map();
@@ -388,6 +388,22 @@ TEST_CASE( "save_accel_game_save_matches_reference", "[save]" )
         compare_maps( accelerated, logical_scope( world_dir() ) );
     }
     std::filesystem::remove_all( scratch );
+}
+
+TEST_CASE( "save_accel_game_save_matches_reference", "[save]" )
+{
+    REQUIRE( world_generator->active_world->has_compression_enabled() );
+    check_game_save_matches_reference();
+}
+
+// Worlds with compression off: plain files, nothing to compress, skipping only.
+TEST_CASE( "save_accel_game_save_matches_reference_uncompressed", "[save]" )
+{
+    REQUIRE( world_generator->active_world->set_compression_enabled( false ) );
+    REQUIRE( !world_generator->active_world->has_compression_enabled() );
+    check_game_save_matches_reference();
+    REQUIRE( world_generator->active_world->set_compression_enabled( true ) );
+    REQUIRE( world_generator->active_world->has_compression_enabled() );
 }
 
 // JsonOut::write( std::string_view ) now writes unescaped runs in one call.
