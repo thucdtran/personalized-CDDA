@@ -1,0 +1,53 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_out
+{
+    float4 out_color [[color(0)]];
+};
+
+struct main0_in
+{
+    float4 v_vertex_color [[user(locn0)]];
+    float2 v_uv [[user(locn1)]];
+};
+
+static inline __attribute__((always_inline))
+float3 memory_keep_black(thread const float3& rgb, thread const float3& result_rgb)
+{
+    return mix(result_rgb, rgb, float3(step((rgb.x + rgb.y) + rgb.z, 0.0)));
+}
+
+static inline __attribute__((always_inline))
+float3 memory_mixer(thread const float3& rgb, thread const float3& dark, thread const float3& light, thread const float& gamma)
+{
+    float av = ((rgb.x + rgb.y) + rgb.z) / 3.0;
+    float p = fast::clamp(powr(av, gamma) * 1.5, 0.0, 1.0);
+    float3 param = rgb;
+    float3 param_1 = mix(dark, light, float3(p));
+    return memory_keep_black(param, param_1);
+}
+
+static inline __attribute__((always_inline))
+float3 memory_sepia_dark(thread const float3& rgb)
+{
+    float3 param = rgb;
+    float3 param_1 = float3(0.15294118225574493408203125, 0.090196080505847930908203125, 0.074509806931018829345703125);
+    float3 param_2 = float3(0.2745098173618316650390625, 0.2588235437870025634765625, 0.23529411852359771728515625);
+    float param_3 = 1.0;
+    return memory_mixer(param, param_1, param_2, param_3);
+}
+
+fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> u_atlas [[texture(0)]], sampler u_atlasSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    float4 sample_color = u_atlas.sample(u_atlasSmplr, in.v_uv);
+    float3 param = sample_color.xyz;
+    out.out_color = float4(memory_sepia_dark(param) * in.v_vertex_color.xyz, sample_color.w * in.v_vertex_color.w);
+    return out;
+}
+
