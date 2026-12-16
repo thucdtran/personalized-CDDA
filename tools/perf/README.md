@@ -14,6 +14,7 @@ they scale, and reproduce your slow moments.
 | **`attach-profile.sh`** | Which *functions* are slow? Flame graph of the running game | Linux |
 | **`stack-sample.sh`** | Where is it stuck right now? (gdb, no perf needed) | Linux/macOS |
 | **`[perf]` tests** | Scripted scenarios plus **complexity probes** (time ∝ N^k) | all |
+| **`[determinism]` test, `rng-trace-diff.sh`** | Does the same seed give the same world, turn for turn? Where does it first differ? ([DETERMINISM.md](DETERMINISM.md)) | all (script: Linux) |
 
 ## 0. Build for profiling
 
@@ -88,9 +89,10 @@ lines of `input.log`).
 Each key is delivered only when the game reaches the turn it was pressed on, so
 wall-clock-gated polling (activity interrupt checks, animations) doesn't
 desync the stream. The replay reports how many events ran at a different
-position or turn ("desyncs"). It isn't guaranteed bit-exact (some code uses
-wall-clock time or unseeded randomness), but it reliably puts the game back
-into the situation that was slow, which is what profiling needs.
+position or turn ("desyncs"). It isn't guaranteed bit-exact (some code still uses
+wall-clock time), but it reliably puts the game back into the situation that
+was slow, which is what profiling needs. See [DETERMINISM.md](DETERMINISM.md)
+for what was fixed and how to check reproducibility.
 
 Bundles contain your world save; they can be large.
 
