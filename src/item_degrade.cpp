@@ -45,6 +45,7 @@
 #include "item_components.h"
 #include "item_contents.h"
 #include "item_factory.h"
+#include "item_lookup_reference.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
 #include "itype.h"
@@ -1266,6 +1267,24 @@ float item::simulate_burn( fire_data &frd ) const
 }
 
 
+namespace
+{
+// Whether items of type `t` can hold anything in a CONTAINER pocket through
+// their type: its own pocket list has a CONTAINER pocket, or a MOD pocket
+// (mods can add container pockets, see item::update_modified_pockets). The
+// only other way is an attached pocket item (item_contents::add_pocket), which
+// shows as has_additional_pockets().
+bool type_may_have_container_pocket( const itype &t )
+{
+    for( const pocket_data &pd : t.pockets ) {
+        if( pd.type == pocket_type::CONTAINER || pd.type == pocket_type::MOD ) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 float item::burn_amount( fire_data &frd ) const
 {
     if( has_flag( flag_UNBREAKABLE ) ) {
@@ -1310,7 +1329,12 @@ bool item::apply_burn( const float burn_added )
         heat_up();
     }
 
-    contents.heat_up();
+    // Heating contents walks every pocket. Only CONTAINER pockets are heated,
+    // so items that cannot have one skip the walk.
+    if( item_lookup_reference::use_reference || contents.has_additional_pockets() ||
+        type_may_have_container_pocket( *type ) ) {
+        contents.heat_up();
+    }
 
     burnt += roll_remainder( burn_added );
 

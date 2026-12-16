@@ -30,6 +30,7 @@
 #include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
 #include "field.h"
+#include "fire.h"
 #include "game.h"
 #include "inventory_ui.h"
 #include "item.h"
@@ -1411,6 +1412,36 @@ TEST_CASE( "perf_burning_base_lookups", "[.][perf][fire][lookups]" )
         return static_cast<int64_t>( it.has_temperature() );
     } );
 
+    // burn_amount + apply_burn (burn path per item per turn) on copies of the
+    // items, grouped by whether the item's type can hold container items
+    {
+        std::vector<item> copies[2];
+        for( const item *it : all ) {
+            copies[0].push_back( *it );
+            copies[1].push_back( *it );
+        }
+        double best[2] = { 1e300, 1e300 };
+        for( int round = 0; round < 7; ++round ) {
+            for( int mode = 0; mode < 2; ++mode ) {
+                item_lookup_reference::scope sc( mode == 0 );
+                rng_set_engine_seed( 99 );
+                const auto t0 = std::chrono::steady_clock::now();
+                for( item &it : copies[mode] ) {
+                    fire_data frd( 2, false );
+                    if( it.burn_amount( frd ) > 0 ) {
+                        // a tiny burn: heats contents, almost never adds burnt
+                        it.apply_burn( 0.0001f );
+                    }
+                }
+                best[mode] = std::min( best[mode], std::chrono::duration<double, std::micro>(
+                                           std::chrono::steady_clock::now() - t0 ).count() );
+            }
+        }
+        printf( "%-20s ref %9.1f us/pass %7.1f ns/item | fast %9.1f us/pass %7.1f ns/item | x%.2f\n",
+                "burn_amount+apply", best[0], best[0] * 1000.0 / all.size(), best[1],
+                best[1] * 1000.0 / all.size(), best[0] / best[1] );
+    }
+
     // effect flag queries (Creature::has_effect_with_flag -> effect_type lookup)
     // on an avatar carrying a dozen effects
     {
@@ -1460,3 +1491,49 @@ TEST_CASE( "perf_burning_base_lookups", "[.][perf][fire][lookups]" )
     fflush( stdout );
 }
 
+
+// process_fields() over the burning base on the reference and the fast lookup
+// paths, alternating, each from a freshly built scene with the same RNG seed.
+// Prints best-of-3 mean ms per process_fields() call for each path. (The end
+// state is not compared here: scenes built in one process are not identical,
+// see perf_fire_over_items. Exactness is covered by the [lookup] tests.)
+// CATA_PERF_BASE_PER_TILE (default 20), CATA_PERF_BASE_TURNS (default 60).
+TEST_CASE( "perf_burning_base_fields_ab", "[.][perf][fire][lookups]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int per_tile = std::getenv( "CATA_PERF_BASE_PER_TILE" ) ?
+                         std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_PER_TILE" ) ) ) : 20;
+    const int turns = std::getenv( "CATA_PERF_BASE_TURNS" ) ?
+                      std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_TURNS" ) ) ) : 60;
+    double best[2] = { 1e300, 1e300 };
+    // CATA_PERF_AB_FAST_FIRST=1 runs the fast path first in each round
+    const bool fast_first = std::getenv( "CATA_PERF_AB_FAST_FIRST" ) != nullptr;
+    for( int round = 0; round < 3; ++round ) {
+        for( int step = 0; step < 2; ++step ) {
+            const int mode = fast_first ? 1 - step : step;
+            item_lookup_reference::scope sc( mode == 0 );
+            rng_set_engine_seed( 777 );
+            setup_world();
+            calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+            map &here = get_map();
+            const tripoint_bub_ms fire_corner = get_avatar().pos_bub() + tripoint( 12, -10, 0 );
+            place_base( fire_corner, 20, 20, per_tile, true, 4 );
+            here.build_map_cache( 0, true );
+            rng_set_engine_seed( 12345 );
+            double total = 0;
+            for( int t = 0; t < turns; ++t ) {
+                const auto t0 = std::chrono::steady_clock::now();
+                here.process_fields();
+                total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                         t0 ).count();
+                calendar::turn += 1_turns;
+            }
+            best[mode] = std::min( best[mode], total / turns );
+            printf( "round %d %-9s %8.3f ms/process_fields\n", round, mode == 0 ? "reference" : "fast",
+                    total / turns );
+            fflush( stdout );
+        }
+    }
+    printf( "process_fields, burning base %d/tile: reference %.3f ms, fast %.3f ms, x%.2f\n",
+            per_tile, best[0], best[1], best[0] / best[1] );
+}
