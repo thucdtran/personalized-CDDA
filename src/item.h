@@ -606,6 +606,12 @@ class item
         float burn_amount( fire_data &frd ) const;
         /** Burns the item. Returns true if the item was destroyed. */
         bool burn( fire_data &frd );
+        /**
+         * The second half of @ref burn: applies a burn_amount() already taken.
+         * Nothing changes when burn_added <= 0. burn( frd ) is exactly
+         * apply_burn( burn_amount( frd ) ).
+         */
+        bool apply_burn( float burn_added );
 
         // Returns the category of this item, regardless of contents.
         const item_category &get_category_shallow() const;

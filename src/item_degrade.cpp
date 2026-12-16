@@ -1191,8 +1191,11 @@ float item::burn_amount( fire_data &frd ) const
 
 bool item::burn( fire_data &frd )
 {
-    float burn_added = burn_amount( frd );
+    return apply_burn( burn_amount( frd ) );
+}
 
+bool item::apply_burn( const float burn_added )
+{
     if( burn_added <= 0 ) {
         return false;
     }

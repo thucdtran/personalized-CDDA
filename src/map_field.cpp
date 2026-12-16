@@ -1008,11 +1008,21 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
         int max_consume = cur.get_field_intensity() * 2;
 
         for( auto fuel = items_here.begin(); fuel != items_here.end() && consumed < max_consume; ) {
+            // An item that takes no burn (fire-immune, unbreakable, nothing to
+            // burn) is left exactly as it is, so its weight can't change and it
+            // can't be destroyed: skip the two weight() calls, which walk the
+            // item's contents. Most items on a long-burning tile are like this
+            // (metal, glass, stone), and they were re-weighed every turn.
+            const float burn_added = fuel->burn_amount( frd );
+            if( burn_added <= 0 ) {
+                ++fuel;
+                continue;
+            }
             // `item::burn` modifies the charges in order to simulate some of them getting
             // destroyed by the fire, this changes the item weight, but may not actually
             // destroy it. We need to spawn products anyway.
             const units::mass old_weight = fuel->weight( false );
-            bool destroyed = fuel->burn( frd );
+            bool destroyed = fuel->apply_burn( burn_added );
             // If the item is considered destroyed, it may have negative charge count,
             // see `item::burn?. This in turn means `item::weight` returns a negative value,
             // which we can not use, so only call `weight` when it's still an existing item.

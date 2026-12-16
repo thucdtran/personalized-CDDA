@@ -1,6 +1,7 @@
 #include "perf_hooks.h"
 
 #include <algorithm>
+#include <map>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -10,7 +11,16 @@
 #include <string>
 #include <vector>
 
+#include "avatar.h"
 #include "calendar.h"
+#include "creature_tracker.h"
+#include "field.h"
+#include "field_type.h"
+#include "game.h"
+#include "item.h"
+#include "map.h"
+#include "map_scale_constants.h"
+#include "npc.h"
 #include "cata_path.h"
 #include "filesystem.h"
 #include "input_recorder.h"
@@ -72,6 +82,98 @@ std::string timestamp()
     return buf;
 }
 
+// What's loaded around the player: the things per-turn cost scales with.
+// Walks every tile of the reality bubble, so only run it occasionally.
+std::string scene_census()
+{
+    map &here = get_map();
+    const tripoint_bub_ms u = get_avatar().pos_bub( here );
+    struct field_stat {
+        int tiles = 0;
+        int64_t items_deep = 0;
+    };
+    std::map<std::string, field_stat> fields;
+    int64_t items_top = 0;
+    int64_t items_deep = 0;
+    int item_tiles = 0;
+    struct tile_stat {
+        int deep;
+        int top;
+        tripoint_bub_ms p;
+    };
+    std::vector<tile_stat> heavy;
+    for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+        for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
+            int deep = 0;
+            int top = 0;
+            if( here.has_items( p ) ) {
+                for( const item &it : here.i_at( p ) ) {
+                    ++top;
+                    deep += 1 + static_cast<int>( it.all_items_ptr().size() );
+                }
+                ++item_tiles;
+                items_top += top;
+                items_deep += deep;
+                heavy.push_back( { deep, top, p } );
+            }
+            for( const auto &fe : here.field_at( p ) ) {
+                if( !fe.second.is_field_alive() ) {
+                    continue;
+                }
+                field_stat &fs = fields[fe.first.id().str()];
+                ++fs.tiles;
+                fs.items_deep += deep;
+            }
+        }
+    }
+    std::sort( heavy.begin(), heavy.end(), []( const tile_stat & a, const tile_stat & b ) {
+        return a.deep > b.deep;
+    } );
+    int npcs = 0;
+    for( npc &guy : g->all_npcs() ) {
+        static_cast<void>( guy );
+        ++npcs;
+    }
+    std::string out = string_format(
+                          "scene census (reality bubble, all z-levels)\n"
+                          "  monsters: %d   npcs: %d   vehicles: %d\n"
+                          "  items: %lld top-level, %lld incl. nested, on %d tiles\n"
+                          "  live fields (tiles / nested items on those tiles):\n",
+                          static_cast<int>( get_creature_tracker().get_monsters_list().size() ), npcs,
+                          static_cast<int>( here.get_vehicles().size() ),
+                          static_cast<long long>( items_top ), static_cast<long long>( items_deep ), item_tiles );
+    std::vector<std::pair<std::string, field_stat>> fv( fields.begin(), fields.end() );
+    std::sort( fv.begin(), fv.end(), []( const auto & a, const auto & b ) {
+        return a.second.tiles > b.second.tiles;
+    } );
+    for( const auto &[name, fs] : fv ) {
+        out += string_format( "    %-28s %6d tiles  %8lld items\n", name, fs.tiles,
+                              static_cast<long long>( fs.items_deep ) );
+    }
+    out += "  heaviest item tiles (nested count / top-level, offset from player):\n";
+    for( size_t i = 0; i < std::min<size_t>( heavy.size(), 10 ); ++i ) {
+        const tripoint_rel_ms d = heavy[i].p - u;
+        out += string_format( "    %6d / %5d at (%d, %d, z%+d)\n", heavy[i].deep, heavy[i].top,
+                              d.x(), d.y(), d.z() );
+    }
+    return out + "\n";
+}
+
+clock::time_point last_census;
+bool census_done = false;
+
+// The census for a stall report: the first stall, then at most every 30 s.
+std::string maybe_census()
+{
+    const clock::time_point now = clock::now();
+    if( census_done && now - last_census < std::chrono::seconds( 30 ) ) {
+        return std::string();
+    }
+    census_done = true;
+    last_census = now;
+    return scene_census();
+}
+
 std::string write_report( const std::string &prefix, const std::string &body )
 {
     const cata_path dir = perf_dir();
@@ -124,6 +226,7 @@ std::string close_window()
     }
     body += "\nTime is compute time (input wait excluded). Children sorted by cost.\n\n";
     body += cata_timer::stats_report( 0.5 );
+    body += "\n" + scene_census();
     return write_report( "profile", body );
 }
 
@@ -174,6 +277,7 @@ void after_turn()
         std::string body = string_format( "CDDA stall: one turn took %.1f ms of compute (threshold %d ms)\n"
                                           "game time: %s\n\n", ms, stall_ms, to_string( calendar::turn ) );
         body += cata_timer::stats_report( 0.5 );
+        body += "\n" + maybe_census();
         const std::string file = write_report( "stall", body );
         input_recorder::marker( string_format( "stall %.1fms %s", ms, file ) );
         DebugLog( D_INFO, D_MAIN ) << "perf_hooks: slow turn (" << ms << " ms) written to " << file;

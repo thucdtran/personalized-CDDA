@@ -27,6 +27,7 @@
 #include "cata_catch.h"
 #include "coordinates.h"
 #include "crafting_gui_helpers.h"
+#include "field.h"
 #include "game.h"
 #include "inventory_ui.h"
 #include "item.h"
@@ -41,6 +42,7 @@
 #include "player_helpers.h"
 #include "recipe.h"
 #include "recipe_dictionary.h"
+#include "rng.h"
 #include "skill.h"
 #include "temp_crafting_inventory.h"
 #include "point.h"
@@ -57,6 +59,7 @@ static const itype_id itype_box_medium_wood( "box_medium_wood" );
 
 static const mtype_id mon_zombie( "mon_zombie" );
 
+static const itype_id itype_material_sand( "material_sand" );
 static const itype_id itype_jeans( "jeans" );
 static const itype_id itype_tshirt( "tshirt" );
 static const itype_id itype_socks( "socks" );
@@ -899,6 +902,209 @@ TEST_CASE( "perf_save_cost", "[.][perf][save]" )
             v = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
         }
         printf( "%-44s %10.1f %10.1f %10.1f\n", sc.label.c_str(), t[0], t[1], t[2] );
+        fflush( stdout );
+    }
+}
+
+// Same number of items, laid out differently: does the cost follow the item
+// count, the per-tile count, or the number of tiles? And how do the per-turn
+// systems that walk tile items (fire, here) react to each layout?
+TEST_CASE( "perf_item_layout_matrix", "[.][perf][items][layout]" )
+{
+    struct layout {
+        std::string name;
+        int tiles;       // tiles used (around the avatar, within pickup range)
+        bool mixed;      // 10 item kinds instead of sand only
+        bool boxed;      // packed into wooden boxes
+    };
+    const std::vector<layout> layouts = {
+        { "sand, 1 tile", 1, false, false },
+        { "sand, 10 tiles", 10, false, false },
+        { "sand, 100 tiles", 100, false, false },
+        { "10 kinds mixed, 10 tiles", 10, true, false },
+        { "sand in boxes, ~9 tiles", 9, false, true },
+    };
+    const itype_id kinds[] = { itype_2x4, itype_rock, itype_crowbar, itype_jeans, itype_tshirt,
+                               itype_socks, itype_can_beans, itype_scrap, itype_glass_shard,
+                               itype_bottle_plastic
+                             };
+    std::vector<int> totals = { 10000, 100000 };
+    if( const char *v = std::getenv( "CATA_PERF_LAYOUT_TOTALS" ) ) {
+        totals = { std::max( 1, std::atoi( v ) ) };
+    }
+    override_option no_autosave( "AUTOSAVE", "false" );
+    printf( "\n%-30s %7s %10s %10s %10s %10s %11s %9s\n", "layout", "items", "idle ms",
+            "idle max", "fire ms", "fire max", "craftinv ms", "save ms" );
+    for( const int total : totals ) {
+        for( const layout &l : layouts ) {
+            setup_world();
+            avatar &u = get_avatar();
+            map &here = get_map();
+            const tripoint_bub_ms c = u.pos_bub();
+            // tiles in rings around the avatar, never its own tile
+            std::vector<tripoint_bub_ms> spots;
+            for( int r = 1; static_cast<int>( spots.size() ) < l.tiles; ++r ) {
+                for( int dx = -r; dx <= r && static_cast<int>( spots.size() ) < l.tiles; ++dx ) {
+                    for( int dy = -r; dy <= r && static_cast<int>( spots.size() ) < l.tiles; ++dy ) {
+                        if( std::max( std::abs( dx ), std::abs( dy ) ) == r ) {
+                            spots.push_back( c + tripoint( dx, dy, 0 ) );
+                        }
+                    }
+                }
+            }
+            if( l.boxed ) {
+                box_items( c + tripoint( 2, 0, 0 ), itype_material_sand, total, 1 );
+            } else {
+                for( int i = 0; i < total; ++i ) {
+                    here.add_item( spots[i % spots.size()], item( l.mixed ? kinds[i % 10] :
+                                   itype_material_sand ) );
+                }
+            }
+            here.build_map_cache( 0, true );
+
+            auto run_turns = [&]( int turns, double & mean, double & mx ) {
+                u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
+                bool finished = false;
+                const std::vector<double> ms = run_game_turns_until_idle( turns + 5, finished );
+                mean = ms.empty() ? 0.0 : std::accumulate( ms.begin(), ms.end(), 0.0 ) / ms.size();
+                mx = ms.empty() ? 0.0 : *std::max_element( ms.begin(), ms.end() );
+            };
+            double idle_mean = 0;
+            double idle_max = 0;
+            run_turns( 30, idle_mean, idle_max );
+
+            const double craftinv = time_per_call( [&]() {
+                u.invalidate_crafting_inventory();
+                ( void )u.crafting_inventory();
+            }, 30.0, 50 );
+
+            const auto t0 = std::chrono::steady_clock::now();
+            g->save();
+            const double save_ms = std::chrono::duration<double, std::milli>(
+                                       std::chrono::steady_clock::now() - t0 ).count();
+
+            // a small fire on the first (fullest) item tile; sand doesn't burn,
+            // so this is the cost of fire looking at what's in it
+            const tripoint_bub_ms fire_at = l.boxed ? c + tripoint( 1, -1, 0 ) : spots[0];
+            here.add_field( fire_at, field_fd_fire, 1 );
+            double fire_mean = 0;
+            double fire_max = 0;
+            run_turns( 10, fire_mean, fire_max );
+
+            printf( "%-30s %7d %10.3f %10.3f %10.3f %10.3f %11.3f %9.1f\n", l.name.c_str(), total,
+                    idle_mean, idle_max, fire_mean, fire_max, craftinv, save_ms );
+            fflush( stdout );
+        }
+    }
+}
+
+// Fire over many item tiles, like a burning town block. Two measurements:
+// full game turns (timing), and map::process_fields() alone from a fixed date
+// and seed, with a digest of the resulting items and fields, so a change to
+// field processing can be checked to leave the simulation unchanged.
+TEST_CASE( "perf_fire_over_items", "[.][perf][fire]" )
+{
+    const itype_id kinds[] = { itype_2x4, itype_rock, itype_crowbar, itype_jeans, itype_tshirt,
+                               itype_socks, itype_can_beans, itype_scrap, itype_glass_shard,
+                               itype_bottle_plastic
+                             };
+    override_option no_autosave( "AUTOSAVE", "false" );
+    std::vector<int> per_tiles = { 10, 50 };
+    if( std::getenv( "CATA_PERF_REPEAT" ) ) {
+        per_tiles = { 10, 10 };
+    }
+    if( const char *v = std::getenv( "CATA_PERF_FIRE_PER_TILE" ) ) {
+        // one scene per process: state carried between scenes in one process
+        // (not field code) makes a second scene's digest vary
+        per_tiles = { std::max( 1, std::atoi( v ) ) };
+    }
+    printf( "\n%-30s %10s %10s %12s %12s %18s\n", "scene", "turn ms", "turn max", "fields ms",
+            "fields max", "fields digest" );
+    for( const int per_tile : per_tiles ) {
+        double turn_mean = 0;
+        double turn_max = 0;
+        double fields_mean = 0;
+        double fields_max = 0;
+        uint64_t h = 1469598103934665603ULL;
+        std::vector<bool> phases = { true, false };
+        if( std::getenv( "CATA_PERF_FIELDS_ONLY" ) ) {
+            phases = { false };
+        }
+        const int turns = std::getenv( "CATA_PERF_FIRE_TURNS" ) ? std::atoi( std::getenv( "CATA_PERF_FIRE_TURNS" ) ) : 100;
+        for( const bool full_turns : phases ) {
+            setup_world();
+            calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+            avatar &u = get_avatar();
+            map &here = get_map();
+            const tripoint_bub_ms c = u.pos_bub();
+            // a 20x20 block of item tiles, 15 tiles east, every tile alight
+            const tripoint_bub_ms block = c + tripoint( 15, -10, 0 );
+            int n = 0;
+            for( int dx = 0; dx < 20; ++dx ) {
+                for( int dy = 0; dy < 20; ++dy ) {
+                    const tripoint_bub_ms p = block + tripoint( dx, dy, 0 );
+                    for( int i = 0; i < per_tile; ++i ) {
+                        here.add_item( p, item( kinds[n++ % 10] ) );
+                    }
+                    here.add_field( p, field_fd_fire, 2 );
+                }
+            }
+            here.build_map_cache( 0, true );
+            std::vector<double> ms;
+            if( full_turns ) {
+                u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
+                bool finished = false;
+                ms = run_game_turns_until_idle( turns + 5, finished );
+            } else {
+                rng_set_engine_seed( 12345 );
+                for( int t = 0; t < turns; ++t ) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    here.process_fields();
+                    ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                                  t0 ).count() );
+                    calendar::turn += 1_turns;
+                }
+                const auto mix = [&h]( uint64_t v ) {
+                    h ^= v;
+                    h *= 1099511628211ULL;
+                };
+                std::ofstream dump;
+                if( const char *dp = std::getenv( "CATA_PERF_FIRE_DUMP" ) ) {
+                    dump.open( dp );
+                }
+                for( const tripoint_bub_ms &p : here.points_in_radius( block + tripoint( 10, 10, 0 ), 30 ) ) {
+                    if( dump.is_open() ) {
+                        dump << p.x() << "," << p.y() << ":";
+                        for( const item &it : here.i_at( p ) ) {
+                            dump << " " << it.typeId().str() << "/" << it.charges << "/" << it.burnt;
+                        }
+                        for( const auto &fe : here.field_at( p ) ) {
+                            dump << " F" << fe.first.id().str() << "/" << fe.second.get_field_intensity() << "/" <<
+                                 to_turns<int>( fe.second.get_field_age() );
+                        }
+                        dump << "\n";
+                    }
+                    for( const item &it : here.i_at( p ) ) {
+                        mix( std::hash<std::string>()( it.typeId().str() ) );
+                        mix( static_cast<uint64_t>( it.charges ) );
+                        mix( static_cast<uint64_t>( it.burnt ) );
+                        mix( static_cast<uint64_t>( it.all_items_ptr().size() ) );
+                    }
+                    for( const auto &fe : here.field_at( p ) ) {
+                        mix( static_cast<uint64_t>( fe.first.to_i() ) );
+                        mix( static_cast<uint64_t>( fe.second.get_field_intensity() ) );
+                        mix( static_cast<uint64_t>( to_turns<int>( fe.second.get_field_age() ) ) );
+                    }
+                }
+            }
+            const double mean = ms.empty() ? 0.0 : std::accumulate( ms.begin(), ms.end(), 0.0 ) / ms.size();
+            const double mx = ms.empty() ? 0.0 : *std::max_element( ms.begin(), ms.end() );
+            ( full_turns ? turn_mean : fields_mean ) = mean;
+            ( full_turns ? turn_max : fields_max ) = mx;
+        }
+        const std::string label = string_format( "400 burning tiles x %d items", per_tile );
+        printf( "%-30s %10.3f %10.3f %12.3f %12.3f %18llx\n", label.c_str(), turn_mean, turn_max,
+                fields_mean, fields_max, static_cast<unsigned long long>( h ) );
         fflush( stdout );
     }
 }
