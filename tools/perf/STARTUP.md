@@ -89,8 +89,8 @@ both only with broken or unusual mod data:
 
 Verdict: **safe for a player with a mod list that already loads without
 errors.** Run once without it after adding or updating mods, so errors still
-get reported, then use it for day-to-day loading. It saves about 4 s here
-(~25 % of world-load time); more on slower machines.
+get reported, then use it for day-to-day loading. It saves about 4.6 s here
+(~30 % of world-load time after these fixes); more on slower machines.
 
 Command line: `cataclysm-tiles --noverify` (macOS app: add the argument in a
 launcher script, or set the debug option above, which persists).
