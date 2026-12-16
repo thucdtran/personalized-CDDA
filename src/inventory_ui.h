@@ -182,7 +182,7 @@ class inventory_entry
         const item_category *get_category_ptr() const;
         /// The first item and its display_stack_key(), as they were when first
         /// asked for (nullptr and 0 if the item was gone): add_entry's searches
-        /// compare these before the costly checks (see display_stack_key.h).
+        /// compare these before the costly checks (see item::display_stack_key).
         size_t get_stack_key() const;
         const item *get_stack_key_item() const;
         int get_invlet() const;
@@ -437,7 +437,7 @@ class inventory_column
          * Between these, add_entry() finds duplicates and stacks through an
          * index instead of comparing with every entry (O(N^2) for N items that
          * don't stack). Only for loops where nothing but add_entry() changes
-         * this column; see display_stack_key.h. Nesting is not supported.
+         * this column; see item::display_stack_key. Nesting is not supported.
          */
         void begin_bulk_add();
         void end_bulk_add();

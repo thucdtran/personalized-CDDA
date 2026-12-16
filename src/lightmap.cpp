@@ -444,8 +444,8 @@ bool same_bits( const float a, const float b )
     return std::memcmp( &a, &b, sizeof( float ) ) == 0;
 }
 
-// The slow path's sunlight of one tile, exactly as build_sunlight_cache's
-// loop computes it; returns whether any light it took exceeds the indoor level.
+// The sunlight of one tile, exactly as the original full-level pass of
+// build_sunlight_cache computed it; returns whether any light it took exceeds the indoor level.
 bool sunlight_tile( const int x, const int y, four_quadrants &out, const level_cache &above,
                     const cata::mdarray<bool, point_bub_ms> &outside_cache,
                     const float inside_light_level, const float sight_penalty )
