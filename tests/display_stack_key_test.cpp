@@ -1,6 +1,6 @@
 // Equivalence tests for the item-list grouping speedups (see
-// src/display_stack_key.h): AIM stacking and the container examine /
-// inventory / pickup menus. Each test builds the same list with the
+// src/display_stack_key.h): AIM stacking, the "V" surroundings list, and the
+// container examine / inventory menu. Each test builds the same list with the
 // original code path (kill switch off) and the new one, and requires identical
 // output: same rows, same order, same names, counts, volumes and items.
 
@@ -30,6 +30,7 @@
 #include "map_selector.h"
 #include "player_helpers.h"
 #include "pocket_type.h"
+#include "surroundings_menu.h"
 #include "type_id.h"
 #include "units.h"
 #include "veh_type.h"
@@ -405,6 +406,48 @@ TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
         compare_pane( advinv, advinv.get_src(), 10 );
     }
     display_stacking::use_keys = true;
+}
+
+TEST_CASE( "surroundings_item_list_same_with_and_without_name_index", "[advanced_inv][ui]" )
+{
+    reset_world();
+    map &here = get_map();
+    int i = 0;
+    for( item &it : corpus( 23 * 12 ) ) {
+        here.add_item( get_avatar().pos_bub() + tripoint( i % 7 - 3, ( i / 7 ) % 7 - 3, 0 ), it );
+        ++i;
+    }
+    struct entry {
+        std::string name;
+        int total;
+        std::vector<std::tuple<tripoint_rel_ms, int, const item *>> groups;
+        bool operator==( const entry &o ) const {
+            return name == o.name && total == o.total && groups == o.groups;
+        }
+    };
+    const auto collect = []() {
+        item_tab_data t;
+        t.init( get_avatar(), get_map() );
+        std::vector<entry> ret;
+        for( map_entity_stack<item> *s : t.item_list ) {
+            entry e{ s->get_selected_name(), s->totalcount, {} };
+            for( const auto &g : s->entities ) {
+                e.groups.emplace_back( g.pos, g.count, g.entity );
+            }
+            ret.push_back( e );
+        }
+        return ret;
+    };
+    item_tab_data::use_name_index = false;
+    const std::vector<entry> before = collect();
+    item_tab_data::use_name_index = true;
+    const std::vector<entry> after = collect();
+    CHECK( before.size() > 10 );
+    REQUIRE( before.size() == after.size() );
+    for( size_t k = 0; k < before.size(); ++k ) {
+        INFO( before[k].name << " vs " << after[k].name );
+        CHECK( before[k] == after[k] );
+    }
 }
 
 namespace

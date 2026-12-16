@@ -242,12 +242,17 @@ void item_tab_data::init( const Character &you, map &m )
     }
 }
 
-void item_tab_data::add_item_recursive( std::vector<std::string> &item_order, const item *it,
+bool item_tab_data::use_name_index = true;
+
+void item_tab_data::add_item_recursive( std::vector<std::string> &item_order,
+                                        std::unordered_set<std::string> &known, const item *it,
                                         const tripoint_rel_ms &relative_pos )
 {
     const std::string name = it->tname();
 
-    if( std::find( item_order.begin(), item_order.end(), name ) == item_order.end() ) {
+    const bool is_new = use_name_index ? known.insert( name ).second :
+                        std::find( item_order.begin(), item_order.end(), name ) == item_order.end();
+    if( is_new ) {
         item_order.push_back( name );
 
         items[name] = map_entity_stack<item>( it, relative_pos, it->count() );
@@ -256,13 +261,14 @@ void item_tab_data::add_item_recursive( std::vector<std::string> &item_order, co
     }
 
     for( const item *content : it->all_known_contents() ) {
-        add_item_recursive( item_order, content, relative_pos );
+        add_item_recursive( item_order, known, content, relative_pos );
     }
 }
 
 void item_tab_data::find_nearby_items( const Character &you, map &m )
 {
     std::vector<std::string> item_order;
+    std::unordered_set<std::string> known;
 
     if( you.is_blind() ) {
         return;
@@ -276,7 +282,7 @@ void item_tab_data::find_nearby_items( const Character &you, map &m )
 
             for( item &elem : m.i_at( points_p_it ) ) {
                 const tripoint_rel_ms relative_pos = points_p_it - pos;
-                add_item_recursive( item_order, &elem, relative_pos );
+                add_item_recursive( item_order, known, &elem, relative_pos );
             }
         }
     }
