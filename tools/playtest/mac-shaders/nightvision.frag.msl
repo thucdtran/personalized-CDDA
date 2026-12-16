@@ -1,0 +1,41 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_out
+{
+    float4 out_color [[color(0)]];
+};
+
+struct main0_in
+{
+    float4 v_vertex_color [[user(locn0)]];
+    float2 v_uv [[user(locn1)]];
+};
+
+static inline __attribute__((always_inline))
+float3 nightvision_green(thread const float& result)
+{
+    return float3(result * 0.25, result, result * 0.125);
+}
+
+static inline __attribute__((always_inline))
+float3 nightvision_rgb(thread const float3& rgb)
+{
+    float av = ((rgb.x + rgb.y) + rgb.z) / 3.0;
+    float param = fast::min((av * ((av * 0.75) + 0.2509804069995880126953125)) + 0.062745101749897003173828125, 1.0);
+    return nightvision_green(param);
+}
+
+fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> u_atlas [[texture(0)]], sampler u_atlasSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    float4 sample_color = u_atlas.sample(u_atlasSmplr, in.v_uv);
+    float3 param = sample_color.xyz;
+    out.out_color = float4(nightvision_rgb(param) * in.v_vertex_color.xyz, sample_color.w * in.v_vertex_color.w);
+    return out;
+}
+
