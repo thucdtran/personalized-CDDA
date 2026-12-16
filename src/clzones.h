@@ -609,10 +609,16 @@ class zone_manager
         std::unordered_map<std::string, std::unordered_set<tripoint_abs_ms>> area_cache;
         // NOLINTNEXTLINE(cata-serialize)
         std::unordered_map<std::string, std::unordered_set<tripoint_abs_ms>> vzone_cache;
-        std::unordered_set<tripoint_abs_ms> get_point_set( const zone_type_id &type,
+        // the cached tile set itself, not a copy: callers only iterate it
+        const std::unordered_set<tripoint_abs_ms> &get_point_set( const zone_type_id &type,
                 const faction_id &fac = your_fac ) const;
-        std::unordered_set<tripoint_abs_ms> get_vzone_set( const zone_type_id &type,
+        const std::unordered_set<tripoint_abs_ms> &get_vzone_set( const zone_type_id &type,
                 const faction_id &fac = your_fac ) const;
+        // get_near's search. Fills *out when given, else stops at the first hit.
+        // Returns whether any tile matched.
+        bool near_points( const zone_type_id &type, const tripoint_abs_ms &where, int range,
+                          const item *it, const faction_id &fac,
+                          std::unordered_set<tripoint_abs_ms> *out ) const;
 
         // compiled zone filters, keyed by filter string. compiling costs far
         // more than running. cleared on a language change, which rebakes
