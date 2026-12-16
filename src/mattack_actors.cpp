@@ -1385,7 +1385,9 @@ bool gun_actor::call( monster &z ) const
     } else {
         target = z.attack_target();
         aim_at = target ? target->pos_bub( here ) : tripoint_bub_ms::zero;
-        if( !target || !z.sees( here, *target ) ) {
+        // attack_target() only returns a target it sees, and nothing has
+        // changed since: asking sees() again gives the same answer.
+        if( !target || ( monster_perf::reference_paths && !z.sees( here, *target ) ) ) {
             if( !target_moving_vehicles ) {
                 return false;
             }

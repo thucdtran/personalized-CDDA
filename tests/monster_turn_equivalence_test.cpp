@@ -13,6 +13,7 @@
 //    instead of a hash lookup (also compared directly against the lookup
 //    after every tracker mutation, including inconsistent ones)
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include "avatar.h"
+#include "bodypart.h"
 #include "calendar.h"
 #include "cata_catch.h"
 #include "coordinates.h"
@@ -129,6 +131,19 @@ std::string monster_state( const monster &m )
     return os.str();
 }
 
+// Lowest current hp over the avatar's body parts. Scenes stop (the same way in
+// both modes) before the avatar could die, as a death mid-attack can't be
+// handled in tests.
+int avatar_lowest_hp()
+{
+    const avatar &u = get_avatar();
+    int lowest = INT_MAX;
+    for( const bodypart_id &bp : u.get_all_body_parts() ) {
+        lowest = std::min( lowest, u.get_part_hp_cur( bp ) );
+    }
+    return lowest;
+}
+
 // One step of monster processing, as game::monmove runs it for each monster.
 std::vector<std::string> run_scene( const scene_spec &spec, unsigned seed, bool reference )
 {
@@ -138,7 +153,12 @@ std::vector<std::string> run_scene( const scene_spec &spec, unsigned seed, bool 
     std::vector<std::string> log;
     avatar &u = get_avatar();
     for( int step = 0; step < spec.steps; ++step ) {
+        bool stop = false;
         for( monster &critter : g->all_monsters() ) {
+            if( avatar_lowest_hp() < 40 ) {
+                stop = true;
+                break;
+            }
             if( !critter.is_dead() ) {
                 critter.process_turn();
             }
@@ -156,7 +176,8 @@ std::vector<std::string> run_scene( const scene_spec &spec, unsigned seed, bool 
         os << "step " << step << " avatar hp " << u.get_hp() << " pain " << u.get_pain()
            << " next roll " << rng( 0, INT_MAX );
         log.push_back( os.str() );
-        if( u.is_dead_state() ) {
+        if( stop ) {
+            log.push_back( "stopped: avatar hurt" );
             break;
         }
     }
@@ -164,8 +185,24 @@ std::vector<std::string> run_scene( const scene_spec &spec, unsigned seed, bool 
     return log;
 }
 
+// The first scene run in a process differs from later ones (something
+// initialized lazily on first use draws random numbers). Run one throwaway
+// scene first so every compared run starts from the same warmed-up state.
+void warm_up()
+{
+    static bool done = false;
+    if( !done ) {
+        scene_spec spec;
+        spec.types = { "mon_zombie", "mon_feral_human_pipe", "mon_dog" };
+        spec.count = 20;
+        run_scene( spec, 7, true );
+        done = true;
+    }
+}
+
 void check_scene( const scene_spec &spec, const std::vector<unsigned> &seeds )
 {
+    warm_up();
     for( const unsigned seed : seeds ) {
         CAPTURE( seed );
         const std::vector<std::string> ref = run_scene( spec, seed, true );
@@ -187,9 +224,14 @@ TEST_CASE( "monster_turn_fast_paths_match_reference", "[monster][monmove][perf_e
         scene_spec spec;
         spec.types = { "mon_zombie", "mon_feral_human_pipe", "mon_dog" };
         spec.count = 20;
+        warm_up();
         const std::vector<std::string> a = run_scene( spec, 7, true );
         const std::vector<std::string> b = run_scene( spec, 7, true );
-        CHECK( a == b );
+        REQUIRE( a.size() == b.size() );
+        for( size_t i = 0; i < a.size(); ++i ) {
+            CAPTURE( i );
+            REQUIRE( a[i] == b[i] );
+        }
     }
     SECTION( "zombies and ferals closing in on the avatar" ) {
         scene_spec spec;

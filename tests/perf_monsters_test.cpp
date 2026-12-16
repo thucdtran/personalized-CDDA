@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -38,6 +39,8 @@
 #include "map_helpers.h"
 #include "map_helpers_tests.h"
 #include "monster.h"
+#include "monster_perf.h"
+#include "mtype.h"
 #include "perf.h"
 #include "player_helpers.h"
 #include "point.h"
@@ -108,6 +111,8 @@ std::vector<tripoint_bub_ms> monster_spots( const tripoint_bub_ms &center, int n
 
 struct mon_run {
     int n = 0;
+    // hash of every monster's type, position and hp at the end of each round
+    uint64_t digest = 0;
     double turn_ms = 0;
     double monmove_ms = 0;
 };
@@ -154,13 +159,21 @@ int build_monster_scene( int n, bool fire, bool walls )
 
 // Rounds of at most 10 turns, each on a freshly built scene, so the monsters
 // (15+ tiles away at the start) never get to kill the avatar.
-mon_run run_monster_scene( int n, int turns, bool fire, bool walls )
+// reference: run monster processing through the original code paths
+// (monster_perf::reference_paths) instead of the fast ones.
+mon_run run_monster_scene( int n, int turns, bool fire, bool walls, bool reference = false,
+                           unsigned seed = 0 )
 {
     constexpr int round_turns = 10;
+    const bool old_mode = monster_perf::reference_paths;
+    monster_perf::reference_paths = reference;
     mon_run r;
     double total = 0;
     uint64_t monmove_us = 0;
     for( int done = 0; done < turns; done += round_turns ) {
+        if( seed != 0 ) {
+            rng_set_engine_seed( seed + done );
+        }
         r.n = build_monster_scene( n, fire, walls );
         avatar &u = get_avatar();
         u.assign_activity( wait_activity_actor( time_duration::from_turns( round_turns + 10 ) ) );
@@ -183,6 +196,12 @@ mon_run run_monster_scene( int n, int turns, bool fire, bool walls )
                      start ).count();
         }
         monmove_us += cata_timer::compute_time_us_path( { "Game Turn", "monmove" } );
+        for( const monster &m : g->all_monsters() ) {
+            const tripoint_abs_ms p = m.pos_abs();
+            for( const int v : { p.x(), p.y(), p.z(), m.get_hp(), static_cast<int>( std::hash<std::string>()( m.type->id.str() ) ) } ) {
+                r.digest = ( r.digest ^ static_cast<uint64_t>( static_cast<uint32_t>( v ) ) ) * 1099511628211ULL;
+            }
+        }
         if( std::getenv( "CATA_PERF_VERBOSE" ) && done == 0 ) {
             printf( "--- breakdown N=%d (first round) ---\n%s\n", r.n,
                     cata_timer::stats_report( 1.0 ).c_str() );
@@ -190,6 +209,7 @@ mon_run run_monster_scene( int n, int turns, bool fire, bool walls )
     }
     r.turn_ms = total / turns;
     r.monmove_ms = static_cast<double>( monmove_us ) / 1000.0 / turns;
+    monster_perf::reference_paths = old_mode;
     return r;
 }
 
@@ -236,5 +256,55 @@ TEST_CASE( "perf_monster_scaling", "[.][perf][monsters]" )
         mon_pts.emplace_back( r.n, r.monmove_ms );
     }
     printf( "fitted k: turn %.2f, monmove %.2f\n", fit_k( turn_pts ), fit_k( mon_pts ) );
+    clear_creatures();
+}
+
+// The same scenes through the original code paths and through the fast ones
+// (monster_perf::reference_paths), alternating round by round within one
+// binary so machine noise hits both alike. Both modes are equivalent (see
+// monster_turn_equivalence_test.cpp), so they simulate the same fights.
+TEST_CASE( "perf_monster_fastpaths_ab", "[.][perf][monsters]" )
+{
+    const int turns = int_env( "CATA_PERF_MON_TURNS", 50 );
+    const int reps = int_env( "CATA_PERF_MON_REPS", 3 );
+    const bool fire = int_env( "CATA_PERF_MON_FIRE", 1 ) != 0;
+    const bool walls = int_env( "CATA_PERF_MON_WALLS", 0 ) != 0;
+    printf( "\nmonmove ms/turn, original vs fast paths (fire=%d walls=%d turns=%d x %d reps)\n"
+            "%8s %12s %12s %8s %12s %12s\n", fire, walls, turns, reps, "N", "orig monmove",
+            "fast monmove", "ratio", "orig turn", "fast turn" );
+    std::vector<std::pair<double, double>> ref_pts;
+    std::vector<std::pair<double, double>> fast_pts;
+    for( const int n : counts_from_env() ) {
+        double ref_mm = 0;
+        double fast_mm = 0;
+        double ref_turn = 0;
+        double fast_turn = 0;
+        int placed = 0;
+        int same = 0;
+        for( int r = 0; r < reps; ++r ) {
+            uint64_t digests[2] = { 0, 0 };
+            const unsigned seed = 1000u * ( r + 1 ) + n;
+            // alternate which mode goes first
+            for( int k = 0; k < 2; ++k ) {
+                const bool reference = ( k + r ) % 2 == 0;
+                // CATA_PERF_MON_AB_MODE=ref|fast runs both halves in one mode,
+                // to see the run-to-run spread of the outcome digest
+                const char *only = std::getenv( "CATA_PERF_MON_AB_MODE" );
+                const bool run_reference = only ? std::string( only ) == "ref" : reference;
+                const mon_run run = run_monster_scene( n, turns, fire, walls, run_reference, seed );
+                placed = run.n;
+                digests[reference ? 0 : 1] = run.digest;
+                ( reference ? ref_mm : fast_mm ) += run.monmove_ms / reps;
+                ( reference ? ref_turn : fast_turn ) += run.turn_ms / reps;
+            }
+            same += digests[0] == digests[1];
+        }
+        printf( "%8d %12.3f %12.3f %8.3f %12.3f %12.3f   same outcome %d/%d\n", placed, ref_mm,
+                fast_mm, ref_mm > 0 ? fast_mm / ref_mm : 0.0, ref_turn, fast_turn, same, reps );
+        fflush( stdout );
+        ref_pts.emplace_back( placed, ref_mm );
+        fast_pts.emplace_back( placed, fast_mm );
+    }
+    printf( "fitted k (monmove): original %.2f, fast %.2f\n", fit_k( ref_pts ), fit_k( fast_pts ) );
     clear_creatures();
 }
