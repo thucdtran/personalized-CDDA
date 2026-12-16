@@ -17,6 +17,7 @@
 #include "character_attire.h"
 #include "cuboid_rectangle.h"
 #include "debug.h"
+#include "display_stack_key.h"
 #include "enum_conversions.h"
 #include "enums.h"
 #include "flag.h"
@@ -670,6 +671,27 @@ void inventory_entry::cache_denial( inventory_selector_preset const &preset ) co
     if( is_collation_header() ) {
         collation_meta->enabled = denial->empty();
     }
+}
+
+void inventory_entry::cache_stack_key() const
+{
+    if( !stack_key_cached ) {
+        stack_key_item = locations.front().get_item();
+        stack_key = stack_key_item != nullptr ? stack_key_item->display_stack_key() : 0;
+        stack_key_cached = true;
+    }
+}
+
+size_t inventory_entry::get_stack_key() const
+{
+    cache_stack_key();
+    return stack_key;
+}
+
+const item *inventory_entry::get_stack_key_item() const
+{
+    cache_stack_key();
+    return stack_key_item;
 }
 
 const item_category *inventory_entry::get_category_ptr() const
@@ -1359,21 +1381,111 @@ void inventory_column::on_change( const inventory_entry &/* entry */ )
     // stub
 }
 
+// Positions of item entries in entries / entries_hidden, by first item and by
+// display_stack_key(), ascending. Valid while only add_entry() changes them.
+struct inventory_column::add_index {
+    struct side {
+        std::unordered_map<const item *, std::vector<size_t>> by_front;
+        std::unordered_map<size_t, std::vector<size_t>> by_key;
+        size_t size = 0;
+    };
+    side shown;
+    side hidden;
+};
+
+void inventory_column::begin_bulk_add()
+{
+    bulk_index.reset();
+    if( !display_stacking::use_keys ) {
+        return;
+    }
+    std::shared_ptr<add_index> idx = std::make_shared<add_index>();
+    for( bool hidden : {
+             false, true
+         } ) {
+        const entries_t &ents = hidden ? entries_hidden : entries;
+        add_index::side &side = hidden ? idx->hidden : idx->shown;
+        for( size_t i = 0; i < ents.size(); ++i ) {
+            const inventory_entry &e = ents[i];
+            if( !e.is_item() ) {
+                continue;
+            }
+            if( e.get_stack_key_item() == nullptr ) {
+                return; // an entry whose item is gone: keep the plain search
+            }
+            side.by_front[e.get_stack_key_item()].push_back( i );
+            side.by_key[e.get_stack_key()].push_back( i );
+        }
+        side.size = ents.size();
+    }
+    bulk_index = std::move( idx );
+}
+
+void inventory_column::end_bulk_add()
+{
+    bulk_index.reset();
+}
+
 inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
 {
-    entries_t &dest = entry.is_hidden( hide_entries_override ) ? entries_hidden : entries;
-    if( auto it = std::find( dest.begin(), dest.end(), entry ); it != dest.end() ) {
+    const bool hidden = entry.is_hidden( hide_entries_override );
+    entries_t &dest = hidden ? entries_hidden : entries;
+    // Resolving item locations is costly (a weak reference lock each), and both
+    // searches below compare the new entry with every entry of the column. The
+    // key path first compares the cached first item and display_stack_key()
+    // of each entry, which are necessary for a match (see display_stack_key.h).
+    const item *const entry_front = entry.is_item() ? entry.locations.front().get_item() : nullptr;
+    const bool use_keys = display_stacking::use_keys && entry_front != nullptr;
+    // During a bulk add the index lists the only entries that can match.
+    add_index::side *indexed = nullptr;
+    if( bulk_index ) {
+        add_index::side &side = hidden ? bulk_index->hidden : bulk_index->shown;
+        if( side.size != dest.size() ) {
+            bulk_index.reset(); // changed behind our back: back to plain searches
+        } else if( use_keys ) {
+            indexed = &side;
+        }
+    }
+    const auto is_duplicate = [&entry, entry_front, use_keys]( const inventory_entry & e ) {
+        // equal entries hold the same items, first one included
+        if( use_keys && e.is_item() && e.get_stack_key_item() != nullptr &&
+            e.get_stack_key_item() != entry_front ) {
+            return false;
+        }
+        return e == entry;
+    };
+    entries_t::iterator dup = dest.end();
+    if( indexed != nullptr ) {
+        const auto found = indexed->by_front.find( entry_front );
+        if( found != indexed->by_front.end() ) {
+            for( const size_t pos : found->second ) {
+                if( dest[pos] == entry ) {
+                    dup = dest.begin() + pos;
+                    break;
+                }
+            }
+        }
+    } else {
+        dup = std::find_if( dest.begin(), dest.end(), is_duplicate );
+    }
+    if( dup != dest.end() ) {
         debugmsg( "Tried to add a duplicate entry." );
-        return &*it;
+        return &*dup;
     }
     paging_is_valid = false;
+    size_t entry_key = 0;
     if( entry.is_item() ) {
         item_location entry_item = entry.locations.front();
         item_category const *entry_cat_ptr = entry.get_category_ptr();
-
-        auto entry_with_loc = std::find_if( dest.begin(),
-        dest.end(), [&entry_item, entry_cat_ptr, this]( const inventory_entry & e ) {
+        // Items that display-stack share display_stack_key(): comparing keys
+        // first skips the costly checks below for entries that can't match.
+        entry_key = use_keys ? entry_front->display_stack_key() : 0;
+        const auto stacks_with_entry = [&entry_item, entry_cat_ptr, use_keys, entry_key,
+                     this]( const inventory_entry & e ) {
             if( !e.is_item() ) {
+                return false;
+            }
+            if( use_keys && e.get_stack_key_item() != nullptr && e.get_stack_key() != entry_key ) {
                 return false;
             }
             item_location found_entry_item = e.locations.front();
@@ -1386,7 +1498,26 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
                    entry_item->link_length() == found_entry_item->link_length() &&
                    entry_item->max_link_length() == found_entry_item->max_link_length() &&
                    entry_item->display_stacked_with( *found_entry_item, preset.get_checking_components() );
-        } );
+        };
+
+        // A charge-counted item display-stacks with nothing, so no entry can match.
+        const bool never_stacks = use_keys && entry_front->count_by_charges();
+        entries_t::iterator entry_with_loc = dest.end();
+        if( never_stacks ) {
+            // nothing to search
+        } else if( indexed != nullptr ) {
+            const auto found = indexed->by_key.find( entry_key );
+            if( found != indexed->by_key.end() ) {
+                for( const size_t pos : found->second ) {
+                    if( stacks_with_entry( dest[pos] ) ) {
+                        entry_with_loc = dest.begin() + pos;
+                        break;
+                    }
+                }
+            }
+        } else {
+            entry_with_loc = std::find_if( dest.begin(), dest.end(), stacks_with_entry );
+        }
         if( entry_with_loc != dest.end() ) {
             std::vector<item_location> &locations = entry_with_loc->locations;
             std::move( entry.locations.begin(), entry.locations.end(), std::back_inserter( locations ) );
@@ -1397,6 +1528,18 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
     dest.emplace_back( entry );
     inventory_entry &newent = dest.back();
     newent.update_cache();
+    if( bulk_index ) {
+        add_index::side &side = hidden ? bulk_index->hidden : bulk_index->shown;
+        if( use_keys && newent.get_stack_key_item() == entry_front ) {
+            side.by_front[entry_front].push_back( dest.size() - 1 );
+            side.by_key[entry_key].push_back( dest.size() - 1 );
+            side.size = dest.size();
+        } else if( newent.is_item() ) {
+            bulk_index.reset(); // can't index this entry: back to plain searches
+        } else {
+            side.size = dest.size();
+        }
+    }
 
     return &newent;
 }
@@ -2139,6 +2282,8 @@ bool inventory_selector::add_contained_items( item_location &container, inventor
 
     bool vis_top = false;
     inventory_column temp( preset );
+    // only add_entry() changes column in this loop (children go to temp)
+    column.begin_bulk_add();
     for( item *it : items ) {
         const auto found = direct_pocket.find( it );
         item_location child = found != direct_pocket.end()
@@ -2153,6 +2298,7 @@ bool inventory_selector::add_contained_items( item_location &container, inventor
         vis_top |= add_entry_rec( *hacked_col, temp, child, hacked_cat, custom_category,
                                   topmost_parent, indent, add_efiles );
     }
+    column.end_bulk_add();
     temp.move_entries_to( column );
     return vis_top;
 }
@@ -2364,10 +2510,13 @@ void inventory_selector::_add_map_items( tripoint_bub_ms const &target, item_cat
 
     inventory_column temp( preset );
     inventory_column temp_cont( preset );
+    // only add_entry() changes temp in this loop (children go to temp_cont)
+    temp.begin_bulk_add();
     for( item &it : items ) {
         item_location loc = floc( it );
         add_entry_rec( temp, temp_cont, loc, custom_cat, custom_cat, {}, 0, add_efiles );
     }
+    temp.end_bulk_add();
 
     temp.move_entries_to( *col );
     temp_cont.move_entries_to( *col );

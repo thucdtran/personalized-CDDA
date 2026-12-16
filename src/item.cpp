@@ -30,6 +30,7 @@
 #include "craft_reservation.h"
 #include "creature.h"
 #include "debug.h"
+#include "display_stack_key.h"
 #include "effect.h" // for weed_msg
 #include "enum_bitset.h"
 #include "enums.h"
@@ -40,6 +41,7 @@
 #include "flat_set.h"
 #include "game.h"
 #include "game_constants.h"
+#include "hash_utils.h"
 #include "iexamine.h"
 #include "item_category.h"
 #include "item_factory.h"
@@ -58,6 +60,7 @@
 #include "map_selector.h"
 #include "mapdata.h"
 #include "martialarts.h"
+#include "math_parser_diag_value.h"
 #include "material.h"
 #include "messages.h"
 #include "monster.h"
@@ -855,6 +858,95 @@ bool _stacks_components( item const &lhs, item const &rhs, bool check_components
 
 } // namespace
 
+namespace
+{
+// item_vars that stacks_with() ignores; display_stack_key() must ignore the same ones.
+const std::set<std::string> &stacking_ignored_var_keys()
+{
+    static const std::set<std::string> ignore_keys = { "dirt", "shot_counter", "spawn_location", "ethereal", "last_act_by_char_id", "activity_var", "CAMERA_EXTENDED_PHOTOS_count", "CAMERA_MONSTER_PHOTOS_count", "EIPC_RECIPES_count" };
+    return ignore_keys;
+}
+
+// Hash of a var's value that equal values (operator== on diag_value) share.
+// Doubles compare with a tolerance, so their value is left out.
+size_t stacking_var_value_hash( const diag_value &v )
+{
+    size_t h = v.data.index();
+    if( const std::string *s = std::get_if<std::string>( &v.data ) ) {
+        cata::hash_combine( h, *s );
+    } else if( const diag_value::legacy_value *l = std::get_if<diag_value::legacy_value>( &v.data ) ) {
+        cata::hash_combine( h, l->val );
+    } else if( const tripoint_abs_ms *t = std::get_if<tripoint_abs_ms>( &v.data ) ) {
+        cata::hash_combine( h, t->x() );
+        cata::hash_combine( h, t->y() );
+        cata::hash_combine( h, t->z() );
+    } else if( const diag_array *a = std::get_if<diag_array>( &v.data ) ) {
+        cata::hash_combine( h, a->size() );
+    }
+    return h;
+}
+} // namespace
+
+namespace display_stacking
+{
+bool use_keys = std::getenv( "CATA_NO_DISPLAY_STACK_KEY" ) == nullptr;
+} // namespace display_stacking
+
+size_t item::display_stack_key() const
+{
+    // Every field here is one stacks_with() requires to be equal when called
+    // the way display_stacked_with() calls it (no category check, not
+    // combining liquids, imprecise damage and wetness, same type and variant).
+    // Keep the two in sync; display_stack_key_test checks it on a corpus.
+    size_t h = std::hash<const itype *>()( type );
+    cata::hash_combine( h, charges );
+    cata::hash_combine( h, is_favorite );
+    cata::hash_combine( h, damage_level() );
+    cata::hash_combine( h, degradation_ );
+    cata::hash_combine( h, burnt );
+    cata::hash_combine( h, active );
+    for( const flag_id &f : *item_tags ) {
+        cata::hash_combine( h, f );
+    }
+    // order-independent: item_vars is an unordered_map
+    size_t vars = 0;
+    const std::set<std::string> &ignored = stacking_ignored_var_keys();
+    for( const auto &[key, value] : *item_vars ) {
+        if( ignored.count( key ) ) {
+            continue;
+        }
+        size_t e = std::hash<std::string>()( key );
+        cata::hash_combine( e, stacking_var_value_hash( value ) );
+        vars += e;
+    }
+    cata::hash_combine( h, vars );
+    cata::hash_combine( h, corpse != nullptr );
+    if( corpse != nullptr ) {
+        cata::hash_combine( h, corpse->id );
+        cata::hash_combine( h, corpse_name );
+    }
+    // _stacks_variant
+    const bool variant = has_itype_variant();
+    cata::hash_combine( h, variant );
+    if( variant ) {
+        cata::hash_combine( h, itype_variant().id );
+    }
+    // imprecise wetness
+    cata::hash_combine( h, wetness > 0 );
+    // freshness bucket (_stacks_rot): items of one type stack only if both or
+    // neither go bad, and when they do, only within the same bucket
+    const bool bad = goes_bad();
+    cata::hash_combine( h, bad );
+    if( bad ) {
+        const std::pair<int, clipped_unit> fresh =
+            clipped_time( std::max( get_shelf_life() - get_rot(), 0_seconds ) );
+        cata::hash_combine( h, fresh.first );
+        cata::hash_combine( h, static_cast<int>( fresh.second ) );
+        cata::hash_combine( h, rotten() );
+    }
+    return h;
+}
+
 stacking_info item::stacks_with( const item &rhs, bool check_components, bool combine_liquid,
                                  bool check_cat, int depth, int maxdepth, bool precise ) const
 {
@@ -928,7 +1020,7 @@ stacking_info item::stacks_with( const item &rhs, bool check_components, bool co
     // Guns that differ only by dirt/shot_counter can still stack,
     // but other item_vars such as label/note will prevent stacking.
     // CAMERA_*_PHOTOS_count and EIPC_RECIPES_count are derived caches; not part of identity.
-    static const std::set<std::string> ignore_keys = { "dirt", "shot_counter", "spawn_location", "ethereal", "last_act_by_char_id", "activity_var", "CAMERA_EXTENDED_PHOTOS_count", "CAMERA_MONSTER_PHOTOS_count", "EIPC_RECIPES_count" };
+    const std::set<std::string> &ignore_keys = stacking_ignored_var_keys();
     bits.set( tname::segments::TRAITS, template_traits == rhs.template_traits );
     bits.set( tname::segments::VARS,
               both_empty_vars ||
