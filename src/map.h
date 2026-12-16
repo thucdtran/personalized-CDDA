@@ -671,6 +671,9 @@ class map
                          const time_duration &outdoor_age_speedup, scent_block &sblk,
                          const oter_id &om_ter );
         void create_hot_air( const tripoint_bub_ms &p, int intensity );
+        void spread_gas_fast( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
+                              const time_duration &outdoor_age_speedup, scent_block &sblk,
+                              const oter_id &om_ter );
         bool gas_can_spread_to( field_entry &cur, const maptile &dst );
         void gas_spread_to( field_entry &cur, maptile &dst, const tripoint_bub_ms &p );
         int burn_body_part( Character &you, field_entry &cur, const bodypart_id &bp, int scale );
