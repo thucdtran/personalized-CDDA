@@ -78,20 +78,26 @@ void snapshot( map &m, const tripoint_bub_ms &center, int r, outcome &o )
 }
 
 // Run the same seeded scenario with the memo on and off.
-std::pair<outcome, outcome> run_both( const std::function<void( outcome & )> &scenario )
+// setup runs before the RNG is seeded.
+std::pair<outcome, outcome> run_both( const std::function<void( outcome & )> &scenario,
+                                      const std::function<void()> &setup = {} )
 {
     std::pair<outcome, outcome> res;
+    const bool was_enabled = map::add_items_batch_enabled;
     for( bool enabled : {
              false, true
          } ) {
         map::add_items_batch_enabled = enabled;
         clear_map_without_vision();
+        if( setup ) {
+            setup();
+        }
         rng_set_engine_seed( 1234567 );
         outcome &o = enabled ? res.second : res.first;
         scenario( o );
         o.next_roll = rng( 0, 1000000000 );
     }
-    map::add_items_batch_enabled = true;
+    map::add_items_batch_enabled = was_enabled;
     return res;
 }
 
@@ -229,6 +235,7 @@ TEST_CASE( "add_items_batch_radio_tower_blueprint_matches_unbatched",
            "[map][items][add_items_batch][mapgen]" )
 {
     std::pair<outcome, outcome> res;
+    const bool was_enabled = map::add_items_batch_enabled;
     for( bool enabled : {
              false, true
          } ) {
@@ -245,7 +252,7 @@ TEST_CASE( "add_items_batch_radio_tower_blueprint_matches_unbatched",
         snapshot( *tmp_map.cast_to_map(), tripoint_bub_ms( 4, 9, 0 ), 4, o );
         o.next_roll = rng( 0, 1000000000 );
     }
-    map::add_items_batch_enabled = true;
+    map::add_items_batch_enabled = was_enabled;
     // The pile is big enough to overflow the tile.
     CHECK( res.first.tiles.size() == 81 );
     check_same( res );
@@ -255,15 +262,22 @@ TEST_CASE( "add_items_batch_drop_on_map_matches_unbatched", "[map][items][add_it
 {
     const tripoint_bub_ms center( 60, 60, 0 );
     check_same( run_both( [&]( outcome & o ) {
-        clear_avatar();
         avatar &u = get_avatar();
         map &here = get_map();
         const item rock( itype_rock );
         while( here.free_volume( center ) >= rock.volume() * 30 ) {
             here.add_item( center, rock );
         }
-        for( int round = 0; round < 3; ++round ) {
-            const std::vector<item> v = mixed_items( 150 );
+        for( int round = 0; round < 4; ++round ) {
+            std::vector<item> v = mixed_items( 150 );
+            if( round == 3 ) {
+                // No temperature-tracked items: the memo stays live for the whole drop.
+                v.clear();
+                for( int i = 0; i < 300; ++i ) {
+                    v.emplace_back( i % 3 == 0 ? itype_jeans : i % 3 == 1 ? itype_rock : itype_welding_rod_steel );
+                }
+                v.emplace_back( itype_nail, calendar::turn, 9 );
+            }
             const std::list<item> dropped( v.begin(), v.end() );
             for( const item_location &loc : drop_on_map( u, item_drop_reason::deliberate, dropped, &here,
                     center ) ) {
@@ -272,5 +286,10 @@ TEST_CASE( "add_items_batch_drop_on_map_matches_unbatched", "[map][items][add_it
             }
         }
         snapshot( here, center, 3, o );
+    }, [&]() {
+        // Setting up the avatar uses the RNG; do it before seeding. Keep the
+        // dropper off the pile so acid landing there doesn't hit them.
+        clear_avatar();
+        get_avatar().setpos( get_map(), center + tripoint( -8, -8, 0 ) );
     } ) );
 }

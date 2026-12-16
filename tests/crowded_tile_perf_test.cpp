@@ -170,6 +170,7 @@ TEST_CASE( "crowded_tile_spawn_items_batch", "[.][perf][crowded_tile]" )
     const tripoint_bub_ms pile( 61, 60, 0 );
     const int k = 200;
     printf( "\nspawn_items of %d rods onto a tile holding N items, per item\n", k );
+    const bool was_enabled = map::add_items_batch_enabled;
     for( bool enabled : {
              false, true
          } ) {
@@ -207,13 +208,14 @@ TEST_CASE( "crowded_tile_spawn_items_batch", "[.][perf][crowded_tile]" )
         }
         print_points( enabled ? "  memo on" : "  memo off (old path)", pts );
     }
-    map::add_items_batch_enabled = true;
+    map::add_items_batch_enabled = was_enabled;
 }
 
 // What every data load spends computing blueprint requirements
 // (recipe finalize -> get_changed_ids_from_update), memo off and on.
 TEST_CASE( "crowded_tile_blueprint_scan", "[.][perf][crowded_tile]" )
 {
+    const bool was_enabled = map::add_items_batch_enabled;
     for( bool enabled : {
              false, true
          } ) {
@@ -239,5 +241,5 @@ TEST_CASE( "crowded_tile_blueprint_scan", "[.][perf][crowded_tile]" )
             printf( "%10.1f ms %s\n", t[i].first, t[i].second.c_str() );
         }
     }
-    map::add_items_batch_enabled = true;
+    map::add_items_batch_enabled = was_enabled;
 }
