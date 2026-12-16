@@ -317,7 +317,9 @@ void check_all_zone_members( const std::vector<Creature *> &creatures )
         }
     }
     CHECK( mismatches == 0 );
-    CHECK( zone_lists.size() >= 3 );
+    // Opening the sealed rooms merges most zones; at least the roofed
+    // rooms and the outdoors must still be apart.
+    CHECK( zone_lists.size() >= 2 );
 }
 
 // Two yards walled up to z=1 and open above: they only connect through the sky
