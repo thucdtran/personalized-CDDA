@@ -63,6 +63,7 @@
 #include "mutation.h"
 #include "overmapbuffer.h"
 #include "pickup.h"
+#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "pocket_type.h"
 #include "requirements.h"
@@ -294,6 +295,11 @@ units::volume Character::max_single_item_volume() const
     return std::max( weapon.max_containable_volume(), worn.max_single_item_volume() );
 }
 
+namespace pickup_fastpath
+{
+bool reference_path = false;
+} // namespace pickup_fastpath
+
 std::pair<item_location, item_pocket *> Character::best_pocket( const item &it, const item *avoid,
         bool ignore_settings )
 {
@@ -349,7 +355,7 @@ item_location Character::try_add( item it, const item *avoid, const item *origin
         ret->invlet = it.invlet;
     }
     if( !wielded ) {
-        ret->on_pickup( *this );
+        ret->on_pickup( *this, ret );
     }
     cached_info.erase( "reloadables" );
     return ret;
@@ -416,7 +422,7 @@ item_location Character::try_add( item it, int &copies_remaining, const item *av
         copies_remaining -= max_copies;
 
         for( item *it : newits ) {
-            it->on_pickup( *this );
+            it->on_pickup( *this, item_location( pocket.first, it ) );
         }
         pocket.first.on_contents_changed();
         pocket.second->on_contents_changed();
