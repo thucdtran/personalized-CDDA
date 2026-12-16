@@ -13,6 +13,8 @@
 #include "cata_catch.h"
 #include "coordinates.h"
 #include "item.h"
+#include "item_factory.h"
+#include "itype.h"
 #include "item_location.h"
 #include "map.h"
 #include "map_helpers.h"
@@ -32,12 +34,23 @@
 
 static const itype_id itype_apple( "apple" );
 static const itype_id itype_bread( "bread" );
+static const itype_id itype_can_beans( "can_beans" );
 static const itype_id itype_coat_winter( "coat_winter" );
 static const itype_id itype_jeans( "jeans" );
 static const itype_id itype_rock( "rock" );
 static const itype_id itype_scrap( "scrap" );
 static const itype_id itype_stick( "stick" );
 static const itype_id itype_tshirt( "tshirt" );
+
+static const efftype_id effect_nausea( "nausea" );
+
+static const json_character_flag json_flag_CARNIVORE_DIET( "CARNIVORE_DIET" );
+
+static const trait_id trait_CANNIBAL( "CANNIBAL" );
+static const trait_id trait_CARNIVORE( "CARNIVORE" );
+static const trait_id trait_PARAIMMUNE( "PARAIMMUNE" );
+static const trait_id trait_SAPROVORE( "SAPROVORE" );
+static const trait_id trait_VEGAN( "VEGAN" );
 
 static const recipe_id recipe_cudgel_test_perf_npc_quality( "cudgel_test_perf_npc_quality" );
 
@@ -197,8 +210,8 @@ run_trace run_scene( const npc_craft_fixture::options &opt, int food, int turns,
     // food in the pile, near its far end
     const tripoint_bub_ms c = get_avatar().pos_bub();
     for( int i = 0; i < food; ++i ) {
-        here.add_item( c + point( 2 - i % 5, 5 + i % 2 ), item( i % 2 ? itype_apple : itype_bread,
-                       calendar::turn ) );
+        const itype_id &kind = i % 3 == 0 ? itype_apple : i % 3 == 1 ? itype_bread : itype_can_beans;
+        here.add_item( c + point( 2 - i % 5, 5 + i % 2 ), item( kind, calendar::turn ) );
     }
     std::string state;
     for( int t = 0; t < turns; ++t ) {
@@ -231,6 +244,11 @@ TEST_CASE( "npc_craft_near_stockpile_matches_original", "[npc][crafting][npc_cra
         opt.hungry = true;
         food = 6;
     }
+    SECTION( "hungry NPCs crafting, 400 food items in the pile" ) {
+        opt.npcs = 3;
+        opt.hungry = true;
+        food = 400;
+    }
     SECTION( "hungry NPCs crafting, no food" ) {
         opt.npcs = 2;
         opt.hungry = true;
@@ -255,4 +273,93 @@ TEST_CASE( "npc_craft_near_stockpile_matches_original", "[npc][crafting][npc_cra
     }
     CHECK( fast.state == reference.state );
     CHECK( fast.next_roll == reference.next_roll );
+}
+
+TEST_CASE( "will_eat_matches_original_for_every_comestible", "[npc][consumption][npc_craft_cache]" )
+{
+    switch_guard guard;
+    clear_map_without_vision();
+    clear_avatar();
+    set_time( calendar::turn_zero + 12_hours );
+    npc &guy = spawn_npc( get_avatar().pos_bub().xy() + point( 3, 3 ), "test_talker" );
+    clear_character( guy, true );
+
+    const auto compare_all = [&]( const std::string & who ) {
+        int compared = 0;
+        int refused = 0;
+        for( const itype *t : item_controller->all() ) {
+            if( !t->comestible ) {
+                continue;
+            }
+            const item food( t, calendar::turn );
+            npc_craft_cache::enabled = false;
+            const ret_val<edible_rating> reference = guy.will_eat( food );
+            npc_craft_cache::enabled = true;
+            const ret_val<edible_rating> fast = guy.will_eat( food );
+            bool fast_in_scope = false;
+            {
+                npc_craft_cache::flag_memo_scope memo( guy );
+                fast_in_scope = guy.will_eat( food ).success();
+            }
+            CAPTURE( who, t->get_id().str() );
+            CHECK( fast.success() == reference.success() );
+            CHECK( fast.value() == reference.value() );
+            CHECK( fast.str() == reference.str() );
+            CHECK( fast_in_scope == reference.success() );
+            ++compared;
+            refused += reference.success() ? 0 : 1;
+        }
+        CHECK( compared > 300 );
+        // the refusals must include several reasons, not just none
+        CHECK( refused > 20 );
+    };
+    compare_all( "plain" );
+    guy.set_mutation( trait_PARAIMMUNE );
+    guy.set_mutation( trait_SAPROVORE );
+    compare_all( "paraimmune saprovore" );
+    guy.unset_mutation( trait_PARAIMMUNE );
+    guy.unset_mutation( trait_SAPROVORE );
+    guy.set_mutation( trait_CARNIVORE );
+    REQUIRE( guy.has_flag( json_flag_CARNIVORE_DIET ) );
+    compare_all( "carnivore" );
+    guy.unset_mutation( trait_CARNIVORE );
+    guy.set_mutation( trait_VEGAN );
+    guy.set_mutation( trait_CANNIBAL );
+    guy.add_effect( effect_nausea, 10_minutes );
+    compare_all( "vegan cannibal nauseous" );
+}
+
+TEST_CASE( "character_flag_memo_is_scoped", "[npc][npc_craft_cache]" )
+{
+    switch_guard guard;
+    npc_craft_cache::enabled = true;
+    clear_avatar();
+    avatar &u = get_avatar();
+    npc &guy = spawn_npc( u.pos_bub().xy() + point( 3, 3 ), "test_talker" );
+    clear_character( guy, true );
+    REQUIRE_FALSE( guy.has_flag( json_flag_CARNIVORE_DIET ) );
+    {
+        npc_craft_cache::flag_memo_scope memo( guy );
+        CHECK_FALSE( guy.has_flag( json_flag_CARNIVORE_DIET ) );
+        // another character is not memoised
+        u.set_mutation( trait_CARNIVORE );
+        CHECK( u.has_flag( json_flag_CARNIVORE_DIET ) );
+        u.unset_mutation( trait_CARNIVORE );
+        CHECK_FALSE( u.has_flag( json_flag_CARNIVORE_DIET ) );
+    }
+    // the scope is gone: a change is seen again
+    guy.set_mutation( trait_CARNIVORE );
+    CHECK( guy.has_flag( json_flag_CARNIVORE_DIET ) );
+    {
+        npc_craft_cache::flag_memo_scope memo( guy );
+        CHECK( guy.has_flag( json_flag_CARNIVORE_DIET ) );
+    }
+    guy.unset_mutation( trait_CARNIVORE );
+    CHECK_FALSE( guy.has_flag( json_flag_CARNIVORE_DIET ) );
+    // switched off, a scope remembers nothing
+    npc_craft_cache::enabled = false;
+    {
+        npc_craft_cache::flag_memo_scope memo( guy );
+        CHECK( npc_craft_cache::active_flag_memo == nullptr );
+    }
 }
