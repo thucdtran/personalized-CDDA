@@ -38,6 +38,15 @@ every pulping turn (about 27% of a 6.5 ms turn), so something in that save
 marks it. Candidates are smoke or gas anywhere in view, or a floor cache
 rebuild. Run with the trace to see which.
 
+Result for the corpse-pile save (152 pulping turns): 80 casts. One sweep of
+floor cache rebuilds over every level at load, two more on z=0/1 later, and
+24 marks from a single tile (67,59,0). Adding
+`CATA_PERF_FOV_TILE=67,59,0` prints what is on that tile at each build: a grass
+fire (`fd_fire` 3, `fd_hot_air3`) whose `fd_smoke` puffs in and out each turn,
+toggling the tile between opaque and see-through. These casts are real changes
+to what the avatar sees, so no exact skip removes them. They cost about 1.8 ms
+of a 6 ms turn.
+
 ## Why the cast gets slow
 
 Every change of transparency along a row splits the cast's spans. Smoke with

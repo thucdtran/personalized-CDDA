@@ -165,6 +165,21 @@ static bool fov_trace()
     return on;
 }
 
+// CATA_PERF_FOV_TILE=x,y,z also prints what is on that tile at each build
+static bool fov_trace_what( const point_bub_ms &p, const int zlev )
+{
+    static const std::optional<tripoint> tile = []() -> std::optional<tripoint> {
+        const char *v = std::getenv( "CATA_PERF_FOV_TILE" );
+        tripoint t;
+        if( v != nullptr && std::sscanf( v, "%d,%d,%d", &t.x, &t.y, &t.z ) == 3 )
+        {
+            return t;
+        }
+        return std::nullopt;
+    }();
+    return tile && tile->x == p.x() && tile->y == p.y() && tile->z == zlev;
+}
+
 // TRANSLUCENT terrain or furniture passes light but blocks sight
 static bool blocks_sight( const ter_t &ter, const furn_t &furn )
 {
@@ -272,6 +287,15 @@ bool map::build_transparency_cache( const int zlev )
                     const point_bub_ms p( sx + smx * SEEX, sy + smy * SEEY );
                     const ter_t &ter = cur_submap->get_ter( sp ).obj();
                     const furn_t &furn = cur_submap->get_furn( sp ).obj();
+                    if( fov_trace() && fov_trace_what( p, zlev ) ) {
+                        std::string flds;
+                        for( const auto &fld : cur_submap->get_field( sp ) ) {
+                            flds += fld.first.id().str() + ":" + std::to_string( fld.second.get_field_intensity() ) + " ";
+                        }
+                        fprintf( stderr, "FOV tile (%d,%d,%d): ter %s furn %s veh_opaque %d fields %s\n", p.x(), p.y(),
+                                 zlev, ter.id.str().c_str(), furn.id.str().c_str(), vehicle_opaque[p.x()][p.y()] ? 1 : 0,
+                                 flds.c_str() );
+                    }
                     if( vehicle_opaque[p.x()][p.y()] || !( ter.transparent && furn.transparent ) ) {
                         write( p, LIGHT_TRANSPARENCY_SOLID, false, LIGHT_TRANSPARENCY_SOLID, false );
                         continue;
