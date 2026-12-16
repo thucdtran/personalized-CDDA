@@ -194,6 +194,23 @@ bool read_only_visitable::has_provider_quality( const quality_id &qual, int leve
     const std::function<int( const item & )> count = [mode]( const item & it ) {
         return mode == quality_count::units ? it.count() : 1;
     };
+    // The walk below answers whether the providers supply at least qty, which does not depend
+    // on the order they are met in, and an item whose level is INT_MIN never counts once
+    // level > INT_MIN: summing over the candidates alone gives the same answer.
+    if( qty > 0 && level > INT_MIN ) {
+        int sum = 0;
+        const auto add_provider = [&]( const item & it ) {
+            if( measure( it ) >= level ) {
+                sum = sum_no_wrap( sum, count( it ) );
+            }
+            return sum < qty;
+        };
+        if( visit_quality_candidates( qual, add_provider ) ) {
+            const bool found = std::min( sum, qty ) == qty;
+            remember_provider_quality( key, found );
+            return found;
+        }
+    }
     const bool found = has_quality_internal( *this, qual, level, qty, measure, count ) == qty;
     remember_provider_quality( key, found );
     return found;
