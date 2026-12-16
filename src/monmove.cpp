@@ -37,7 +37,6 @@
 #include "monfaction.h"
 #include "mongroup.h"
 #include "monster_oracle.h"
-#include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"
@@ -109,8 +108,6 @@ static const ter_str_id ter_t_lava( "t_lava" );
 static const ter_str_id ter_t_pit( "t_pit" );
 static const ter_str_id ter_t_pit_glass( "t_pit_glass" );
 static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
-
-bool monster_perf::reference_paths = false;
 
 bool monster::is_immune_field( const field_type_id &fid ) const
 {
@@ -392,7 +389,7 @@ static float rate_target_impl( const monster &self, Creature &c, float best, boo
         return FLT_MAX;
     }
 
-    if( ( !known_seen || monster_perf::reference_paths ) && !self.sees( here, c ) ) {
+    if( !known_seen && !self.sees( here, c ) ) {
         return FLT_MAX;
     }
 
@@ -524,7 +521,7 @@ void monster::anger_cub_threatened( monster_plan &mon_plan )
         return;
     }
     // Without a baby type nothing below can match: the loop has no effect.
-    if( !monster_perf::reference_paths && type->baby_type.baby_monster.is_null() &&
+    if( type->baby_type.baby_monster.is_null() &&
         type->baby_type.baby_monster_group.is_null() ) {
         return;
     }

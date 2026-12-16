@@ -20,7 +20,6 @@
 #include "maptile_fwd.h"
 #include "mongroup.h"
 #include "monster.h"
-#include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
 #include "point.h"
@@ -437,9 +436,6 @@ void creature_tracker::loc_clear()
 
 bool creature_tracker::is_present( Creature *creature ) const
 {
-    if( monster_perf::reference_paths ) {
-        return is_present_by_lookup( creature );
-    }
     if( const monster *mon = creature->as_monster() ) {
         // Same answer as the lookup below: the entry at the monster's position
         // is the monster exactly when the monster is filed under that key.

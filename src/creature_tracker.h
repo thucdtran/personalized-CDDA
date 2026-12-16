@@ -135,7 +135,7 @@ class creature_tracker
 
         // If the creature is in the tracker.
         bool is_present( Creature *creature ) const;
-        // The original lookup, kept as the reference for is_present (tests compare them).
+        // The lookup by position, for creatures is_present cannot answer directly.
         bool is_present_by_lookup( const Creature *creature ) const;
 
     private:

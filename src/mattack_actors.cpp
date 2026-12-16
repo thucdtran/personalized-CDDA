@@ -42,7 +42,6 @@
 #include "melee.h"
 #include "messages.h"
 #include "monster.h"
-#include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"
@@ -534,7 +533,7 @@ Creature *melee_actor::find_target( monster &z ) const
     // destination. For a reach-1 attack that target must be adjacent on the same
     // level (is_adjacent below), so when the destination isn't, the answer is
     // nullptr whatever attack_target() finds: skip its sight check.
-    if( range == 1 && !monster_perf::reference_paths ) {
+    if( range == 1 ) {
         if( !z.has_dest() ) {
             return nullptr;
         }
@@ -1387,7 +1386,7 @@ bool gun_actor::call( monster &z ) const
         aim_at = target ? target->pos_bub( here ) : tripoint_bub_ms::zero;
         // attack_target() only returns a target it sees, and nothing has
         // changed since: asking sees() again gives the same answer.
-        if( !target || ( monster_perf::reference_paths && !z.sees( here, *target ) ) ) {
+        if( !target ) {
             if( !target_moving_vehicles ) {
                 return false;
             }
