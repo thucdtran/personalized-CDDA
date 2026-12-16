@@ -192,7 +192,9 @@ void set_field_perf_probe( field_perf_probe *probe )
 
 void map::process_fields()
 {
-    const int64_t probe_t0 = active_field_probe ? probe_now_ns() : 0;
+    field_perf_probe *const timing_probe = active_field_probe && active_field_probe->timing ?
+                                           active_field_probe : nullptr;
+    const int64_t probe_t0 = timing_probe ? probe_now_ns() : 0;
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
         auto &field_cache = get_cache( z ).field_cache;
         for( int x = 0; x < my_MAPSIZE; x++ ) {
@@ -211,9 +213,9 @@ void map::process_fields()
             }
         }
     }
-    if( active_field_probe ) {
-        active_field_probe->total_ns += probe_now_ns() - probe_t0;
-        active_field_probe->calls++;
+    if( timing_probe ) {
+        timing_probe->total_ns += probe_now_ns() - probe_t0;
+        timing_probe->calls++;
     }
 }
 
@@ -544,6 +546,9 @@ Helper function that encapsulates the logic involved in creating hot air.
 */
 void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
 {
+    if( active_field_probe && active_field_probe->what_if_no_hot_air ) {
+        return;
+    }
     field_type_id hot_air;
     switch( intensity ) {
         case 1:
@@ -581,7 +586,9 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
     }
 
     const bool in_reality_bubble = g != nullptr && this == &reality_bubble();
-    for( int counter = 0; counter < 5; counter++ ) {
+    const int puffs = active_field_probe && active_field_probe->what_if_hot_air_puffs >= 0 ?
+                      active_field_probe->what_if_hot_air_puffs : 5;
+    for( int counter = 0; counter < puffs; counter++ ) {
         tripoint_bub_ms dst( p + point( rng( -1, 1 ), rng( -1, 1 ) ) );
         if( !inbounds( dst ) ) {
             continue;
@@ -654,7 +661,9 @@ void map::process_fields_in_submap( submap *const current_submap,
         &( *fd_null )
     };
 
-    field_perf_probe *const probe = active_field_probe;
+    field_perf_probe *const whatif_probe = active_field_probe;
+    field_perf_probe *const probe = active_field_probe && active_field_probe->timing ?
+                                    active_field_probe : nullptr;
     if( probe ) {
         probe->submaps++;
         probe->tiles_scanned += SEEX * SEEY;
@@ -712,8 +721,11 @@ void map::process_fields_in_submap( submap *const current_submap,
                 }
 
                 const int64_t t_proc = probe ? probe_now_ns() : 0;
-                for( const FieldProcessorPtr &proc : pd.cur_fd_type->get_processors() ) {
-                    proc( p, cur, pd );
+                if( !whatif_probe || !whatif_probe->what_if_no_gas_processing ||
+                    pd.cur_fd_type->phase != phase_id::GAS ) {
+                    for( const FieldProcessorPtr &proc : pd.cur_fd_type->get_processors() ) {
+                        proc( p, cur, pd );
+                    }
                 }
                 const int64_t t_decay = probe ? probe_now_ns() : 0;
 
