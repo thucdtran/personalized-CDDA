@@ -2366,15 +2366,25 @@ void JsonOut::write( std::string_view val )
         write_separator();
     }
     stream->put( '"' );
-    for( const char &i : val ) {
-        unsigned char ch = i;
+    // Characters that need no escape are written in runs rather than one
+    // put() each; the output is the same (tests/save_accel_test.cpp compares
+    // it with the per-character version).
+    const char *run = val.data();
+    const char *const end = val.data() + val.size();
+    for( const char *it = run; it != end; ++it ) {
+        unsigned char ch = *it;
+        if( ch >= 0x20 && ch != '"' && ch != '\\' ) {
+            // Includes '/', which doesn't technically need escaping.
+            continue;
+        }
+        if( it != run ) {
+            stream->write( run, it - run );
+        }
+        run = it + 1;
         if( ch == '"' ) {
             stream->write( "\\\"", 2 );
         } else if( ch == '\\' ) {
             stream->write( "\\\\", 2 );
-        } else if( ch == '/' ) {
-            // don't technically need to escape this
-            stream->put( '/' );
         } else if( ch == '\b' ) {
             stream->write( "\\b", 2 );
         } else if( ch == '\f' ) {
@@ -2395,9 +2405,10 @@ void JsonOut::write( std::string_view val )
             } else {
                 stream->put( 'A' + ( remainder - 0x0A ) );
             }
-        } else {
-            stream->put( ch );
         }
+    }
+    if( run != end ) {
+        stream->write( run, end - run );
     }
     stream->put( '"' );
     need_separator = true;

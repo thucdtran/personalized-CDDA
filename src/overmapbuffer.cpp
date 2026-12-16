@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <iterator>
 #include <limits>
@@ -48,12 +49,14 @@
 #include "perf.h"
 #include "point.h"
 #include "rng.h"
+#include "save_accel.h"
 #include "simple_pathfinding.h"
 #include "string_formatter.h"
 #include "text.h"
 #include "translations.h"
 #include "vehicle.h"
 #include "worldfactory.h"
+#include "zzip.h"
 
 static const oter_type_str_id oter_type_bridgehead_ground( "bridgehead_ground" );
 static const oter_type_str_id oter_type_bridgehead_ramp( "bridgehead_ramp" );
@@ -246,9 +249,40 @@ void overmapbuffer::fix_npcs( overmap &new_overmap )
 
 void overmapbuffer::save()
 {
+    if( !save_accel::skip_unchanged() && !save_accel::parallel_compress() ) {
+        // Reference path.
+        for( auto &omp : overmaps ) {
+            // Note: this may throw io errors from std::ofstream
+            omp.second->save();
+        }
+        return;
+    }
+    // Serialise everything first (main thread) while workers compress what is
+    // already serialised (pure), then do the same file operations as the loop
+    // above, in the same order.
+    std::deque<overmap::save_job> jobs;
+    const bool compress_ahead = world_generator->active_world->has_compression_enabled() &&
+                                save_accel::parallel_compress();
+    const std::filesystem::path dict = ( PATH_INFO::world_base_save_path() /
+                                         "overmaps.dict" ).get_unrelative_path();
+    {
+        // Destroyed (and drained) before jobs.
+        save_accel::task_pool pool;
+        for( auto &omp : overmaps ) {
+            jobs.push_back( omp.second->prepare_save() );
+            overmap::save_job *j = &jobs.back();
+            if( compress_ahead && j->write_terrain ) {
+                pool.submit( [j, &dict]() {
+                    j->compressed = zzip::compress_detached( j->terrain, dict, j->compressed_checksum );
+                } );
+            }
+        }
+        pool.wait();
+    }
+    size_t i = 0;
     for( auto &omp : overmaps ) {
         // Note: this may throw io errors from std::ofstream
-        omp.second->save();
+        omp.second->commit_save( jobs[i++] );
     }
 }
 

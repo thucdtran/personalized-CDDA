@@ -2,15 +2,21 @@
 #ifndef CATA_SRC_MAPBUFFER_H
 #define CATA_SRC_MAPBUFFER_H
 
+#include <cstdint>
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
+#include "cata_path.h"
 #include "coordinates.h"
 
 class JsonArray;
-class cata_path;
 class submap;
+class zzip;
 
 /**
  * Store, buffer, save and load the entire world map.
@@ -89,7 +95,29 @@ class mapbuffer
             const cata_path &dirname, const cata_path &filename,
             const tripoint_abs_omt &om_addr, std::list<tripoint_abs_sm> &submaps_to_delete,
             bool delete_after_save );
+        // Split form of save_quad (see save_accel.h): prepare serialises on the
+        // main thread, compression may run off-thread, commit does the same file
+        // operations save_quad does, in the same order.
+        struct quad_job {
+            cata_path dirname;
+            cata_path filename;
+            std::string content;
+            std::optional<std::string> compressed;
+            uint64_t compressed_checksum = 0;
+            uint64_t content_hash = 0;
+            bool write = false;
+            bool delete_file = false;
+        };
+        void save_reference( bool delete_after_save );
+        quad_job prepare_quad( const cata_path &dirname, const cata_path &filename,
+                               const tripoint_abs_omt &om_addr, std::list<tripoint_abs_sm> &submaps_to_delete,
+                               bool delete_after_save, std::map<std::string, std::optional<zzip>> &zzips );
+        void commit_quad( quad_job &job );
         submap_map_t submaps; // NOLINT(cata-serialize)
+        // Quad file path -> hash of the text this session last wrote to / read from
+        // it, plus the zzip entry (or file) size as a sanity check.
+        // NOLINTNEXTLINE(cata-serialize)
+        std::unordered_map<std::string, std::pair<uint64_t, size_t>> quad_hashes;
 };
 
 extern mapbuffer MAPBUFFER;

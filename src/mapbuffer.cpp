@@ -1,6 +1,7 @@
 #include "mapbuffer.h"
 
 #include <chrono>
+#include <deque>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -30,6 +32,7 @@
 #include "path_info.h"
 #include "point.h"
 #include "popup.h"
+#include "save_accel.h"
 #include "std_hash_fs_path.h"
 #include "string_formatter.h"
 #include "submap.h"
@@ -63,6 +66,7 @@ mapbuffer::~mapbuffer() = default;
 void mapbuffer::clear()
 {
     submaps.clear();
+    quad_hashes.clear();
 }
 
 void mapbuffer::clear_outside_reality_bubble()
@@ -177,6 +181,285 @@ bool mapbuffer::submap_exists_approx( const tripoint_abs_sm &p )
 
 void mapbuffer::save( bool delete_after_save )
 {
+    if( !save_accel::skip_unchanged() && !save_accel::parallel_compress() ) {
+        save_reference( delete_after_save );
+        return;
+    }
+    assure_dir_exist( PATH_INFO::current_dimension_save_path() / "maps" );
+    int num_saved_submaps = 0;
+    int num_total_submaps = submaps.size();
+
+    map &here = get_map();
+
+    static_popup popup;
+
+    // Same walk as save_reference, but save_quad is split: serialise every quad
+    // first, compress them in parallel, then do the file operations in order.
+    std::set<tripoint_abs_omt> saved_submaps;
+    std::list<tripoint_abs_sm> submaps_to_delete;
+    static constexpr std::chrono::milliseconds update_interval( 500 );
+    std::chrono::steady_clock::time_point last_update = std::chrono::steady_clock::now();
+    // Serialised quads waiting to be written, in save order. A deque so that
+    // worker threads can fill in an element while more are appended.
+    std::deque<quad_job> jobs;
+    size_t pending_bytes = 0;
+    // Segment zzips opened read-only for the existence checks; all closed
+    // again before anything is written.
+    std::map<std::string, std::optional<zzip>> zzips;
+    const bool compress_ahead = world_generator->active_world->has_compression_enabled() &&
+                                save_accel::parallel_compress();
+    const std::filesystem::path dict = ( PATH_INFO::world_base_save_path() /
+                                         "maps.dict" ).get_unrelative_path();
+    // Declared after jobs: destroyed (and drained) before them.
+    save_accel::task_pool pool;
+    // Write what has been serialised so far, in order.
+    auto flush = [&]() {
+        pool.wait();
+        zzips.clear();
+        for( quad_job &job : jobs ) {
+            commit_quad( job );
+        }
+        jobs.clear();
+        pending_bytes = 0;
+    };
+    // Bounds the extra memory held at once (serialised text plus its compressed form).
+    static constexpr size_t flush_bytes = 64 * 1024 * 1024;
+    {
+        for( auto &elem : submaps ) {
+            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            if( last_update + update_interval < now ) {
+                popup.message( _( "Please wait as the map saves [%d/%d]" ),
+                               num_saved_submaps, num_total_submaps );
+                ui_manager::redraw();
+                refresh_display();
+                inp_mngr.pump_events();
+                last_update = now;
+            }
+            const tripoint_abs_omt om_addr = project_to<coords::omt>( elem.first );
+            if( saved_submaps.count( om_addr ) != 0 ) {
+                continue;
+            }
+            saved_submaps.insert( om_addr );
+
+            const cata_path dirname = find_dirname( om_addr );
+            const cata_path quad_path = dirname / quad_file_name( om_addr );
+
+            bool inside_reality_bubble = here.inbounds( om_addr );
+            quad_job job = prepare_quad( dirname, quad_path, om_addr, submaps_to_delete,
+                                         delete_after_save || !inside_reality_bubble, zzips );
+            if( job.write ) {
+                pending_bytes += job.content.size();
+                jobs.push_back( std::move( job ) );
+                if( compress_ahead ) {
+                    // Compress on a worker while this thread serialises the next quad.
+                    quad_job *j = &jobs.back();
+                    pool.submit( [j, &dict]() {
+                        j->compressed = zzip::compress_detached( j->content, dict, j->compressed_checksum );
+                    } );
+                }
+                if( pending_bytes >= flush_bytes ) {
+                    flush();
+                }
+            }
+            num_saved_submaps += 4;
+        }
+    }
+    flush();
+    for( auto &elem : submaps_to_delete ) {
+        remove_submap( elem );
+    }
+}
+
+mapbuffer::quad_job mapbuffer::prepare_quad(
+    const cata_path &dirname, const cata_path &filename, const tripoint_abs_omt &om_addr,
+    std::list<tripoint_abs_sm> &submaps_to_delete, bool delete_after_save,
+    std::map<std::string, std::optional<zzip>> &zzips )
+{
+    quad_job job;
+    job.dirname = dirname;
+    job.filename = filename;
+
+    std::vector<point_rel_sm> offsets;
+    std::vector<tripoint_abs_sm> submap_addrs;
+    offsets.reserve( 4 );
+    submap_addrs.reserve( 4 );
+    offsets.push_back( point_rel_sm::zero );
+    offsets.push_back( point_rel_sm::south );
+    offsets.push_back( point_rel_sm::east );
+    offsets.push_back( point_rel_sm::south_east );
+
+    bool all_uniform = true;
+    bool reverted_to_uniform = false;
+    bool file_exists = false;
+    // Size of what is stored for this quad now (zzip entry or plain file).
+    size_t stored_size = 0;
+
+    const bool compressed = world_generator->active_world->has_compression_enabled();
+    if( compressed ) {
+        cata_path zzip_name = dirname;
+        zzip_name += zzip_suffix;
+        const std::string key = zzip_name.generic_u8string();
+        auto it = zzips.find( key );
+        if( it == zzips.end() ) {
+            it = zzips.emplace( key, zzip::load( zzip_name.get_unrelative_path(),
+                                                 ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() ) ).first;
+        }
+        std::optional<zzip> &z = it->second;
+        if( !z ) {
+            throw std::runtime_error( "Failed opening compressed save file " +
+                                      zzip_name.generic_u8string() );
+        }
+        file_exists = z->has_file( filename.get_relative_path().filename() );
+        if( file_exists ) {
+            stored_size = z->get_entry_size( filename.get_relative_path().filename() );
+        }
+    } else {
+        file_exists = std::filesystem::exists( filename.get_unrelative_path() );
+        if( file_exists ) {
+            std::error_code ec;
+            stored_size = std::filesystem::file_size( filename.get_unrelative_path(), ec );
+            if( ec ) {
+                stored_size = 0;
+            }
+        }
+    }
+
+    for( point_rel_sm &offsets_offset : offsets ) {
+        tripoint_abs_sm submap_addr = project_to<coords::sm>( om_addr );
+        submap_addr += offsets_offset.raw();
+        submap_addrs.push_back( submap_addr );
+        submap *sm = submaps[submap_addr].get();
+        if( sm != nullptr ) {
+            if( !sm->is_uniform() ) {
+                all_uniform = false;
+            } else if( sm->reverted ) {
+                reverted_to_uniform = file_exists;
+            }
+        }
+    }
+
+    if( all_uniform ) {
+        if( delete_after_save ) {
+            for( auto &submap_addr : submap_addrs ) {
+                if( submaps.count( submap_addr ) > 0 && submaps[submap_addr] != nullptr ) {
+                    submaps_to_delete.push_back( submap_addr );
+                }
+            }
+        }
+        if( !reverted_to_uniform ) {
+            return job;
+        }
+    }
+
+    std::stringstream stringout;
+    JsonOut jsout( stringout );
+    jsout.start_array();
+    for( auto &submap_addr : submap_addrs ) {
+        if( submaps.count( submap_addr ) == 0 ) {
+            continue;
+        }
+
+        submap *sm = submaps[submap_addr].get();
+
+        if( sm == nullptr ) {
+            continue;
+        }
+
+        jsout.start_object();
+
+        jsout.member( "version", savegame_version );
+        jsout.member( "coordinates" );
+
+        jsout.start_array();
+        jsout.write( submap_addr.x() );
+        jsout.write( submap_addr.y() );
+        jsout.write( submap_addr.z() );
+        jsout.end_array();
+
+        sm->store( jsout );
+
+        jsout.end_object();
+
+        if( delete_after_save ) {
+            submaps_to_delete.push_back( submap_addr );
+        }
+    }
+
+    jsout.end_array();
+
+    job.content = std::move( stringout ).str();
+    job.content_hash = save_accel::content_hash( job.content );
+    job.write = true;
+    job.delete_file = all_uniform && reverted_to_uniform;
+
+    if( save_accel::skip_unchanged() && !job.delete_file && file_exists && stored_size > 0 ) {
+        auto it = quad_hashes.find( filename.generic_u8string() );
+        if( it != quad_hashes.end() && it->second.second == stored_size &&
+            ( compressed || stored_size == job.content.size() ) &&
+            it->second.first == job.content_hash ) {
+            // The file already holds exactly these bytes.
+            job.write = false;
+            save_accel::quad_counters().skipped++;
+        }
+    }
+    return job;
+}
+
+// The tail of save_quad: the same file operations in the same order.
+void mapbuffer::commit_quad( quad_job &job )
+{
+    save_accel::quad_counters().written++;
+    const std::string key = job.filename.generic_u8string();
+    std::optional<zzip> z;
+    cata_path zzip_name = job.dirname;
+    zzip_name += zzip_suffix;
+    if( world_generator->active_world->has_compression_enabled() ) {
+        z = zzip::load( zzip_name.get_unrelative_path(),
+                        ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() );
+        if( !z ) {
+            throw std::runtime_error( "Failed opening compressed save file " +
+                                      zzip_name.generic_u8string() );
+        }
+    }
+    const std::filesystem::path entry_name = job.filename.get_relative_path().filename();
+    if( z ) {
+        if( job.compressed ) {
+            z->add_file( entry_name, job.content, *job.compressed, job.compressed_checksum );
+        } else {
+            z->add_file( entry_name, job.content );
+        }
+        quad_hashes[key] = { job.content_hash, z->get_entry_size( entry_name ) };
+    } else {
+        // Don't create the directory if it would be empty
+        assure_dir_exist( job.dirname );
+        write_to_file( job.filename, [&]( std::ostream & fout ) {
+            fout << job.content;
+        } );
+        quad_hashes[key] = { job.content_hash, job.content.size() };
+    }
+
+    if( job.delete_file ) {
+        if( z ) {
+            z->delete_files( { entry_name } );
+        } else {
+            std::filesystem::remove( job.filename.get_unrelative_path() );
+        }
+        quad_hashes.erase( key );
+    }
+    if( z ) {
+        cata_path tmp_path = zzip_name + ".tmp";
+        if( z->compact_to( tmp_path.get_unrelative_path(), 2.0 ) ) {
+            z.reset();
+            rename_file( tmp_path, zzip_name );
+        }
+    }
+}
+
+// The original save: serialise, compress and write one quad at a time.
+void mapbuffer::save_reference( bool delete_after_save )
+{
+    // This path does not track what it writes; forget what we knew.
+    quad_hashes.clear();
     assure_dir_exist( PATH_INFO::current_dimension_save_path() / "maps" );
     int num_saved_submaps = 0;
     int num_total_submaps = submaps.size();
@@ -391,6 +674,10 @@ submap *mapbuffer::unserialize_submaps( const tripoint_abs_sm &p )
             }
             std::vector<std::byte> contents = z->get_file( file_name_path );
             std::string_view string_contents{ reinterpret_cast<char *>( contents.data() ), contents.size() };
+            // What the file holds now; lets the next save skip an unchanged rewrite.
+            quad_hashes[quad_path.generic_u8string()] = { save_accel::content_hash( string_contents ),
+                                                         z->get_entry_size( file_name_path )
+                                                       };
             JsonValue jsin = json_loader::from_string( std::string( string_contents ) );
             try {
                 deserialize( jsin );
