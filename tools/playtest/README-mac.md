@@ -16,12 +16,12 @@ Works on Apple Silicon and Intel Macs, macOS 10.15 or newer.
 
    ```sh
    cd ~
-   git clone -b claude/playtest-mac https://github.com/thucdtran/personalized-CDDA
+   git clone -b claude/kind-maxwell-wrs7lx https://github.com/thucdtran/personalized-CDDA
    cd personalized-CDDA
    ```
 
-   (`claude/playtest-mac` is the perf branch `claude/kind-maxwell-wrs7lx` plus
-   these play-test tools.)
+   (`claude/kind-maxwell-wrs7lx` is the perf branch; it includes these
+   play-test tools.)
 
 ## 2. Build
 
