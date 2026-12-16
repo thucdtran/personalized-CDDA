@@ -119,6 +119,7 @@ shaders, the script stops and tells you. You then have two choices:
 
 - Run `regen-mac-shaders.sh` on Linux and pull again.
 - Build with `--no-shaders`.
+- Copy the shaders out of your official app (`cp /Applications/Cataclysm.app/Contents/Resources/data/shaders/*.{spv,msl} data/shaders/`, then `touch data/shaders/*.msl data/shaders/build-msl.stamp`). They match only if that release has the same shader sources as this branch.
 
 With no shaders, or shaders that fail the game's start-up test draw, the game
 turns the shader path off and draws with baked sprites. This is the same as
