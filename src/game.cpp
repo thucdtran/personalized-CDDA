@@ -128,7 +128,6 @@
 #include "item_category.h"
 #include "item_contents.h"
 #include "item_location.h"
-#include "item_processing_fastpath.h"
 #include "item_pocket.h"
 #include "item_search.h"
 #include "item_stack.h"
@@ -1645,16 +1644,13 @@ static int maptile_field_intensity( maptile &mt, field_type_id fld )
     return field_ptr == nullptr ? 0 : field_ptr->get_field_intensity();
 }
 
-// The adding up below must stay identical to get_heat_radiation_reference():
-// same tiles, same order, same sees() calls (they fill the LRU sight cache),
-// so the float sum is bit-identical. Only the tile lookups are cheaper: one
-// submap lookup per run of tiles in the same submap instead of one bounds
-// check and submap lookup per tile.
+// Adds up the same tiles in the same order with the same sees() calls (they
+// fill the LRU sight cache) as the original tile-by-tile loop, so the float
+// sum is bit-identical. Only the tile lookups are cheaper: one submap lookup
+// per run of tiles in the same submap instead of one bounds check and submap
+// lookup per tile.
 units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
 {
-    if( !item_processing_fastpath::enabled ) {
-        return get_heat_radiation_reference( location );
-    }
     units::temperature_delta temp_mod = units::from_kelvin_delta( 0 );
     Character &player_character = get_player_character();
     map &here = get_map();
@@ -1711,48 +1707,6 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
     return temp_mod;
 }
 
-units::temperature_delta get_heat_radiation_reference( const tripoint_bub_ms &location )
-{
-    units::temperature_delta temp_mod = units::from_kelvin_delta( 0 );
-    Character &player_character = get_player_character();
-    map &here = get_map();
-    // Convert it to an int id once, instead of 139 times per turn
-    const field_type_id fd_fire_int = fd_fire.id();
-    for( const tripoint_bub_ms &dest : here.points_in_radius( location, 6 ) ) {
-        int heat_intensity = 0;
-
-        maptile mt = here.maptile_at( dest );
-
-        int ffire = maptile_field_intensity( mt, fd_fire_int );
-        if( ffire > 0 ) {
-            heat_intensity = ffire;
-        } else  {
-            heat_intensity = mt.get_ter()->heat_radiation;
-        }
-        if( heat_intensity == 0 ) {
-            // No heat source here
-            continue;
-        }
-        if( player_character.pos_bub() == location ) {
-            bool heat_can_spread = true;
-            for( const tripoint_bub_ms &p : line_to( player_character.pos_bub(), dest ) ) {
-                if( !here.has_flag( ter_furn_flag::TFLAG_PERMEABLE, p ) && here.impassable( p ) ) {
-                    heat_can_spread = false;
-                    break;
-                }
-            }
-            if( !heat_can_spread ) {
-                continue;
-            }
-        } else if( !here.sees( location, dest, -1, true, los_trace::physical ) ) {
-            continue;
-        }
-        // Ensure fire_dist >= 1 to avoid divide-by-zero errors.
-        const int fire_dist = std::max( 1, square_dist( dest, location ) );
-        temp_mod += units::from_fahrenheit_delta( 6.f * heat_intensity * heat_intensity / fire_dist );
-    }
-    return temp_mod;
-}
 
 int get_best_fire( const tripoint_bub_ms &location )
 {

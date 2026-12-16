@@ -1494,10 +1494,7 @@ class map
                 add_items_batch &operator=( const add_items_batch & ) = delete;
             private:
                 map &m;
-                bool counted = false;
         };
-        /** Kill switch for add_items_batch (tests compare both paths; env CATA_NO_ADD_ITEMS_BATCH). */
-        static bool add_items_batch_enabled;
         /** Forget all remembered tile volumes (call after changing items some other way). */
         void invalidate_add_items_batch();
 

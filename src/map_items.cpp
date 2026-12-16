@@ -39,7 +39,6 @@
 #include "item_category.h"
 #include "item_factory.h"
 #include "item_location.h"
-#include "item_processing_fastpath.h"
 #include "item_stack.h"
 #include "item_stack_use_charges.h"
 #include "item_transformation.h"
@@ -452,9 +451,6 @@ units::volume map::free_volume( const tripoint_bub_ms &p )
     return i_at( p ).free_volume();
 }
 
-// Set CATA_NO_ADD_ITEMS_BATCH in the environment to fall back to the old path.
-bool map::add_items_batch_enabled = std::getenv( "CATA_NO_ADD_ITEMS_BATCH" ) == nullptr;
-
 namespace
 {
 // State of the open add_items_batch scopes, per map. Kept out of map itself so the
@@ -686,10 +682,6 @@ item &map::add_item_or_charges( const tripoint_bub_ms &pos, item obj, int &copie
 
 map::add_items_batch::add_items_batch( map &m ) : m( m )
 {
-    if( !add_items_batch_enabled ) {
-        return;
-    }
-    counted = true;
     if( add_items_batch_state *s = batch_state( &m ) ) {
         ++s->depth;
     } else {
@@ -699,9 +691,6 @@ map::add_items_batch::add_items_batch( map &m ) : m( m )
 
 map::add_items_batch::~add_items_batch()
 {
-    if( !counted ) {
-        return;
-    }
     for( auto it = add_items_batch_states.begin(); it != add_items_batch_states.end(); ++it ) {
         if( it->owner == &m ) {
             if( --it->depth <= 0 ) {
@@ -1223,9 +1212,6 @@ static void process_vehicle_items( vehicle &cur_veh, int part )
     }
 }
 
-// Set CATA_NO_ITEM_FASTPATH=1 to run the original code paths (A/B timing).
-bool item_processing_fastpath::enabled = std::getenv( "CATA_NO_ITEM_FASTPATH" ) == nullptr;
-
 void map::process_items()
 {
     const int minz = zlevels ? -OVERMAP_DEPTH : abs_sub.z();
@@ -1367,9 +1353,7 @@ void map::process_items_in_vehicle( vehicle &cur_veh, submap &current_submap )
     // Fast path: test the plain bool first. has_part() scans every part of the
     // vehicle comparing flag strings, every turn, for every vehicle and
     // appliance; it has no side effects, so the result is the same.
-    const bool engine_heater_is_on = item_processing_fastpath::enabled ?
-                                     cur_veh.engine_on && cur_veh.has_part( "E_HEATER", true ) :
-                                     cur_veh.has_part( "E_HEATER", true ) && cur_veh.engine_on;
+    const bool engine_heater_is_on = cur_veh.engine_on && cur_veh.has_part( "E_HEATER", true );
     for( const vpart_reference &vp : cur_veh.get_any_parts( VPFLAG_FLUIDTANK ) ) {
         vp.part().process_contents( *this, vp.pos_bub( *this ), engine_heater_is_on );
     }
