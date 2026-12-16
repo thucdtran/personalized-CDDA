@@ -1,8 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
-#include <chrono>
-#include <cstdint>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -32,7 +30,6 @@
 #include "emit.h"
 #include "enums.h"
 #include "field.h"
-#include "field_perf_probe.h"
 #include "field_type.h"
 #include "fire_burn.h"
 #include "fire.h"
@@ -165,36 +162,8 @@ int map::burn_body_part( Character &you, field_entry &cur, const bodypart_id &bp
     return total_damage;
 }
 
-namespace
-{
-field_perf_probe *active_field_probe = nullptr;
-
-int64_t probe_now_ns()
-{
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               std::chrono::steady_clock::now().time_since_epoch() ).count();
-}
-
-field_perf_probe::per_type &probe_slot( field_perf_probe &probe, const field_type_id &id )
-{
-    const size_t i = static_cast<size_t>( id.to_i() );
-    if( probe.types.size() <= i ) {
-        probe.types.resize( i + 1 );
-    }
-    return probe.types[i];
-}
-} // namespace
-
-void set_field_perf_probe( field_perf_probe *probe )
-{
-    active_field_probe = probe;
-}
-
 void map::process_fields()
 {
-    field_perf_probe *const timing_probe = active_field_probe && active_field_probe->timing ?
-                                           active_field_probe : nullptr;
-    const int64_t probe_t0 = timing_probe ? probe_now_ns() : 0;
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
         auto &field_cache = get_cache( z ).field_cache;
         for( int x = 0; x < my_MAPSIZE; x++ ) {
@@ -212,10 +181,6 @@ void map::process_fields()
                 }
             }
         }
-    }
-    if( timing_probe ) {
-        timing_probe->total_ns += probe_now_ns() - probe_t0;
-        timing_probe->calls++;
     }
 }
 
@@ -254,7 +219,7 @@ std::array<std::pair<tripoint_bub_ms, maptile>, 8> map::get_neighbors( const tri
     // When the 3x3 block around p lies inside one submap (100 of a submap's
     // 144 tiles), every neighbor is maptile_at_internal() on p's submap:
     // look that submap up once instead of eight times. Same tiles.
-    if( fire_fast_paths::enabled ) {
+    {
         const int lx = p.x() % SEEX;
         const int ly = p.y() % SEEY;
         if( p.x() > 0 && p.y() > 0 && p.x() < SEEX * my_MAPSIZE - 1 && p.y() < SEEY * my_MAPSIZE - 1 &&
@@ -325,116 +290,13 @@ void map::gas_spread_to( field_entry &cur, maptile &dst, const tripoint_bub_ms &
     }
 }
 
+// Shelter and local wind are looked up only once the field can spread
+// (intensity > 1); neither lookup has side effects or rolls dice. Candidate
+// lists live on the stack instead of in heap vectors (picked with the same
+// rng( 0, size - 1 ) roll random_entry() makes), and scent is neutralised
+// over the 3x3 block with plain loops instead of a tripoint_range.
 void map::spread_gas( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
                       const time_duration &outdoor_age_speedup, scent_block &sblk, const oter_id &om_ter )
-{
-    if( field_fast_paths_enabled() ) {
-        spread_gas_fast( cur, p, percent_spread, outdoor_age_speedup, sblk, om_ter );
-        return;
-    }
-    const bool sheltered = g->is_sheltered( p );
-    weather_manager &weather = get_weather();
-    const int winddirection = weather.winddirection;
-    const int windpower = get_local_windpower( weather.windspeed, om_ter, get_abs( p ),
-                          winddirection,
-                          sheltered );
-
-    const int current_intensity = cur.get_field_intensity();
-    const field_type_id ft_id = cur.get_field_type();
-
-    const int scent_neutralize = ft_id->get_intensity_level( current_intensity -
-                                 1 ).scent_neutralization;
-
-    if( scent_neutralize > 0 ) {
-        // modify scents by neutralization value (minus)
-        for( const tripoint_bub_ms &tmp : points_in_radius( p, 1 ) ) {
-            sblk.apply_gas( tmp, scent_neutralize );
-        }
-    }
-
-    // Dissipate faster outdoors.
-    if( is_outside( p ) ) {
-        const time_duration current_age = cur.get_field_age();
-        cur.set_field_age( current_age + outdoor_age_speedup );
-    }
-
-    // Bail out if we don't meet the spread chance or required intensity.
-    if( current_intensity <= 1 || rng( 1, 100 - windpower ) > percent_spread ) {
-        return;
-    }
-
-    // First check if we can fall
-    // TODO: Make fall and rise chances parameters to enable heavy/light gas
-    if( p.z() > -OVERMAP_DEPTH ) {
-        const tripoint_bub_ms down = p + tripoint_rel_ms::below;
-        maptile down_tile = maptile_at_internal( down );
-        if( gas_can_spread_to( cur, down_tile ) && valid_move( p, down, true, true ) ) {
-            gas_spread_to( cur, down_tile, down );
-            return;
-        }
-    }
-
-    auto neighs = get_neighbors( p );
-    size_t end_it = static_cast<size_t>( rng( 0, neighs.size() - 1 ) );
-    std::vector<size_t> spread;
-    // Then, spread to a nearby point.
-    // If not possible (or randomly), try to spread up
-    // Wind direction will block the field spreading into the wind.
-    // Start at end_it + 1, then wrap around until all elements have been processed.
-    for( size_t i = ( end_it + 1 ) % neighs.size(), count = 0;
-         count != neighs.size();
-         i = ( i + 1 ) % neighs.size(), count++ ) {
-        const auto &neigh = neighs[i];
-        if( gas_can_spread_to( cur, neigh.second ) ) {
-            spread.push_back( i );
-        }
-    }
-
-    if( !spread.empty() && one_in( spread.size() ) ) {
-        // Construct the destination from offset and p
-        if( sheltered || windpower < 5 ) {
-            std::pair<tripoint_bub_ms, maptile> &n = neighs[ random_entry( spread ) ];
-            gas_spread_to( cur, n.second, n.first );
-        } else {
-            std::vector<size_t> neighbour_vec;
-            auto maptiles = get_wind_blockers( winddirection, p );
-            // Three map tiles that are facing the wind direction.
-            const maptile &remove_tile = std::get<0>( maptiles );
-            const maptile &remove_tile2 = std::get<1>( maptiles );
-            const maptile &remove_tile3 = std::get<2>( maptiles );
-            for( const size_t &i : spread ) {
-                const maptile &neigh = neighs[i].second;
-                if( ( neigh.pos_ != remove_tile.pos_ &&
-                      neigh.pos_ != remove_tile2.pos_ &&
-                      neigh.pos_ != remove_tile3.pos_ ) ||
-                    x_in_y( 1, std::max( 2, windpower ) ) ) {
-                    neighbour_vec.push_back( i );
-                }
-            }
-            if( !neighbour_vec.empty() ) {
-                std::pair<tripoint_bub_ms, maptile> &n = neighs[ random_entry( neighbour_vec ) ];
-                gas_spread_to( cur, n.second, n.first );
-            }
-        }
-    } else if( p.z() < OVERMAP_HEIGHT ) {
-        const tripoint_bub_ms up = p + tripoint_rel_ms::above;
-        maptile up_tile = maptile_at_internal( up );
-        if( gas_can_spread_to( cur, up_tile ) && valid_move( p, up, true, true ) ) {
-            gas_spread_to( cur, up_tile, up );
-        }
-    }
-}
-
-// Same as the reference path in spread_gas() above, with the same random
-// rolls in the same order, minus work whose result goes unused:
-// - shelter and local wind are looked up only once the field can spread
-//   (intensity > 1); neither lookup has side effects or rolls dice;
-// - candidate lists live on the stack instead of in heap vectors (picked
-//   with the same rng( 0, size - 1 ) roll random_entry() makes);
-// - scent is neutralised over the 3x3 block with plain loops instead of a
-//   tripoint_range.
-void map::spread_gas_fast( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
-                           const time_duration &outdoor_age_speedup, scent_block &sblk, const oter_id &om_ter )
 {
     const int current_intensity = cur.get_field_intensity();
     const field_type_id ft_id = cur.get_field_type();
@@ -562,9 +424,6 @@ Helper function that encapsulates the logic involved in creating hot air.
 */
 void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
 {
-    if( active_field_probe && active_field_probe->what_if_no_hot_air ) {
-        return;
-    }
     field_type_id hot_air;
     switch( intensity ) {
         case 1:
@@ -591,7 +450,7 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
     // and takes intensity 1. Anything else (e.g. changed JSON) takes the
     // original loop. The rolls for the destinations are the same expression
     // in the same order.
-    if( !field_fast_paths_enabled() || fd_type.phase != phase_id::GAS ||
+    if( fd_type.phase != phase_id::GAS ||
         fd_type.id == fd_electricity || fd_type.id == fd_electricity_unlit ||
         fd_type.get_max_intensity() < 1 ) {
         for( int counter = 0; counter < 5; counter++ ) {
@@ -607,12 +466,10 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
     // it up once.
     const int plx = p.x() % SEEX;
     const int ply = p.y() % SEEY;
-    submap *const block_submap = fire_fast_paths::enabled && inbounds( p ) &&
+    submap *const block_submap = inbounds( p ) &&
                                  plx >= 1 && plx <= SEEX - 2 && ply >= 1 && ply <= SEEY - 2 ?
                                  unsafe_get_submap_at( p ) : nullptr;
-    const int puffs = active_field_probe && active_field_probe->what_if_hot_air_puffs >= 0 ?
-                      active_field_probe->what_if_hot_air_puffs : 5;
-    for( int counter = 0; counter < puffs; counter++ ) {
+    for( int counter = 0; counter < 5; counter++ ) {
         tripoint_bub_ms dst( p + point( rng( -1, 1 ), rng( -1, 1 ) ) );
         point_sm_ms l;
         submap *current_submap;
@@ -691,14 +548,6 @@ void map::process_fields_in_submap( submap *const current_submap,
         &( *fd_null )
     };
 
-    field_perf_probe *const whatif_probe = active_field_probe;
-    field_perf_probe *const probe = active_field_probe && active_field_probe->timing ?
-                                    active_field_probe : nullptr;
-    if( probe ) {
-        probe->submaps++;
-        probe->tiles_scanned += SEEX * SEEY;
-    }
-
     // Loop through all tiles in this submap indicated by current_submap
     for( locx = 0; locx < SEEX; locx++ ) {
         for( locy = 0; locy < SEEY; locy++ ) {
@@ -714,9 +563,6 @@ void map::process_fields_in_submap( submap *const current_submap,
 
             // This is a translation from local coordinates to submap coordinates.
             const tripoint_bub_ms p{sm_offset + rebase_rel( map_tile.pos() ), submap.z()};
-            if( probe ) {
-                probe->tiles_with_fields++;
-            }
 
             for( auto it = curfield.begin(); it != curfield.end(); ) {
                 // Iterating through all field effects in the submap's field.
@@ -728,9 +574,6 @@ void map::process_fields_in_submap( submap *const current_submap,
 
                 // The field might have been killed by processing a neighbor field
                 if( prev_intensity == 0 ) {
-                    if( probe ) {
-                        probe_slot( *probe, pd.cur_fd_type_id ).removed++;
-                    }
                     on_field_modified( p, *pd.cur_fd_type );
                     --current_submap->field_count;
                     curfield.remove_field( it++ );
@@ -739,9 +582,6 @@ void map::process_fields_in_submap( submap *const current_submap,
 
                 // Don't process "newborn" fields. This gives the player time to run if they need to.
                 if( cur.get_field_age() == 0_turns ) {
-                    if( probe ) {
-                        probe_slot( *probe, pd.cur_fd_type_id ).newborn++;
-                    }
                     cur.do_decay();
                     if( !cur.is_field_alive() || cur.get_field_intensity() != prev_intensity ) {
                         on_field_modified( p, *pd.cur_fd_type );
@@ -750,25 +590,13 @@ void map::process_fields_in_submap( submap *const current_submap,
                     continue;
                 }
 
-                const int64_t t_proc = probe ? probe_now_ns() : 0;
-                if( !whatif_probe || !whatif_probe->what_if_no_gas_processing ||
-                    pd.cur_fd_type->phase != phase_id::GAS ) {
-                    for( const FieldProcessorPtr &proc : pd.cur_fd_type->get_processors() ) {
-                        proc( p, cur, pd );
-                    }
+                for( const FieldProcessorPtr &proc : pd.cur_fd_type->get_processors() ) {
+                    proc( p, cur, pd );
                 }
-                const int64_t t_decay = probe ? probe_now_ns() : 0;
 
                 cur.do_decay();
                 if( !cur.is_field_alive() || cur.get_field_intensity() != prev_intensity ) {
                     on_field_modified( p, *pd.cur_fd_type );
-                }
-                if( probe ) {
-                    field_perf_probe::per_type &slot = probe_slot( *probe, pd.cur_fd_type_id );
-                    const int64_t t_end = probe_now_ns();
-                    slot.entries++;
-                    slot.process_ns += t_decay - t_proc;
-                    slot.decay_ns += t_end - t_decay;
                 }
                 ++it;
             }
@@ -1302,7 +1130,7 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
         // spawn_items() with nothing to spawn has no effect (no rolls, no
         // state change), but it costs two terrain flag lookups and an
         // add_items_batch scope per burning tile per turn
-        if( !new_content.empty() || !fire_fast_paths::enabled ) {
+        if( !new_content.empty() ) {
             here.spawn_items( p, new_content );
         }
         smoke = roll_remainder( frd.smoke_produced );

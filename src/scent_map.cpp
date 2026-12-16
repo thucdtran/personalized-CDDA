@@ -229,7 +229,7 @@ void scent_map::update_fast( const tripoint_bub_ms &center, map &m )
         }
     }
     if( nz_x1 < nz_x0 ) {
-        // No scent anywhere the reference reads from: it would write 0 over 0 everywhere.
+        // No scent anywhere the original reads from: it would write 0 over 0 everywhere.
         return;
     }
 

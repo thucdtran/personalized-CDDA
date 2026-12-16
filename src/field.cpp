@@ -13,18 +13,6 @@ class Creature;
 
 static const field_type_str_id field_fd_fire( "fd_fire" );
 
-static bool field_fast_paths = true;
-
-void set_field_fast_paths_enabled( bool enabled )
-{
-    field_fast_paths = enabled;
-}
-
-bool field_fast_paths_enabled()
-{
-    return field_fast_paths;
-}
-
 std::string field_entry::symbol() const
 {
     return get_field_type()->get_symbol( get_field_intensity() - 1 );
@@ -127,9 +115,9 @@ void field_entry::do_decay()
     const field_type &ft = type.obj();
     if( ft.half_life > 0_turns && get_field_age() > 0_turns ) {
         // Legacy handling for fire because it's weird and complicated.
-        // (Fast path: compare the type's own string id, which needs no
-        // string_id -> int_id lookup.)
-        if( field_fast_paths ? ft.id == field_fd_fire : type == field_fd_fire ) {
+        // (Compares the type's own string id, which needs no string_id ->
+        // int_id lookup.)
+        if( ft.id == field_fd_fire ) {
             if( to_turns<int>( type->half_life ) < dice( 2, to_turns<int>( age ) ) ) {
                 set_field_age( 0_turns );
                 set_field_intensity( get_field_intensity() - 1 );

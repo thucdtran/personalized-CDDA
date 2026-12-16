@@ -203,10 +203,4 @@ class field
         field_type_id _displayed_field_type;
 };
 
-// Kill switch for the field-processing fast paths (map::add_field, spread_gas,
-// field_entry::do_decay). Off runs the original code, so tests can compare the
-// two paths exactly. On by default.
-void set_field_fast_paths_enabled( bool enabled );
-bool field_fast_paths_enabled();
-
 #endif // CATA_SRC_FIELD_H

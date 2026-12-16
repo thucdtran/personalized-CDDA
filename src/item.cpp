@@ -37,7 +37,6 @@
 #include "faction.h"
 #include "fault.h"
 #include "field_type.h"
-#include "fire_burn.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
@@ -2387,7 +2386,7 @@ units::volume item::corpse_volume( const mtype *corpse ) const
                                     static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS_FAILED ) |
                                     static_cast<uint64_t>( hot_flag_bit::GIBBED ) |
                                     static_cast<uint64_t>( hot_flag_bit::SKINNED );
-    if( fire_fast_paths::enabled && ( combined_hot_flags() & size_flags ) == 0 ) {
+    if( ( combined_hot_flags() & size_flags ) == 0 ) {
         // the rest of the function with every flag test false
         if( corpse_volume > MAX_ITEM_VOLUME ) {
             corpse_volume = MAX_ITEM_VOLUME;
@@ -4671,24 +4670,18 @@ float item::get_item_thermal_energy() const
 
 void item::heat_up()
 {
-    if( !fire_fast_paths::enabled ) {
-        unset_flag( flag_COLD );
-        unset_flag( flag_FROZEN );
-        unset_flag( flag_SHREDDED );
-    } else {
-        // What the three unset_flag() calls do, with one prefix/suffix cache
-        // rebuild instead of three: each rebuild starts from scratch and reads
-        // only the item's flags, so only the last one decides the caches.
-        // (A burning corpse or food item is heated up every turn.)
-        for( const flag_id &f : {
-                 flag_COLD, flag_FROZEN, flag_SHREDDED
-             } ) {
-            item_tags.erase( f );
-            hot_flags_own &= ~hot_bit_for( f );
-        }
-        update_prefix_suffix_flags();
-        requires_tags_processing = true;
+    // What unset_flag() of COLD, FROZEN and SHREDDED does, with one
+    // prefix/suffix cache rebuild instead of three: each rebuild starts from
+    // scratch and reads only the item's flags, so only the last one decides
+    // the caches. (A burning corpse or food item is heated up every turn.)
+    for( const flag_id &f : {
+             flag_COLD, flag_FROZEN, flag_SHREDDED
+         } ) {
+        item_tags.erase( f );
+        hot_flags_own &= ~hot_bit_for( f );
     }
+    update_prefix_suffix_flags();
+    requires_tags_processing = true;
     set_flag( flag_HOT );
     current_phase = type->phase;
     // Set item temperature to 60 C (333.15 K, 122 F)
@@ -4696,9 +4689,7 @@ void item::heat_up()
     temperature = units::from_celsius( 60 );
     const std::map<material_id, int> &mats = made_of();
     const cata::value_ptr<islot_comestible> &comest = get_comestible();
-    if( !fire_fast_paths::enabled ) {
-        specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
-    } else if( comest ) {
+    if( comest ) {
         // the getters' comestible branch, without asking is_comestible() and
         // get_comestible() four times each
         specific_energy = specific_energy_at( units::from_celsius( 60 ),

@@ -1182,38 +1182,22 @@ bool map::add_field( const tripoint_bub_ms &p, const field_type_id &type_id, int
         return false;
     }
 
-    // The fast path asks the same questions in a cheaper order: the field's
-    // phase (a lookup in the type) before the terrain flags (a submap lookup
-    // each), and the electricity test on the type's string id (no
-    // string_id -> int_id lookup). Neither has side effects, so the outcome
-    // is the same.
-    const bool fast = field_fast_paths_enabled();
+    // Asks the original questions in a cheaper order: the field's phase (a
+    // lookup in the type) before the terrain flags (a submap lookup each), and
+    // the electricity test on the type's string id (no string_id -> int_id
+    // lookup). Neither has side effects, so the outcome is the same.
     const field_type &orig_type = type_id.obj();
-    if( fast ) {
-        // Don't spawn non-gaseous fields on open air
-        if( orig_type.phase != phase_id::GAS && has_flag( ter_furn_flag::TFLAG_NO_FLOOR, p ) ) {
-            return false;
-        }
-        // Don't spawn liquid fields on water tiles
-        if( orig_type.phase == phase_id::LIQUID && has_flag( ter_furn_flag::TFLAG_SWIMMABLE, p ) ) {
-            return false;
-        }
-    } else {
-        // Don't spawn non-gaseous fields on open air
-        if( has_flag( ter_furn_flag::TFLAG_NO_FLOOR, p ) && type_id.obj().phase != phase_id::GAS ) {
-            return false;
-        }
-
-        // Don't spawn liquid fields on water tiles
-        if( has_flag( ter_furn_flag::TFLAG_SWIMMABLE, p ) && type_id.obj().phase == phase_id::LIQUID ) {
-            return false;
-        }
+    // Don't spawn non-gaseous fields on open air
+    if( orig_type.phase != phase_id::GAS && has_flag( ter_furn_flag::TFLAG_NO_FLOOR, p ) ) {
+        return false;
+    }
+    // Don't spawn liquid fields on water tiles
+    if( orig_type.phase == phase_id::LIQUID && has_flag( ter_furn_flag::TFLAG_SWIMMABLE, p ) ) {
+        return false;
     }
 
     // Hacky way to force electricity fields to become unlit electricity fields
-    const bool is_electricity = fast ?
-                                ( orig_type.id == fd_electricity || orig_type.id == fd_electricity_unlit ) :
-                                ( type_id == fd_electricity || type_id == fd_electricity_unlit );
+    const bool is_electricity = orig_type.id == fd_electricity || orig_type.id == fd_electricity_unlit;
     const field_type_id &converted_type_id = is_electricity ? get_applicable_electricity_field( p ) :
             type_id;
     const field_type &fd_type = *converted_type_id;
