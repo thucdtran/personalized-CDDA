@@ -1,6 +1,6 @@
 # Play-testing the perf branch
 
-Branch: `claude/kind-maxwell-wrs7lx`. Mac build steps: `tools/playtest/README-mac.md`
+Branch: `claude/perf-slim` (the same game code as `claude/kind-maxwell-wrs7lx`, without its test-only reference paths). Mac build steps: `tools/playtest/README-mac.md`
 (if present). On Linux:
 `make -j$(nproc) RELEASE=1 TILES=1 LOCALIZE=0 BACKTRACE=1`.
 
@@ -18,7 +18,8 @@ data and save format are unchanged.
 
 ## 2. What changed (all exact: the same game, just faster)
 
-Each change has an equivalence test comparing it with the original code.
+Each change was checked against the original code by equivalence tests (kept
+on `claude/kind-maxwell-wrs7lx`).
 
 | Area | Change |
 |---|---|
@@ -37,7 +38,7 @@ Each change has an equivalence test comparing it with the original code.
 | Startup | Several data checks done in one pass |
 
 **One deliberate behaviour change:** random rolls in the world no longer depend
-on UI actions or memory layout (`DETERMINISM.md`). Same seed, same world;
+on UI actions or memory layout (`README.md` §5). Same seed, same world;
 old `--record` replays don't match any more.
 
 **New debug options (off by default):**
@@ -57,14 +58,7 @@ git clone https://github.com/thucdtran/personalized-CDDA cdda-baseline
 cd cdda-baseline && git checkout 825a9cf7
 ```
 
-Then build it the same way. Play the same world copy in each. Some optimisations
-can also be switched off in the new build, one at a time:
-
-| Environment variable | Turns off |
-|---|---|
-| `CATA_NO_ITEM_FASTPATH=1` | Item processing fast paths |
-| `CATA_NO_DISPLAY_STACK_KEY=1` | Item-list stacking key |
-| `CATA_NO_ADD_ITEMS_BATCH=1` | Tile-volume memo when spawning or dropping |
+Then build it the same way. Play the same world copy in each.
 
 ## 4. Measuring
 

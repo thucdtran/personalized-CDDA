@@ -1,9 +1,5 @@
 # Performance tooling (personal fork)
 
-Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
-Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
-Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
-Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how
@@ -16,8 +12,7 @@ they scale, and reproduce your slow moments.
 | **`--record` / `replay.sh`** | Hand over a session and reproduce it exactly, as often as needed | all (replay script: Linux/macOS) |
 | **`attach-profile.sh`** | Which *functions* are slow? Flame graph of the running game | Linux |
 | **`stack-sample.sh`** | Where is it stuck right now? (gdb, no perf needed) | Linux/macOS |
-| **`[perf]` tests** | Scripted scenarios plus **complexity probes** (time ∝ N^k) | all |
-| **`[determinism]` test, `rng-trace-diff.sh`** | Does the same seed give the same world, turn for turn? Where does it first differ? ([DETERMINISM.md](DETERMINISM.md)) | all (script: Linux) |
+| **`[determinism]` test, `rng-trace-diff.sh`** | Does the same seed give the same world, turn for turn? Where does it first differ? (section 5) | all (script: Linux) |
 
 ## 0. Build for profiling
 
@@ -94,8 +89,8 @@ wall-clock-gated polling (activity interrupt checks, animations) doesn't
 desync the stream. The replay reports how many events ran at a different
 position or turn ("desyncs"). It isn't guaranteed bit-exact (some code still uses
 wall-clock time), but it reliably puts the game back into the situation that
-was slow, which is what profiling needs. See [DETERMINISM.md](DETERMINISM.md)
-for what was fixed and how to check reproducibility.
+was slow, which is what profiling needs. See section 5 for how to check
+reproducibility.
 
 Bundles contain your world save; they can be large.
 
@@ -131,54 +126,33 @@ tools/perf/stack-sample.sh -n 20 -i 1
 
 Run it during a long freeze. It prints the most common main-thread stacks.
 
-## 5. Scripted scenarios and complexity probes (`tests/perf_scenarios_test.cpp`)
+## 5. Same seed, same world (`tests/determinism_test.cpp`)
 
-These are hidden tests (`[.]`), so normal test runs skip them:
+World randomness comes from one engine seeded once (`--seed` on the command
+line, or the recorder). Item seeds and presentation-only randomness (sprite
+variants, popups, sounds) draw from their own engines, so UI and cache code
+creating temporary items does not shift the world's random stream.
 
 ```bash
-./tests/cata_test "perf_item_scaling"
+./tests/cata_test --rng-seed 1 "[determinism]"
 ```
 
 ```bash
-./tests/cata_test "perf_pulp_pile_scaling"
+CATA_DET_RNG_TRACE=/tmp/rt ./tests/cata_test --rng-seed 1 "[determinism]"
+tools/perf/rng-trace-diff.sh /tmp/rt.1 /tmp/rt.2
 ```
 
-```bash
-CATA_PERF_VERBOSE=1 ./tests/cata_test "[perf]"
-```
+The first runs a burning block with cars and animals through `do_turn()`
+twice from the same seed and compares per-turn digests of the RNG, fields,
+items, monsters and the avatar. The second records every draw with its caller
+and prints the first draw where two runs differ, symbolised.
+`CATA_DET_TURNS`, `CATA_DET_OUT` and `CATA_DET_DUMP` are described at the top of
+the test file.
 
-```bash
-perf record -g --call-graph fp ./tests/cata_test "perf_pulp_pile_scaling"
-```
-
-The first runs the complexity probes: each operation is timed at several item
-counts N and the exponent k is fitted (time ∝ N^k: k≈0 constant or log, k≈1
-linear, k≈2 quadratic). The second runs real game turns while pulping piles of
-1–50 corpses. The third adds the per-phase timer breakdown, and the fourth
-profiles a scenario at function level.
-
-Probes: dropping N items on a tile, `find_item_by_uid` (hinted and stale),
-crafting-inventory rebuild and query, carrying and visiting N items, and the
-cost of one world turn with N inert items nearby or carried (should be k≈0).
-Use them before and after a change to show it actually changed the scaling.
-
-### Per-turn item processing probes (`tests/perf_item_processing_test.cpp`)
-
-```bash
-./tests/cata_test "[perf][processing]"
-```
-
-Times `map::process_items()` / `Character::process_items()` per turn, averaged
-over a full 10-minute processing cycle, for perishables lying loose, in bags,
-in van cargo, in fridge appliances, carried, and for killed-zombie corpses and
-fires; plus the raw cost of one heat-radiation scan (`perf_heat_radiation_cost`).
-The probes set `g->new_game = false`: during new-game setup `get_temperature()`
-ignores heat sources, so a probe without it misses most of the real cost.
-
-The item-processing fast paths (`src/item_processing_fastpath.h`) can be
-switched off for A/B timing with `CATA_NO_ITEM_FASTPATH=1`; with it set the
-original code runs. `tests/item_processing_equivalence_test.cpp` (normal tags
-`[item_processing]`) runs both and compares the results exactly.
+`tests/slim_equivalence_test.cpp` (hidden, `[slim_equivalence]`) runs a few
+seeded scenes that exercise the optimised code and writes one digest per scene
+to `CATA_SLIM_EQ_OUT`; diffing that file between two builds shows whether they
+behave the same.
 
 ## 6. Save / autosave cost (`src/save_accel.*`)
 
@@ -200,8 +174,6 @@ even when nothing in it had changed. Now:
   runs in one call; the item output archive takes member names as
   `string_view`.
 
-Kill switches: `CATA_SAVE_NO_PARALLEL=1` and `CATA_SAVE_NO_SKIP=1`. With both set,
-the original code paths run (`mapbuffer::save_reference`, `overmap::save`).
 `CATA_SAVE_THREADS=N` sets how many threads compress, the main thread included
 (default: hardware threads, at most 16).
 
@@ -211,65 +183,9 @@ node), and two 16-byte values per loaded overmap. It is dropped with
 `MAPBUFFER.clear()` (world load/unload) and per quad when the quad leaves
 memory at a save; overmap entries live and die with their overmap.
 
-Equivalence (regular tests, `./tests/cata_test "save_accel_*"`):
-
-| test | checks |
-|---|---|
-| `save_accel_detached_compression_is_byte_identical` | zzip built from off-thread frames == zzip built by `add_file` (maps dictionary and none, empty to 300 kB, rewrites): same layout, same bytes everywhere a reader looks; byte-identical after compaction |
-| `save_accel_game_save_matches_reference` | whole `g->save()`: reference vs parallel with 1, 2 and 4 threads → every quad/overmap file identical (zzips: every readable byte); with skipping → every stored file has identical content; also after changing one tile |
-| `save_accel_cache_dropped_for_evicted_quads` | loading far-away submaps and saving leaves no cache entries behind |
-| `save_accel_game_save_matches_reference_uncompressed` | the same with world compression off (plain files, byte-identical) |
-| `save_accel_json_string_escaping_matches_reference` | new `JsonOut::write` vs the old per-character code on all bytes and 2000 random strings |
-| `save_accel_item_json_matches_previous_build` | item JSON for a fixed set of items == text captured from the build before the archive change |
-
 The one byte-level difference: when zstd compresses in place inside the zzip
 it can leave scratch bytes in the unused slack between the last entry and the
 footer. No reader looks there (the footer is found from the frame at the start
 of the file; entries by the offsets in the footer), and compaction drops it.
 With skipping on, a skipped file is not appended to again, so the zzip holds
 one copy of the entry instead of two; the content is the same.
-
-Measure: `./tests/cata_test "perf_save_cycle"` (turns pass between saves, so
-every bubble submap really changed; prints reference vs accelerated and the
-files written/skipped) and `perf_save_cost` (back-to-back saves, nothing
-changed in between). `CATA_PERF_SAVE_TOTALS=N` picks one item count.
-
-### Zone sorting in a large base (`tests/perf_zones_test.cpp`)
-
-```bash
-./tests/cata_test "perf_zone_sort_scaling"
-```
-
-```bash
-CATA_PERF_ZONE_LEGACY=1 ./tests/cata_test "perf_zone_sort_scaling"
-```
-
-```bash
-CATA_PERF_ZONE_DEBUG=1 CATA_PERF_ZONE_ONLY=20000,20,1 ./tests/cata_test "perf_zone_sort_scaling"
-```
-
-Builds a synthetic base (`tests/zone_base_fixture.*`): a 7×7 unsorted pile next
-to the avatar (who wears a backpack) and Z destination zones of 3×3 tiles
-(category zones plus `LOOT_CUSTOM` filters), then times the sort-loot activity.
-"scan" is the first dispatch (finding work); "per-turn" is the activity's time
-per player turn over `CATA_PERF_ZONE_TURNS` turns (default 40; walking is not
-timed). The unsortable variant leaves out the zones the pile could go to, so
-the scan has to look at every item.
-
-The first runs N = 1k–20k items at Z = 20 and Z = 10–50 at N = 5k. The second
-runs the same with the pre-change code paths (`src/zone_perf.h` kill switch) for
-before/after numbers. The third runs one configuration, printing each turn
-(N, Z, sortable 1/0), and is the one to profile.
-`zone_sort_equivalence_test.cpp` (not hidden) runs both code paths and compares
-every dispatch, the final item layout, messages and the next random roll.
-
-Item-list menus (`tests/perf_aim_test.cpp`): `./tests/cata_test "perf_aim_scaling"`
-times the advanced inventory manager (open a pane, re-sort, filter, move one
-item and refresh) on one tile, all nine tiles, a container and vehicle cargo,
-plus the container examine menu, the pickup menu and the `V` list, at 1k, 4k
-and 16k items that are identical, of 10 kinds, labelled (no two stack) or two
-interleaved variants. `CATA_PERF_AIM_NS=500,2000` changes the item counts,
-`CATA_PERF_AIM_SECTION=1|2|3` runs one group, and `CATA_PERF_AIM_REFERENCE=1`
-times the original code paths (the kill switches in `src/display_stack_key.h`
-and `item_tab_data::use_name_index` off) for before/after numbers from one
-binary. In the game, `CATA_NO_DISPLAY_STACK_KEY=1` turns the stacking key off.
