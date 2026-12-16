@@ -3047,6 +3047,12 @@ void options_manager::add_options_debug()
          false
        );
 
+    add( "FIELDS_THREADS", "debug",
+         to_translation( "Threads for gas spreading" ),
+         to_translation( "0 = the original serial gas spreading.  1 or more = smoke, hot air, dust and other gases decide where to spread from the state at the start of the turn, with their own dice per tile, on this many threads (fire stays serial).  The result is the same for any number of threads above 0, but differs from 0: gas spreads at most one tile per turn, and the rest of the game sees different random numbers.  Takes effect on the next turn." ),
+         0, 8, 0
+       );
+
     add_empty_line();
 
     add( "SKIP_VERIFICATION", "debug", to_translation( "Skip verification step during loading" ),
@@ -4292,6 +4298,8 @@ std::string options_manager::migrateOptionValue( const std::string &name,
 extern bool food_no_material_default_heat;
 // Defined in creature_tracker.cpp.
 extern bool reachability_sky_shortcut;
+// Defined in map_field.cpp.
+extern int fields_threads;
 
 void options_manager::update_options_cache()
 {
@@ -4299,6 +4307,7 @@ void options_manager::update_options_cache()
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
     food_no_material_default_heat = ::get_option<bool>( "FOOD_NO_MATERIAL_DEFAULT_HEAT" );
     reachability_sky_shortcut = ::get_option<bool>( "REACHABILITY_SKY_SHORTCUT" );
+    fields_threads = ::get_option<int>( "FIELDS_THREADS" );
     use_tiles = ::get_option<bool>( "USE_TILES" );
 
     // Since these are external options they aren't loaded before the first time

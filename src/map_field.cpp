@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <queue>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -190,8 +192,270 @@ void set_field_perf_probe( field_perf_probe *probe )
     active_field_probe = probe;
 }
 
+// Option FIELDS_THREADS (options.cpp, cached in update_options_cache()).
+// 0 = the original serial gas spreading (the reference). 1, 2 or 4 = gas
+// spread decisions are made from a start-of-turn snapshot with a per-tile
+// counter RNG, on that many threads, and applied serially in scan order.
+// The result is the same for any thread count >= 1, but differs from 0.
+// See tools/perf/FIELDS_THREADED.md.
+int fields_threads = 0;
+
+namespace
+{
+// Where a gas entry spreads this turn: 0..7 = eight_horizontal_neighbors[i],
+// 8 = down, 9 = up. Entries that stay put have no decision.
+constexpr int8_t gas_move_down = 8;
+constexpr int8_t gas_move_up = 9;
+
+struct gas_decision {
+    // tile index in the submap (x * SEEY + y) and field type, the sort key
+    uint32_t key;
+    int8_t move;
+};
+
+uint64_t mix64( uint64_t z )
+{
+    // SplitMix64 finaliser
+    z += 0x9e3779b97f4a7c15ULL;
+    z = ( z ^ ( z >> 30 ) ) * 0xbf58476d1ce4e5b9ULL;
+    z = ( z ^ ( z >> 27 ) ) * 0x94d049bb133111ebULL;
+    return z ^ ( z >> 31 );
+}
+
+// Counter-based random numbers for one gas entry on one turn: a pure function
+// of (turn key, absolute position, field type, draw number). Independent of
+// scan order, thread count and the world RNG.
+class tile_rng
+{
+    public:
+        tile_rng( uint64_t turn_key, const tripoint_abs_ms &p, int type ) {
+            const uint64_t pos = ( static_cast<uint64_t>( static_cast<uint32_t>( p.x() ) ) << 32 ) ^
+                                 static_cast<uint32_t>( p.y() );
+            state = mix64( turn_key ^ mix64( pos ^ mix64( ( static_cast<uint64_t>( p.z() + 1024 ) << 32 ) ^
+                                                     static_cast<uint32_t>( type ) ) ) );
+        }
+        // Uniform in [lo, hi] (bounds swapped like rng())
+        int range( int lo, int hi ) {
+            if( lo > hi ) {
+                std::swap( lo, hi );
+            }
+            state += 0x9e3779b97f4a7c15ULL;
+            const uint64_t n = static_cast<uint64_t>( static_cast<int64_t>( hi ) - lo ) + 1;
+            // Lemire's multiply-shift on the high 32 bits; n is at most 2^32
+            const uint64_t r = mix64( state ) >> 32;
+            return lo + static_cast<int>( ( r * n ) >> 32 );
+        }
+        bool one_in( int n ) {
+            return n <= 1 || range( 0, n - 1 ) == 0;
+        }
+        bool x_in_y( int x, int y ) {
+            return range( 1, y ) <= x;
+        }
+    private:
+        uint64_t state;
+};
+
+struct threaded_gas_plan {
+    // the map whose process_fields() is running in threaded mode, else null
+    const map *owner = nullptr;
+    // decisions per submap, index ( z + OVERMAP_DEPTH ) * MAPSIZE * MAPSIZE + x + y * MAPSIZE,
+    // sorted by key
+    std::vector<std::vector<gas_decision>> per_submap;
+};
+threaded_gas_plan gas_plan;
+
+size_t gas_plan_index( int x, int y, int z )
+{
+    return static_cast<size_t>( ( z + OVERMAP_DEPTH ) * MAPSIZE * MAPSIZE + x + y * MAPSIZE );
+}
+
+uint32_t gas_decision_key( int locx, int locy, const field_type_id &type )
+{
+    return static_cast<uint32_t>( ( locx * SEEY + locy ) << 16 ) | static_cast<uint32_t>( type.to_i() );
+}
+
+bool gas_can_spread_to_snapshot( const field_entry &cur, const const_maptile &dst )
+{
+    // map::gas_can_spread_to() on a const tile
+    const field_entry *tmpfld = dst.get_field().find_field( cur.get_field_type() );
+    if( tmpfld == nullptr || tmpfld->get_field_intensity() < cur.get_field_intensity() ) {
+        const ter_t &ter = dst.get_ter_t();
+        const furn_t &frn = dst.get_furn_t();
+        return ( ter.movecost != 0 && frn.movecost >= 0 && ter.movecost + frn.movecost > 0 ) ||
+               ter.has_flag( ter_furn_flag::TFLAG_PERMEABLE ) || frn.has_flag( ter_furn_flag::TFLAG_PERMEABLE );
+    }
+    return false;
+}
+
+struct gas_job {
+    const submap *sm;
+    int x;
+    int y;
+    int z;
+    oter_id om_ter;
+};
+
+// Phase A: the decisions of every gas entry in one submap, from the state as
+// it is now. Reads the map only; runs on worker threads. Mirrors the choices
+// of map::spread_gas(), with the dice from tile_rng.
+void plan_gas_in_submap( map &here, const gas_job &job, uint64_t turn_key, int windspeed,
+                         int winddirection, std::vector<gas_decision> &out )
+{
+    out.clear();
+    if( job.sm->is_uniform() ) {
+        return;
+    }
+    const point_bub_ms sm_offset = coords::project_to<coords::ms>( point_bub_sm( job.x, job.y ) );
+    for( int locx = 0; locx < SEEX; locx++ ) {
+        for( int locy = 0; locy < SEEY; locy++ ) {
+            const field &curfield = job.sm->get_field( point_sm_ms( locx, locy ) );
+            if( !curfield.displayed_field_type() ) {
+                continue;
+            }
+            const tripoint_bub_ms p( sm_offset.x() + locx, sm_offset.y() + locy, job.z );
+            for( const auto &fe : curfield ) {
+                const field_entry &cur = fe.second;
+                const field_type &ft = *fe.first;
+                if( !cur.is_field_alive() || cur.get_field_age() == 0_turns ||
+                    cur.get_field_intensity() <= 1 || !ft.gas_can_spread() ) {
+                    continue;
+                }
+                tile_rng dice( turn_key, here.get_abs( p ), fe.first.to_i() );
+                const bool sheltered = g->is_sheltered( &here, p );
+                const int windpower = get_local_windpower( windspeed, job.om_ter, here.get_abs( p ),
+                                      winddirection, sheltered );
+                if( dice.range( 1, 100 - windpower ) > ft.percent_spread ) {
+                    continue;
+                }
+                int8_t move = -1;
+                if( p.z() > -OVERMAP_DEPTH ) {
+                    const tripoint_bub_ms down = p + tripoint_rel_ms::below;
+                    if( gas_can_spread_to_snapshot( cur, std::as_const( here ).maptile_at( down ) ) &&
+                        here.valid_move( p, down, true, true ) ) {
+                        move = gas_move_down;
+                    }
+                }
+                if( move < 0 ) {
+                    constexpr size_t num_neighs = eight_horizontal_neighbors.size();
+                    const size_t end_it = static_cast<size_t>( dice.range( 0, num_neighs - 1 ) );
+                    std::array<size_t, num_neighs> spread;
+                    size_t spread_count = 0;
+                    for( size_t i = ( end_it + 1 ) % num_neighs, count = 0; count != num_neighs;
+                         i = ( i + 1 ) % num_neighs, count++ ) {
+                        if( gas_can_spread_to_snapshot( cur, std::as_const( here ).maptile_at( p +
+                                                        eight_horizontal_neighbors[i] ) ) ) {
+                            spread[spread_count++] = i;
+                        }
+                    }
+                    if( spread_count != 0 && dice.one_in( spread_count ) ) {
+                        if( sheltered || windpower < 5 ) {
+                            move = static_cast<int8_t>( spread[dice.range( 0, spread_count - 1 )] );
+                        } else {
+                            std::array<size_t, num_neighs> neighbour_vec;
+                            size_t neighbour_count = 0;
+                            const auto maptiles = here.get_wind_blockers( winddirection, p );
+                            for( size_t k = 0; k < spread_count; ++k ) {
+                                const size_t i = spread[k];
+                                const point_sm_ms npos = std::as_const( here ).maptile_at( p +
+                                                         eight_horizontal_neighbors[i] ).pos();
+                                if( ( npos != std::get<0>( maptiles ).pos() &&
+                                      npos != std::get<1>( maptiles ).pos() &&
+                                      npos != std::get<2>( maptiles ).pos() ) ||
+                                    dice.x_in_y( 1, std::max( 2, windpower ) ) ) {
+                                    neighbour_vec[neighbour_count++] = i;
+                                }
+                            }
+                            if( neighbour_count != 0 ) {
+                                move = static_cast<int8_t>( neighbour_vec[dice.range( 0, neighbour_count - 1 )] );
+                            }
+                        }
+                    } else if( p.z() < OVERMAP_HEIGHT ) {
+                        const tripoint_bub_ms up = p + tripoint_rel_ms::above;
+                        if( gas_can_spread_to_snapshot( cur, std::as_const( here ).maptile_at( up ) ) &&
+                            here.valid_move( p, up, true, true ) ) {
+                            move = gas_move_up;
+                        }
+                    }
+                }
+                if( move >= 0 ) {
+                    out.push_back( { gas_decision_key( locx, locy, fe.first ), move } );
+                }
+            }
+        }
+    }
+    std::sort( out.begin(), out.end(), []( const gas_decision & a, const gas_decision & b ) {
+        return a.key < b.key;
+    } );
+}
+
+// Runs phase A over the given submaps, on fields_threads threads.
+void plan_threaded_gas( map &here, const std::vector<gas_job> &jobs )
+{
+    gas_plan.per_submap.resize( static_cast<size_t>( OVERMAP_LAYERS ) * MAPSIZE * MAPSIZE );
+    for( std::vector<gas_decision> &v : gas_plan.per_submap ) {
+        v.clear();
+    }
+    // One draw from the world stream per turn keys every tile's dice.
+    const uint64_t turn_key = ( static_cast<uint64_t>( rng_bits() ) << 32 ) ^ rng_bits();
+    const weather_manager &weather = get_weather();
+    const int windspeed = weather.windspeed;
+    const int winddirection = weather.winddirection;
+
+    std::atomic<size_t> next{ 0 };
+    const auto worker = [&]() {
+        for( size_t i = next++; i < jobs.size(); i = next++ ) {
+            const gas_job &job = jobs[i];
+            plan_gas_in_submap( here, job, turn_key, windspeed, winddirection,
+                                gas_plan.per_submap[gas_plan_index( job.x, job.y, job.z )] );
+        }
+    };
+    const int threads = std::clamp( fields_threads, 1, 16 );
+    std::vector<std::thread> pool;
+    for( int t = 1; t < threads && static_cast<size_t>( t ) < jobs.size(); t++ ) {
+        pool.emplace_back( worker );
+    }
+    worker();
+    for( std::thread &t : pool ) {
+        t.join();
+    }
+    gas_plan.owner = &here;
+}
+
+const gas_decision *find_gas_decision( const tripoint_bub_ms &p, const field_type_id &type )
+{
+    const std::vector<gas_decision> &v = gas_plan.per_submap[gas_plan_index( p.x() / SEEX,
+                                         p.y() / SEEY, p.z() )];
+    const uint32_t key = gas_decision_key( p.x() % SEEX, p.y() % SEEY, type );
+    const auto it = std::lower_bound( v.begin(), v.end(), key,
+    []( const gas_decision & d, uint32_t k ) {
+        return d.key < k;
+    } );
+    return it != v.end() && it->key == key ? &*it : nullptr;
+}
+} // namespace
+
 void map::process_fields()
 {
+    if( fields_threads > 0 ) {
+        std::vector<gas_job> jobs;
+        for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
+            // also allocates the level cache now, not lazily on a worker
+            const auto &field_cache = get_cache( z ).field_cache;
+            for( int x = 0; x < my_MAPSIZE; x++ ) {
+                for( int y = 0; y < my_MAPSIZE; y++ ) {
+                    if( !field_cache[ x + y * MAPSIZE ] ) {
+                        continue;
+                    }
+                    const submap *const sm = get_submap_at_grid( tripoint_rel_sm{ x, y, z } );
+                    if( sm != nullptr ) {
+                        jobs.push_back( { sm, x, y, z, overmap_buffer.ter( coords::project_to<coords::omt>(
+                                              abs_sub + tripoint_rel_sm( x, y, z ) ) ) } );
+                    }
+                }
+            }
+        }
+        plan_threaded_gas( *this, jobs );
+    }
     field_perf_probe *const timing_probe = active_field_probe && active_field_probe->timing ?
                                            active_field_probe : nullptr;
     const int64_t probe_t0 = timing_probe ? probe_now_ns() : 0;
@@ -213,6 +477,7 @@ void map::process_fields()
             }
         }
     }
+    gas_plan.owner = nullptr;
     if( timing_probe ) {
         timing_probe->total_ns += probe_now_ns() - probe_t0;
         timing_probe->calls++;
@@ -856,6 +1121,44 @@ static void field_processor_apply_slime( const tripoint_bub_ms &p, field_entry &
 void field_processor_spread_gas( const tripoint_bub_ms &p, field_entry &cur, field_proc_data &pd )
 {
     // if( cur.gas_can_spread() )
+    if( gas_plan.owner == &pd.here ) {
+        // Phase B of threaded gas (FIELDS_THREADS > 0): the serial part of
+        // map::spread_gas() as before, then the move decided in phase A from
+        // the start-of-turn state, if the target can still take the gas.
+        map &here = pd.here;
+        const int current_intensity = cur.get_field_intensity();
+        const int scent_neutralize = pd.cur_fd_type->get_intensity_level( current_intensity -
+                                     1 ).scent_neutralization;
+        if( scent_neutralize > 0 ) {
+            const int max_xy = SEEX * here.my_MAPSIZE - 1;
+            for( int y = std::max( 0, p.y() - 1 ); y <= std::min( max_xy, p.y() + 1 ); ++y ) {
+                for( int x = std::max( 0, p.x() - 1 ); x <= std::min( max_xy, p.x() + 1 ); ++x ) {
+                    pd.sblk.apply_gas( tripoint_bub_ms( x, y, p.z() ), scent_neutralize );
+                }
+            }
+        }
+        if( here.is_outside( p ) ) {
+            cur.set_field_age( cur.get_field_age() + pd.cur_fd_type->outdoor_age_speedup );
+        }
+        if( current_intensity <= 1 ) {
+            return;
+        }
+        const gas_decision *d = find_gas_decision( p, pd.cur_fd_type_id );
+        if( d == nullptr ) {
+            return;
+        }
+        const tripoint_bub_ms dst = d->move == gas_move_down ? p + tripoint_rel_ms::below :
+                                    d->move == gas_move_up ? p + tripoint_rel_ms::above :
+                                    p + eight_horizontal_neighbors[d->move];
+        if( !here.inbounds( dst ) ) {
+            return;
+        }
+        maptile dst_tile = here.maptile_at_internal( dst );
+        if( here.gas_can_spread_to( cur, dst_tile ) ) {
+            here.gas_spread_to( cur, dst_tile, dst );
+        }
+        return;
+    }
     pd.here.spread_gas( cur, p, pd.cur_fd_type->percent_spread, pd.cur_fd_type->outdoor_age_speedup,
                         pd.sblk, pd.om_ter );
 }

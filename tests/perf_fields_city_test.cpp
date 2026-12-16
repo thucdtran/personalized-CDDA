@@ -8,6 +8,7 @@
 #include <map>
 #include <numeric>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -48,6 +49,10 @@
 // CATA_PERF_CITY_PROBE=1           also print the per-type / per-phase breakdown
 // CATA_PERF_FIELD_REFERENCE=1      run the original field code (kill switch)
 // CATA_PERF_FIELD_ALTERNATE=1      odd turns reference, even turns fast, same scene
+// CATA_PERF_FIELDS_THREADS=N      option FIELDS_THREADS (0 = serial, the default);
+//                                  also prints the wall-clock median
+// CATA_PERF_CITY_DO_TURN=1         time whole turns (game::do_turn) instead of
+//                                  process_fields() alone
 // CATA_PERF_CITY_WHATIF=hot_air    estimate: no hot air is created (whole run)
 // CATA_PERF_CITY_WHATIF=gas        estimate: gas entries skip their processors
 // CATA_PERF_CITY_WHATIF=puffs2     estimate: 2 hot air puffs per fire instead of 5
@@ -56,6 +61,8 @@
 // shared with field_process_equivalence_test.cpp
 void build_burning_city( int houses, int windspeed );
 uint64_t burning_city_digest();
+// defined in map_field.cpp (option FIELDS_THREADS)
+extern int fields_threads;
 
 static const field_type_str_id field_fd_dust( "fd_dust" );
 static const field_type_str_id field_fd_fire( "fd_fire" );
@@ -305,6 +312,11 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
     const bool want_probe = std::getenv( "CATA_PERF_CITY_PROBE" ) != nullptr;
     const bool reference = std::getenv( "CATA_PERF_FIELD_REFERENCE" ) != nullptr;
     const bool alternate = std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) != nullptr;
+    const int old_threads = fields_threads;
+    fields_threads = env_int( "CATA_PERF_FIELDS_THREADS", 0 );
+    const bool whole_turn = std::getenv( "CATA_PERF_CITY_DO_TURN" ) != nullptr;
+    printf( "\nFIELDS_THREADS %d, hardware threads %u, timing %s\n", fields_threads,
+            std::thread::hardware_concurrency(), whole_turn ? "whole turns (do_turn)" : "process_fields" );
     std::vector<std::pair<double, double>> fit;
     printf( "\n%-8s %8s %8s %8s %10s %10s %10s %10s %18s\n", "houses", "fire", "entries", "tiles",
             "ms/turn", "cpu med", "max ms", "us/entry", "digest" );
@@ -340,12 +352,23 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             }
             const double c0 = thread_cpu_ms();
             const auto t0 = std::chrono::steady_clock::now();
-            here.process_fields();
+            if( whole_turn ) {
+                avatar &u = get_avatar();
+                g->new_game = false;
+                u.set_moves( 0 );
+                u.set_all_parts_hp_to_max();
+                u.set_stamina( u.get_stamina_max() );
+                g->do_turn();
+            } else {
+                here.process_fields();
+            }
             ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
                           t0 ).count() );
             cpu.push_back( thread_cpu_ms() - c0 );
             ( t % 2 == 0 ? ms_fast : ms_ref ).push_back( cpu.back() );
-            calendar::turn += 1_turns;
+            if( !whole_turn ) {
+                calendar::turn += 1_turns;
+            }
         }
         set_field_fast_paths_enabled( !reference );
         const double mean = std::accumulate( ms.begin(), ms.end(), 0.0 ) / ms.size();
@@ -356,6 +379,8 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
         printf( "%-8d %8d %8d %8d %10.3f %10.3f %10.3f %10.3f %18llx\n", houses, fires, c.entries,
                 c.tiles, mean, cpu_med, mx, cpu_med * 1000.0 / std::max( 1, c.entries ),
                 static_cast<unsigned long long>( digest ) );
+        printf( "  wall median %.3f ms, min %.3f ms\n", median( ms ),
+                *std::min_element( ms.begin(), ms.end() ) );
         if( alternate ) {
             const double r = median( ms_ref );
             const double f = median( ms_fast );
@@ -421,4 +446,5 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
         printf( "fitted exponent k (process_fields ms ~ field entries^k): %.2f\n", fit_exponent( fit ) );
     }
     set_field_fast_paths_enabled( true );
+    fields_threads = old_threads;
 }
