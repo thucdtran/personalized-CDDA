@@ -87,6 +87,7 @@
 #include "mtype.h"
 #include "npc.h"
 #include "npc_arbitration.h"
+#include "npc_craft_cache.h"
 #include "npc_attack.h"
 #include "npc_decision_category.h"
 #include "npc_opinion.h"
@@ -6655,24 +6656,29 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
     static const std::string locked_string( "LOCKED" );
     static const std::string cargo_locking_string( "CARGO_LOCKING" );
 
-    // No thirst-dominant filter: rate_food() already penalizes dry food when
-    // thirsty via the quench-vs-hunger ratio, so hydrating items rank higher.
-    const auto score_item = [&]( const item_location & loc ) -> bool {
-        const item &it = *loc;
-        if( !fitting.accept( it ) || !may_take( loc ) )
-        {
-            return false;
-        }
-        float w = rate_food( *this, it, want_hunger, want_quench );
-        return w > 0.0f && will_eat( it ).success();
-    };
-
     // fitting.accept() is a pure test of the item; testing it before building the
     // item_location, and skipping line of sight on tiles with no accepted item and no vehicle
     // (nothing there could be added), gives the same results in the same order
     const auto accepted = [&fitting]( const item & it ) {
         return fitting.accept( it );
     };
+    // No thirst-dominant filter: rate_food() already penalizes dry food when
+    // thirsty via the quench-vs-hunger ratio, so hydrating items rank higher.
+    // The food is rated once (rate_food is a pure function of the NPC and the
+    // item), for both the test and the result.
+    const auto add_if_wanted = [&]( const item_location & loc, const bool accepted_already ) {
+        const item &it = *loc;
+        if( !( accepted_already || fitting.accept( it ) ) || !may_take( loc ) ) {
+            return;
+        }
+        const float w = rate_food( *this, it, want_hunger, want_quench );
+        if( w > 0.0f && will_eat( it ).success() ) {
+            results.push_back( { loc, w } );
+        }
+    };
+    // nothing in this scan changes the NPC, so its has_flag answers (asked per food by can_eat
+    // and will_eat) can be remembered for the scan
+    const npc_craft_cache::flag_memo_scope flag_memo( *this );
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
         if( !here.veh_at( p ) ) {
             const map_stack stack = here.i_at( p );
@@ -6693,12 +6699,8 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
         // Ground items (need sees_some_items for visibility gate).
         if( here.sees_some_items( p, *this ) ) {
             for( item &it : here.i_at( p ) ) {
-                if( !fitting.accept( it ) ) {
-                    continue;
-                }
-                item_location loc( map_cursor( p ), &it );
-                if( score_item( loc ) ) {
-                    results.push_back( { loc, rate_food( *this, it, want_hunger, want_quench ) } );
+                if( fitting.accept( it ) ) {
+                    add_if_wanted( item_location( map_cursor( p ), &it ), true );
                 }
             }
         }
@@ -6718,9 +6720,7 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
             item_location loc( vehicle_cursor( cargo->vehicle(),
                                                static_cast<ptrdiff_t>( cargo->part_index() ) ),
                                &it );
-            if( score_item( loc ) ) {
-                results.push_back( { loc, rate_food( *this, it, want_hunger, want_quench ) } );
-            }
+            add_if_wanted( loc, false );
         }
     }
 

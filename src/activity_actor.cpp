@@ -15487,13 +15487,15 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                         continue;
                     }
                     // Per-item capacity check with weight gates
+                    // a plain reference: lambdas may not capture structured bindings before C++20
+                    const auto &cur_it = it;
                     const auto item_fits = [&]() {
                         bool fits = false;
                         if( batch_cart_vp &&
-                            batch_cart_vp->items().free_volume() >= it->volume() ) {
+                            batch_cart_vp->items().free_volume() >= cur_it->volume() ) {
                             if( drag_worst_tile ) {
                                 const vehicle &bv = batch_cart_vp->vehicle();
-                                units::mass projected = bv.total_mass( here ) + it->weight();
+                                units::mass projected = bv.total_mass( here ) + cur_it->weight();
                                 fits = ( bv.drag_str_req_at( here, *drag_worst_tile, projected ) <=
                                          you.get_arm_str() );
                             } else {
@@ -15503,7 +15505,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                         if( !fits ) {
                             // same gate the pickup path uses. a looser predicate picks
                             // targets nothing can be taken from
-                            fits = zone_sorting::carry_gate_check( you, *it, !picked_up_stuff.empty() ) ==
+                            fits = zone_sorting::carry_gate_check( you, *cur_it, !picked_up_stuff.empty() ) ==
                                    zone_sorting::carry_gate_result::ok;
                         }
                         return fits;

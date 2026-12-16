@@ -80,6 +80,7 @@
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
+#include "npc_craft_cache.h"
 #include "omdata.h"
 #include "options.h"
 #include "output.h"
@@ -7538,14 +7539,42 @@ int Character::count_bodypart_with_flag( const json_character_flag &flag ) const
     return ret;
 }
 
+npc_craft_cache::flag_memo *npc_craft_cache::active_flag_memo = nullptr;
+
+npc_craft_cache::flag_memo_scope::flag_memo_scope( const Character &who )
+{
+    memo.who = &who;
+    previous = active_flag_memo;
+    active_flag_memo = &memo;
+}
+
+npc_craft_cache::flag_memo_scope::~flag_memo_scope()
+{
+    active_flag_memo = previous;
+}
+
 bool Character::has_flag( const json_character_flag &flag ) const
 {
     // If this is a performance problem create a map of flags stored for a character and updated on trait, mutation, bionic add/remove, activate/deactivate, effect gain/loss
-    return has_trait_flag( flag ) ||
-           has_bionic_with_flag( flag ) ||
-           has_effect_with_flag( flag ) ||
-           has_bodypart_with_flag( flag ) ||
-           has_mabuff_flag( flag );
+    const auto compute = [&]() {
+        return has_trait_flag( flag ) ||
+               has_bionic_with_flag( flag ) ||
+               has_effect_with_flag( flag ) ||
+               has_bodypart_with_flag( flag ) ||
+               has_mabuff_flag( flag );
+    };
+    npc_craft_cache::flag_memo *memo = npc_craft_cache::active_flag_memo;
+    if( memo != nullptr && memo->who == this ) {
+        for( const std::pair<json_character_flag, bool> &known : memo->answers ) {
+            if( known.first == flag ) {
+                return known.second;
+            }
+        }
+        const bool answer = compute();
+        memo->answers.emplace_back( flag, answer );
+        return answer;
+    }
+    return compute();
 }
 
 int Character::count_flag( const json_character_flag &flag ) const
