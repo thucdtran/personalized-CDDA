@@ -67,6 +67,7 @@
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
+#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "pocket_type.h"
 #include "point.h"
@@ -1473,6 +1474,11 @@ void item::handle_pickup_ownership( Character &c )
 
 void item::on_pickup( Character &p )
 {
+    on_pickup( p, item_location::nowhere );
+}
+
+void item::on_pickup( Character &p, const item_location &self )
+{
     // Fake characters are used to determine pickup weight and volume
     if( p.is_fake() ) {
         return;
@@ -1485,7 +1491,12 @@ void item::on_pickup( Character &p )
     contents.on_pickup( p, this );
 
     p.flag_encumbrance();
-    p.on_item_acquire( item_location::form_loc_recursive( p, *this ) );
+    if( self && !pickup_fastpath::reference_path ) {
+        // Same location form_loc_recursive would build, without searching p's inventory.
+        p.on_item_acquire( self );
+    } else {
+        p.on_item_acquire( item_location::form_loc_recursive( p, *this ) );
+    }
 }
 
 void item::update_inherited_flags()

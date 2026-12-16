@@ -2043,6 +2043,11 @@ class item
          */
         void on_pickup( Character &p );
         /**
+         * As above, when the caller already knows where in p's inventory this item is.
+         * @param self location of this item in p's inventory; skips searching for it.
+         */
+        void on_pickup( Character &p, const item_location &self );
+        /**
          * Callback when contents of the item are affected in any way other than just processing.
          */
         void on_contents_changed();
