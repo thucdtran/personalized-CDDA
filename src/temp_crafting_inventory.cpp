@@ -142,16 +142,10 @@ void temp_crafting_inventory::drop_caches() const
     provider_quality_answers.clear();
 }
 
-bool &temp_crafting_inventory::quality_index_enabled()
-{
-    static bool enabled = true;
-    return enabled;
-}
-
 bool temp_crafting_inventory::visit_quality_candidates( const quality_id &qual,
         const std::function<bool( const item & )> &fn ) const
 {
-    if( !quality_index_enabled() || !prepare_query_cache() ) {
+    if( !prepare_query_cache() ) {
         return false;
     }
     if( !quality_candidates ) {

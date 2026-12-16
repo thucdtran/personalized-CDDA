@@ -49,13 +49,6 @@ class temp_crafting_inventory : public visitable
                 query_cache_scope &operator=( const query_cache_scope & ) = delete;
         };
 
-        /**
-         * Kill switch for the per-scope quality candidate index (on by default).  Off, every
-         * has_provider_quality miss walks all items again, as before the index existed; the
-         * equivalence tests compare the two.
-         */
-        static bool &quality_index_enabled();
-
         temp_crafting_inventory() = default;
         temp_crafting_inventory( const temp_crafting_inventory &v );
         temp_crafting_inventory &operator=( const temp_crafting_inventory &v );
