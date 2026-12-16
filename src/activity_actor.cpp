@@ -14999,7 +14999,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
             continue;
         }
 
-        const zone_type_id zt_id = !zone_perf::legacy && known_dest ? *known_dest :
+        const zone_type_id zt_id = known_dest ? *known_dest :
                                    mgr.get_near_zone_type_for_item( thisitem, abspos, MAX_VIEW_DISTANCE, fac_id );
 
         std::unordered_set<tripoint_abs_ms> dest_set =
@@ -15512,7 +15512,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                     // the first item passing all of them in whatever order: test
                     // the cheap capacity gate before the zone lookups (a full
                     // carrier otherwise looks up every item on every closer tile)
-                    if( !zone_perf::legacy && !item_fits() ) {
+                    if( !item_fits() ) {
                         continue;
                     }
                     std::optional<zone_type_id> known_dest;
@@ -15522,7 +15522,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                         continue;
                     }
                     // Destination compatibility: exact zone-type match
-                    const zone_type_id cand_zt = !zone_perf::legacy && known_dest ? *known_dest :
+                    const zone_type_id cand_zt = known_dest ? *known_dest :
                                                  mgr.get_near_zone_type_for_item( *it, abspos, MAX_VIEW_DISTANCE, fac_id );
                     if( cand_zt == zone_type_id::NULL_ID() ) {
                         continue;
@@ -15538,12 +15538,9 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                     if( !shares_dest ) {
                         continue;
                     }
-                    const bool fits = !zone_perf::legacy || item_fits();
-                    if( fits ) {
-                        should_batch = true;
-                        batch_target = candidate;
-                        break;
-                    }
+                    should_batch = true;
+                    batch_target = candidate;
+                    break;
                 }
                 if( should_batch ) {
                     break;

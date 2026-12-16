@@ -84,8 +84,6 @@ static const zone_type_id zone_type_STRIP_CORPSES( "STRIP_CORPSES" );
 static const zone_type_id zone_type_STUDY_ZONE( "STUDY_ZONE" );
 static const zone_type_id zone_type_UNLOAD_ALL( "UNLOAD_ALL" );
 
-bool zone_perf::legacy = false;
-
 namespace
 {
 struct zone_item_hash {
@@ -160,9 +158,6 @@ static const std::string &type_key( const zone_type_id &type, const faction_id &
 static zone_tile_cache::const_iterator find_type( const zone_tile_cache &cache,
         const zone_type_id &type, const faction_id &fac )
 {
-    if( zone_perf::legacy ) {
-        return cache.find( zone_data::make_type_hash( type, fac ) );
-    }
     if( filter_memo_depth > 0 ) {
         // the caches only change through cache_data, cache_vzones and clear,
         // which drop this memo
@@ -1289,24 +1284,6 @@ bool zone_manager::has( const zone_type_id &type, const tripoint_abs_ms &where,
 bool zone_manager::has_near( const zone_type_id &type, const tripoint_abs_ms &where, int range,
                              const faction_id &fac ) const
 {
-    if( zone_perf::legacy ) {
-        // the pre-change cost: each query copied both tile sets
-        const std::unordered_set<tripoint_abs_ms> point_set = get_point_set( type, fac );
-        for( const tripoint_abs_ms &point : point_set ) {
-            if( square_dist( point, where ) <= range ) {
-                return true;
-            }
-        }
-        const std::unordered_set<tripoint_abs_ms> vzone_set = get_vzone_set( type, fac );
-        for( const tripoint_abs_ms &point : vzone_set ) {
-            if( point.z() == where.z() ) {
-                if( square_dist( point, where ) <= range ) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
     if( range == 0 ) {
         // square_dist is 3D Chebyshev: within 0 means the tile itself
         return has( type, where, fac );
@@ -1465,41 +1442,6 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
                                 std::unordered_set<tripoint_abs_ms> *out ) const
 {
     const bool filtered = type == zone_type_LOOT_CUSTOM || type == zone_type_LOOT_ITEM_GROUP;
-    if( zone_perf::legacy ) {
-        const std::unordered_set<tripoint_abs_ms> point_set = get_point_set( type, fac );
-        std::unordered_set<tripoint_abs_ms> near_point_set;
-        // filtered zone answers the same for every tile it covers, and one zone can
-        // cover hundreds of them
-        std::unordered_map<const zone_data *, bool> filter_memo;
-
-        for( const tripoint_abs_ms &point : point_set ) {
-            if( square_dist( point, where ) <= range ) {
-                if( !filtered ||
-                    ( it != nullptr && custom_loot_has( point, it, type, fac, std::nullopt,
-                                                        &filter_memo ) ) ) {
-                    near_point_set.insert( point );
-                }
-            }
-        }
-
-        const std::unordered_set<tripoint_abs_ms> vzone_set = get_vzone_set( type, fac );
-        for( const tripoint_abs_ms &point : vzone_set ) {
-            if( point.z() == where.z() ) {
-                if( square_dist( point, where ) <= range ) {
-                    if( !filtered ||
-                        ( it != nullptr && custom_loot_has( point, it, type, fac, std::nullopt,
-                                                            &filter_memo ) ) ) {
-                        near_point_set.insert( point );
-                    }
-                }
-            }
-        }
-        const bool any = !near_point_set.empty();
-        if( out != nullptr ) {
-            *out = std::move( near_point_set );
-        }
-        return any;
-    }
 
     // Filtered types: custom_loot_has( point ) scanned every zone (and asked the
     // map for its vehicle zones) for every tile. Gather the zones of this type
@@ -1658,12 +1600,7 @@ std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &ty
 
     tripoint_abs_ms nearest_pos( INT_MIN, INT_MIN, INT_MIN );
     int nearest_dist = range + 1;
-    std::unordered_set<tripoint_abs_ms> legacy_copy;
-    if( zone_perf::legacy ) {
-        legacy_copy = get_point_set( type, fac );
-    }
-    const std::unordered_set<tripoint_abs_ms> &point_set = zone_perf::legacy ? legacy_copy :
-            get_point_set( type, fac );
+    const std::unordered_set<tripoint_abs_ms> &point_set = get_point_set( type, fac );
     for( const tripoint_abs_ms &p : point_set ) {
         int cur_dist = square_dist( p, where );
         if( cur_dist < nearest_dist ) {
@@ -1675,12 +1612,7 @@ std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &ty
         }
     }
 
-    std::unordered_set<tripoint_abs_ms> legacy_vcopy;
-    if( zone_perf::legacy ) {
-        legacy_vcopy = get_vzone_set( type, fac );
-    }
-    const std::unordered_set<tripoint_abs_ms> &vzone_set = zone_perf::legacy ? legacy_vcopy :
-            get_vzone_set( type, fac );
+    const std::unordered_set<tripoint_abs_ms> &vzone_set = get_vzone_set( type, fac );
     for( const tripoint_abs_ms &p : vzone_set ) {
         int cur_dist = square_dist( p, where );
         if( cur_dist < nearest_dist ) {
