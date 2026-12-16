@@ -1,20 +1,17 @@
 // Scenes for tools/perf/PARALLEL_NEUTRAL.md: where behaviour-neutral parallel
-// (or GPU) work could pay, and checks that it changes nothing.
+// work could pay (timing only).
 //
 //   ./tests/cata_test "perf_parallel_city_turn"   burning city + monsters, whole turns
 //   ./tests/cata_test "perf_parallel_fight_turn"  avatar surrounded, animation frames
 //   ./tests/cata_test "perf_curses_hit_frame"     cost of one curses animation frame
 //
 // CATA_PERF_PAR_HOUSES=8 CATA_PERF_PAR_MONSTERS=200 CATA_PERF_PAR_TURNS=10
-// CATA_PARALLEL_THREADS=N (worker pool size, calling thread included)
+// CATA_PERF_PAR_STATIC=1 (city: no terrain change per turn, zones never rebuilt)
 
 #include <algorithm>
-#include <array>
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,7 +35,6 @@
 #include "options_helpers.h"
 #include "output.h"
 #include "panels.h"
-#include "parallel_neutral.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
@@ -69,33 +65,6 @@ double median( std::vector<double> v )
     }
     std::sort( v.begin(), v.end() );
     return v[v.size() / 2];
-}
-
-uint64_t mix( uint64_t h, uint64_t v )
-{
-    h ^= v + 0x9e3779b97f4a7c15ULL + ( h << 6 ) + ( h >> 2 );
-    return h;
-}
-
-// Everything a monster turn can change that is cheap to read, plus the RNG.
-uint64_t world_digest()
-{
-    uint64_t h = 0;
-    // sorted, so only the world counts, not the tracker's list order
-    std::vector<std::array<int, 5>> mons;
-    for( const monster &m : g->all_monsters() ) {
-        mons.push_back( { m.pos_bub().x(), m.pos_bub().y(), m.pos_bub().z(), m.get_hp(), m.get_moves() } );
-    }
-    std::sort( mons.begin(), mons.end() );
-    for( const std::array<int, 5> &m : mons ) {
-        for( const int v : m ) {
-            h = mix( h, static_cast<uint64_t>( static_cast<int64_t>( v ) + 1000000 ) );
-        }
-    }
-    const avatar &u = get_avatar();
-    h = mix( h, static_cast<uint64_t>( u.get_hp() ) );
-    h = mix( h, static_cast<uint64_t>( rng( 0, 1 << 30 ) ) );
-    return h;
 }
 
 // Monsters on street tiles without fields, spread by a fixed hash.
@@ -169,12 +138,7 @@ int build_monster_scene( int n, bool fire, bool /*walls*/ )
 
 struct run_result {
     std::vector<double> turn_ms;
-    double flood_ms = 0;
-    double mask_ms = 0;
-    int64_t floods = 0;
-    int64_t switches = 0;
     int frames = 0;
-    uint64_t digest = 0;
 };
 
 void keep_avatar_alive()
@@ -211,7 +175,6 @@ run_result run_turns( int warmup, int turns )
             }
             here.ter_set( door, t % 2 ? ter_str_id( "t_door_c" ) : ter_str_id( "t_door_o" ) );
         }
-        const reachability_flood_stats before = reachability_stats;
         const int frames_before = animation_frames_requested;
         const auto t0 = std::chrono::steady_clock::now();
         try {
@@ -224,23 +187,15 @@ run_result run_turns( int warmup, int turns )
             continue;
         }
         r.turn_ms.push_back( ms );
-        r.flood_ms += ( reachability_stats.ns - before.ns ) / 1e6;
-        r.mask_ms += ( reachability_stats.mask_ns - before.mask_ns ) / 1e6;
-        r.floods += reachability_stats.floods - before.floods;
-        r.switches += reachability_stats.parallel_switches - before.parallel_switches;
         r.frames += animation_frames_requested - frames_before;
     }
-    r.digest = world_digest();
     return r;
 }
 
 void print_result( const char *label, const run_result &r, int turns )
 {
-    printf( "  %-22s turn median %8.3f ms | floods/turn %5.1f, flood ms/turn %7.3f "
-            "(mask build %6.3f, switches %4.1f) | anim frames/turn %5.1f | digest %016llx\n",
-            label, median( r.turn_ms ), static_cast<double>( r.floods ) / turns, r.flood_ms / turns,
-            r.mask_ms / turns, static_cast<double>( r.switches ) / turns,
-            static_cast<double>( r.frames ) / turns, static_cast<unsigned long long>( r.digest ) );
+    printf( "  %-22s turn median %8.3f ms | anim frames/turn %5.1f\n", label, median( r.turn_ms ),
+            static_cast<double>( r.frames ) / turns );
 }
 
 } // namespace
@@ -251,35 +206,18 @@ TEST_CASE( "perf_parallel_city_turn", "[.][perf][parallel]" )
     const int houses = env_or( "CATA_PERF_PAR_HOUSES", 8 );
     const int n = env_or( "CATA_PERF_PAR_MONSTERS", 200 );
     const int turns = env_or( "CATA_PERF_PAR_TURNS", 10 );
-    const bool was = reachability_parallel;
     printf( "\nburning city %dx%d houses, %d monsters, %d turns (after 3 warm-up)\n", houses, houses, n,
             turns );
-    std::vector<uint64_t> digests;
     toggle_door = std::getenv( "CATA_PERF_PAR_STATIC" ) == nullptr;
-    // the first run is a warm-up (state the harness can't reset; see
-    // tools/perf/DETERMINISM.md), the rest are compared
-    for( const int threads : { 0, 0, 1, 2, 4, 0 } ) {
-        build_burning_city( houses, 0 );
-        rng_set_engine_seed( 4242 );
-        const int placed = populate_city( n );
-        get_creature_tracker().invalidate_reachability_cache();
-        reachability_parallel = threads > 0;
-        parallel_neutral::set_threads( std::max( threads, 1 ) );
-        const run_result r = run_turns( 3, turns );
-        char label[64];
-        snprintf( label, sizeof( label ), "%s, %d thr (%d mon)", threads ? "parallel" : "serial",
-                  std::max( threads, 1 ), placed );
-        print_result( label, r, turns );
-        digests.push_back( r.digest );
-        fflush( stdout );
-    }
-    reachability_parallel = was;
-    parallel_neutral::set_threads( 0 );
-    // Timing only. Rebuilding this scene in one process is not repeatable
-    // (digests differ between two serial runs too), so equivalence is checked
-    // by same_seed_runs_identical_with_parallel_reachability and
-    // flood_fill_zone_parallel_matches_reference instead.
-    CHECK( digests.size() == 6 );
+    build_burning_city( houses, 0 );
+    rng_set_engine_seed( 4242 );
+    const int placed = populate_city( n );
+    const run_result r = run_turns( 3, turns );
+    char label[64];
+    snprintf( label, sizeof( label ), "%d monsters", placed );
+    print_result( label, r, turns );
+    toggle_door = false;
+    CHECK( r.turn_ms.size() == static_cast<size_t>( turns ) );
 }
 
 TEST_CASE( "perf_parallel_fight_turn", "[.][perf][parallel]" )
@@ -288,28 +226,20 @@ TEST_CASE( "perf_parallel_fight_turn", "[.][perf][parallel]" )
     override_option anim( "ANIMATIONS", "true" );
     override_option delay( "ANIMATION_DELAY", "0" );
     const int turns = env_or( "CATA_PERF_PAR_TURNS", 10 );
-    const bool was = reachability_parallel;
     printf( "\nfight: avatar surrounded by 8 zombies, 60 more around, %d turns\n", turns );
-    std::vector<uint64_t> digests;
     toggle_door = true;
-    for( const int threads : { 0, 0, 4 } ) {
-        rng_set_engine_seed( 4242 );
-        build_monster_scene( 60, false, false );
-        const tripoint_bub_ms c = get_avatar().pos_bub();
-        for( const tripoint_bub_ms &p : get_map().points_in_radius( c, 1 ) ) {
-            if( p != c && !get_creature_tracker().creature_at<Creature>( p, true ) ) {
-                spawn_test_monster( "mon_zombie", p );
-            }
+    rng_set_engine_seed( 4242 );
+    build_monster_scene( 60, false, false );
+    const tripoint_bub_ms c = get_avatar().pos_bub();
+    for( const tripoint_bub_ms &p : get_map().points_in_radius( c, 1 ) ) {
+        if( p != c && !get_creature_tracker().creature_at<Creature>( p, true ) ) {
+            spawn_test_monster( "mon_zombie", p );
         }
-        reachability_parallel = threads > 0;
-        parallel_neutral::set_threads( std::max( threads, 1 ) );
-        const run_result r = run_turns( 2, turns );
-        print_result( threads ? "parallel, 4 thr" : "serial", r, turns );
-        digests.push_back( r.digest );
     }
-    reachability_parallel = was;
-    parallel_neutral::set_threads( 0 );
-    CHECK( digests.size() == 3 ); // timing only, see perf_parallel_city_turn
+    const run_result r = run_turns( 2, turns );
+    print_result( "fight", r, turns );
+    toggle_door = false;
+    CHECK( r.turn_ms.size() == static_cast<size_t>( turns ) );
 }
 
 #if !defined(TILES)

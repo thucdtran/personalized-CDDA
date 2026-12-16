@@ -3047,12 +3047,6 @@ void options_manager::add_options_debug()
          false
        );
 
-    add( "REACHABILITY_PARALLEL", "debug",
-         to_translation( "Parallel monster reachability" ),
-         to_translation( "When a monster reachability fill grows large, work out which tiles it can cross for the whole map at once on several CPU threads.  The fill, and the order monsters find each other in, are exactly the same as without this option; only the speed changes.  CATA_PARALLEL_THREADS sets the thread count.  Takes effect immediately." ),
-         false
-       );
-
     add_empty_line();
 
     add( "SKIP_VERIFICATION", "debug", to_translation( "Skip verification step during loading" ),
@@ -4298,7 +4292,6 @@ std::string options_manager::migrateOptionValue( const std::string &name,
 extern bool food_no_material_default_heat;
 // Defined in creature_tracker.cpp.
 extern bool reachability_sky_shortcut;
-extern bool reachability_parallel;
 
 void options_manager::update_options_cache()
 {
@@ -4306,7 +4299,6 @@ void options_manager::update_options_cache()
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
     food_no_material_default_heat = ::get_option<bool>( "FOOD_NO_MATERIAL_DEFAULT_HEAT" );
     reachability_sky_shortcut = ::get_option<bool>( "REACHABILITY_SKY_SHORTCUT" );
-    reachability_parallel = ::get_option<bool>( "REACHABILITY_PARALLEL" );
     use_tiles = ::get_option<bool>( "USE_TILES" );
 
     // Since these are external options they aren't loaded before the first time
