@@ -451,7 +451,8 @@ units::volume map::free_volume( const tripoint_bub_ms &p )
     return i_at( p ).free_volume();
 }
 
-bool map::add_items_batch_enabled = true;
+// Set CATA_NO_ADD_ITEMS_BATCH in the environment to fall back to the old path.
+bool map::add_items_batch_enabled = std::getenv( "CATA_NO_ADD_ITEMS_BATCH" ) == nullptr;
 
 namespace
 {
