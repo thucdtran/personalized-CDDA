@@ -25,7 +25,9 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "coordinates.h"
+#include "crafting_gui_helpers.h"
 #include "game.h"
+#include "inventory_ui.h"
 #include "item.h"
 #include "item_location.h"
 #include "item_wakeup.h"
@@ -35,6 +37,9 @@
 #include "perf.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "recipe.h"
+#include "recipe_dictionary.h"
+#include "skill.h"
 #include "temp_crafting_inventory.h"
 #include "point.h"
 #include "type_id.h"
@@ -45,6 +50,8 @@ static const itype_id itype_rock( "rock" );
 static const itype_id itype_sledge( "sledge" );
 static const itype_id itype_debug_backpack( "debug_backpack" );
 static const itype_id itype_welding_rod_steel( "welding_rod_steel" );
+static const itype_id itype_seasoning_salt( "seasoning_salt" );
+static const itype_id itype_box_medium_wood( "box_medium_wood" );
 
 static const mtype_id mon_zombie( "mon_zombie" );
 
@@ -482,4 +489,175 @@ TEST_CASE( "perf_item_scaling", "[.][perf][items]" )
         print_probe( nearby );
         print_probe( carried );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Upstream issue reproductions (see tools/perf/UPSTREAM_PERF_TIMELINE.md).
+// ---------------------------------------------------------------------------
+namespace
+{
+
+class probe_selector : public inventory_selector
+{
+    public:
+        using inventory_selector::inventory_selector;
+};
+
+void learn_all_recipes( avatar &u )
+{
+    for( const auto &[id, rec] : recipe_dict ) {
+        u.learn_recipe( &rec, true );
+    }
+    for( const Skill &sk : Skill::skills ) {
+        u.set_skill_level( sk.ident(), 10 );
+    }
+}
+
+// What the crafting menu computes when switching to a tab.
+double crafting_tab_ms( avatar &u, const char *category )
+{
+    const auto start = std::chrono::steady_clock::now();
+    temp_crafting_inventory::query_cache_scope scope;
+    u.invalidate_crafting_inventory();
+    const recipe_subset &available = u.get_group_available_recipes();
+    int craftable = 0;
+    for( const recipe *r : available.in_category( crafting_category_id( category ) ) ) {
+        const availability a( u, r );
+        craftable += a.can_craft_recipe ? 1 : 0;
+    }
+    ( void )craftable;
+    return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+            start ).count();
+}
+
+void carry_items( avatar &u, const itype_id &type, int n )
+{
+    u.worn.wear_item( u, item( itype_debug_backpack ), false, false );
+    for( int i = 0; i < n; ++i ) {
+        u.i_add( item( type ) );
+    }
+}
+
+void spread_items( const tripoint_bub_ms &center, const itype_id &type, int n, int r )
+{
+    map &here = get_map();
+    int placed = 0;
+    const int side = 2 * r + 1;
+    for( int i = 0; placed < n; ++i ) {
+        const tripoint_bub_ms p = center + tripoint( ( i % side ) - r, ( ( i / side ) % side ) - r, 0 );
+        here.add_item( p, item( type ) );
+        ++placed;
+    }
+}
+
+// Pack n items into wooden boxes spread around center; returns boxes used.
+int box_items( const tripoint_bub_ms &center, const itype_id &type, int n, int r )
+{
+    map &here = get_map();
+    const int side = 2 * r + 1;
+    int placed = 0;
+    int boxes = 0;
+    while( placed < n ) {
+        item box( itype_box_medium_wood );
+        while( placed < n && box.put_in( item( type ), pocket_type::CONTAINER ).success() ) {
+            ++placed;
+        }
+        if( box.empty_container() ) {
+            break; // item doesn't fit at all
+        }
+        const tripoint_bub_ms p = center + tripoint( ( boxes % side ) - r, ( ( boxes / side ) % side ) - r,
+                                  0 );
+        here.add_item( p, box );
+        ++boxes;
+    }
+    return boxes;
+}
+
+} // namespace
+
+// #87034: many discrete (de-charged) items carried and nearby.
+// Reported on a 200k seasoning-salt save: inventory 16 s, V menu 3 s,
+// crafting Food tab 9 s, Armor tab 15 s.
+TEST_CASE( "perf_issue_87034_salt", "[.][perf][items][issue]" )
+{
+    printf( "\n#87034: N seasoning salt (k = fitted exponent)\n" );
+    const tripoint_bub_ms center( 60, 60, 0 );
+    probe inv{ "inventory menu: add_character_items, N carried", {} };
+    probe near{ "nearby list: add_nearby_items(1), N on 9 tiles", {} };
+    probe info{ "item::info() of one carried item, N carried", {} };
+    probe food{ "crafting tab switch FOOD, N carried", {} };
+    probe armor{ "crafting tab switch ARMOR, N carried", {} };
+    probe food_near{ "crafting tab switch FOOD, N nearby", {} };
+    for( int n : { 1000, 4000, 16000 } ) {
+        setup_world();
+        avatar &u = get_avatar();
+        learn_all_recipes( u );
+        carry_items( u, itype_seasoning_salt, n );
+        inv.points.emplace_back( n, time_per_call( [&]() {
+            probe_selector sel( u );
+            sel.add_character_items( u );
+        }, 1 ) );
+        const item *one = nullptr;
+        u.visit_items( [&one]( const item_location & loc ) {
+            if( loc->typeId() == itype_seasoning_salt ) {
+                one = loc.get_item();
+                return VisitResponse::ABORT;
+            }
+            return VisitResponse::NEXT;
+        } );
+        REQUIRE( one != nullptr );
+        info.points.emplace_back( n, time_per_call( [&]() {
+            ( void )one->info( true );
+        }, 1 ) );
+        food.points.emplace_back( n, crafting_tab_ms( u, "CC_FOOD" ) );
+        armor.points.emplace_back( n, crafting_tab_ms( u, "CC_ARMOR" ) );
+
+        setup_world();
+        avatar &u2 = get_avatar();
+        learn_all_recipes( u2 );
+        spread_items( center, itype_seasoning_salt, n, 1 );
+        near.points.emplace_back( n, time_per_call( [&]() {
+            probe_selector sel( u2 );
+            sel.add_nearby_items( 1 );
+        }, 1 ) );
+        food_near.points.emplace_back( n, crafting_tab_ms( u2, "CC_FOOD" ) );
+    }
+    for( const probe *p : {
+             &inv, &near, &info, &food, &armor, &food_near
+         } ) {
+        print_probe( *p );
+    }
+}
+
+// #89633: the crafting menu got slow once items were organized into wooden boxes.
+// Same N items loose vs boxed; the container case should not cost much more.
+TEST_CASE( "perf_issue_89633_boxes", "[.][perf][items][issue]" )
+{
+    printf( "\n#89633: N welding rods loose vs in wooden boxes (k = fitted exponent)\n" );
+    const tripoint_bub_ms center( 60, 60, 0 );
+    probe loose{ "crafting tab switch ARMOR, N rods loose nearby", {} };
+    probe boxed{ "crafting tab switch ARMOR, N rods in wooden boxes", {} };
+    probe rebuild{ "crafting_inventory() rebuild, N rods boxed", {} };
+    for( int n : { 1000, 4000, 16000 } ) {
+        for( bool in_boxes : { false, true } ) {
+            setup_world();
+            avatar &u = get_avatar();
+            learn_all_recipes( u );
+            if( in_boxes ) {
+                const int boxes = box_items( center, itype_welding_rod_steel, n, 6 );
+                INFO( boxes );
+                CHECK( boxes > 0 );
+                rebuild.points.emplace_back( n, time_per_call( [&]() {
+                    u.invalidate_crafting_inventory();
+                    ( void )u.crafting_inventory();
+                }, 1 ) );
+            } else {
+                spread_rods( center, n, 6 );
+            }
+            ( in_boxes ? boxed : loose ).points.emplace_back( n, crafting_tab_ms( u, "CC_ARMOR" ) );
+        }
+    }
+    print_probe( loose );
+    print_probe( boxed );
+    print_probe( rebuild );
 }
