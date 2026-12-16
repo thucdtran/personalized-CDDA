@@ -274,6 +274,10 @@ void compare_results( const processing_result &ref, const processing_result &fas
 
 TEST_CASE( "item_processing_fast_paths_match_reference", "[item][temperature][item_processing]" )
 {
+    // Warm-up: some code paths draw from the RNG once per process the first time
+    // they run (lazy statics such as null_item_reference()).  Whichever variant ran
+    // first would take that draw, so run the scene once and discard the result.
+    run_processing_scene( false, true );
     for( bool engine_on : { false, true } ) {
         CAPTURE( engine_on );
         const processing_result ref = run_processing_scene( false, engine_on );
