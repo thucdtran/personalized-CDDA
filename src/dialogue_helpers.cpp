@@ -118,9 +118,40 @@ valueT dv_to_T( diag_value const &dv )
     }
 }
 
+/**
+ * Cheap shape test: false only when deserializing @p jsin as T is certain to fail.
+ * Trying an alternative that fails costs a JsonError, whose message re-reads the
+ * source file to report a line number; ruling those cases out up front gives the
+ * same result without the exception.
+ */
+template<typename T>
+bool could_deserialize_as( JsonValue const &jsin )
+{
+    if constexpr( std::is_same_v<T, var_info> ) {
+        // var_info::_deserialize throws unless given an object with one of these members.
+        if( !jsin.test_object() ) {
+            return false;
+        }
+        JsonObject jo = jsin.get_object();
+        jo.allow_omitted_members();
+        return jo.has_member( "u_val" ) || jo.has_member( "npc_val" ) ||
+               jo.has_member( "global_val" ) || jo.has_member( "var_val" ) ||
+               jo.has_member( "context_val" );
+    } else if constexpr( std::is_same_v<T, time_duration> ) {
+        // time_duration::deserialize reads a string, or else calls get_int(), which
+        // throws for anything that is not a number.
+        return jsin.test_string() || jsin.test_number();
+    } else {
+        return true;
+    }
+}
+
 template<typename V, typename T>
 bool try_deserialize_type( V &v, JsonValue const &jsin )
 {
+    if( !could_deserialize_as<T>( jsin ) ) {
+        return false;
+    }
     if constexpr( std::is_same_v<T, diag_value> ) {
         // ~copy of JsonValue::read() since we need to pass an extra arg to deserialize
         diag_value dv;
