@@ -1,6 +1,8 @@
 #include "creature_tracker.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <limits>
 #include <ostream>
 #include <string>
@@ -12,6 +14,7 @@
 #include "debug.h"
 #include "flood_fill.h"
 #include "game.h"
+#include "level_cache.h"
 #include "map.h"
 #include "mapdata.h"
 #include "maptile_fwd.h"
@@ -366,11 +369,52 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
     }
 
     map &here = get_map();
+
+    // The visitor below asks creature_at() about every tile the flood reaches
+    // (on a large open map that is 100k+ tiles, each a hash lookup), but
+    // creature_at() can only find something where a monster is tracked, where
+    // the avatar stands, or where an active NPC stands. Mark those tiles first
+    // and skip the lookup everywhere else. Marking a superset is harmless (the
+    // lookup then runs as before), and the visitor moves nothing while the
+    // flood runs, so the flood visits, finds and orders exactly what it did.
+    static std::array<std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X>, OVERMAP_LAYERS> occupied;
+    for( auto &level : occupied ) {
+        for( std::bitset<MAPSIZE_Y> &row : level ) {
+            row.reset();
+        }
+    }
+    const auto mark = [&here]( const tripoint_abs_ms & where ) {
+        const tripoint_bub_ms p = here.get_bub( where );
+        if( p.x() >= 0 && p.x() < MAPSIZE_X && p.y() >= 0 && p.y() < MAPSIZE_Y &&
+            p.z() >= -OVERMAP_DEPTH && p.z() <= OVERMAP_HEIGHT ) {
+            occupied[p.z() + OVERMAP_DEPTH][p.x()].set( p.y() );
+        }
+    };
+    for( const auto &entry : monsters_by_location ) {
+        mark( entry.first );
+    }
+    mark( get_avatar().pos_abs() );
+    for( const shared_ptr_fast<npc> &guy : active_npc ) {
+        mark( guy->pos_abs() );
+    }
+
+    // Same value as map::is_transparent_wo_fields(), read straight from the
+    // level caches instead of through an out-of-line call per tile. Each
+    // level is fetched on first use, as before, since fetching allocates a
+    // cache that does not exist yet.
+    std::array<const level_cache *, OVERMAP_LAYERS> caches{};
+
     ff::flood_fill_visit_10_connected( origin.pos_bub(),
-    [&here]( const tripoint_bub_ms & loc, int direction ) {
+    [&here, &caches]( const tripoint_bub_ms & loc, int direction ) {
         if( direction == 0 ) {
-            return here.inbounds( loc ) && ( here.is_transparent_wo_fields( loc ) ||
-                                             here.passable( loc ) );
+            if( !here.inbounds( loc ) ) {
+                return false;
+            }
+            const level_cache *&cache = caches[loc.z() + OVERMAP_DEPTH];
+            if( cache == nullptr ) {
+                cache = &here.get_cache_ref( loc.z() );
+            }
+            return cache->transparent_cache_wo_fields[loc.x()][loc.y()] || here.passable( loc );
         }
 
         auto check_location_passable_down = [loc, &here]( const maptile & mt, const ter_t & ter ) {
@@ -408,6 +452,9 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         return false;
     },
     [this]( const tripoint_bub_ms & loc ) {
+        if( !occupied[loc.z() + OVERMAP_DEPTH][loc.x()][loc.y()] ) {
+            return;
+        }
         if( Creature *creature = this->creature_at<Creature>( loc, true ) ) {
             if( shared_ptr_fast<Creature> ptr = g->shared_from( *creature ) ) {
                 const int n = zone_number_ * zone_tick_;
