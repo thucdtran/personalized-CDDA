@@ -273,3 +273,34 @@ interleaved variants. `CATA_PERF_AIM_NS=500,2000` changes the item counts,
 times the original code paths (the kill switches in `src/display_stack_key.h`
 and `item_tab_data::use_name_index` off) for before/after numbers from one
 binary. In the game, `CATA_NO_DISPLAY_STACK_KEY=1` turns the stacking key off.
+
+### NPC crafting next to a stockpile (`tests/perf_npc_crafting_test.cpp`)
+
+```bash
+./tests/cata_test "[npc_craft]"
+```
+
+```bash
+CATA_PERF_NPC_NS=20000 CATA_PERF_NPC_KS=8 CATA_PERF_NPC_HUNGRY=1 ./tests/cata_test "perf_npc_craft_turns"
+```
+
+K follower NPCs (default 0, 1, 2, 4, 8) each craft through the zone multi-activity next to an
+N-item stockpile (default 1k, 5k, 20k). Each line gives ms per game turn.
+
+| test | what it times |
+|---|---|
+| `perf_npc_craft_turns` | tools in the pile |
+| `perf_npc_craft_fetch` | knives in a loot zone 12 tiles away: plan, walk, fetch, craft |
+| `perf_craft_with_helpers` | the avatar crafting with K helpers |
+| `perf_npc_craft_probes` | single calls: `multi_activity_can_do`, NPC crafting inventory, `requirements_map` |
+| `perf_craft_start_and_batch` (`[crafting]`) | the avatar's `make_craft` and the batch-time figures |
+
+Settings:
+- `CATA_PERF_NPC_HUNGRY=1` leaves the NPCs' stomachs empty. A hungry NPC re-scans every item
+  within 6 tiles for food, which costs far more than the crafting.
+- `CATA_PERF_NPC_TURNS` sets how many turns are timed.
+- `CATA_PERF_NPC_DEBUG=1` prints what each NPC is doing.
+
+Before/after numbers against the fork base and the remaining breakdown:
+[BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). The scripts that produced them are in
+[benchmark/](benchmark/), and `bucket_profile.py` groups a folded profile into buckets.
