@@ -3,11 +3,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,6 +33,7 @@
 #include "item.h"
 #include "item_stack.h"
 #include "level_cache.h"
+#include "light_parallel.h"
 #include "line.h"
 #include "map.h"
 #include "map_iterator.h"
@@ -875,6 +879,9 @@ void map::set_sunlight_only( const int zlev ) const
     ch.lightmap_generation = next_cache_generation();
 }
 
+static bool apply_buffered_light_sources_parallel( const map &m, level_cache &cache, int zlev,
+        int threads );
+
 void map::generate_lightmap( const int zlev )
 {
     level_cache &map_cache = get_cache( zlev );
@@ -1163,11 +1170,17 @@ void map::generate_lightmap( const int zlev )
     */
     const tripoint_bub_ms cache_start( 0, 0, zlev );
     const tripoint_bub_ms cache_end( LIGHTMAP_CACHE_X, LIGHTMAP_CACHE_Y, zlev );
-    for( const tripoint_bub_ms &p : points_in_rectangle( cache_start, cache_end ) ) {
-        if( light_source_buffer[p.x()][p.y()].luminance > 0.0 ) {
-            apply_light_source( p, light_source_buffer[p.x()][p.y()].luminance );
+    const auto buffered_t0 = std::chrono::steady_clock::now();
+    if( light_parallel_threads() <= 0 ||
+        !apply_buffered_light_sources_parallel( *this, map_cache, zlev, light_parallel_threads() ) ) {
+        for( const tripoint_bub_ms &p : points_in_rectangle( cache_start, cache_end ) ) {
+            if( light_source_buffer[p.x()][p.y()].luminance > 0.0 ) {
+                apply_light_source( p, light_source_buffer[p.x()][p.y()].luminance );
+            }
         }
     }
+    light_parallel::buffered_cast_ns() += std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - buffered_t0 ).count();
 
     for( const std::pair<tripoint_bub_ms, float> &elem : lm_override ) {
         lm[elem.first.x()][elem.first.y()].fill( elem.second );
@@ -1482,6 +1495,37 @@ static constexpr quadrant quadrant_from_x_y( int x, int y )
            ( ( y > 0 ) ? quadrant::NE : quadrant::SE );
 }
 
+using color_grid = cata::mdarray<light_color_rgb, point_bub_ms>;
+
+// castLight's colour write: per-channel max into the tile
+static inline void color_max_write( color_grid &grid, const point &p,
+                                    const light_color_rgb &contrib )
+{
+    light_color_rgb &cc = grid[p.x][p.y];
+    cc.r = std::max( cc.r, contrib.r );
+    cc.g = std::max( cc.g, contrib.g );
+    cc.b = std::max( cc.b, contrib.b );
+}
+
+// Parallel lightmap (light_parallel.h): a worker's colour writes. A tile where a
+// buffered source adds its own colour ('+=', not a max) splits the writes into
+// those from sources before it in the serial order and those after it, so the
+// reduction can apply the '+=' between them exactly as the serial loop does.
+struct split_color_sink {
+    color_grid *before = nullptr;
+    color_grid *after = nullptr;
+    // per tile: serial index of the source that adds its colour there, or -1
+    const cata::mdarray<int, point_bub_ms> *event_index = nullptr;
+    int source_index = 0;
+};
+
+static inline void color_max_write( split_color_sink &sink, const point &p,
+                                    const light_color_rgb &contrib )
+{
+    color_max_write( ( *sink.event_index )[p.x][p.y] > sink.source_index ? *sink.before :
+                     *sink.after, p, contrib );
+}
+
 // Precomputed 2D Euclidean distances for castLight inner loop.
 // Eliminates sqrt calls from the hottest code path.
 static const auto &trig_dist_2d_lut()
@@ -1513,7 +1557,7 @@ template<int xx, int xy, int yx, int yy, typename T, typename Out,
          bool( *check )( const T &, const T & ),
          void( *update_output )( Out &, const T &, quadrant ),
          T( *accumulate )( const T &, const T &, const int & ),
-         bool with_color = false>
+         bool with_color = false, typename ColorOut = color_grid>
 static void castLight( cata::mdarray<Out, point_bub_ms> &output_cache,
                        const cata::mdarray<T, point_bub_ms> &input_array,
                        const point_bub_ms &offset, int offsetDistance,
@@ -1521,20 +1565,20 @@ static void castLight( cata::mdarray<Out, point_bub_ms> &output_cache,
                        int row = 1, float start = 1.0f, float end = 0.0f,
                        T cumulative_transparency = T( LIGHT_TRANSPARENCY_OPEN_AIR ),
                        light_color_rgb source_color = {},
-                       cata::mdarray<light_color_rgb, point_bub_ms> *color_cache = nullptr );
+                       ColorOut *color_cache = nullptr );
 
 template<int xx, int xy, int yx, int yy, typename T, typename Out,
          T( *calc )( const T &, const T &, const int & ),
          bool( *check )( const T &, const T & ),
          void( *update_output )( Out &, const T &, quadrant ),
          T( *accumulate )( const T &, const T &, const int & ),
-         bool with_color>
+         bool with_color, typename ColorOut>
 void castLight( cata::mdarray<Out, point_bub_ms> &output_cache,
                 const cata::mdarray<T, point_bub_ms> &input_array,
                 const point_bub_ms &offset, const int offsetDistance, const T numerator,
                 const int row, float start, const float end, T cumulative_transparency,
                 const light_color_rgb source_color,
-                cata::mdarray<light_color_rgb, point_bub_ms> *color_cache )
+                ColorOut *color_cache )
 {
     constexpr quadrant quad = quadrant_from_x_y( -xx - xy, -yx - yy );
     float newStart = 0.0f;
@@ -1585,11 +1629,7 @@ void castLight( cata::mdarray<Out, point_bub_ms> &output_cache,
             }
 
             if constexpr( with_color ) {
-                const light_color_rgb contrib = source_color * last_intensity;
-                auto &cc = ( *color_cache )[current.x][current.y];
-                cc.r = std::max( cc.r, contrib.r );
-                cc.g = std::max( cc.g, contrib.g );
-                cc.b = std::max( cc.b, contrib.b );
+                color_max_write( *color_cache, current, source_color * last_intensity );
             }
 
             if( new_transparency == current_transparency ) {
@@ -1598,7 +1638,7 @@ void castLight( cata::mdarray<Out, point_bub_ms> &output_cache,
             }
             // Only cast recursively if previous span was not opaque.
             if( check( current_transparency, last_intensity ) ) {
-                castLight<xx, xy, yx, yy, T, Out, calc, check, update_output, accumulate, with_color>(
+                castLight<xx, xy, yx, yy, T, Out, calc, check, update_output, accumulate, with_color, ColorOut>(
                     output_cache, input_array, offset, offsetDistance,
                     numerator, distance + 1, start, trailingEdge,
                     accumulate( cumulative_transparency, current_transparency, distance ),
@@ -1898,18 +1938,19 @@ static bool light_check( const float &transparency, const float &intensity )
     return transparency > LIGHT_TRANSPARENCY_SOLID && intensity > LIGHT_AMBIENT_LOW;
 }
 
-void map::apply_light_source( const tripoint_bub_ms &p, float luminance )
+// The body of map::apply_light_source, writing into the given outputs. The
+// serial path passes the level's own caches; the parallel path a worker's
+// buffers. add_own_color( add ) applies the source tile's colour '+='.
+template<typename ColorOut, typename AddOwnColor>
+static void cast_light_source( cata::mdarray<four_quadrants, point_bub_ms> &lm,
+                               cata::mdarray<float, point_bub_ms> &sm, ColorOut &color_out,
+                               const level_cache &cache, const point_bub_ms &p2, const bool in_bounds,
+                               float luminance, const AddOwnColor &add_own_color )
 {
-    level_cache &cache = get_cache( p.z() );
-    auto &lm = cache.lm;
-    auto &sm = cache.sm;
-    auto &transparency_cache = cache.transparency_cache;
-    auto &light_source_buffer = cache.light_source_buffer;
-    auto &light_color_cache = cache.light_color_cache;
+    const auto &transparency_cache = cache.transparency_cache;
+    const auto &light_source_buffer = cache.light_source_buffer;
 
-    const point_bub_ms p2( p.xy() );
-
-    if( inbounds( p ) ) {
+    if( in_bounds ) {
         const float min_light = std::max( static_cast<float>( lit_level::LOW ), luminance );
         lm[p2.x()][p2.y()] = elementwise_max( lm[p2.x()][p2.y()], min_light );
         sm[p2.x()][p2.y()] = std::max( sm[p2.x()][p2.y()], luminance );
@@ -1929,8 +1970,7 @@ void map::apply_light_source( const tripoint_bub_ms &p, float luminance )
     if( has_color ) {
         source_color = buf.color * ( 1.0f / buf.luminance );
         // Set source tile color directly
-        light_color_cache[p2.x()][p2.y()] += source_color * luminance;
-        cache.has_colored_lights = true;
+        add_own_color( source_color * luminance );
     }
 
     /* If we're a 5 luminance fire , we skip casting rays into ey && sx if we have
@@ -1962,9 +2002,9 @@ void map::apply_light_source( const tripoint_bub_ms &p, float luminance )
 #define CAST_LIGHT_OCTANT( _xx, _xy, _yx, _yy ) \
     if( has_color ) { \
         castLight<_xx, _xy, _yx, _yy, float, four_quadrants, light_calc, light_check, \
-        update_light_quadrants, accumulate_transparency, true>( \
+        update_light_quadrants, accumulate_transparency, true, ColorOut>( \
                 lm, transparency_cache, p2, 0, luminance, 1, 1.0f, 0.0f, \
-                LIGHT_TRANSPARENCY_OPEN_AIR, source_color, &light_color_cache ); \
+                LIGHT_TRANSPARENCY_OPEN_AIR, source_color, &color_out ); \
     } else { \
         castLight<_xx, _xy, _yx, _yy, float, four_quadrants, light_calc, light_check, \
         update_light_quadrants, accumulate_transparency>( \
@@ -1991,6 +2031,180 @@ void map::apply_light_source( const tripoint_bub_ms &p, float luminance )
         CAST_LIGHT_OCTANT( 0, 1, -1, 0 )
     }
 #undef CAST_LIGHT_OCTANT
+}
+
+void map::apply_light_source( const tripoint_bub_ms &p, float luminance )
+{
+    level_cache &cache = get_cache( p.z() );
+    const point_bub_ms p2( p.xy() );
+    auto &light_color_cache = cache.light_color_cache;
+    cast_light_source( cache.lm, cache.sm, light_color_cache, cache, p2, inbounds( p ), luminance,
+    [&]( const light_color_rgb & add ) {
+        light_color_cache[p2.x()][p2.y()] += add;
+        cache.has_colored_lights = true;
+    } );
+}
+
+namespace
+{
+
+// One worker's private outputs. Everything the buffered sources write is a
+// max (lm, sm, colour), so each worker starts from -inf, the identity of max,
+// and the reduction takes the max of the level's values and every worker's.
+struct light_worker_buffers {
+    cata::mdarray<four_quadrants, point_bub_ms> lm;
+    cata::mdarray<float, point_bub_ms> sm;
+    color_grid before;
+    color_grid after;
+};
+
+struct parallel_light_state {
+    std::vector<std::unique_ptr<light_worker_buffers>> workers;
+    // serial index of the source that adds its own colour at a tile, or -1
+    std::unique_ptr<cata::mdarray<int, point_bub_ms>> event_index;
+    // what that source adds
+    std::unique_ptr<color_grid> event_add;
+};
+
+parallel_light_state &light_state()
+{
+    static parallel_light_state st;
+    if( !st.event_index ) {
+        st.event_index = std::make_unique<cata::mdarray<int, point_bub_ms>>();
+        st.event_index->fill( -1 );
+        st.event_add = std::make_unique<color_grid>();
+    }
+    return st;
+}
+
+struct buffered_source {
+    point_bub_ms p;
+    float luminance;
+    bool in_bounds;
+};
+
+inline void max_channels( light_color_rgb &into, const light_color_rgb &v )
+{
+    into.r = std::max( into.r, v.r );
+    into.g = std::max( into.g, v.g );
+    into.b = std::max( into.b, v.b );
+}
+
+} // namespace
+
+// The buffered loop of generate_lightmap on `threads` workers, bit-identical to
+// calling apply_light_source on each buffered source in scan order.
+//
+// Every write a source makes is a max except one: a coloured source adds its
+// own colour to its own tile ('+='). Max is exact, commutative and associative
+// (no NaN; no -0 among the values written), so the casts can run in any order
+// on any thread. The '+=' at tile t is not, so writes to t are kept in two
+// buffers: from sources before t's source in the serial order and from those
+// after it. The reduction applies max( level, before... ), then the '+=',
+// then max( ..., after... ): the serial loop's result whatever the partition.
+// Returns false, having done nothing, when there are too few sources to pay
+// for the buffers; the caller then runs the serial loop.
+static bool apply_buffered_light_sources_parallel( const map &m, level_cache &cache,
+        const int zlev, const int threads )
+{
+    const auto &light_source_buffer = cache.light_source_buffer;
+    std::vector<buffered_source> sources;
+    const tripoint_bub_ms cache_start( 0, 0, zlev );
+    const tripoint_bub_ms cache_end( LIGHTMAP_CACHE_X, LIGHTMAP_CACHE_Y, zlev );
+    for( const tripoint_bub_ms &p : m.points_in_rectangle( cache_start, cache_end ) ) {
+        const float lum = light_source_buffer[p.x()][p.y()].luminance;
+        if( lum > 0.0 ) {
+            sources.push_back( { p.xy(), lum, m.inbounds( p ) } );
+        }
+    }
+    // below this the fill and reduction of the worker buffers (about 0.3 ms
+    // per worker) cost more than the casts
+    if( sources.size() < light_parallel::min_sources() ) {
+        return false;
+    }
+    parallel_light_state &st = light_state();
+    auto &event_index = *st.event_index;
+    auto &event_add = *st.event_add;
+    // a source adds its own colour where apply_light_source would
+    std::vector<point_bub_ms> event_tiles;
+    for( size_t i = 0; i < sources.size(); ++i ) {
+        const buffered_source &src = sources[i];
+        if( !( src.luminance <= lit_level::LOW ) &&
+            light_source_buffer[src.p.x()][src.p.y()].color.is_colored() ) {
+            event_index[src.p.x()][src.p.y()] = static_cast<int>( i );
+            event_tiles.push_back( src.p );
+        }
+    }
+    const int workers = std::clamp( threads, 1, 64 );
+    while( static_cast<int>( st.workers.size() ) < workers ) {
+        st.workers.push_back( std::make_unique<light_worker_buffers>() );
+    }
+    // castLight's distance table is built on first use; not on a worker
+    trig_dist_2d( point( 0, 0 ) );
+
+    constexpr float neg_inf = -std::numeric_limits<float>::infinity();
+    const light_color_rgb color_neg_inf( neg_inf, neg_inf, neg_inf );
+    constexpr size_t block = 8;
+    std::atomic<size_t> next{ 0 };
+    light_parallel::run( workers, [&]( const int w ) {
+        light_worker_buffers &buf = *st.workers[w];
+        buf.lm.fill( four_quadrants( neg_inf ) );
+        buf.sm.fill( neg_inf );
+        buf.before.fill( color_neg_inf );
+        buf.after.fill( color_neg_inf );
+        split_color_sink sink{ &buf.before, &buf.after, &event_index, 0 };
+        for( size_t b = next.fetch_add( block ); b < sources.size(); b = next.fetch_add( block ) ) {
+            const size_t e = std::min( sources.size(), b + block );
+            for( size_t i = b; i < e; ++i ) {
+                const buffered_source &src = sources[i];
+                sink.source_index = static_cast<int>( i );
+                // each tile has one source, so one writer of event_add there
+                cast_light_source( buf.lm, buf.sm, sink, cache, src.p, src.in_bounds, src.luminance,
+                [&]( const light_color_rgb & add ) {
+                    event_add[src.p.x()][src.p.y()] = add;
+                } );
+            }
+        }
+    } );
+
+    auto &lm = cache.lm;
+    auto &sm = cache.sm;
+    auto &lcc = cache.light_color_cache;
+    const bool any_events = !event_tiles.empty();
+    // reduce: workers take stripes of columns; every tile is independent
+    light_parallel::run( workers, [&]( const int w ) {
+        const int x0 = MAPSIZE_X * w / workers;
+        const int x1 = MAPSIZE_X * ( w + 1 ) / workers;
+        for( int x = x0; x < x1; ++x ) {
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                four_quadrants q = lm[x][y];
+                float s = sm[x][y];
+                light_color_rgb c = lcc[x][y];
+                for( int k = 0; k < workers; ++k ) {
+                    const light_worker_buffers &buf = *st.workers[k];
+                    q = elementwise_max( q, buf.lm[x][y] );
+                    s = std::max( s, buf.sm[x][y] );
+                    max_channels( c, buf.before[x][y] );
+                }
+                if( any_events && event_index[x][y] >= 0 ) {
+                    c += event_add[x][y];
+                }
+                for( int k = 0; k < workers; ++k ) {
+                    max_channels( c, st.workers[k]->after[x][y] );
+                }
+                lm[x][y] = q;
+                sm[x][y] = s;
+                lcc[x][y] = c;
+            }
+        }
+    } );
+    if( any_events ) {
+        cache.has_colored_lights = true;
+    }
+    for( const point_bub_ms &p : event_tiles ) {
+        event_index[p.x()][p.y()] = -1;
+    }
+    return true;
 }
 
 void map::apply_directional_light( const tripoint_bub_ms &p, int direction,
