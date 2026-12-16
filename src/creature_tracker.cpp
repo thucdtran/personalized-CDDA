@@ -41,6 +41,23 @@ int reachability_sky_shortcut_floods = 0;
 
 namespace
 {
+// Bumped every time the reachability zones are invalidated and rebuilt.
+unsigned reachability_epoch = 0;
+// Which levels are open sky only changes when terrain changes, and terrain
+// changes that matter for the flood invalidate the zones, so the answer is
+// worked out once per rebuild (and per map position), not once per flood.
+struct open_sky_memo {
+    bool valid = false;
+    unsigned epoch = 0;
+    const map *where = nullptr;
+    tripoint_abs_sm origin;
+    int bottom = OVERMAP_HEIGHT;
+};
+open_sky_memo sky_memo;
+} // namespace
+
+namespace
+{
 
 /**
  * The same span fill as ff::flood_fill_visit_10_connected, except that the
@@ -593,6 +610,7 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         zone_tick_ = zone_tick_ > 0 ? -1 : 1;
         zone_number_ = 1;
         dirty_ = false;
+        ++reachability_epoch;
     }
 
     // This check insures we only flood fill when the target monster has an uninitialized zone,
@@ -688,12 +706,14 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         return false;
     };
     // The lowest level L such that every level from L up to OVERMAP_HEIGHT - 1
-    // is open sky for the predicate: every tile passes the horizontal check
-    // (all see-through), and the vertical checks into and out of the level
-    // pass. Each such level must hold one terrain and one furniture everywhere
-    // and be see-through everywhere; the vertical checks only depend on those
-    // (and on the same for the level above, which is also sky), so checking
-    // one tile per level gives the answer for all of them. Returns
+    // is open sky for the predicate: on every tile of those levels the
+    // horizontal check passes and both vertical checks pass. That holds when
+    // every tile is see-through (without fields) and its terrain has NO_FLOOR
+    // or GOES_DOWN: the horizontal check accepts see-through tiles, the
+    // upward check needs the tile's own terrain to have a floor gap (its
+    // movement test is satisfied by see-through), and the downward check
+    // needs the same of the tile above, which is also on a sky level (the
+    // top level is never entered from above; see the caller). Returns
     // OVERMAP_HEIGHT when the top level fails.
     const auto open_sky_bottom = [&here]( const auto & pred ) {
         int bottom = OVERMAP_HEIGHT;
@@ -703,22 +723,29 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
             for( int x = 0; x < MAPSIZE_X && open; ++x ) {
                 open = cache.transparent_cache_wo_fields[x].all();
             }
-            if( !open ) {
-                break;
+            // Cheap reject: a tile with a floor (per an up-to-date floor
+            // cache) has no floor gap flag, so it can't be open sky.
+            if( open && !cache.floor_cache_dirty ) {
+                for( int x = 0; x < MAPSIZE_X && open; ++x ) {
+                    for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                        if( cache.floor_cache[x][y] ) {
+                            open = false;
+                            break;
+                        }
+                    }
+                }
             }
-            const tripoint_bub_ms first( 0, 0, z );
-            const maptile first_tile = here.maptile_at( first );
-            const ter_id ter = first_tile.get_ter();
-            const furn_id furn = first_tile.get_furn();
             for( int x = 0; x < MAPSIZE_X && open; ++x ) {
                 for( int y = 0; y < MAPSIZE_Y; ++y ) {
-                    const maptile tile = here.maptile_at( tripoint_bub_ms( x, y, z ) );
-                    if( tile.get_ter() != ter || tile.get_furn() != furn ) {
+                    const ter_t &ter = here.maptile_at( tripoint_bub_ms( x, y, z ) ).get_ter_t();
+                    if( ter.id.is_null() || !( ter.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
+                                               ter.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) ) ) {
                         open = false;
                         break;
                     }
                 }
             }
+            const tripoint_bub_ms first( 0, 0, z );
             if( !open || !pred( first, 0 ) || !pred( first, 1 ) ||
                 ( z < OVERMAP_HEIGHT - 1 && !pred( first, -1 ) ) ) {
                 break;
@@ -740,8 +767,18 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         }
     };
 
-    const int sky_bottom = reachability_sky_shortcut && origin.posz() < OVERMAP_HEIGHT ?
-                           open_sky_bottom( predicate ) : OVERMAP_HEIGHT;
+    int sky_bottom = OVERMAP_HEIGHT;
+    if( reachability_sky_shortcut && origin.posz() < OVERMAP_HEIGHT ) {
+        if( !sky_memo.valid || sky_memo.epoch != reachability_epoch || sky_memo.where != &here ||
+            sky_memo.origin != here.get_abs_sub() ) {
+            sky_memo.bottom = open_sky_bottom( predicate );
+            sky_memo.valid = true;
+            sky_memo.epoch = reachability_epoch;
+            sky_memo.where = &here;
+            sky_memo.origin = here.get_abs_sub();
+        }
+        sky_bottom = sky_memo.bottom;
+    }
     if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
         ff::flood_fill_visit_10_connected( origin.pos_bub(), predicate, visitor );
     } else {
