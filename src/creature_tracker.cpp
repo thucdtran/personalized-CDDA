@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <ostream>
 #include <string>
@@ -23,6 +25,7 @@
 #include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
+#include "parallel_neutral.h"
 #include "point.h"
 #include "string_formatter.h"
 #include "submap.h"  // IWYU pragma: keep
@@ -767,6 +770,173 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         }
     };
 
+    // REACHABILITY_PARALLEL: once a flood has asked the tile test many times
+    // (a big zone), answer it for every tile of every level at once on the
+    // worker pool and read the answers from bit masks from then on. The test
+    // only reads the map, nothing changes while the flood runs, and the flood
+    // itself is unchanged, so it visits the same tiles in the same order.
+    // Tiles with a vehicle part are answered on this thread (vehicle code is
+    // not audited for thread safety). Level caches are fetched on this
+    // thread first (fetching allocates a missing one; build_map_cache has
+    // allocated all of them in any running game).
+    using level_mask = std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X>;
+    struct flood_masks {
+        bool on = false;
+        bool unavailable = false;
+        int64_t calls = 0;
+        std::array<bool, OVERMAP_LAYERS> level_ready{};
+        // [direction + 1][level]
+        std::array<level_mask, OVERMAP_LAYERS> dir[3];
+        std::array<level_mask, OVERMAP_LAYERS> deferred;
+    };
+    static flood_masks masks;
+    masks.on = false;
+    masks.unavailable = !reachability_parallel;
+    masks.calls = 0;
+    masks.level_ready.fill( false );
+    static const int64_t switch_after = [] {
+        const char *v = std::getenv( "CATA_REACH_PARALLEL_MIN" );
+        return v != nullptr ? static_cast<int64_t>( std::atoll( v ) ) : static_cast<int64_t>( 8000 );
+    }();
+    const auto dir_ok = []( int z, int direction ) {
+        // Levels the flood can ask about in each direction (see
+        // flood_fill_visit_10_connected: vertical spans only go to levels
+        // below OVERMAP_HEIGHT).
+        return direction == 0 || ( ( direction == 1 || direction == -1 ) && z < OVERMAP_HEIGHT );
+    };
+    // Answers for one whole level, built when the flood first asks about it.
+    // Same values as predicate() above, computed column by column from the
+    // level caches and per-type flag tables (one maptile lookup per tile and
+    // per tile above) instead of one call per tile and direction:
+    //   0: see-through without fields, or passable(); terrain that costs
+    //      nothing to cross is never passable, so passable() is only asked
+    //      about opaque tiles whose terrain can be crossed (a tile with a
+    //      vehicle part is left to this thread, see below);
+    //  +1: the tile's terrain is not null, has a floor gap, and (terrain
+    //      crossable and furniture not blocking, or see-through);
+    //  -1: the same with the terrain of the tile above and this tile's
+    //      furniture and transparency (as predicate() reads them).
+    // reachability_parallel_verify compares every bit with predicate().
+    static std::vector<uint8_t> ter_bits;
+    static std::vector<uint8_t> furn_ok;
+    constexpr uint8_t TB_NULL = 1;
+    constexpr uint8_t TB_GAP = 2;
+    constexpr uint8_t TB_MOVE = 4;
+    const auto build_level = [&]( int zi ) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const int z = zi - OVERMAP_DEPTH;
+        const level_cache &lc = *caches[zi];
+        const bool any_veh = lc.get_veh_in_active_range();
+        const bool has_above = z < OVERMAP_HEIGHT;
+        constexpr int cols = 8;
+        parallel_neutral::parallel_for( ( MAPSIZE_X + cols - 1 ) / cols, [&]( size_t chunk ) {
+            for( int x = static_cast<int>( chunk ) * cols; x < std::min<int>( MAPSIZE_X,
+                    static_cast<int>( chunk + 1 ) * cols ); ++x ) {
+                // built locally and stored once: neighbouring columns share
+                // cache lines and belong to other threads
+                std::bitset<MAPSIZE_Y> out[3];
+                std::bitset<MAPSIZE_Y> later;
+                const std::bitset<MAPSIZE_Y> &see = lc.transparent_cache_wo_fields[x];
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    const tripoint_bub_ms p( x, y, z );
+                    const const_maptile here_tile = std::as_const( here ).maptile_at( p );
+                    const uint8_t tb = ter_bits[here_tile.get_ter().to_i()];
+                    const bool fok = furn_ok[here_tile.get_furn().to_i()];
+                    const bool clear = see[y];
+                    if( clear ) {
+                        out[1].set( y );
+                    } else if( tb & TB_MOVE ) {
+                        if( any_veh && lc.get_veh_exists_at( p ) ) {
+                            later.set( y );
+                        } else if( here.passable( p ) ) {
+                            out[1].set( y );
+                        }
+                    }
+                    if( has_above ) {
+                        if( !( tb & TB_NULL ) && ( tb & TB_GAP ) && ( ( ( tb & TB_MOVE ) && fok ) || clear ) ) {
+                            out[2].set( y );
+                        }
+                        const uint8_t ab = ter_bits[std::as_const( here ).maptile_at( p + tripoint::above ).get_ter().to_i()];
+                        if( !( ab & TB_NULL ) && ( ab & TB_GAP ) && ( ( ( ab & TB_MOVE ) && fok ) || clear ) ) {
+                            out[0].set( y );
+                        }
+                    }
+                }
+                for( int d = 0; d < 3; ++d ) {
+                    masks.dir[d][zi][x] = out[d];
+                }
+                masks.deferred[zi][x] = later;
+            }
+        } );
+        // opaque tiles with a vehicle part: passable() on this thread
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            if( masks.deferred[zi][x].none() ) {
+                continue;
+            }
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                if( masks.deferred[zi][x][y] ) {
+                    masks.dir[1][zi][x][y] = predicate( tripoint_bub_ms( x, y, z ), 0 );
+                }
+            }
+        }
+        if( reachability_parallel_verify ) {
+            for( int x = 0; x < MAPSIZE_X; ++x ) {
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    const tripoint_bub_ms p( x, y, z );
+                    for( int d = 0; d < 3; ++d ) {
+                        if( dir_ok( z, d - 1 ) &&
+                            static_cast<bool>( masks.dir[d][zi][x][y] ) != predicate( p, d - 1 ) ) {
+                            ++reachability_stats.verify_mismatches;
+                        }
+                    }
+                }
+            }
+        }
+        masks.level_ready[zi] = true;
+        reachability_stats.mask_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          std::chrono::steady_clock::now() - t0 ).count();
+    };
+    const auto switch_on = [&]() {
+        // Fetched here, on this thread, so the workers only read them. Every
+        // build_map_cache() allocates all levels, so in a game none is new.
+        for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+            caches[z + OVERMAP_DEPTH] = &here.get_cache_ref( z );
+        }
+        if( ter_bits.size() != ter_t::count() ) {
+            ter_bits.assign( ter_t::count(), 0 );
+            for( size_t i = 0; i < ter_bits.size(); ++i ) {
+                const ter_t &t = ter_id( static_cast<int>( i ) ).obj();
+                ter_bits[i] = ( t.id.is_null() ? TB_NULL : 0 ) |
+                              ( t.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
+                                t.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) ? TB_GAP : 0 ) |
+                              ( t.movecost != 0 ? TB_MOVE : 0 );
+            }
+        }
+        if( furn_ok.size() != furn_t::count() ) {
+            furn_ok.assign( furn_t::count(), 0 );
+            for( size_t i = 0; i < furn_ok.size(); ++i ) {
+                furn_ok[i] = furn_id( static_cast<int>( i ) ).obj().movecost >= 0;
+            }
+        }
+        masks.on = true;
+        ++reachability_stats.parallel_switches;
+    };
+    const auto flood_predicate = [&]( const tripoint_bub_ms & loc, int direction ) {
+        if( !masks.on && !masks.unavailable &&
+            ( reachability_parallel_force || ++masks.calls > switch_after ) ) {
+            switch_on();
+        }
+        if( masks.on && dir_ok( loc.z(), direction ) ) {
+            const int zi = loc.z() + OVERMAP_DEPTH;
+            if( !masks.level_ready[zi] ) {
+                build_level( zi );
+            }
+            return static_cast<bool>( masks.dir[direction + 1][zi][loc.x()][loc.y()] );
+        }
+        return predicate( loc, direction );
+    };
+    const auto flood_t0 = std::chrono::steady_clock::now();
+
     int sky_bottom = OVERMAP_HEIGHT;
     if( reachability_sky_shortcut && origin.posz() < OVERMAP_HEIGHT ) {
         if( !sky_memo.valid || sky_memo.epoch != reachability_epoch || sky_memo.where != &here ||
@@ -780,10 +950,10 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         sky_bottom = sky_memo.bottom;
     }
     if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
-        ff::flood_fill_visit_10_connected( origin.pos_bub(), predicate, visitor );
+        ff::flood_fill_visit_10_connected( origin.pos_bub(), flood_predicate, visitor );
     } else {
         ++reachability_sky_shortcut_floods;
-        flood_fill_10_connected_open_sky( origin.pos_bub(), predicate, visitor, sky_bottom,
+        flood_fill_10_connected_open_sky( origin.pos_bub(), flood_predicate, visitor, sky_bottom,
         [&]() {
             // Every tile of the sky levels is visited; only occupied ones matter.
             for( int z = sky_bottom; z <= OVERMAP_HEIGHT - 1; ++z ) {
@@ -797,6 +967,9 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
             }
         } );
     }
+    ++reachability_stats.floods;
+    reachability_stats.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - flood_t0 ).count();
     if( zone_number_ == std::numeric_limits<int>::max() ) {
         zone_number_ = 1;
     } else {

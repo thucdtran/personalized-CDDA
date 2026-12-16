@@ -53,6 +53,7 @@
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "parallel_neutral.h"
 #include "scent_map.h"
 #include "sounds.h"
 #include "type_id.h"
@@ -207,6 +208,8 @@ turn_digest digest_world( std::ostream *detail = nullptr )
 // so anything that differs between runs was carried over in process state.
 // perturb: between turns, build and drop temporary items the way UI, menu and
 // cache code does. Must not change the simulation.
+bool reachability_door_toggle = false;
+
 std::vector<turn_digest> run_scene( unsigned int seed, int turns, const std::string &trace_file,
                                     const std::string &dump_file, int dump_at, bool perturb )
 {
@@ -292,6 +295,18 @@ std::vector<turn_digest> run_scene( unsigned int seed, int turns, const std::str
         u.set_moves( 0 );
         u.set_all_parts_hp_to_max();
         u.set_stamina( u.get_stamina_max() );
+        if( reachability_door_toggle ) {
+            // invalidates the reachability zones every turn (walled in on z=0,
+            // nothing can stand on it)
+            map &m = get_map();
+            const tripoint_bub_ms door( 100, 20, 0 );
+            for( const tripoint_bub_ms &w : m.points_in_radius( door, 1 ) ) {
+                if( w != door ) {
+                    m.ter_set( w, ter_str_id( "t_brick_wall" ) );
+                }
+            }
+            m.ter_set( door, t % 2 ? ter_str_id( "t_door_c" ) : ter_str_id( "t_door_o" ) );
+        }
         try {
             g->do_turn();
         } catch( const std::runtime_error &e ) {
@@ -359,4 +374,48 @@ TEST_CASE( "same_seed_runs_are_identical", "[.][determinism]" )
     // the scene must actually do something for the check to mean anything
     CHECK( a.front().fields != a.back().fields );
     CHECK( a.front().items != a.back().items );
+}
+
+// REACHABILITY_PARALLEL must not change the game: the same scene from the same
+// seed, turn by turn, with the option off and with it on for every flood
+// (forced, 4 threads, every mask bit also checked against the original test).
+// A door walled in on z=0 opens and closes every turn so the zones are
+// rebuilt every turn, as in a burning town.
+TEST_CASE( "same_seed_runs_identical_with_parallel_reachability", "[determinism][parallel]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int turns = std::getenv( "CATA_DET_TURNS" ) ? std::atoi( std::getenv( "CATA_DET_TURNS" ) ) :
+                      30;
+    const bool was = reachability_parallel;
+    const bool was_force = reachability_parallel_force;
+    const bool was_verify = reachability_parallel_verify;
+    std::vector<std::vector<turn_digest>> runs;
+    const int64_t switches_before = reachability_stats.parallel_switches;
+    const int64_t mismatches_before = reachability_stats.verify_mismatches;
+    reachability_door_toggle = true;
+    for( int r = 0; r <= 2; ++r ) {
+        // run 0: warm-up (see same_seed_runs_are_identical); 1: off; 2: on
+        reachability_parallel = r == 2;
+        reachability_parallel_force = r == 2;
+        reachability_parallel_verify = r == 2;
+        parallel_neutral::set_threads( 4 );
+        runs.push_back( run_scene( 4242, turns, "", "", 0, false ) );
+    }
+    reachability_door_toggle = false;
+    reachability_parallel = was;
+    reachability_parallel_force = was_force;
+    reachability_parallel_verify = was_verify;
+    parallel_neutral::set_threads( 0 );
+    CHECK( reachability_stats.parallel_switches > switches_before );
+    CHECK( reachability_stats.verify_mismatches == mismatches_before );
+    const std::vector<turn_digest> &a = runs[1];
+    const std::vector<turn_digest> &b = runs[2];
+    REQUIRE( a.size() == b.size() );
+    for( size_t i = 0; i < a.size(); ++i ) {
+        if( !( a[i] == b[i] ) ) {
+            CAPTURE( a[i].str() );
+            CAPTURE( b[i].str() );
+            FAIL( "runs diverge at digest " << i );
+        }
+    }
 }

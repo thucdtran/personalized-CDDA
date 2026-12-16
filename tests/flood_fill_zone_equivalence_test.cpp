@@ -31,15 +31,21 @@
 #include "memory_fast.h"
 #include "monster.h"
 #include "npc.h"
+#include "parallel_neutral.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
 #include "submap.h"
 #include "type_id.h"
+#include "units.h"
+#include "veh_type.h"
+#include "vehicle.h"
 
 // Defined in creature_tracker.cpp.
 extern bool reachability_sky_shortcut;
 extern int reachability_sky_shortcut_floods;
+
+static const vproto_id vehicle_prototype_car( "car" );
 
 namespace
 {
@@ -346,6 +352,25 @@ void build_open_yards( std::vector<Creature *> &creatures )
     }
 }
 
+// Every creature's zone list, queried in order as monsters planning would,
+// from the tracker alone (whatever path it takes).
+std::vector<std::vector<const Creature *>> tracker_all_zones( const std::vector<Creature *>
+        &creatures )
+{
+    // Forget zones from earlier passes, so the answer does not depend on how
+    // many invalidations came before (see the parallel test below).
+    for( Creature &c : g->all_creatures() ) {
+        c.set_reachable_zone( 0 );
+    }
+    get_creature_tracker().invalidate_reachability_cache();
+    std::vector<std::vector<const Creature *>> out;
+    out.reserve( creatures.size() );
+    for( Creature *c : creatures ) {
+        out.push_back( tracker_zone( *c ) );
+    }
+    return out;
+}
+
 } // namespace
 
 TEST_CASE( "flood_fill_zone_sky_shortcut_same_members", "[creature][monster][vision]" )
@@ -490,5 +515,152 @@ TEST_CASE( "flood_fill_zone_perf", "[.][perf][creature]" )
     printf( "flood_fill_zone_perf: %zu creatures, %zu in zone, reference %.3f ms/flood, tracker %.3f ms/flood, "
             "tracker with sky shortcut %.3f ms/flood\n",
             creatures.size(), biggest_size, ref_ms, new_ms, sky_ms );
+    CHECK( sink > 0 );
+}
+
+// REACHABILITY_PARALLEL must not change anything: every flood answers its
+// tile test from bit masks built on the worker pool, and the zones (members,
+// order, faction grouping) must equal the original algorithm's. Randomised
+// scenes on top of the fixed layout: extra rooms, walls, windows, doors, holes
+// in floors and roofs, stairs, a car (vehicle tiles are answered on the main
+// thread), and creatures moved around; 1, 2 and 4 threads.
+TEST_CASE( "flood_fill_zone_parallel_matches_reference", "[creature][monster][vision][parallel]" )
+{
+    const bool was_parallel = reachability_parallel;
+    const bool was_force = reachability_parallel_force;
+    reachability_parallel_verify = true;
+    const int64_t mismatches_before = reachability_stats.verify_mismatches;
+    map &here = get_map();
+    const std::vector<std::string> ters = {
+        "t_concrete_wall", "t_window", "t_door_c", "t_door_o", "t_floor", "t_open_air",
+        "t_wood_stairs_down", "t_flat_roof", "t_brick_wall", "t_window_empty"
+    };
+    int scenes = 0;
+    for( int seed = 1; seed <= 6; ++seed ) {
+        rng_set_engine_seed( 1000 + seed );
+        clear_map_without_vision( -2, 2 );
+        clear_creatures();
+        clear_npcs();
+        clear_vehicles();
+        build_layout();
+        // random rooms and scattered terrain on z = -1 .. 2
+        for( int k = 0; k < 6; ++k ) {
+            build_room( tripoint_bub_ms( rng( 5, 110 ), rng( 75, 110 ), rng( -1, 1 ) ), rng( 4, 12 ) );
+        }
+        for( int k = 0; k < 600; ++k ) {
+            const tripoint_bub_ms p( rng( 2, MAPSIZE_X - 3 ), rng( 2, MAPSIZE_Y - 3 ), rng( -1, 2 ) );
+            if( get_creature_tracker().creature_at<Creature>( p, true ) ) {
+                continue;
+            }
+            here.ter_set( p, ter_id( random_entry( ters ) ) );
+        }
+        REQUIRE( here.add_vehicle( vehicle_prototype_car, tripoint_bub_ms( 85, 60, 0 ), 0_degrees, 0,
+                                   veh_spawn_status::UNDAMAGED ) );
+        rebuild_caches();
+        std::vector<Creature *> creatures;
+        spawn_population( creatures );
+        REQUIRE( creatures.size() > 50 );
+        reachability_parallel = false;
+        const std::vector<std::vector<const Creature *>> serial = tracker_all_zones( creatures );
+        for( const int threads : { 1, 2, 4 } ) {
+            CAPTURE( seed, threads );
+            parallel_neutral::set_threads( threads );
+            reachability_parallel = true;
+            reachability_parallel_force = true;
+            const int64_t switches = reachability_stats.parallel_switches;
+            // identical to the serial tracker (the game today), creature by creature
+            CHECK( tracker_all_zones( creatures ) == serial );
+            check_all_zones( creatures );
+            // the mask path really ran
+            CHECK( reachability_stats.parallel_switches > switches );
+            reachability_parallel_force = false;
+            check_all_zones( creatures );
+        }
+        // move creatures and change terrain, then again
+        for( Creature *c : creatures ) {
+            monster *mon = c->as_monster();
+            if( mon == nullptr ) {
+                continue;
+            }
+            const tripoint_bub_ms dest = mon->pos_bub() + tripoint_rel_ms( rng( -1, 1 ), rng( -1, 1 ), 0 );
+            if( here.passable( dest ) && !get_creature_tracker().creature_at<Creature>( dest, true ) ) {
+                mon->setpos( here, dest );
+            }
+        }
+        // Not on a creature: a creature standing where no flood can enter keeps
+        // a zone number from two invalidations back, which then reads as
+        // current (zone numbers only flip sign). That is the tracker's own
+        // behaviour, the same with or without the option, but it makes the
+        // answer depend on how many invalidations came before.
+        for( int k = 0; k < 100; ++k ) {
+            const tripoint_bub_ms p( rng( 2, MAPSIZE_X - 3 ), rng( 2, MAPSIZE_Y - 3 ), rng( -1, 2 ) );
+            if( get_creature_tracker().creature_at<Creature>( p, true ) ) {
+                continue;
+            }
+            here.ter_set( p, ter_id( random_entry( ters ) ) );
+        }
+        rebuild_caches();
+        reachability_parallel = false;
+        const std::vector<std::vector<const Creature *>> serial2 = tracker_all_zones( creatures );
+        for( const int threads : { 1, 4 } ) {
+            CAPTURE( seed, threads );
+            parallel_neutral::set_threads( threads );
+            reachability_parallel = true;
+            reachability_parallel_force = true;
+            CHECK( tracker_all_zones( creatures ) == serial2 );
+            check_all_zones( creatures );
+        }
+        ++scenes;
+    }
+    CHECK( scenes == 6 );
+    // every mask bit equalled the original tile test
+    CHECK( reachability_stats.verify_mismatches == mismatches_before );
+    reachability_parallel_verify = false;
+    parallel_neutral::set_threads( 0 );
+    reachability_parallel = was_parallel;
+    reachability_parallel_force = was_force;
+}
+
+// Times one full flood of the open map with REACHABILITY_PARALLEL off and on.
+// ./tests/cata_test "flood_fill_zone_parallel_perf"
+TEST_CASE( "flood_fill_zone_parallel_perf", "[.][perf][creature]" )
+{
+    clear_map_without_vision( -2, 1 );
+    clear_npcs();
+    build_layout();
+    rebuild_caches();
+    std::vector<Creature *> creatures;
+    spawn_population( creatures );
+    Creature *biggest = creatures.front();
+    std::size_t biggest_size = 0;
+    for( Creature *c : creatures ) {
+        const std::size_t size = flatten( reference_zone( *c ) ).size();
+        if( size > biggest_size ) {
+            biggest = c;
+            biggest_size = size;
+        }
+    }
+    creature_tracker &tracker = get_creature_tracker();
+    constexpr int reps = 100;
+    std::size_t sink = 0;
+    const bool was = reachability_parallel;
+    printf( "\nflood_fill_zone_parallel_perf: %zu in zone\n", biggest_size );
+    for( const int threads : { 0, 1, 2, 4 } ) {
+        reachability_parallel = threads > 0;
+        parallel_neutral::set_threads( std::max( threads, 1 ) );
+        const reachability_flood_stats before = reachability_stats;
+        const auto t0 = std::chrono::steady_clock::now();
+        for( int i = 0; i < reps; ++i ) {
+            tracker.invalidate_reachability_cache();
+            sink += tracker_zone( *biggest ).size();
+        }
+        const double ms = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                          t0 ).count() / reps;
+        const double mask_ms = ( reachability_stats.mask_ns - before.mask_ns ) / 1e6 / reps;
+        printf( "  %-12s threads %d: %.3f ms/flood (mask build %.3f ms)\n",
+                threads ? "parallel" : "serial", std::max( threads, 1 ), ms, mask_ms );
+    }
+    reachability_parallel = was;
+    parallel_neutral::set_threads( 0 );
     CHECK( sink > 0 );
 }
