@@ -156,3 +156,21 @@ Probes: dropping N items on a tile, `find_item_by_uid` (hinted and stale),
 crafting-inventory rebuild and query, carrying and visiting N items, and the
 cost of one world turn with N inert items nearby or carried (should be k≈0).
 Use them before and after a change to show it actually changed the scaling.
+
+### Per-turn item processing probes (`tests/perf_item_processing_test.cpp`)
+
+```bash
+./tests/cata_test "[perf][processing]"
+```
+
+Times `map::process_items()` / `Character::process_items()` per turn, averaged
+over a full 10-minute processing cycle, for perishables lying loose, in bags,
+in van cargo, in fridge appliances, carried, and for killed-zombie corpses and
+fires; plus the raw cost of one heat-radiation scan (`perf_heat_radiation_cost`).
+The probes set `g->new_game = false`: during new-game setup `get_temperature()`
+ignores heat sources, so a probe without it misses most of the real cost.
+
+The item-processing fast paths (`src/item_processing_fastpath.h`) can be
+switched off for A/B timing with `CATA_NO_ITEM_FASTPATH=1`; with it set the
+original code runs. `tests/item_processing_equivalence_test.cpp` (normal tags
+`[item_processing]`) runs both and compares the results exactly.
