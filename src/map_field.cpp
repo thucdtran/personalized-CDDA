@@ -564,13 +564,27 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
     }
 
     const bool in_reality_bubble = g != nullptr && this == &reality_bubble();
+    // Every destination is within one tile of p. When p's 3x3 block lies
+    // inside one submap (and so in bounds), they all share p's submap: look
+    // it up once.
+    const int plx = p.x() % SEEX;
+    const int ply = p.y() % SEEY;
+    submap *const block_submap = fire_fast_paths::enabled && inbounds( p ) &&
+                                 plx >= 1 && plx <= SEEX - 2 && ply >= 1 && ply <= SEEY - 2 ?
+                                 unsafe_get_submap_at( p ) : nullptr;
     for( int counter = 0; counter < 5; counter++ ) {
         tripoint_bub_ms dst( p + point( rng( -1, 1 ), rng( -1, 1 ) ) );
-        if( !inbounds( dst ) ) {
-            continue;
-        }
         point_sm_ms l;
-        submap *const current_submap = unsafe_get_submap_at( dst, l );
+        submap *current_submap;
+        if( block_submap != nullptr ) {
+            current_submap = block_submap;
+            l = point_sm_ms( dst.x() % SEEX, dst.y() % SEEY );
+        } else {
+            if( !inbounds( dst ) ) {
+                continue;
+            }
+            current_submap = unsafe_get_submap_at( dst, l );
+        }
         if( current_submap == nullptr ) {
             debugmsg( "Tried to add field at (%d,%d) but the submap is not loaded", l.x(), l.y() );
             continue;

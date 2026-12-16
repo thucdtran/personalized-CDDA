@@ -61,6 +61,11 @@ static const flag_id json_flag_QUARTERED( "QUARTERED" );
 static const flag_id json_flag_SKINNED( "SKINNED" );
 
 static const itype_id itype_2x4( "2x4" );
+static const itype_id itype_backpack( "backpack" );
+static const itype_id itype_barrel_small( "barrel_small" );
+static const itype_id itype_belt223( "belt223" );
+static const itype_id itype_shotgun_d( "shotgun_d" );
+static const itype_id itype_stock_none( "stock_none" );
 static const itype_id itype_apple( "apple" );
 static const itype_id itype_bottle_plastic( "bottle_plastic" );
 static const itype_id itype_can_beans( "can_beans" );
@@ -173,7 +178,40 @@ item scene_item( int n )
     }
 }
 
+// A burning base: packed backpacks (nested containers, sealed liquid),
+// guns (some with mods), full ammo belts, loose clutter.
+item base_item( int n )
+{
+    switch( n % 6 ) {
+        case 0: {
+            item pack( itype_backpack );
+            pack.put_in( item( itype_jeans ), pocket_type::CONTAINER );
+            pack.put_in( item( itype_can_beans ), pocket_type::CONTAINER );
+            item bottle( itype_bottle_plastic );
+            bottle.put_in( item( itype_water_clean, calendar::turn, 2 ), pocket_type::CONTAINER );
+            pack.put_in( bottle, pocket_type::CONTAINER );
+            return pack;
+        }
+        case 1: {
+            item gun( itype_shotgun_d );
+            if( n % 12 == 1 ) {
+                gun.put_in( item( itype_stock_none ), pocket_type::MOD );
+                gun.put_in( item( itype_barrel_small ), pocket_type::MOD );
+            }
+            return gun;
+        }
+        case 2: {
+            item belt( itype_belt223 );
+            belt.ammo_set( belt.ammo_default() );
+            return belt;
+        }
+        default:
+            return scene_item( n / 6 * 3 + n % 6 - 3 );
+    }
+}
+
 enum class fire_scene : int {
+    base,
     outdoor_calm,
     outdoor_windy,
     indoor,
@@ -238,7 +276,10 @@ void build_fire_scene( fire_scene kind, int side, int per_tile, tripoint_bub_ms 
                 }
             }
             for( int i = 0; i < per_tile; ++i ) {
-                here.add_item( p, scene_item( n++ ) );
+                here.add_item( p, kind == fire_scene::base ? base_item( n++ ) : scene_item( n++ ) );
+            }
+            if( kind == fire_scene::base && ( dx * side + dy ) % 4 == 0 ) {
+                here.add_item( p, item::make_corpse( mon_zombie, calendar::turn ) );
             }
             // leave some tiles unlit so the fire spreads into items
             if( ( dx * 5 + dy * 3 ) % 4 != 0 ) {
@@ -328,6 +369,7 @@ TEST_CASE( "fire_processing_round2_is_equivalent", "[field][fire]" )
 {
     const std::vector<std::pair<fire_scene, std::string>> scenes = {
         { fire_scene::outdoor_calm, "outdoor calm" },
+        { fire_scene::base, "burning base (packs, guns, ammo belts, corpses)" },
         { fire_scene::outdoor_windy, "outdoor windy" },
         { fire_scene::indoor, "indoor" },
         { fire_scene::map_edge, "north-west map edge, windy" },
@@ -364,7 +406,8 @@ TEST_CASE( "fire_processing_round2_is_equivalent", "[field][fire]" )
 // machine vary more than the difference), each from a freshly built scene and
 // the same seed. Best of CATA_PERF_REPEAT (default 3) rounds; block sides 8,
 // 16, 24, 32 tiles (N = side^2 burning tiles) and a fitted exponent k
-// (time ~ N^k). CATA_PERF_FIRE_PER_TILE items per tile (default 10),
+// (time ~ N^k). CATA_PERF_FIRE_SCENE=base for the burning base item mix
+// (packs, guns, ammo belts, corpses). CATA_PERF_FIRE_PER_TILE items per tile (default 10),
 // CATA_PERF_FIRE_TURNS turns (default 100). CATA_PERF_FIRE_ONLY_FAST=1 skips
 // the original path (for profiling).
 TEST_CASE( "perf_fire_round2_ab", "[.][perf][fire]" )
@@ -375,6 +418,10 @@ TEST_CASE( "perf_fire_round2_ab", "[.][perf][fire]" )
                       std::max( 1, std::atoi( std::getenv( "CATA_PERF_FIRE_TURNS" ) ) ) : 100;
     const int rounds = std::getenv( "CATA_PERF_REPEAT" ) ?
                        std::max( 1, std::atoi( std::getenv( "CATA_PERF_REPEAT" ) ) ) : 3;
+    // CATA_PERF_FIRE_SCENE=base: the burning base mix instead of town clutter
+    const char *scene_env = std::getenv( "CATA_PERF_FIRE_SCENE" );
+    const fire_scene scene = scene_env && std::string( scene_env ) == "base" ? fire_scene::base :
+                             fire_scene::outdoor_calm;
     std::vector<double> ns;
     std::vector<double> best_ms[2];
     printf( "\n%6s %8s %14s %14s %8s %s\n", "side", "tiles", "before ms/turn", "after ms/turn",
@@ -390,7 +437,7 @@ TEST_CASE( "perf_fire_round2_ab", "[.][perf][fire]" )
                     continue;
                 }
                 tripoint_bub_ms block;
-                build_fire_scene( fire_scene::outdoor_calm, side, per_tile, block );
+                build_fire_scene( scene, side, per_tile, block );
                 map &here = get_map();
                 fire_fast_paths::enabled = mode == 1;
                 rng_set_engine_seed( 4711 );
@@ -555,8 +602,11 @@ TEST_CASE( "fire_corpse_volume_fast_path_is_equivalent", "[fire][item]" )
         fire_fast_paths::enabled = true;
         const units::volume fast = corpse.base_volume();
         CHECK( units::to_milliliter( ref ) == units::to_milliliter( fast ) );
-        plain += corpse.get_flags().empty();
+        plain += !corpse.has_flag( json_flag_QUARTERED ) && !corpse.has_flag( json_flag_FIELD_DRESS ) &&
+                 !corpse.has_flag( json_flag_FIELD_DRESS_FAILED ) && !corpse.has_flag( json_flag_GIBBED ) &&
+                 !corpse.has_flag( json_flag_SKINNED );
     }
+    // one corpse per monster takes the fast path
     CHECK( plain == 3 );
 }
 
