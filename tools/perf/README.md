@@ -264,8 +264,8 @@ What it shows:
   early-stopping walks), so it is not in the code.
 - **Hungry, thirsty or cold NPCs** scan every item within 6 tiles on many turns
   (`npc::find_nearby_food`, `find_nearby_warm_clothing`, `find_nearby_water_sources`), whatever
-  activity they are on. Fixed below for piles that are mostly not food. With lots of food in the
-  pile the cost is `Character::will_eat` on every food item (see remaining hotspots).
+  activity they are on. With lots of food in the pile the cost is `Character::will_eat`, run on
+  every food item in reach on every scan.
 
 Change (`src/npc_craft_cache.h`, kill switch `npc_craft_cache::enabled`, env
 `CATA_NO_NPC_CRAFT_CACHE=1`): the scans test the pure item filter (`fitting.accept`, or
@@ -274,12 +274,41 @@ line-of-sight test on tiles with no accepted item and no vehicle (nothing there 
 added), and the water scan tests terrain before sight. Same results, same order, no RNG involved
 (`map::sees` only fills its own memo cache).
 
+Food-heavy piles, same switch:
+- `item::has_vitamin` recomputes the food's default nutrients (`default_character_compute_effective_nutrients`,
+  through a static dummy NPC) on every call, and `will_eat` called it once per TOXIN vitamin and
+  once more for human flesh. `will_eat` now computes them once and answers each question from
+  them the way `has_vitamin` does.
+- `will_eat` looked every vitamin up by id (`v.first->type()`) on every call, while iterating the
+  map that holds the vitamin itself; it reads `v.second.type()` (the same object).
+- `find_nearby_food` rated each accepted food twice (`score_item`, then again for the result);
+  it rates once and tests the filter once per item.
+- `can_eat` and `will_eat` ask `Character::has_flag` (diet, parasite and humanitarian flags) for
+  every food, and `has_flag` walks traits, bionics, effects, body parts and martial arts buffs.
+  Nothing in the scan changes the NPC (every call in it is const), so `find_nearby_food` opens a
+  `npc_craft_cache::flag_memo_scope` that remembers that NPC's answers until the scan ends. Other
+  characters, and everything outside the scope, are unaffected.
+
+Not done, from the list of candidates:
+- `will_eat` builds message strings (and `tname()` for parasite food) that `find_nearby_food` never
+  reads. Profiled, they are a few percent: under `LOCALIZE=0` the `_()` calls are cheap and the
+  `tname()` only runs for parasite food. Not worth a second code path.
+- Grouping identical items (the same can of beans many times) and evaluating once per group: not
+  provable. `will_eat` and `rate_food` read rot, temperature (frozen), own flags, components,
+  poison, ownership and the parent pocket, and `stacks_with` does not compare all of them exactly.
+- Reusing one `find_nearby_food` result within a turn: in the extreme-need branch `address_needs`
+  calls it twice with the same filter, but in between it may try `consume_food_from_camp`,
+  `consume_food` and `consume_food_at` on adjacent food; proving that a failed attempt changes
+  nothing the scan reads is an audit of its own.
+
 Equivalence (regular tests, `./tests/cata_test "[npc_craft_cache]"`; it also runs the hidden probe):
 
 | test | checks |
 |---|---|
 | `npc_nearby_scans_match_original` | every scan (food any / food only / drink only, clothing, water) with the switch off and on, on a scene with food and clothing scattered in a pile, a wall hiding a pool and bread, water tiles and a shopping cart with food and a coat: identical lists (item, tile, address, score), same next random number |
-| `npc_craft_near_stockpile_matches_original` | 150 turns of 2-3 NPCs crafting next to a 600-item pile (fed; hungry with food, they walk to it and eat; hungry without food; components in the pile; avatar crafting with hungry helpers), switch off and on from the same seed: identical activities, positions, moves, inventories, pile, messages every 25 turns, and the same next random number |
+| `npc_craft_near_stockpile_matches_original` | 150 turns of 2-3 NPCs crafting next to a 600-item pile (fed; hungry with food, they walk to it and eat; hungry with 400 apples, bread and canned beans in the pile; hungry without food; components in the pile; avatar crafting with hungry helpers), switch off and on from the same seed: identical activities, positions, moves, inventories, pile, messages every 25 turns, and the same next random number |
+| `will_eat_matches_original_for_every_comestible` | `will_eat` on every comestible type in the game, switch off and on and inside a flag memo scope, for a plain NPC and NPCs that are paraimmune + saprovore, carnivore, and vegan + cannibal + nauseous: same success, same code, same message (over 300 types, over 20 refused each time) |
+| `character_flag_memo_is_scoped` | the memo answers only for its character, only while the scope is alive, and not at all with the switch off |
 
 Before/after, ms per game turn (mean of two alternating runs, 90 turns each):
 
@@ -296,17 +325,27 @@ Before/after, ms per game turn (mean of two alternating runs, 90 turns each):
 k(K) ≈ 1 everywhere: each NPC does its own work, nothing is shared. k(N) for hungry NPCs went
 up because the fixed part (line of sight on 169 tiles, twice) went away; what is left is the
 filter pass over the items. On `tests/perf_npc_crafting_test.cpp` (branch `claude/perf-benchmark`),
-whose pile is one sixth canned food, 8 hungry NPCs at 20k went from about 32 to 27 ms per turn
-(noisy: the NPCs walk to food).
+whose pile is one sixth canned food, 8 hungry NPCs (`CATA_PERF_NPC_HUNGRY=1`, 120 turns, mean of
+8 alternating runs over two builds, 4 each with the switch off and on):
+
+| 8 hungry NPCs, food-heavy pile | N=1k | N=5k | N=20k | k(N) |
+|---|---|---|---|---|
+| original | 2.94 ms | 7.76 ms | 26.4 ms | 0.73 |
+| now | 1.87 ms | 4.59 ms | 14.6 ms | 0.68 |
+
+Single turns still reach 55 ms at 20k (72 ms before). What is left there (perf, 20k): the NPC's own
+effective nutrients for the stomach-volume check (`compute_effective_food_volume_ratio`) 17%,
+the one remaining default-nutrients computation per food 14%, the rest of `will_eat` 16%, the
+scan loop itself (filter, locations, sort) 22%, `may_take` 6%, `rate_food` 5%, `can_eat` 4%
+(was 11%), line of sight 4%.
 
 Remaining hotspots, with options (none done; each changes no behaviour if done right, but needs
 its own equivalence tests):
-- `Character::will_eat` on every food item in reach, every scan (68% of that scene):
-  `compute_effective_nutrients`, `compute_effective_food_volume_ratio`, `can_eat`. An exact memo
-  needs a key covering everything those read from the item (type, flags, components, rot,
-  temperature, materials), per character state. Alternatively rate first and call `will_eat` in
-  score order, but `std::sort` is not stable, so the original set must be filtered first to keep
-  the order of equal scores.
+- `Character::will_eat` on every food item in reach, every scan: two nutrient computations per
+  food (default and the NPC's own). An exact memo needs a key covering everything those read from
+  the item (type, flags, components, materials), per character state. Calling `will_eat` lazily in
+  score order does not work as is: `std::sort` is not stable, so the set must be filtered first to
+  keep the order of equal scores.
 - Craft start: the three crafting inventories in one `make_craft`, and the dispatch's own.
   Sharing them across NPCs or turns needs a map-wide item generation counter. Items change in
   place through references (charges, contents, rot) without any map call, so a counter that

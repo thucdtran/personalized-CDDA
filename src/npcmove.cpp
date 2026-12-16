@@ -6678,6 +6678,24 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
     const auto accepted = [&fitting]( const item & it ) {
         return fitting.accept( it );
     };
+    // fast path: the same tests as score_item, in the same order, rating the food once (rate_food
+    // is a pure function of the NPC and the item) for both the test and the result
+    const auto add_if_wanted = [&]( const item_location & loc, const bool accepted_already ) {
+        const item &it = *loc;
+        if( !( accepted_already || fitting.accept( it ) ) || !may_take( loc ) ) {
+            return;
+        }
+        const float w = rate_food( *this, it, want_hunger, want_quench );
+        if( w > 0.0f && will_eat( it ).success() ) {
+            results.push_back( { loc, w } );
+        }
+    };
+    // nothing in this scan changes the NPC, so its has_flag answers (asked per food by can_eat
+    // and will_eat) can be remembered for the scan
+    std::optional<npc_craft_cache::flag_memo_scope> flag_memo;
+    if( fast ) {
+        flag_memo.emplace( *this );
+    }
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
         if( fast && !here.veh_at( p ) ) {
             const map_stack stack = here.i_at( p );
@@ -6698,7 +6716,10 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
         // Ground items (need sees_some_items for visibility gate).
         if( here.sees_some_items( p, *this ) ) {
             for( item &it : here.i_at( p ) ) {
-                if( fast && !fitting.accept( it ) ) {
+                if( fast ) {
+                    if( fitting.accept( it ) ) {
+                        add_if_wanted( item_location( map_cursor( p ), &it ), true );
+                    }
                     continue;
                 }
                 item_location loc( map_cursor( p ), &it );
@@ -6723,7 +6744,9 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
             item_location loc( vehicle_cursor( cargo->vehicle(),
                                                static_cast<ptrdiff_t>( cargo->part_index() ) ),
                                &it );
-            if( score_item( loc ) ) {
+            if( fast ) {
+                add_if_wanted( loc, false );
+            } else if( score_item( loc ) ) {
                 results.push_back( { loc, rate_food( *this, it, want_hunger, want_quench ) } );
             }
         }
