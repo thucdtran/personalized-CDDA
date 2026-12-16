@@ -7822,7 +7822,7 @@ bool apply_construction_marker( const update_mapgen_id &update_mapgen_id,
 
 std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_update(
             const update_mapgen_id &update_mapgen_id,
-            const mapgen_arguments &mapgen_args, ter_id const &base_ter, bool place_items )
+            const mapgen_arguments &mapgen_args, ter_id const &base_ter )
 {
     std::map<ter_id, int> terrains;
     std::map<furn_id, int> furnitures;
@@ -7841,7 +7841,7 @@ std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_up
     // Only terrain and furniture are counted below; items placed by the update
     // can't change them, and placing them can be very slow (some blueprints drop
     // hundreds of items on one tile).
-    fake_md.skip_item_pieces = !place_items;
+    fake_md.skip_item_pieces = true;
 
     if( update_function->second.funcs()[0]->update_map( fake_md ).success() ) {
         for( int z = -OVERMAP_DEPTH; z <= OVERMAP_DEPTH; z++ ) {

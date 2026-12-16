@@ -35,8 +35,6 @@ static const efftype_id effect_ridden( "ridden" );
 
 // Option REACHABILITY_SKY_SHORTCUT (see options.cpp); off by default.
 bool reachability_sky_shortcut = false;
-// How many floods took the open-sky path (for tests).
-int reachability_sky_shortcut_floods = 0;
 
 namespace
 {
@@ -778,7 +776,6 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
     if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
         ff::flood_fill_visit_10_connected( origin.pos_bub(), predicate, visitor );
     } else {
-        ++reachability_sky_shortcut_floods;
         flood_fill_10_connected_open_sky( origin.pos_bub(), predicate, visitor, sky_bottom,
         [&]() {
             // Every tile of the sky levels is visited; only occupied ones matter.

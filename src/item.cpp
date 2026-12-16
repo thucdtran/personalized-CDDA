@@ -891,7 +891,7 @@ size_t item::display_stack_key() const
     // Every field here is one stacks_with() requires to be equal when called
     // the way display_stacked_with() calls it (no category check, not
     // combining liquids, imprecise damage and wetness, same type and variant).
-    // Keep the two in sync; display_stack_key_test checks it on a corpus.
+    // Keep the two in sync.
     size_t h = std::hash<const itype *>()( type );
     cata::hash_combine( h, charges );
     cata::hash_combine( h, is_favorite );
