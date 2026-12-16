@@ -26,10 +26,12 @@
 #include "help.h"
 #include "imgui/imgui.h"
 #include "input.h"
+#include "input_recorder.h"
 #include "map.h"
 #include "options.h"
 #include "output.h"
 #include "perf.h"
+#include "perf_hooks.h"
 #include "point.h"
 #include "popup.h"
 #include "sdltiles.h" // IWYU pragma: keep
@@ -485,7 +487,9 @@ const std::string &input_context::handle_input( const int timeout )
     const std::string *result = &CATA_ERROR;
     while( true ) {
 
-        next_action = inp_mngr.get_input_event( preferred_keyboard_mode );
+        next_action = input_recorder::get_input_event( inp_mngr, preferred_keyboard_mode );
+        // Apply an external profiling toggle before the action it precedes runs.
+        perf_hooks::poll();
         if( next_action.type == input_event_t::timeout ) {
             result = &TIMEOUT;
             break;

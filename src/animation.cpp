@@ -26,6 +26,7 @@
 #include "game.h"
 #include "game_constants.h"
 #include "input.h"
+#include "input_recorder.h"
 #include "map.h"
 #include "memory_fast.h"
 #include "monster.h"
@@ -576,7 +577,7 @@ void hit_animation( const avatar &u, const tripoint_bub_ms &center, nc_color cCo
         ui_manager::redraw();
         inp_mngr.set_timeout( get_option<int>( "ANIMATION_DELAY" ) );
         // Skip input (if any), because holding down a key with sleep_for can get yourself killed
-        inp_mngr.get_input_event();
+        input_recorder::get_input_event( inp_mngr );
         inp_mngr.reset_timeout();
     }
 }

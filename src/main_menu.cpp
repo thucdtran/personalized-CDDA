@@ -42,6 +42,7 @@
 #include "imgui_demo.h"
 #include "localized_comparator.h"
 #include "mapbuffer.h"
+#include "input_recorder.h"
 #include "mapsharing.h"
 #include "messages.h"
 #include "music.h"
@@ -1083,6 +1084,7 @@ bool main_menu::load_game( std::string const &worldname, save_t const &savegame 
 
     g->gamemode = nullptr;
     WORLD *world = world_generator->get_world( worldname );
+    input_recorder::on_before_load_game( *world, savegame );
     world_generator->last_world_name = world->world_name;
     world_generator->last_character_name = savegame.decoded_name();
     world_generator->save_last_world_info();

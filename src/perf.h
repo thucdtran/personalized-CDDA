@@ -113,6 +113,22 @@ struct cata_timer {
                 timer.print_stats_recursively();
             }
         }
+
+        /**
+         * Zero every accumulated statistic. Nodes are kept rather than erased, so
+         * timers that are currently running (e.g. the enclosing "Game Turn") stay valid.
+         */
+        static void reset_stats();
+
+        /**
+         * Render the accumulated statistics as an indented tree, children sorted by
+         * total time (most expensive first). Wait (input) time is excluded from totals.
+         * Children below @p min_percent of their parent are folded into one line.
+         */
+        static std::string stats_report( double min_percent = 0.5 );
+
+        /** Accumulated compute time (excluding wait time) of a top-level timer, in microseconds. */
+        static uint64_t compute_time_us( std::string_view top_level_name );
     private:
         timers_map::iterator timer;
         std::chrono::steady_clock::time_point current_start = std::chrono::steady_clock::now();

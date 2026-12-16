@@ -35,6 +35,7 @@
 #include "filesystem.h"
 #include "get_version.h"
 #include "input.h"
+#include "input_recorder.h"
 #include "loading_ui.h"
 #include "mod_manager.h"
 #include "options.h"
@@ -404,7 +405,7 @@ static void debug_error_prompt(
 #endif
     for( bool stop = false; !stop; ) {
         ui_manager::redraw();
-        switch( inp_mngr.get_input_event().get_first_input() ) {
+        switch( input_recorder::get_input_event( inp_mngr ).get_first_input() ) {
 #if defined(TILES)
             case 'c':
             case 'C':

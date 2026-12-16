@@ -49,6 +49,7 @@
 #include "get_version.h"
 #include "help.h"
 #include "input.h"
+#include "input_recorder.h"
 #include "main_menu.h"
 #include "mapsharing.h"
 #include "memory_fast.h"
@@ -57,6 +58,7 @@
 #include "output.h"
 #include "path_info.h"
 #include "perf.h"
+#include "perf_hooks.h"
 #include "rng.h"
 #include "system_locale.h"
 #include "translations.h"
@@ -357,6 +359,26 @@ cli_opts parse_commandline( int argc, const char **argv )
                 {
                     PATH_INFO::init_base_path( params[0] );
                     PATH_INFO::set_standard_filenames();
+                    return 1;
+                }
+            },
+            {
+                "--record", {},
+                "Record inputs and a save snapshot for later replay (see tools/perf/README.md)",
+                section_default,
+                0,
+                []( int, const char ** ) -> int {
+                    input_recorder::enable_recording();
+                    return 0;
+                }
+            },
+            {
+                "--replay", "<bundle dir>",
+                "Replay a recording made with --record (use tools/perf/replay.sh)",
+                section_default,
+                1,
+                []( int, const char **params ) -> int {
+                    input_recorder::enable_replay( params[0] );
                     return 1;
                 }
             },
@@ -881,7 +903,13 @@ void run_game_loop( cli_opts &cli )
 
         shared_ptr_fast<ui_adaptor> ui = g->create_or_get_main_ui_adaptor();
         get_event_bus().send<event_type::game_begin>( getVersionString() );
-        while( !g->do_turn() ) {}
+        perf_hooks::init();
+        bool game_over = false;
+        while( !game_over ) {
+            perf_hooks::before_turn();
+            game_over = g->do_turn();
+            perf_hooks::after_turn();
+        }
         cata_timer::print_stats();
     }
 }
@@ -918,6 +946,9 @@ int main( int argc, const char *argv[] )
     MAP_SHARING::setDefaults();
 
     cli_opts cli = parse_commandline( argc, const_cast<const char **>( argv ) );
+    if( const char *rec = std::getenv( "CATA_RECORD" ) ; rec != nullptr && *rec != '\0' && *rec != '0' ) {
+        input_recorder::enable_recording();
+    }
 
     validate_directories();
     initialize_debugging();

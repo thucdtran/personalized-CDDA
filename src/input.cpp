@@ -21,6 +21,7 @@
 #include "filesystem.h"
 #include "flexbuffer_json.h"
 #include "input_context.h" // IWYU pragma: keep
+#include "input_recorder.h"
 #include "json.h"
 #include "json_loader.h"
 #include "path_info.h"
@@ -998,7 +999,7 @@ void input_manager::wait_for_any_key()
     input_context ctxt( "WAIT_FOR_ANY_KEY", keyboard_mode::keycode );
 #endif
     while( true ) {
-        const input_event evt = inp_mngr.get_input_event();
+        const input_event evt = input_recorder::get_input_event( inp_mngr );
         switch( evt.type ) {
             case input_event_t::keyboard_char:
                 if( !evt.sequence.empty() ) {
