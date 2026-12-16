@@ -5,6 +5,7 @@
 #include <array>
 #include <bitset>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -156,6 +157,14 @@ void map::add_light_from_items( const tripoint_bub_ms &p, const item_stack &item
     }
 }
 
+// CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
+// view for a recast (tools/perf/FOV.md)
+static bool fov_trace()
+{
+    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
+    return on;
+}
+
 // TRANSLUCENT terrain or furniture passes light but blocks sight
 static bool blocks_sight( const ter_t &ter, const furn_t &furn )
 {
@@ -232,6 +241,11 @@ bool map::build_transparency_cache( const int zlev )
         changed |= tile_changed;
         // only a change where a cast reached alters what any cast sees
         if( tile_changed && cast_reached( tripoint_bub_ms( p, zlev ) ) ) {
+            if( fov_trace() && !map_cache.seen_cache_dirty ) {
+                fprintf( stderr, "FOV marked: transparency at (%d,%d,%d) light %g -> %g, sight %g -> %g\n",
+                         p.x(), p.y(), zlev, transparency_cache[p.x()][p.y()], light, sight_cache[p.x()][p.y()],
+                         sight );
+            }
             map_cache.seen_cache_dirty = true;
         }
         transparency_cache[p.x()][p.y()] = light;
