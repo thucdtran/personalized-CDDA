@@ -51,6 +51,8 @@
 // CATA_PERF_FIELD_ALTERNATE=1      odd turns reference, even turns fast, same scene
 // CATA_PERF_FIELDS_THREADS=N      option FIELDS_THREADS (0 = serial, the default);
 //                                  also prints the wall-clock median
+// CATA_PERF_FIELDS_CYCLE=0,1,2,4  cycle FIELDS_THREADS turn by turn in one
+//                                  process; wall median per setting
 // CATA_PERF_CITY_DO_TURN=1         time whole turns (game::do_turn) instead of
 //                                  process_fields() alone
 // CATA_PERF_CITY_WHATIF=hot_air    estimate: no hot air is created (whole run)
@@ -63,6 +65,7 @@ void build_burning_city( int houses, int windspeed );
 uint64_t burning_city_digest();
 // defined in map_field.cpp (option FIELDS_THREADS)
 extern int fields_threads;
+extern int64_t fields_threads_plan_ns;
 
 static const field_type_str_id field_fd_dust( "fd_dust" );
 static const field_type_str_id field_fd_fire( "fd_fire" );
@@ -315,6 +318,8 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
     const int old_threads = fields_threads;
     fields_threads = env_int( "CATA_PERF_FIELDS_THREADS", 0 );
     const bool whole_turn = std::getenv( "CATA_PERF_CITY_DO_TURN" ) != nullptr;
+    const std::vector<int> cycle = env_list( "CATA_PERF_FIELDS_CYCLE", {} );
+    std::map<int, std::vector<double>> plan_ms;
     printf( "\nFIELDS_THREADS %d, hardware threads %u, timing %s\n", fields_threads,
             std::thread::hardware_concurrency(), whole_turn ? "whole turns (do_turn)" : "process_fields" );
     std::vector<std::pair<double, double>> fit;
@@ -350,6 +355,10 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             if( alternate ) {
                 set_field_fast_paths_enabled( t % 2 == 0 );
             }
+            if( !cycle.empty() ) {
+                fields_threads = cycle[t % cycle.size()];
+            }
+            const int64_t plan0 = fields_threads_plan_ns;
             const double c0 = thread_cpu_ms();
             const auto t0 = std::chrono::steady_clock::now();
             if( whole_turn ) {
@@ -366,6 +375,7 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
                           t0 ).count() );
             cpu.push_back( thread_cpu_ms() - c0 );
             ( t % 2 == 0 ? ms_fast : ms_ref ).push_back( cpu.back() );
+            plan_ms[fields_threads].push_back( ( fields_threads_plan_ns - plan0 ) / 1e6 );
             if( !whole_turn ) {
                 calendar::turn += 1_turns;
             }
@@ -381,6 +391,15 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
                 static_cast<unsigned long long>( digest ) );
         printf( "  wall median %.3f ms, min %.3f ms\n", median( ms ),
                 *std::min_element( ms.begin(), ms.end() ) );
+        for( size_t k = 0; k < cycle.size(); ++k ) {
+            std::vector<double> sub;
+            for( size_t t = k; t < ms.size(); t += cycle.size() ) {
+                sub.push_back( ms[t] );
+            }
+            printf( "  FIELDS_THREADS %d: wall median %.3f ms, min %.3f ms (%zu turns); gas planning median %.3f ms\n",
+                    cycle[k], median( sub ), *std::min_element( sub.begin(), sub.end() ), sub.size(),
+                    median( plan_ms[cycle[k]] ) );
+        }
         if( alternate ) {
             const double r = median( ms_ref );
             const double f = median( ms_fast );

@@ -199,6 +199,8 @@ void set_field_perf_probe( field_perf_probe *probe )
 // The result is the same for any thread count >= 1, but differs from 0.
 // See tools/perf/FIELDS_THREADED.md.
 int fields_threads = 0;
+// wall time spent planning (phase A), for tests/perf_fields_city_test.cpp
+int64_t fields_threads_plan_ns = 0;
 
 namespace
 {
@@ -261,6 +263,9 @@ struct threaded_gas_plan {
     // decisions per submap, index ( z + OVERMAP_DEPTH ) * MAPSIZE * MAPSIZE + x + y * MAPSIZE,
     // sorted by key
     std::vector<std::vector<gas_decision>> per_submap;
+    // per submap, the tiles (x * SEEY + y) that have a decision: most gas
+    // entries have none and skip the search
+    std::vector<std::bitset<SEEX * SEEY>> tiles;
 };
 threaded_gas_plan gas_plan;
 
@@ -299,9 +304,11 @@ struct gas_job {
 // it is now. Reads the map only; runs on worker threads. Mirrors the choices
 // of map::spread_gas(), with the dice from tile_rng.
 void plan_gas_in_submap( map &here, const gas_job &job, uint64_t turn_key, int windspeed,
-                         int winddirection, std::vector<gas_decision> &out )
+                         int winddirection, std::vector<gas_decision> &out,
+                         std::bitset<SEEX * SEEY> &tiles )
 {
     out.clear();
+    tiles.reset();
     if( job.sm->is_uniform() ) {
         return;
     }
@@ -315,9 +322,12 @@ void plan_gas_in_submap( map &here, const gas_job &job, uint64_t turn_key, int w
             const tripoint_bub_ms p( sm_offset.x() + locx, sm_offset.y() + locy, job.z );
             for( const auto &fe : curfield ) {
                 const field_entry &cur = fe.second;
+                if( cur.get_field_intensity() <= 1 || !cur.is_field_alive() ||
+                    cur.get_field_age() == 0_turns ) {
+                    continue;
+                }
                 const field_type &ft = *fe.first;
-                if( !cur.is_field_alive() || cur.get_field_age() == 0_turns ||
-                    cur.get_field_intensity() <= 1 || !ft.gas_can_spread() ) {
+                if( !ft.gas_can_spread() ) {
                     continue;
                 }
                 tile_rng dice( turn_key, here.get_abs( p ), fe.first.to_i() );
@@ -379,6 +389,7 @@ void plan_gas_in_submap( map &here, const gas_job &job, uint64_t turn_key, int w
                 }
                 if( move >= 0 ) {
                     out.push_back( { gas_decision_key( locx, locy, fe.first ), move } );
+                    tiles.set( static_cast<size_t>( locx * SEEY + locy ) );
                 }
             }
         }
@@ -392,8 +403,12 @@ void plan_gas_in_submap( map &here, const gas_job &job, uint64_t turn_key, int w
 void plan_threaded_gas( map &here, const std::vector<gas_job> &jobs )
 {
     gas_plan.per_submap.resize( static_cast<size_t>( OVERMAP_LAYERS ) * MAPSIZE * MAPSIZE );
+    gas_plan.tiles.resize( gas_plan.per_submap.size() );
     for( std::vector<gas_decision> &v : gas_plan.per_submap ) {
         v.clear();
+    }
+    for( std::bitset<SEEX * SEEY> &b : gas_plan.tiles ) {
+        b.reset();
     }
     // One draw from the world stream per turn keys every tile's dice.
     const uint64_t turn_key = ( static_cast<uint64_t>( rng_bits() ) << 32 ) ^ rng_bits();
@@ -405,8 +420,9 @@ void plan_threaded_gas( map &here, const std::vector<gas_job> &jobs )
     const auto worker = [&]() {
         for( size_t i = next++; i < jobs.size(); i = next++ ) {
             const gas_job &job = jobs[i];
-            plan_gas_in_submap( here, job, turn_key, windspeed, winddirection,
-                                gas_plan.per_submap[gas_plan_index( job.x, job.y, job.z )] );
+            const size_t idx = gas_plan_index( job.x, job.y, job.z );
+            plan_gas_in_submap( here, job, turn_key, windspeed, winddirection, gas_plan.per_submap[idx],
+                                gas_plan.tiles[idx] );
         }
     };
     const int threads = std::clamp( fields_threads, 1, 16 );
@@ -423,8 +439,11 @@ void plan_threaded_gas( map &here, const std::vector<gas_job> &jobs )
 
 const gas_decision *find_gas_decision( const tripoint_bub_ms &p, const field_type_id &type )
 {
-    const std::vector<gas_decision> &v = gas_plan.per_submap[gas_plan_index( p.x() / SEEX,
-                                         p.y() / SEEY, p.z() )];
+    const size_t idx = gas_plan_index( p.x() / SEEX, p.y() / SEEY, p.z() );
+    if( !gas_plan.tiles[idx].test( static_cast<size_t>( p.x() % SEEX * SEEY + p.y() % SEEY ) ) ) {
+        return nullptr;
+    }
+    const std::vector<gas_decision> &v = gas_plan.per_submap[idx];
     const uint32_t key = gas_decision_key( p.x() % SEEX, p.y() % SEEY, type );
     const auto it = std::lower_bound( v.begin(), v.end(), key,
     []( const gas_decision & d, uint32_t k ) {
@@ -454,7 +473,10 @@ void map::process_fields()
                 }
             }
         }
+        const auto plan_t0 = std::chrono::steady_clock::now();
         plan_threaded_gas( *this, jobs );
+        fields_threads_plan_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - plan_t0 ).count();
     }
     field_perf_probe *const timing_probe = active_field_probe && active_field_probe->timing ?
                                            active_field_probe : nullptr;
