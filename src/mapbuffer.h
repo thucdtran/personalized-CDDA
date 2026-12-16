@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_MAPBUFFER_H
 #define CATA_SRC_MAPBUFFER_H
 
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <map>
@@ -72,6 +73,11 @@ class mapbuffer
 
         // Cheaper version of the above for when you don't mind some false results
         bool submap_exists_approx( const tripoint_abs_sm &p );
+
+        /** Entries in the skip-unchanged cache (see save_accel.h); for tests. */
+        size_t save_cache_size() const {
+            return quad_hashes.size();
+        }
 
     private:
         using submap_map_t = std::map<tripoint_abs_sm, std::unique_ptr<submap>>;

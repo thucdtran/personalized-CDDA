@@ -1,11 +1,8 @@
 #include "mapbuffer.h"
 
-#include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <deque>
 #include <cstddef>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -16,7 +13,6 @@
 #include <system_error>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -183,152 +179,6 @@ bool mapbuffer::submap_exists_approx( const tripoint_abs_sm &p )
     return true;
 }
 
-namespace
-{
-
-// One quad's save file, serialised but not yet written.
-struct pending_quad_write {
-    cata_path dirname;
-    cata_path filename;
-    cata_path zzip_name;
-    bool compressed_world = false;
-    // all_uniform && reverted_to_uniform: write it, then delete it again
-    bool remove_after = false;
-    std::string content;
-    // content compressed off the main thread, if it was
-    std::optional<std::string> compressed;
-};
-
-// While mapbuffer::save batches quads, save_quad queues its write here
-// instead of writing. Only ever touched by the main thread.
-std::vector<pending_quad_write> *pending_quad_writes = nullptr;
-
-cata_path maps_dictionary_path()
-{
-    return PATH_INFO::world_base_save_path() / "maps.dict";
-}
-
-// Threads that compress quads during a save. 1 keeps the original one-at-a-time path.
-// CATA_SAVE_THREADS overrides the default (hardware threads, at most 8).
-int save_compression_threads()
-{
-    // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
-    if( const char *env = std::getenv( "CATA_SAVE_THREADS" ) ) {
-        const int n = std::atoi( env );
-        return std::clamp( n, 1, 64 );
-    }
-    const unsigned int hw = std::thread::hardware_concurrency();
-    return std::clamp( static_cast<int>( hw ), 1, 8 );
-}
-
-// Compresses every queued quad. Each thread only reads its quads' content and writes
-// their compressed member, with its own compressor; nothing else is shared. zstd gives
-// the same bytes for the same input and settings, so the result does not depend on
-// the number of threads or which thread compressed what.
-void compress_pending_quads( std::vector<pending_quad_write> &pending,
-                             std::vector<std::unique_ptr<zzip_compressor>> &compressors )
-{
-    std::atomic<size_t> next{ 0 };
-    const auto work = [&pending, &next]( zzip_compressor & compressor ) {
-        for( size_t i = next++; i < pending.size(); i = next++ ) {
-            pending[i].compressed = compressor.compress( pending[i].content );
-        }
-    };
-    const size_t helpers = std::min( compressors.size(), pending.size() ) - 1;
-    std::vector<std::exception_ptr> errors( helpers );
-    std::vector<std::thread> threads;
-    threads.reserve( helpers );
-    for( size_t t = 0; t < helpers; ++t ) {
-        threads.emplace_back( [&work, &compressors, &errors, t]() {
-            try {
-                work( *compressors[t + 1] );
-            } catch( ... ) {
-                errors[t] = std::current_exception();
-            }
-        } );
-    }
-    std::exception_ptr main_error;
-    try {
-        work( *compressors[0] );
-    } catch( ... ) {
-        main_error = std::current_exception();
-    }
-    for( std::thread &th : threads ) {
-        th.join();
-    }
-    if( main_error ) {
-        std::rethrow_exception( main_error );
-    }
-    for( const std::exception_ptr &e : errors ) {
-        if( e ) {
-            std::rethrow_exception( e );
-        }
-    }
-}
-
-// The write half of mapbuffer::save_quad. `open` is the quad's zzip when the caller
-// still has it open; otherwise it is opened here, as save_quad would have.
-void write_quad( pending_quad_write &w, std::optional<zzip> *open )
-{
-    std::optional<zzip> local;
-    std::optional<zzip> &z = open != nullptr ? *open : local;
-    if( open == nullptr && w.compressed_world ) {
-        z = zzip::load( w.zzip_name.get_unrelative_path(),
-                        maps_dictionary_path().get_unrelative_path() );
-        if( !z ) {
-            throw std::runtime_error( "Failed opening compressed save file " +
-                                      w.zzip_name.generic_u8string() );
-        }
-    }
-
-    if( z ) {
-        if( w.compressed ) {
-            z->add_compressed_file( w.filename.get_relative_path().filename(), *w.compressed,
-                                    w.content.size() );
-        } else {
-            z->add_file( w.filename.get_relative_path().filename(), w.content );
-        }
-    } else {
-        // Don't create the directory if it would be empty
-        assure_dir_exist( w.dirname );
-        write_to_file( w.filename, [&]( std::ostream & fout ) {
-            fout << w.content;
-        } );
-    }
-
-    if( w.remove_after ) {
-        if( z ) {
-            z->delete_files( { w.filename.get_relative_path().filename() } );
-        } else {
-            std::filesystem::remove( w.filename.get_unrelative_path() );
-        }
-    }
-    if( z ) {
-        cata_path tmp_path = w.zzip_name + ".tmp";
-        if( z->compact_to( tmp_path.get_unrelative_path(), 2.0 ) ) {
-            z.reset();
-            rename_file( tmp_path, w.zzip_name );
-        }
-    }
-}
-
-// Compresses the queued quads in parallel, then writes them in queue order, so every
-// file operation happens in the same order as the one-at-a-time path.
-void flush_pending_quads( std::vector<pending_quad_write> &pending,
-                          std::vector<std::unique_ptr<zzip_compressor>> &compressors )
-{
-    if( pending.empty() ) {
-        return;
-    }
-    compress_pending_quads( pending, compressors );
-    for( pending_quad_write &w : pending ) {
-        write_quad( w, nullptr );
-    }
-    pending.clear();
-}
-
-} // namespace
-
 void mapbuffer::save( bool delete_after_save )
 {
     if( !save_accel::skip_unchanged() && !save_accel::parallel_compress() ) {
@@ -352,6 +202,7 @@ void mapbuffer::save( bool delete_after_save )
     // Serialised quads waiting to be written, in save order. A deque so that
     // worker threads can fill in an element while more are appended.
     std::deque<quad_job> jobs;
+    std::vector<std::string> evicted;
     size_t pending_bytes = 0;
     // Segment zzips opened read-only for the existence checks; all closed
     // again before anything is written.
@@ -395,6 +246,11 @@ void mapbuffer::save( bool delete_after_save )
             const cata_path quad_path = dirname / quad_file_name( om_addr );
 
             bool inside_reality_bubble = here.inbounds( om_addr );
+            if( delete_after_save || !inside_reality_bubble ) {
+                // Leaves memory after this save: forget its hash too (it is
+                // recorded again if the quad is read back).
+                evicted.push_back( quad_path.generic_u8string() );
+            }
             quad_job job = prepare_quad( dirname, quad_path, om_addr, submaps_to_delete,
                                          delete_after_save || !inside_reality_bubble, zzips );
             if( job.write ) {
@@ -415,6 +271,9 @@ void mapbuffer::save( bool delete_after_save )
         }
     }
     flush();
+    for( const std::string &key : evicted ) {
+        quad_hashes.erase( key );
+    }
     for( auto &elem : submaps_to_delete ) {
         remove_submap( elem );
     }
@@ -624,28 +483,6 @@ void mapbuffer::save_reference( bool delete_after_save )
     static constexpr std::chrono::milliseconds update_interval( 500 );
     std::chrono::steady_clock::time_point last_update = std::chrono::steady_clock::now();
 
-    // On compressed worlds, quads are serialised in batches; each batch is compressed on
-    // several threads and then written in order (see flush_pending_quads). The files
-    // written are byte for byte those of the one-at-a-time path (threads = 1).
-    const int threads = save_compression_threads();
-    const bool batch = threads > 1 && world_generator->active_world->has_compression_enabled();
-    static constexpr size_t batch_size = 64;
-    std::vector<pending_quad_write> pending;
-    std::vector<std::unique_ptr<zzip_compressor>> compressors;
-    struct stop_batching {
-        ~stop_batching() {
-            pending_quad_writes = nullptr;
-        }
-    } stop_batching_guard;
-    if( batch ) {
-        for( int t = 0; t < threads; ++t ) {
-            compressors.push_back( std::make_unique<zzip_compressor>(
-                                       maps_dictionary_path().get_unrelative_path() ) );
-        }
-        pending.reserve( batch_size );
-        pending_quad_writes = &pending;
-    }
-
     for( auto &elem : submaps ) {
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         if( last_update + update_interval < now ) {
@@ -679,12 +516,6 @@ void mapbuffer::save_reference( bool delete_after_save )
         save_quad( dirname, quad_path, om_addr, submaps_to_delete,
                    delete_after_save || !inside_reality_bubble );
         num_saved_submaps += 4;
-        if( batch && pending.size() >= batch_size ) {
-            flush_pending_quads( pending, compressors );
-        }
-    }
-    if( batch ) {
-        flush_pending_quads( pending, compressors );
     }
     for( auto &elem : submaps_to_delete ) {
         remove_submap( elem );
@@ -716,7 +547,7 @@ void mapbuffer::save_quad(
     // total cost of saving the mapbuffer, in one test save I had.
     if( world_generator->active_world->has_compression_enabled() ) {
         z = zzip::load( zzip_name.get_unrelative_path(),
-                        maps_dictionary_path().get_unrelative_path() );
+                        ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() );
         if( !z ) {
             throw std::runtime_error( "Failed opening compressed save file " +
                                       zzip_name.generic_u8string() );
@@ -793,19 +624,31 @@ void mapbuffer::save_quad(
 
     jsout.end_array();
 
-    pending_quad_write w;
-    w.dirname = dirname;
-    w.filename = filename;
-    w.zzip_name = zzip_name;
-    w.compressed_world = z.has_value();
-    w.remove_after = all_uniform && reverted_to_uniform;
-    w.content = std::move( stringout ).str();
-    if( pending_quad_writes != nullptr ) {
-        // mapbuffer::save compresses and writes it with the rest of its batch
-        z.reset();
-        pending_quad_writes->push_back( std::move( w ) );
+    std::string s = std::move( stringout ).str();
+
+    if( z ) {
+        z->add_file( filename.get_relative_path().filename(), s );
     } else {
-        write_quad( w, &z );
+        // Don't create the directory if it would be empty
+        assure_dir_exist( dirname );
+        write_to_file( filename, [&]( std::ostream & fout ) {
+            fout << s;
+        } );
+    }
+
+    if( all_uniform && reverted_to_uniform ) {
+        if( z ) {
+            z->delete_files( { filename.get_relative_path().filename() } );
+        } else {
+            std::filesystem::remove( filename.get_unrelative_path() );
+        }
+    }
+    if( z ) {
+        cata_path tmp_path = zzip_name + ".tmp";
+        if( z->compact_to( tmp_path.get_unrelative_path(), 2.0 ) ) {
+            z.reset();
+            rename_file( tmp_path, zzip_name );
+        }
     }
 }
 

@@ -198,13 +198,22 @@ even when nothing in it had changed. Now:
 
 Kill switches: `CATA_SAVE_NO_PARALLEL=1` and `CATA_SAVE_NO_SKIP=1`. With both set,
 the original code paths run (`mapbuffer::save_reference`, `overmap::save`).
+`CATA_SAVE_THREADS=N` sets how many threads compress, the main thread included
+(default: hardware threads, at most 16).
+
+The skip cache costs one hash map entry per quad file this session wrote or
+read and still has in memory (about 150-200 bytes: the path string plus the
+node), and two 16-byte values per loaded overmap. It is dropped with
+`MAPBUFFER.clear()` (world load/unload) and per quad when the quad leaves
+memory at a save; overmap entries live and die with their overmap.
 
 Equivalence (regular tests, `./tests/cata_test "save_accel_*"`):
 
 | test | checks |
 |---|---|
-| `save_accel_detached_compression_is_byte_identical` | zzip built from off-thread frames == zzip built by `add_file`: same layout, same bytes everywhere a reader looks; byte-identical after compaction |
-| `save_accel_game_save_matches_reference` | whole `g->save()`: reference vs parallel → every quad/overmap file identical (zzips: every readable byte); with skipping → every stored file has identical content; also after changing one tile |
+| `save_accel_detached_compression_is_byte_identical` | zzip built from off-thread frames == zzip built by `add_file` (maps dictionary and none, empty to 300 kB, rewrites): same layout, same bytes everywhere a reader looks; byte-identical after compaction |
+| `save_accel_game_save_matches_reference` | whole `g->save()`: reference vs parallel with 1, 2 and 4 threads → every quad/overmap file identical (zzips: every readable byte); with skipping → every stored file has identical content; also after changing one tile |
+| `save_accel_cache_dropped_for_evicted_quads` | loading far-away submaps and saving leaves no cache entries behind |
 | `save_accel_game_save_matches_reference_uncompressed` | the same with world compression off (plain files, byte-identical) |
 | `save_accel_json_string_escaping_matches_reference` | new `JsonOut::write` vs the old per-character code on all bytes and 2000 random strings |
 | `save_accel_item_json_matches_previous_build` | item JSON for a fixed set of items == text captured from the build before the archive change |
