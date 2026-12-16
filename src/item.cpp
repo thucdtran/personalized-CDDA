@@ -44,6 +44,7 @@
 #include "item_category.h"
 #include "item_factory.h"
 #include "item_group.h"
+#include "item_lookup_reference.h"
 #include "item_tname.h"
 #include "item_transformation.h"
 #include "item_wakeup.h"
@@ -1995,6 +1996,57 @@ int item::price_no_contents( bool practical, std::optional<int> price_override )
     return price;
 }
 
+namespace item_lookup_reference
+{
+bool use_reference = false;
+} // namespace item_lookup_reference
+
+namespace
+{
+// Whether items of type `t` have a MOD pocket, the only place gunmods live.
+// An item's MOD pocket comes from its type's pocket list: Item_factory adds one
+// to every gun and tool, JSON may list one explicitly, and nothing else adds
+// MOD pockets later (pocket mods add CONTAINER pockets, gunmods magazine
+// wells). Answering true when unsure is always safe: it only means the full
+// search runs.
+bool type_has_mod_pocket( const itype &t )
+{
+    if( t.gun || t.tool ) {
+        return true;
+    }
+    for( const pocket_data &pd : t.pockets ) {
+        if( pd.type == pocket_type::MOD ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Weight of `charges` implicit linkages of type `link`, as
+// `item links( link ); links.charges = charges; links.weight()` computes it,
+// without constructing an item per call. A freshly built linkage item is the
+// same whatever the turn, so one prototype per linkage type stands in for it;
+// weight() reads nothing of it that differs between fresh copies but charges.
+// The prototypes point into item type data, so they are dropped whenever the
+// item factory reloads.
+units::mass linkage_weight( const itype_id &link, int charges )
+{
+    static std::unordered_map<itype_id, std::unique_ptr<item>> prototypes;
+    static generic_factory<itype>::Version prototypes_version;
+    generic_factory<itype> &factory = item_controller->get_generic_factory();
+    if( !factory.is_valid( prototypes_version ) ) {
+        prototypes.clear();
+        prototypes_version = factory.get_version();
+    }
+    std::unique_ptr<item> &proto = prototypes[link];
+    if( !proto ) {
+        proto = std::make_unique<item>( link );
+    }
+    proto->charges = charges;
+    return proto->weight();
+}
+} // namespace
+
 // TODO: MATERIALS add a density field to materials.json
 units::mass item::weight( bool include_contents, bool integral ) const
 {
@@ -2035,10 +2087,31 @@ units::mass item::weight( bool include_contents, bool integral ) const
         ret_mul *= 0.75;
     }
 
-    // if this is a gun apply all of its gunmods' weight multipliers
-    if( type->gun ) {
-        for( const item *mod : gunmods() ) {
-            ret_mul *= mod->type->gunmod->weight_multiplier;
+    // Gunmods only live in MOD pockets, so items whose type has none (most
+    // items) skip both the multiplier walk and the sawn-off searches below.
+    // The reference path walks the pockets three times, as it originally did.
+    const bool reference = item_lookup_reference::use_reference;
+    bool sawn_barrel = false;
+    bool sawn_stock = false;
+    if( reference ) {
+        // if this is a gun apply all of its gunmods' weight multipliers
+        if( type->gun ) {
+            for( const item *mod : gunmods() ) {
+                ret_mul *= mod->type->gunmod->weight_multiplier;
+            }
+        }
+        sawn_barrel = gunmod_find( itype_barrel_small ) != nullptr;
+        sawn_stock = gunmod_find( itype_stock_none ) != nullptr;
+    } else if( type_has_mod_pocket( *type ) ) {
+        const std::vector<const item *> mods = gunmods();
+        for( const item *mod : mods ) {
+            // if this is a gun apply all of its gunmods' weight multipliers
+            if( type->gun ) {
+                ret_mul *= mod->type->gunmod->weight_multiplier;
+            }
+            const itype_id &mod_id = mod->typeId();
+            sawn_barrel = sawn_barrel || mod_id == itype_barrel_small;
+            sawn_stock = sawn_stock || mod_id == itype_stock_none;
         }
     }
 
@@ -2081,13 +2154,17 @@ units::mass item::weight( bool include_contents, bool integral ) const
 
     // if this is an ammo belt add the weight of any implicitly contained linkages
     if( type->magazine && type->magazine->linkage ) {
-        item links( *type->magazine->linkage );
-        links.charges = ammo_remaining( );
-        ret += links.weight();
+        if( reference ) {
+            item links( *type->magazine->linkage );
+            links.charges = ammo_remaining( );
+            ret += links.weight();
+        } else {
+            ret += linkage_weight( *type->magazine->linkage, ammo_remaining() );
+        }
     }
 
     // reduce weight for sawn-off barrel capped to the apportioned weight of the barrel
-    if( gunmod_find( itype_barrel_small ) ) {
+    if( sawn_barrel ) {
         const units::volume b = type->gun->barrel_volume;
         const units::mass max_barrel_weight = units::from_gram( to_milliliter( b ) );
         const units::mass barrel_weight = units::from_gram( b.value() * type->weight.value() /
@@ -2096,7 +2173,7 @@ units::mass item::weight( bool include_contents, bool integral ) const
     }
 
     // reduce weight for sawn-off stock
-    if( gunmod_find( itype_stock_none ) ) {
+    if( sawn_stock ) {
         // Length taken from item::length(), height and width are "average" values
         const float stock_dimensions = 0.26f * 0.11f * 0.04f; // length * height * width = 0.00114 m3.
         // density of 'wood' material
