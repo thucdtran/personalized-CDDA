@@ -61,9 +61,14 @@ bool apply_construction_marker( const update_mapgen_id &update_mapgen_id,
                                 const tripoint_abs_omt &omt_pos,
                                 const mapgen_arguments &args, bool mirror_horizontal,
                                 bool mirror_vertical, int rotation, bool apply );
+/**
+ * Run an update mapgen on a scratch map and count the terrain and furniture it places.
+ * @param place_items Also apply item-only pieces.  They cannot change the counts, so
+ * this only matters for tests comparing the two ways.
+ */
 std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_update(
             const update_mapgen_id &, const mapgen_arguments &,
-            ter_id const &base_ter = ter_str_id( "t_dirt" ).id() );
+            ter_id const &base_ter = ter_str_id( "t_dirt" ).id(), bool place_items = false );
 mapgen_parameters get_map_special_params( const std::string &mapgen_id );
 
 void resolve_regional_terrain_and_furniture( const mapgendata &dat, int z_offset = 0 );

@@ -6402,6 +6402,15 @@ void jmapgen_objects::apply( const mapgendata &dat, mapgen_phase phase,
     apply( dat, phase, tripoint_rel_ms::zero, context );
 }
 
+// Pieces whose only effect on the map is adding items.  See mapgendata::skip_item_pieces.
+static bool only_places_items( const jmapgen_piece &what )
+{
+    const std::type_info &t = typeid( what );
+    return t == typeid( jmapgen_item_group ) || t == typeid( jmapgen_loot ) ||
+           t == typeid( jmapgen_spawn_item ) || t == typeid( jmapgen_liquid_item ) ||
+           t == typeid( jmapgen_corpse );
+}
+
 void jmapgen_objects::apply( const mapgendata &dat, mapgen_phase phase,
                              const tripoint_rel_ms &offset,
                              const std::string &context ) const
@@ -6430,6 +6439,9 @@ void jmapgen_objects::apply( const mapgendata &dat, mapgen_phase phase,
         // The user will only specify repeat once in JSON, but it may get loaded both
         // into the what and where in some cases--we just need the greater value of the two.
         const int repeat = std::max( where.repeat.get(), what.repeat.get() );
+        if( dat.skip_item_pieces && only_places_items( what ) ) {
+            continue;
+        }
         for( int i = 0; i < repeat; i++ ) {
             what.apply( dat, where.x, where.y, where.z, context );
         }
@@ -7799,7 +7811,7 @@ bool apply_construction_marker( const update_mapgen_id &update_mapgen_id,
 
 std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_update(
             const update_mapgen_id &update_mapgen_id,
-            const mapgen_arguments &mapgen_args, ter_id const &base_ter )
+            const mapgen_arguments &mapgen_args, ter_id const &base_ter, bool place_items )
 {
     std::map<ter_id, int> terrains;
     std::map<furn_id, int> furnitures;
@@ -7815,6 +7827,10 @@ std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_up
     mapgendata base_fake_md( *tmp_map.cast_to_map(), mapgendata::dummy_settings );
     mapgendata fake_md( base_fake_md, mapgen_args );
     fake_md.skip = { mapgen_phase::zones };
+    // Only terrain and furniture are counted below; items placed by the update
+    // can't change them, and placing them can be very slow (some blueprints drop
+    // hundreds of items on one tile).
+    fake_md.skip_item_pieces = !place_items;
 
     if( update_function->second.funcs()[0]->update_map( fake_md ).success() ) {
         for( int z = -OVERMAP_DEPTH; z <= OVERMAP_DEPTH; z++ ) {
