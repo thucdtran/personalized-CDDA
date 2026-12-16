@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -636,7 +637,21 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
 {
     size_t qry_begin = 0;
     size_t qry_end = 0;
-    recipe_subset filtered_recipes = available_recipes;
+    // The subset filtered so far.  Until the first filter applies it is available_recipes
+    // itself, which is not copied (a copy of every known recipe on each keystroke).
+    recipe_subset filtered_recipes;
+    bool filtered = false;
+    if( !name_fastpath::enabled ) {
+        filtered_recipes = available_recipes;
+        filtered = true;
+    }
+    const auto src = [&]() -> const recipe_subset & {
+        return filtered ? filtered_recipes : available_recipes;
+    };
+    const auto set = [&]( recipe_subset && r ) {
+        filtered_recipes = std::move( r );
+        filtered = true;
+    };
     do {
         // Find next ','
         qry_end = qry.find_first_of( ',', qry_begin );
@@ -646,63 +661,63 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
         if( qry_filter_str.size() > 2 && qry_filter_str[1] == ':' ) {
             switch( qry_filter_str[0] ) {
                 case 't':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::tool, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::tool, progress_callback ) );
                     break;
 
                 case 'c':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::component, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::component, progress_callback ) );
                     break;
 
                 case 's':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::skill, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::skill, progress_callback ) );
                     break;
 
                 case 'p':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::primary_skill, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::primary_skill, progress_callback ) );
                     break;
 
                 case 'Q':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::quality, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::quality, progress_callback ) );
                     break;
 
                 case 'q':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::quality_result, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::quality_result, progress_callback ) );
                     break;
 
                 case 'L':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::length, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::length, progress_callback ) );
                     break;
 
                 case 'V':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::volume, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::volume, progress_callback ) );
                     break;
 
                 case 'M':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::mass, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::mass, progress_callback ) );
                     break;
 
                 case 'v':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::covers, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::covers, progress_callback ) );
                     break;
 
                 case 'e':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::layer, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::layer, progress_callback ) );
                     break;
 
                 case 'd':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::description_result, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::description_result, progress_callback ) );
                     break;
 
                 case 'm': {
@@ -716,23 +731,23 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
                         temp_subset = available_recipes.difference( learned )
                                       .difference( recipe_dict.all_nested() );
                     }
-                    filtered_recipes = filtered_recipes.intersection( temp_subset );
+                    set( src().intersection( temp_subset ) );
                     break;
                 }
 
                 case 'P':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::proficiency, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::proficiency, progress_callback ) );
                     break;
 
                 case 'b':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ), crafter,
-                                       recipe_subset::search_type::book, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ), crafter,
+                                       recipe_subset::search_type::book, progress_callback ) );
                     break;
 
                 case 'l':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::difficulty, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::difficulty, progress_callback ) );
                     break;
 
                 case 'r': {
@@ -746,29 +761,32 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
                                                            available_recipes.recipes_that_produce( e->get_id() ) ) );
                         }
                     }
-                    filtered_recipes = result;
+                    set( std::move( result ) );
 
                     break;
                 }
 
                 case 'a':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::activity_level, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::activity_level, progress_callback ) );
                     break;
                 default:
                     break;
             }
         } else if( qry_filter_str.size() > 1 && qry_filter_str[0] == '-' ) {
-            filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 1 ),
-                               recipe_subset::search_type::exclude_name, progress_callback );
+            set( src().reduce( qry_filter_str.substr( 1 ),
+                               recipe_subset::search_type::exclude_name, progress_callback ) );
         } else {
-            filtered_recipes = filtered_recipes.reduce( qry_filter_str,
+            set( src().reduce( qry_filter_str,
                                recipe_subset::search_type::name,
-                               std::function<void( size_t, size_t )> {} );
+                               std::function<void( size_t, size_t )> {} ) );
         }
 
         qry_begin = qry_end + 1;
     } while( qry_end != std::string::npos );
+    if( !filtered ) {
+        return available_recipes;
+    }
     return filtered_recipes;
 }
 
@@ -1118,6 +1136,22 @@ recipe_list_data build_recipe_list(
     if( skip_hidden_filter ) {
         result.entries = std::move( picking );
     } else {
+        // available_recipes.contains() compares idents with every recipe in turn; the same
+        // question answered from a set of the idents, built on first use.
+        std::unordered_set<recipe_id> available_idents;
+        bool have_idents = false;
+        const auto available_contains = [&]( const recipe * r ) {
+            if( !name_fastpath::enabled ) {
+                return available_recipes.contains( r );
+            }
+            if( !have_idents ) {
+                for( const recipe *e : available_recipes ) {
+                    available_idents.insert( e->ident() );
+                }
+                have_idents = true;
+            }
+            return available_idents.count( r->ident() ) > 0;
+        };
         for( const recipe *r : picking ) {
             if( uistate.hidden_recipes.find( r->ident() ) != uistate.hidden_recipes.end() ) {
                 continue;
@@ -1126,7 +1160,7 @@ recipe_list_data build_recipe_list(
             if( r->is_nested() ) {
                 bool has_child = false;
                 for( const recipe_id &child : r->nested_category_data ) {
-                    if( available_recipes.contains( &child.obj() ) ) {
+                    if( available_contains( &child.obj() ) ) {
                         has_child = true;
                         break;
                     }

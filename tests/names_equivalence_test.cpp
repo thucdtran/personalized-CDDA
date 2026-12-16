@@ -303,7 +303,8 @@ TEST_CASE( "crafting_list_sort_same_order", "[names][crafting]" )
         return out;
     };
     for( const std::string qry : {
-             "", "rod", "steel", "-rod", "c:plank", "t:hammer", "s:tailor", "a"
+             "", "rod", "steel", "-rod", "c:plank", "t:hammer", "s:tailor", "a", "rod,steel", "rod,-steel",
+             "m:yes", "m:no", "r:bone", "l:1~3", "x:unknown", "q:cut", "Q:hammer", "p:tailor", "-", "rod,"
          } ) {
         for( const bool unread_first : {
                  false, true
