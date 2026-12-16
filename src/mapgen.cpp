@@ -6430,6 +6430,12 @@ void jmapgen_objects::apply( const mapgendata &dat, mapgen_phase phase,
         // The user will only specify repeat once in JSON, but it may get loaded both
         // into the what and where in some cases--we just need the greater value of the two.
         const int repeat = std::max( where.repeat.get(), what.repeat.get() );
+        // Repeated item group spawns only add items (map::place_items keeps the
+        // add_items_batch memo valid across calls), so they can share one memo.
+        std::optional<map::add_items_batch> batch;
+        if( repeat > 1 && typeid( what ) == typeid( jmapgen_item_group ) ) {
+            batch.emplace( dat.m );
+        }
         for( int i = 0; i < repeat; i++ ) {
             what.apply( dat, where.x, where.y, where.z, context );
         }
@@ -6730,6 +6736,8 @@ std::vector<item *> map::place_items(
     // spawn rates < 1 are handled in item_group
     const float spawn_rate = std::max( get_option<float>( "ITEM_SPAWNRATE" ), 1.0f );
     const int spawn_count = roll_remainder( chance * spawn_rate / 100.0f );
+    // The loop below changes items only through add_item_or_charges.
+    std::optional<add_items_batch> batch( std::in_place, *this );
     for( int i = 0; i < spawn_count; i++ ) {
         // Might contain one item or several that belong together like guns & their ammo
         int tries = 0;
@@ -6790,8 +6798,11 @@ std::vector<item *> map::place_items(
             }
         }
     }
+    batch.reset();
     for( item *e : res ) {
         if( e->is_tool() || e->is_gun() || e->is_magazine() ) {
+            // Adding magazines and ammo changes the volume of items on the map.
+            invalidate_add_items_batch();
             const std::vector<itype_id> well_defaults = e->magazines_default();
             const bool is_multi_well = well_defaults.size() > 1;
             bool roll_mag = rng( 0, 99 ) < magazine && !e->magazine_integral();

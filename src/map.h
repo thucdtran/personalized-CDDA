@@ -1477,6 +1477,31 @@ class map
                                    bool overflow = true );
 
         /**
+         * While one of these is alive, add_item_or_charges remembers the stored volume of
+         * the tiles it adds to and updates it by the volume each add contributes, instead
+         * of re-summing every item on the tile for every add (O(n) per add, O(n^2) for a
+         * pile). Only open it around code that changes this map's items solely through
+         * add_item_or_charges (mapgen item spawns, spawn_items). Anything that may touch
+         * other items (drop actions, add_item processing a temperature-tracked item)
+         * drops the memo. Scopes nest; the memo is cleared when the outermost one ends.
+         */
+        class add_items_batch
+        {
+            public:
+                explicit add_items_batch( map &m );
+                ~add_items_batch();
+                add_items_batch( const add_items_batch & ) = delete;
+                add_items_batch &operator=( const add_items_batch & ) = delete;
+            private:
+                map &m;
+                bool counted = false;
+        };
+        /** Kill switch for add_items_batch (tests compare both paths). */
+        static bool add_items_batch_enabled;
+        /** Forget all remembered tile volumes (call after changing items some other way). */
+        void invalidate_add_items_batch();
+
+        /**
          * Gets spawn_rate value for item category of 'itm'.
          * If spawn_rate is more than or equal to 1.0, it will use roll_remainder on it.
         */
