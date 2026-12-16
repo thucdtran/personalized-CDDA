@@ -363,6 +363,7 @@ std::vector<item *> map::spawn_items( const tripoint_bub_ms &p, const std::vecto
         return ret;
     }
     const bool swimmable = has_flag( ter_furn_flag::TFLAG_SWIMMABLE, p );
+    add_items_batch batch( *this );
     for( const item &new_item : new_items ) {
 
         if( new_item.made_of( phase_id::LIQUID ) && swimmable ) {
@@ -451,6 +452,45 @@ units::volume map::free_volume( const tripoint_bub_ms &p )
     return i_at( p ).free_volume();
 }
 
+bool map::add_items_batch_enabled = true;
+
+namespace
+{
+// State of the open add_items_batch scopes, per map. Kept out of map itself so the
+// class layout doesn't change. Normally holds at most one or two maps. Per thread,
+// so maps generated on different threads never share it.
+struct add_items_batch_state {
+    const map *owner = nullptr;
+    int depth = 0;
+    // Remembered stored volume per tile.
+    std::vector<std::pair<tripoint_bub_ms, units::volume>> volumes;
+};
+thread_local std::list<add_items_batch_state> add_items_batch_states;
+
+add_items_batch_state *batch_state( const map *m )
+{
+    for( add_items_batch_state &s : add_items_batch_states ) {
+        if( s.owner == m ) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+units::volume *batch_volume_entry( add_items_batch_state *s, const tripoint_bub_ms &p )
+{
+    if( s == nullptr ) {
+        return nullptr;
+    }
+    for( std::pair<tripoint_bub_ms, units::volume> &e : s->volumes ) {
+        if( e.first == p ) {
+            return &e.second;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
 item_location map::add_item_or_charges_ret_loc( const tripoint_bub_ms &pos, item obj,
         bool overflow )
 {
@@ -496,10 +536,26 @@ std::pair<item *, tripoint_bub_ms> map::_add_item_or_charges( const tripoint_bub
         return true;
     };
 
+    add_items_batch_state *const batch = batch_state( this );
+    // Stored volume at a tile, remembered across adds while a batch is open.
+    auto batch_stored_volume = [&]( const tripoint_bub_ms & p ) {
+        if( units::volume *v = batch_volume_entry( batch, p ) ) {
+            return *v;
+        }
+        const units::volume v = stored_volume( p );
+        // Overflow reaches at most the 25 tiles around a drop; keep the memo small.
+        if( batch->volumes.size() >= 32 ) {
+            batch->volumes.clear();
+        }
+        batch->volumes.emplace_back( p, v );
+        return v;
+    };
+
     // Get how many copies of the item can fit in a tile
     auto how_many_copies_fit = [&]( const tripoint_bub_ms & e ) {
         return std::min( { copies_remaining,
-                           obj.volume() == 0_ml ? INT_MAX : free_volume( e ) / obj.volume(),
+                           obj.volume() == 0_ml ? INT_MAX : ( batch ? max_volume( e ) - batch_stored_volume( e ) :
+                                   free_volume( e ) ) / obj.volume(),
                            static_cast<int>( MAX_ITEM_IN_SQUARE - i_at( e ).size() ) } );
     };
 
@@ -508,14 +564,39 @@ std::pair<item *, tripoint_bub_ms> map::_add_item_or_charges( const tripoint_bub
         if( obj.count_by_charges() )
         {
             for( item &e : i_at( tile ) ) {
-                if( e.merge_charges( obj ) ) {
+                if( batch ) {
+                    // Same test merge_charges() makes, so the volume before the
+                    // merge is only measured for the stack that takes the charges.
+                    if( e.count_by_charges() && e.stacks_with( obj ) ) {
+                        const units::volume before = e.volume();
+                        e.merge_charges( obj );
+                        if( units::volume *v = batch_volume_entry( batch, tile ) ) {
+                            *v += e.volume() - before;
+                        }
+                        return e;
+                    }
+                } else if( e.merge_charges( obj ) ) {
                     return e;
                 }
             }
         }
 
         support_dirty( tile );
-        return add_item( tile, obj, copies );
+        // add_item processes temperature-tracked items, which may spawn or change
+        // other items (rotting, countdown actions): don't trust the memo after that.
+        const bool may_touch_tile = obj.has_temperature() && !obj.is_corpse();
+        item &added = add_item( tile, obj, copies );
+        if( batch )
+        {
+            if( may_touch_tile ) {
+                invalidate_add_items_batch();
+            } else if( !added.is_null() ) {
+                if( units::volume *v = batch_volume_entry( batch, tile ) ) {
+                    *v += added.volume() * copies;
+                }
+            }
+        }
+        return added;
     };
 
     if( item_is_blacklisted( obj.typeId() ) ) {
@@ -540,6 +621,9 @@ std::pair<item *, tripoint_bub_ms> map::_add_item_or_charges( const tripoint_bub
         copies_to_add_here > 0 ) {
         // Pass map into on_drop, because this map may not be the global map object (in mapgen, for instance).
         if( obj.made_of( phase_id::LIQUID ) || !obj.has_flag( flag_DROP_ACTION_ONLY_IF_LIQUID ) ) {
+            if( batch && obj.type->drop_action ) {
+                invalidate_add_items_batch();
+            }
             if( obj.on_drop( pos, *this ) ) {
                 return { &null_item_reference(), tripoint_bub_ms::invalid };
             }
@@ -568,6 +652,9 @@ std::pair<item *, tripoint_bub_ms> map::_add_item_or_charges( const tripoint_bub
                 continue;
             }
             if( obj.made_of( phase_id::LIQUID ) || !obj.has_flag( flag_DROP_ACTION_ONLY_IF_LIQUID ) ) {
+                if( batch && obj.type->drop_action ) {
+                    invalidate_add_items_batch();
+                }
                 if( obj.on_drop( e, *this ) ) {
                     return first_added ? first_added.value() : std::make_pair( &null_item_reference(),
                             tripoint_bub_ms::invalid );
@@ -594,6 +681,41 @@ item &map::add_item_or_charges( const tripoint_bub_ms &pos, item obj, int &copie
                                 bool overflow )
 {
     return *_add_item_or_charges( pos, std::move( obj ), copies_remaining, overflow ).first;
+}
+
+map::add_items_batch::add_items_batch( map &m ) : m( m )
+{
+    if( !add_items_batch_enabled ) {
+        return;
+    }
+    counted = true;
+    if( add_items_batch_state *s = batch_state( &m ) ) {
+        ++s->depth;
+    } else {
+        add_items_batch_states.push_back( { &m, 1, {} } );
+    }
+}
+
+map::add_items_batch::~add_items_batch()
+{
+    if( !counted ) {
+        return;
+    }
+    for( auto it = add_items_batch_states.begin(); it != add_items_batch_states.end(); ++it ) {
+        if( it->owner == &m ) {
+            if( --it->depth <= 0 ) {
+                add_items_batch_states.erase( it );
+            }
+            return;
+        }
+    }
+}
+
+void map::invalidate_add_items_batch()
+{
+    if( add_items_batch_state *s = batch_state( this ) ) {
+        s->volumes.clear();
+    }
 }
 
 float map::item_category_spawn_rate( const item &itm )
