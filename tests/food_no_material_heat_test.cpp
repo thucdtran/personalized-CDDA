@@ -98,14 +98,20 @@ TEST_CASE( "food_without_materials_recovers_when_option_turned_on", "[temperatur
 
 TEST_CASE( "food_with_materials_unaffected_by_default_heat_option", "[temperature]" )
 {
-    item off_meat( itype_meat_cooked );
-    item on_meat( itype_meat_cooked );
+    // Each item is spawned right before its run, so both see the same history.
+    const time_point start = calendar::turn;
+    item off_meat;
+    item on_meat;
     {
         scoped_default_heat off( false );
+        calendar::turn = start;
+        off_meat = item( itype_meat_cooked );
         chill( off_meat, 4 );
     }
     {
         scoped_default_heat on( true );
+        calendar::turn = start;
+        on_meat = item( itype_meat_cooked );
         chill( on_meat, 4 );
     }
     CHECK( on_meat.get_specific_heat_solid() == off_meat.get_specific_heat_solid() );
