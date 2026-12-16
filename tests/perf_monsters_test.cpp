@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -38,6 +39,7 @@
 #include "map.h"
 #include "map_helpers.h"
 #include "map_helpers_tests.h"
+#include "map_scale_constants.h"
 #include "monster.h"
 #include "monster_perf.h"
 #include "mtype.h"
@@ -306,5 +308,106 @@ TEST_CASE( "perf_monster_fastpaths_ab", "[.][perf][monsters]" )
         fast_pts.emplace_back( placed, fast_mm );
     }
     printf( "fitted k (monmove): original %.2f, fast %.2f\n", fit_k( ref_pts ), fit_k( fast_pts ) );
+    clear_creatures();
+}
+
+// How often does the creature reachability cache (creature_tracker's zones)
+// get rebuilt in a burning scene, and which tile changes trigger it?
+// Every invalidation flips the sign of the zone numbers handed out, and each
+// flood after it hands out the next number, so the monsters' zone numbers
+// show both from outside. Also counts tiles whose terrain or furniture changed
+// each turn and how many of those changed the flood's own tile test
+// (transparent without fields, or passable).
+TEST_CASE( "perf_reachability_invalidation", "[.][perf][monsters]" )
+{
+    const int n = int_env( "CATA_PERF_MON_COUNT", 100 );
+    const int turns = int_env( "CATA_PERF_MON_TURNS", 30 );
+    const bool building = int_env( "CATA_PERF_MON_BUILDING", 1 ) != 0;
+    rng_set_engine_seed( 4242 );
+    build_monster_scene( n, true, false );
+    map &here = get_map();
+    const tripoint_bub_ms center( 60, 60, 0 );
+    if( building ) {
+        // a burning wooden building between the monsters and the avatar
+        const tripoint_bub_ms b = center + point( 12, -6 );
+        for( int x = 0; x < 12; ++x ) {
+            for( int y = 0; y < 12; ++y ) {
+                const tripoint_bub_ms p = b + point( x, y );
+                if( get_creature_tracker().creature_at( p ) != nullptr ) {
+                    continue;
+                }
+                const bool edge = x == 0 || y == 0 || x == 11 || y == 11;
+                here.ter_set( p, edge && ( x + y ) % 5 != 0 ? ter_str_id( "t_wall_wood" ) :
+                              ter_str_id( "t_floor" ) );
+                if( !edge && ( x * 7 + y ) % 4 == 0 ) {
+                    here.furn_set( p, furn_str_id( "f_bookcase" ) );
+                }
+            }
+        }
+        for( int k = 0; k < 4; ++k ) {
+            here.add_field( b + point( 2 + 2 * k, 2 + k ), field_fd_fire, 3 );
+        }
+        here.build_map_cache( 0, true );
+    }
+    const auto floodable = [&here]( const tripoint_bub_ms & p ) {
+        return here.is_transparent_wo_fields( p ) || here.passable( p );
+    };
+    std::vector<ter_id> ter_before( MAPSIZE_X * MAPSIZE_Y );
+    std::vector<furn_id> furn_before( MAPSIZE_X * MAPSIZE_Y );
+    std::vector<char> flood_before( MAPSIZE_X * MAPSIZE_Y );
+    const auto snapshot = [&]() {
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                const tripoint_bub_ms p( x, y, 0 );
+                ter_before[x * MAPSIZE_Y + y] = here.ter( p );
+                furn_before[x * MAPSIZE_Y + y] = here.furn( p );
+                flood_before[x * MAPSIZE_Y + y] = floodable( p );
+            }
+        }
+    };
+    avatar &u = get_avatar();
+    u.assign_activity( wait_activity_actor( time_duration::from_turns( turns + 10 ) ) );
+    g->do_turn();
+    int last_sign = 0;
+    int invalidated_turns = 0;
+    printf( "\nreachability cache in a burning scene (N=%d, building=%d)\n%5s %6s %6s %10s %12s\n",
+            n, building, "turn", "inval", "zones", "tiles chgd", "flood chgd" );
+    for( int t = 0; t < turns; ++t ) {
+        snapshot();
+        if( !u.activity ) {
+            u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
+        }
+        try {
+            g->do_turn();
+        } catch( const std::runtime_error & ) {
+        }
+        int changed = 0;
+        int flood_changed = 0;
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                const tripoint_bub_ms p( x, y, 0 );
+                const size_t i = x * MAPSIZE_Y + y;
+                if( here.ter( p ) != ter_before[i] || here.furn( p ) != furn_before[i] ) {
+                    ++changed;
+                    flood_changed += floodable( p ) != static_cast<bool>( flood_before[i] );
+                }
+            }
+        }
+        std::set<int> zones;
+        int sign = 0;
+        for( const monster &m : g->all_monsters() ) {
+            const int z = m.get_reachable_zone();
+            zones.insert( z );
+            sign = z > 0 ? 1 : z < 0 ? -1 : sign;
+        }
+        const bool inval = last_sign != 0 && sign != 0 && sign != last_sign;
+        invalidated_turns += inval;
+        last_sign = sign;
+        printf( "%5d %6s %6zu %10d %12d\n", t, inval ? "yes" : "-", zones.size(), changed,
+                flood_changed );
+    }
+    printf( "turns with a rebuilt reachability cache: %d of %d (sign flips only: an even\n"
+            "number of invalidations in one turn would hide; zones = fills since the last one)\n",
+            invalidated_turns, turns );
     clear_creatures();
 }
