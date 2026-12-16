@@ -45,7 +45,6 @@
 #include "item_components.h"
 #include "item_contents.h"
 #include "item_factory.h"
-#include "item_lookup_reference.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
 #include "itype.h"

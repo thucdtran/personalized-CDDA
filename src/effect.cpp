@@ -18,7 +18,6 @@
 #include "flag.h"
 #include "flexbuffer_json.h"
 #include "generic_factory.h"
-#include "item_lookup_reference.h"
 #include "json.h"
 #include "magic_enchantment.h"
 #include "messages.h"
@@ -75,10 +74,6 @@ void effect_types_changed()
 
 const effect_type *find_effect_type( const efftype_id &id )
 {
-    if( item_lookup_reference::use_reference ) {
-        const auto iter = effect_types.find( id );
-        return iter == effect_types.end() ? nullptr : &iter->second;
-    }
     const auto cached = effect_type_index.find( id );
     if( cached != effect_type_index.end() ) {
         return cached->second;

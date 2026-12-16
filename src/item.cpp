@@ -46,7 +46,6 @@
 #include "item_category.h"
 #include "item_factory.h"
 #include "item_group.h"
-#include "item_lookup_reference.h"
 #include "item_tname.h"
 #include "item_transformation.h"
 #include "item_wakeup.h"
@@ -2099,11 +2098,6 @@ int item::price_no_contents( bool practical, std::optional<int> price_override )
     return price;
 }
 
-namespace item_lookup_reference
-{
-bool use_reference = false;
-} // namespace item_lookup_reference
-
 namespace
 {
 // Whether items of type `t` have a MOD pocket, the only place gunmods live.
@@ -2192,20 +2186,9 @@ units::mass item::weight( bool include_contents, bool integral ) const
 
     // Gunmods only live in MOD pockets, so items whose type has none (most
     // items) skip both the multiplier walk and the sawn-off searches below.
-    // The reference path walks the pockets three times, as it originally did.
-    const bool reference = item_lookup_reference::use_reference;
     bool sawn_barrel = false;
     bool sawn_stock = false;
-    if( reference ) {
-        // if this is a gun apply all of its gunmods' weight multipliers
-        if( type->gun ) {
-            for( const item *mod : gunmods() ) {
-                ret_mul *= mod->type->gunmod->weight_multiplier;
-            }
-        }
-        sawn_barrel = gunmod_find( itype_barrel_small ) != nullptr;
-        sawn_stock = gunmod_find( itype_stock_none ) != nullptr;
-    } else if( type_has_mod_pocket( *type ) ) {
+    if( type_has_mod_pocket( *type ) ) {
         const std::vector<const item *> mods = gunmods();
         for( const item *mod : mods ) {
             // if this is a gun apply all of its gunmods' weight multipliers
@@ -2257,13 +2240,7 @@ units::mass item::weight( bool include_contents, bool integral ) const
 
     // if this is an ammo belt add the weight of any implicitly contained linkages
     if( type->magazine && type->magazine->linkage ) {
-        if( reference ) {
-            item links( *type->magazine->linkage );
-            links.charges = ammo_remaining( );
-            ret += links.weight();
-        } else {
-            ret += linkage_weight( *type->magazine->linkage, ammo_remaining() );
-        }
+        ret += linkage_weight( *type->magazine->linkage, ammo_remaining() );
     }
 
     // reduce weight for sawn-off barrel capped to the apportioned weight of the barrel
