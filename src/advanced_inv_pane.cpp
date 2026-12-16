@@ -110,16 +110,23 @@ static std::vector<std::vector<item_location>> item_list_to_stack(
     // Same result as comparing every pair: in list order, each item not
     // yet taken starts a stack and takes every later untaken item it
     // display-stacks with. Items that stack share display_stack_key(), so only
-    // later items with the same key are compared.
+    // later items with the same key are compared. Before that, a stack takes
+    // the untaken items right after its founder while they match: the
+    // all-pairs comparison takes those too, and a list of identical items then needs no
+    // keys at all. Keys are computed the first time such a run ends early.
     const std::vector<item *> items( item_list.begin(), item_list.end() );
     std::vector<size_t> keys;
-    keys.reserve( items.size() );
     std::unordered_map<size_t, std::vector<size_t>> by_key;
-    for( size_t i = 0; i < items.size(); ++i ) {
-        keys.push_back( items[i]->display_stack_key() );
-        by_key[keys.back()].push_back( i );
-    }
     std::vector<bool> taken( items.size(), false );
+    const auto build_keys = [&]() {
+        keys.resize( items.size(), 0 );
+        for( size_t i = 0; i < items.size(); ++i ) {
+            if( !taken[i] ) {
+                keys[i] = items[i]->display_stack_key();
+                by_key[keys[i]].push_back( i );
+            }
+        }
+    };
     std::vector<std::vector<item_location>> ret;
     for( size_t i = 0; i < items.size(); ++i ) {
         if( taken[i] ) {
@@ -132,10 +139,28 @@ static std::vector<std::vector<item_location>> item_list_to_stack(
             ret.push_back( item_stack );
             continue;
         }
-        for( const size_t j : by_key[keys[i]] ) {
-            if( j > i && !taken[j] && items[i]->display_stacked_with( *items[j] ) ) {
-                item_stack.emplace_back( parent, items[j] );
-                taken[j] = true;
+        size_t j = i + 1;
+        for( ; j < items.size(); ++j ) {
+            if( taken[j] ) {
+                continue;
+            }
+            if( !items[i]->display_stacked_with( *items[j] ) ) {
+                break;
+            }
+            item_stack.emplace_back( parent, items[j] );
+            taken[j] = true;
+        }
+        if( j < items.size() ) {
+            // items[j] does not match; look for later ones by key
+            if( keys.empty() ) {
+                build_keys();
+                keys[i] = items[i]->display_stack_key();
+            }
+            for( const size_t k : by_key[keys[i]] ) {
+                if( k > j && !taken[k] && items[i]->display_stacked_with( *items[k] ) ) {
+                    item_stack.emplace_back( parent, items[k] );
+                    taken[k] = true;
+                }
             }
         }
         ret.push_back( item_stack );

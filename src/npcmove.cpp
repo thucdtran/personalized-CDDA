@@ -6612,7 +6612,12 @@ std::vector<npc::scored_water_source> npc::find_nearby_water_sources() const
 {
     std::vector<scored_water_source> results;
     const map &here = get_map();
+    // the terrain test is pure and cheap; line of sight is not, and is only needed
+    // where there is water (same answers, same order)
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
+        if( !is_allowed_water_source( here.ter( p ).obj() ) ) {
+            continue;
+        }
         if( is_no_go_position( here.get_abs( p ) ) ) {
             continue;
         }
@@ -6662,7 +6667,19 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
         return w > 0.0f && will_eat( it ).success();
     };
 
+    // fitting.accept() is a pure test of the item; testing it before building the
+    // item_location, and skipping line of sight on tiles with no accepted item and no vehicle
+    // (nothing there could be added), gives the same results in the same order
+    const auto accepted = [&fitting]( const item & it ) {
+        return fitting.accept( it );
+    };
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
+        if( !here.veh_at( p ) ) {
+            const map_stack stack = here.i_at( p );
+            if( std::none_of( stack.begin(), stack.end(), accepted ) ) {
+                continue;
+            }
+        }
         if( is_no_go_position( here.get_abs( p ) ) ) {
             continue;
         }
@@ -6676,6 +6693,9 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
         // Ground items (need sees_some_items for visibility gate).
         if( here.sees_some_items( p, *this ) ) {
             for( item &it : here.i_at( p ) ) {
+                if( !fitting.accept( it ) ) {
+                    continue;
+                }
                 item_location loc( map_cursor( p ), &it );
                 if( score_item( loc ) ) {
                     results.push_back( { loc, rate_food( *this, it, want_hunger, want_quench ) } );
@@ -6727,7 +6747,18 @@ std::vector<npc::scored_item> npc::find_nearby_warm_clothing()
         may_use_source( loc, take_kind::whole );
     };
 
+    // as in find_nearby_food: get_warmth() > 0 is a pure test of the item and the
+    // first one score_clothing makes
+    const auto warm = []( const item & it ) {
+        return it.get_warmth() > 0;
+    };
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
+        if( !here.veh_at( p ) ) {
+            const map_stack stack = here.i_at( p );
+            if( std::none_of( stack.begin(), stack.end(), warm ) ) {
+                continue;
+            }
+        }
         if( is_no_go_position( here.get_abs( p ) ) ) {
             continue;
         }
@@ -6741,6 +6772,9 @@ std::vector<npc::scored_item> npc::find_nearby_warm_clothing()
         // Ground items.
         if( here.sees_some_items( p, *this ) ) {
             for( item &it : here.i_at( p ) ) {
+                if( !warm( it ) ) {
+                    continue;
+                }
                 item_location loc( map_cursor( p ), &it );
                 if( score_clothing( loc ) ) {
                     results.push_back( { loc, static_cast<float>( it.get_warmth() ) } );

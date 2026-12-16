@@ -1387,6 +1387,11 @@ struct inventory_column::add_index {
         std::unordered_map<const item *, std::vector<size_t>> by_front;
         std::unordered_map<size_t, std::vector<size_t>> by_key;
         size_t size = 0;
+        // The entry the last item entry joined or became, if it was the first
+        // with its key (by_key[hot_key].front()): an item entry that stacks with
+        // it has that key, so it joins it without computing its own key.
+        size_t hot = SIZE_MAX;
+        size_t hot_key = 0;
     };
     side shown;
     side hidden;
@@ -1475,13 +1480,15 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
         item_category const *entry_cat_ptr = entry.get_category_ptr();
         // Items that display-stack share display_stack_key(): comparing keys
         // first skips the costly checks below for entries that can't match.
-        entry_key = use_keys ? entry_front->display_stack_key() : 0;
-        const auto stacks_with_entry = [&entry_item, entry_cat_ptr, use_keys, entry_key,
+        // stacks_with_entry compares keys only once entry_key is set
+        bool key_known = false;
+        const auto stacks_with_entry = [&entry_item, entry_cat_ptr, use_keys, &entry_key, &key_known,
                      this]( const inventory_entry & e ) {
             if( !e.is_item() ) {
                 return false;
             }
-            if( use_keys && e.get_stack_key_item() != nullptr && e.get_stack_key() != entry_key ) {
+            if( use_keys && key_known && e.get_stack_key_item() != nullptr &&
+                e.get_stack_key() != entry_key ) {
                 return false;
             }
             item_location found_entry_item = e.locations.front();
@@ -1499,8 +1506,23 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
         // A charge-counted item display-stacks with nothing, so no entry can match.
         const bool never_stacks = use_keys && entry_front->count_by_charges();
         entries_t::iterator entry_with_loc = dest.end();
-        if( never_stacks ) {
-            // nothing to search
+        // display-stacking items share their type: skip the full check otherwise
+        const auto same_type = [entry_front]( const inventory_entry & e ) {
+            const item *front = e.get_stack_key_item();
+            return front != nullptr && front->typeId() == entry_front->typeId();
+        };
+        if( !never_stacks && indexed != nullptr && indexed->hot < dest.size() &&
+            same_type( dest[indexed->hot] ) && stacks_with_entry( dest[indexed->hot] ) ) {
+            // joins the first entry with its key, as the search below would
+            entry_key = indexed->hot_key;
+            key_known = true;
+            entry_with_loc = dest.begin() + indexed->hot;
+        } else if( use_keys ) {
+            entry_key = entry_front->display_stack_key();
+            key_known = true;
+        }
+        if( never_stacks || entry_with_loc != dest.end() ) {
+            // nothing (more) to search
         } else if( indexed != nullptr ) {
             const auto found = indexed->by_key.find( entry_key );
             if( found != indexed->by_key.end() ) {
@@ -1513,6 +1535,13 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
             }
         } else {
             entry_with_loc = std::find_if( dest.begin(), dest.end(), stacks_with_entry );
+        }
+        if( indexed != nullptr && !never_stacks ) {
+            const auto first = indexed->by_key.find( entry_key );
+            if( first != indexed->by_key.end() ) {
+                indexed->hot = first->second.front();
+                indexed->hot_key = entry_key;
+            }
         }
         if( entry_with_loc != dest.end() ) {
             std::vector<item_location> &locations = entry_with_loc->locations;
@@ -1528,8 +1557,13 @@ inventory_entry *inventory_column::add_entry( const inventory_entry &entry )
         add_index::side &side = hidden ? bulk_index->hidden : bulk_index->shown;
         if( use_keys && newent.get_stack_key_item() == entry_front ) {
             side.by_front[entry_front].push_back( dest.size() - 1 );
-            side.by_key[entry_key].push_back( dest.size() - 1 );
+            std::vector<size_t> &with_key = side.by_key[entry_key];
+            with_key.push_back( dest.size() - 1 );
             side.size = dest.size();
+            if( !entry_front->count_by_charges() ) {
+                side.hot = with_key.front();
+                side.hot_key = entry_key;
+            }
         } else if( newent.is_item() ) {
             bulk_index.reset(); // can't index this entry: back to plain searches
         } else {

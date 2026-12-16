@@ -277,15 +277,24 @@ advanced_inv_area::itemstack advanced_inv_area::i_stacked( T items )
     advanced_inv_area::itemstack stacks;
     // display_stack_key -> indices of stacks with that key, ascending
     std::unordered_map<size_t, std::vector<int>> cache;
+    // The stack the previous item went to was the first with its key: an item
+    // that display-stacks with that stack's founder has the same key, so it
+    // joins that stack (the first candidate) without computing its own key.
+    // This keeps runs of identical items as cheap as the original type-indexed search.
+    int hot = -1;
     for( item &elem : items ) {
-        std::vector<int> &candidates = cache[elem.display_stack_key()];
-        bool got_stacked = false;
         // Charge-counted items never display-stack (a type property: every
         // candidate of this type is charge-counted too, other types never match).
         if( elem.count_by_charges() ) {
             stacks.push_back( { &elem } );
             continue;
         }
+        if( hot >= 0 && stacks[hot].front()->display_stacked_with( elem ) ) {
+            stacks[hot].push_back( &elem );
+            continue;
+        }
+        std::vector<int> &candidates = cache[elem.display_stack_key()];
+        bool got_stacked = false;
         for( const int idx : candidates ) {
             for( item *it : stacks[idx] ) {
                 if( it->display_stacked_with( elem ) ) {
@@ -302,6 +311,7 @@ advanced_inv_area::itemstack advanced_inv_area::i_stacked( T items )
             candidates.push_back( static_cast<int>( stacks.size() ) );
             stacks.push_back( { &elem } );
         }
+        hot = candidates.front();
     }
     return stacks;
 }
