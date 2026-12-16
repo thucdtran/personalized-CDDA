@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -34,6 +35,7 @@
 #include "map.h"
 #include "map_helpers.h"
 #include "map_helpers_tests.h"
+#include "options_helpers.h"
 #include "perf.h"
 #include "player_activity.h"
 #include "player_helpers.h"
@@ -47,13 +49,25 @@
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_crowbar( "crowbar" );
 static const itype_id itype_rock( "rock" );
-static const itype_id itype_sledge( "sledge" );
+static const itype_id itype_sledge( "hammer_sledge" );
 static const itype_id itype_debug_backpack( "debug_backpack" );
 static const itype_id itype_welding_rod_steel( "welding_rod_steel" );
 static const itype_id itype_seasoning_salt( "seasoning_salt" );
 static const itype_id itype_box_medium_wood( "box_medium_wood" );
 
 static const mtype_id mon_zombie( "mon_zombie" );
+
+static const itype_id itype_jeans( "jeans" );
+static const itype_id itype_tshirt( "tshirt" );
+static const itype_id itype_socks( "socks" );
+static const itype_id itype_can_beans( "can_beans" );
+static const itype_id itype_scrap( "scrap" );
+static const itype_id itype_glass_shard( "glass_shard" );
+static const itype_id itype_bottle_plastic( "bottle_plastic" );
+
+static const ter_str_id ter_t_wall( "t_wall" );
+static const furn_str_id furn_f_fireplace( "f_fireplace" );
+static const field_type_str_id field_fd_fire( "fd_fire" );
 
 namespace
 {
@@ -117,7 +131,8 @@ void print_row( const turn_stats &s )
 
 void write_timer_report( const std::string &label )
 {
-    const std::string report = cata_timer::stats_report( 1.0 );
+    const char *pct = std::getenv( "CATA_PERF_MIN_PCT" );
+    const std::string report = cata_timer::stats_report( pct ? std::atof( pct ) : 1.0 );
     if( const char *dir = std::getenv( "CATA_PERF_REPORT_DIR" ) ) {
         std::string fname = label;
         std::replace_if( fname.begin(), fname.end(), []( char c ) {
@@ -144,6 +159,10 @@ std::vector<double> run_game_turns_until_idle( int max_turns, bool &finished )
             finished = true;
             break;
         }
+        // Long pulps drain stamina, and the "You struggle to continue" uilist
+        // can't run in test mode. Keep stamina full: it skips that prompt and
+        // the wait_stamina breaks, but not the per-turn world work we time.
+        u.set_stamina( u.get_stamina_max() );
         const auto start = std::chrono::steady_clock::now();
         try {
             g->do_turn();
@@ -161,12 +180,20 @@ std::vector<double> run_game_turns_until_idle( int max_turns, bool &finished )
     return ms;
 }
 
+// Follows the suite's scene setup (see vision_benchmark_test.cpp), plus the
+// gamemode that game::start_game() would create: game::do_turn() calls
+// gamemode->per_turn() and the test harness never starts a game.
 void setup_world()
 {
-    clear_map_without_vision();
+    g->ensure_gamemode();
     clear_avatar();
+    clear_map_without_vision();
+    clear_vehicles();
     set_time_to_day();
-    get_avatar().setpos( get_map(), tripoint_bub_ms( 60, 60, 0 ) );
+    g->place_player( tripoint_bub_ms( 60, 60, 0 ) );
+    // placing the avatar can load monsters, and safe mode would stop activities
+    clear_creatures();
+    g->set_safe_mode( SAFE_MODE_OFF );
     get_map().build_map_cache( 0, true );
 }
 
@@ -180,12 +207,34 @@ void arm_avatar( const itype_id &weapon )
     u.set_stored_kcal( 120000 );
 }
 
-void place_corpses( const tripoint_bub_ms &pos, int count )
+// Items on a tile, counting everything nested inside (corpse contents, pockets).
+int count_items_deep( const tripoint_bub_ms &pos )
+{
+    int n = 0;
+    for( item &it : get_map().i_at( pos ) ) {
+        n += 1 + static_cast<int>( it.all_items_ptr().size() );
+    }
+    return n;
+}
+
+// killed = false: bare corpses from item::make_corpse (nothing inside).
+// killed = true: spawn a real zombie on the tile and kill it, the way the game
+// does (monster::die), so the corpse carries its clothing, the gear nested in
+// that clothing, and its dissectables, and splatter lands around it.
+// Returns the number of items on the tile, nested ones included.
+int place_corpses( const tripoint_bub_ms &pos, int count, bool killed = true )
 {
     map &here = get_map();
     for( int i = 0; i < count; ++i ) {
-        here.add_item( pos, item::make_corpse( mon_zombie, calendar::turn ) );
+        if( killed ) {
+            monster &zed = spawn_test_monster( "mon_zombie", pos, true );
+            zed.die( &here, nullptr );
+            g->cleanup_dead();
+        } else {
+            here.add_item( pos, item::make_corpse( mon_zombie, calendar::turn ) );
+        }
     }
+    return count_items_deep( pos );
 }
 
 // Scatter `count` mundane items over the tiles around `center` (radius r).
@@ -206,24 +255,25 @@ void place_clutter( const tripoint_bub_ms &center, int count, int r )
 }
 
 turn_stats run_pulp( const std::string &label, int corpses, const itype_id &weapon,
-                     int clutter_items, int max_turns )
+                     int clutter_items, int max_turns, bool killed = true )
 {
     setup_world();
     arm_avatar( weapon );
     avatar &u = get_avatar();
     map &here = get_map();
     const tripoint_bub_ms pile = u.pos_bub() + tripoint::east;
-    place_corpses( pile, corpses );
+    const int pile_items = place_corpses( pile, corpses, killed );
     if( clutter_items > 0 ) {
         place_clutter( u.pos_bub(), clutter_items, 6 );
     }
     u.assign_activity( pulp_activity_actor( here.get_abs( pile ) ) );
 
+    const std::string full_label = string_format( "%s [%d on pile]", label, pile_items );
     cata_timer::reset_stats();
     bool finished = false;
     const std::vector<double> ms = run_game_turns_until_idle( max_turns, finished );
-    write_timer_report( label );
-    return summarize( label, ms, finished );
+    write_timer_report( full_label );
+    return summarize( full_label, ms, finished );
 }
 
 int max_turns_from_env( int fallback )
@@ -243,11 +293,13 @@ TEST_CASE( "perf_pulp_pile_scaling", "[.][perf][pulp]" )
     const int max_turns = max_turns_from_env( 20000 );
     print_header();
     for( int n : { 1, 5, 20, 50 } ) {
-        print_row( run_pulp( string_format( "pulp %d zombie corpses (sledge)", n ), n, itype_sledge, 0,
-                             max_turns ) );
+        print_row( run_pulp( string_format( "pulp %d bare corpses (sledge)", n ), n, itype_sledge, 0,
+                             max_turns, false ) );
+        print_row( run_pulp( string_format( "pulp %d killed zeds (sledge)", n ), n, itype_sledge, 0,
+                             max_turns, true ) );
     }
     for( int n : { 1, 20 } ) {
-        print_row( run_pulp( string_format( "pulp %d zombie corpses (unarmed)", n ), n,
+        print_row( run_pulp( string_format( "pulp %d killed zeds (unarmed)", n ), n,
                              itype_id::NULL_ID(), 0, max_turns ) );
     }
 }
@@ -660,4 +712,193 @@ TEST_CASE( "perf_issue_89633_boxes", "[.][perf][items][issue]" )
     print_probe( loose );
     print_probe( boxed );
     print_probe( rebuild );
+}
+
+namespace
+{
+
+constexpr int base_radius = 10; // walls at this Chebyshev distance from the avatar
+
+struct base_scene {
+    std::string label;
+    int base_items = 0;      // clutter spread over the base floor
+    bool killed = true;      // pile/scatter corpses from real zombie deaths (with gear)
+    int scattered = 0;       // extra corpses lying around the base
+    bool fire = false;       // a lit fireplace with fuel, 4 tiles west
+    int zombies_outside = 0; // live zombies beyond the walls
+    bool night = false;
+    int remote_corpses = 0;  // corpses spread over the whole loaded map
+    int stashes = 0;         // item stashes in other areas of the map
+    int stash_items = 0;     // items per stash
+};
+
+// deterministic scatter over the loaded map (MAPSIZE_X == 132), avoiding the base
+tripoint_bub_ms remote_spot( const tripoint_bub_ms &c, int i )
+{
+    for( int k = 0; ; ++k ) {
+        const int x = 4 + ( ( i + k ) * 37 + 11 ) % ( MAPSIZE_X - 8 );
+        const int y = 4 + ( ( i + k ) * 53 + 29 ) % ( MAPSIZE_Y - 8 );
+        const tripoint_bub_ms p( x, y, c.z() );
+        if( std::max( std::abs( p.x() - c.x() ), std::abs( p.y() - c.y() ) ) > base_radius + 1 ) {
+            return p;
+        }
+    }
+}
+
+
+// The user's case: a walled base full of stuff, a pile of ~10 corpses next to
+// the avatar plus more scattered, a fire nearby and a few zombies around, then
+// pulp the pile. Each factor can be switched off to see which ones (and which
+// pairs) make the turn expensive.
+turn_stats run_base_scene( const base_scene &sc, int max_turns )
+{
+    setup_world();
+    arm_avatar( itype_sledge );
+    avatar &u = get_avatar();
+    map &here = get_map();
+    const tripoint_bub_ms c = u.pos_bub();
+    const tripoint_bub_ms pile = c + tripoint::east;
+    const tripoint_bub_ms hearth = c + tripoint( -4, 0, 0 );
+
+    for( int dx = -base_radius; dx <= base_radius; ++dx ) {
+        for( int dy = -base_radius; dy <= base_radius; ++dy ) {
+            if( std::max( std::abs( dx ), std::abs( dy ) ) == base_radius ) {
+                here.ter_set( c + tripoint( dx, dy, 0 ), ter_t_wall );
+            }
+        }
+    }
+
+    // base clutter over the interior, never on the avatar, pile or hearth
+    const itype_id kinds[] = { itype_2x4, itype_rock, itype_crowbar, itype_jeans, itype_tshirt,
+                               itype_socks, itype_can_beans, itype_scrap, itype_glass_shard,
+                               itype_bottle_plastic
+                             };
+    const int r = base_radius - 1;
+    const int side = 2 * r + 1;
+    int placed = 0;
+    for( int i = 0; placed < sc.base_items; ++i ) {
+        const tripoint_bub_ms p = c + tripoint( ( i % side ) - r, ( ( i / side ) % side ) - r, 0 );
+        if( p == c || p == pile || p == hearth ) {
+            continue;
+        }
+        here.add_item( p, item( kinds[placed % 10] ) );
+        ++placed;
+    }
+
+    const int pile_items = place_corpses( pile, 10, sc.killed );
+    for( int i = 0; i < sc.scattered; ++i ) {
+        // deterministic spots spread over the floor, away from the pile
+        const tripoint_bub_ms p = c + tripoint( ( i * 7 ) % side - r, ( i * 5 + 3 ) % side - r, 0 );
+        if( p == c || p == pile || p == hearth ) {
+            continue;
+        }
+        place_corpses( p, 1, sc.killed );
+    }
+
+    if( sc.fire ) {
+        here.furn_set( hearth, furn_f_fireplace );
+        for( int i = 0; i < 10; ++i ) {
+            here.add_item( hearth, item( itype_2x4 ) );
+        }
+        here.add_field( hearth, field_fd_fire, 2 );
+    }
+
+    for( int i = 0; i < sc.remote_corpses; ++i ) {
+        place_corpses( remote_spot( c, i ), 1, sc.killed );
+    }
+    // stashes: 7x7 storage areas in other parts of the map (other buildings,
+    // a vehicle dump, a farm shed...), centred on fixed spots
+    const point stash_centres[] = { { 20, 20 }, { 110, 22 }, { 22, 108 }, { 108, 110 }, { 64, 118 }, { 118, 64 }, { 14, 64 }, { 64, 14 } };
+    for( int k = 0; k < sc.stashes; ++k ) {
+        const tripoint_bub_ms sc_c( stash_centres[k % 8].x, stash_centres[k % 8].y, c.z() );
+        for( int i = 0; i < sc.stash_items; ++i ) {
+            const tripoint_bub_ms p = sc_c + tripoint( i % 7 - 3, ( i / 7 ) % 7 - 3, 0 );
+            here.add_item( p, item( kinds[( i + k ) % 10] ) );
+        }
+    }
+
+    const tripoint offsets[] = { { 14, 3, 0 }, { -14, -2, 0 }, { 2, 14, 0 }, { -3, -14, 0 } };
+    for( int i = 0; i < sc.zombies_outside; ++i ) {
+        spawn_test_monster( "mon_zombie", c + offsets[i % 4] + tripoint( 0, i / 4, 0 ), true );
+    }
+
+    if( sc.night ) {
+        calendar::turn = calendar::turn_zero + 1_days + 22_hours;
+        g->reset_light_level();
+    }
+    here.build_map_cache( 0, true );
+
+    u.assign_activity( pulp_activity_actor( here.get_abs( pile ) ) );
+    const std::string label = string_format( "%s [%d on pile]", sc.label, pile_items );
+    cata_timer::reset_stats();
+    bool finished = false;
+    const std::vector<double> ms = run_game_turns_until_idle( max_turns, finished );
+    write_timer_report( label );
+    return summarize( label, ms, finished );
+}
+
+} // namespace
+
+// Ablation of the user's stutter case. Columns are per game turn while pulping
+// a 10-corpse pile; "done" is whether the pile was finished within max_turns.
+TEST_CASE( "perf_base_pulp_composite", "[.][perf][pulp][base]" )
+{
+    const int max_turns = max_turns_from_env( 1500 );
+    const int items = 20000;
+    std::vector<base_scene> scenes = {
+        { "pile only, bare corpses", 0, false, 0, false, 0, false },
+        { "pile only, killed zeds", 0, true, 0, false, 0, false },
+        { "+ 20k base items", items, true, 0, false, 0, false },
+        { "+ 15 scattered corpses", 0, true, 15, false, 0, false },
+        { "+ fire", 0, true, 0, true, 0, false },
+        { "+ 4 zeds outside", 0, true, 0, false, 4, false },
+        { "items + fire", items, true, 0, true, 0, false },
+        { "items + corpses", items, true, 15, false, 0, false },
+        { "everything (day)", items, true, 15, true, 4, false },
+        { "everything (night)", items, true, 15, true, 4, true },
+        { "distributed: 100 corpses over map", 0, true, 0, false, 0, false, 100, 0, 0 },
+        { "distributed: 8 stashes x 5k items", 0, true, 0, false, 0, false, 0, 8, 5000 },
+        { "distributed: corpses + stashes", 0, true, 0, false, 0, false, 100, 8, 5000 },
+        { "distributed + everything (day)", items, true, 15, true, 4, false, 100, 8, 5000 },
+        { "distributed + everything (night)", items, true, 15, true, 4, true, 100, 8, 5000 },
+    };
+    // Autosave is a separate, real-time-gated hitch (see perf_save_cost); keep
+    // it out of the per-turn numbers unless asked for.
+    const bool autosave = std::getenv( "CATA_PERF_AUTOSAVE" ) != nullptr;
+    override_option no_autosave( "AUTOSAVE", autosave ? "true" : "false" );
+    if( const char *only = std::getenv( "CATA_PERF_SCENE" ) ) {
+        scenes.erase( std::remove_if( scenes.begin(), scenes.end(), [only]( const base_scene & sc ) {
+            return sc.label.find( only ) == std::string::npos;
+        } ), scenes.end() );
+    }
+    print_header();
+    for( const base_scene &sc : scenes ) {
+        print_row( run_base_scene( sc, max_turns ) );
+    }
+}
+
+// Autosave runs at most every AUTOSAVE_MINUTES real minutes (default 5) and
+// stalls the game while it writes. How does one save scale with stuff around?
+TEST_CASE( "perf_save_cost", "[.][perf][save]" )
+{
+    printf( "\n%-44s %10s %10s %10s\n", "scene", "save 1 ms", "save 2 ms", "save 3 ms" );
+    for( int items : { 0, 20000, 60000 } ) {
+        base_scene sc;
+        sc.label = string_format( "%d items over base + stashes", items );
+        sc.base_items = items / 2;
+        sc.stashes = 8;
+        sc.stash_items = items / 16;
+        sc.scattered = 15;
+        sc.remote_corpses = 100;
+        override_option no_autosave( "AUTOSAVE", "false" );
+        run_base_scene( sc, 1 );
+        double t[3];
+        for( double &v : t ) {
+            const auto start = std::chrono::steady_clock::now();
+            g->save();
+            v = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
+        }
+        printf( "%-44s %10.1f %10.1f %10.1f\n", sc.label.c_str(), t[0], t[1], t[2] );
+        fflush( stdout );
+    }
 }

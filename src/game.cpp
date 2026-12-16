@@ -7419,6 +7419,13 @@ bool game::check_safe_mode_allowed( bool repeat_safe_mode_warnings )
     return false;
 }
 
+void game::ensure_gamemode()
+{
+    if( !gamemode ) {
+        gamemode = std::make_unique<special_game>();
+    }
+}
+
 void game::set_safe_mode( safe_mode_type mode )
 {
     safe_mode = mode;

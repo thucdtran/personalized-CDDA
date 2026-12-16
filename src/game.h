@@ -918,6 +918,9 @@ class game
          */
         bool check_safe_mode_allowed( bool repeat_safe_mode_warnings = true );
         void set_safe_mode( safe_mode_type mode );
+        // installs the default game mode if none is set, as start_game() does;
+        // for harnesses that drive do_turn() without starting a game
+        void ensure_gamemode();
 
         /** open appliance interaction screen */
         void exam_appliance( vehicle &veh, const point_rel_ms &cp = point_rel_ms::zero );
