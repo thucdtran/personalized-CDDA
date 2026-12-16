@@ -216,6 +216,22 @@ std::pair<tripoint_bub_ms, maptile> map::maptile_has_bounds( const tripoint_bub_
 
 std::array<std::pair<tripoint_bub_ms, maptile>, 8> map::get_neighbors( const tripoint_bub_ms &p )
 {
+    // When the 3x3 block around p lies inside one submap (100 of a submap's
+    // 144 tiles), every neighbor is maptile_at_internal() on p's submap:
+    // look that submap up once instead of eight times. Same tiles.
+    if( fire_fast_paths::enabled ) {
+        const int lx = p.x() % SEEX;
+        const int ly = p.y() % SEEY;
+        if( p.x() > 0 && p.y() > 0 && p.x() < SEEX * my_MAPSIZE - 1 && p.y() < SEEY * my_MAPSIZE - 1 &&
+            lx >= 1 && lx <= SEEX - 2 && ly >= 1 && ly <= SEEY - 2 ) {
+            submap *const sm = get_submap_at( p );
+            const auto at = [&]( const size_t i ) -> std::pair<tripoint_bub_ms, maptile> {
+                const tripoint &d = eight_horizontal_neighbors[i];
+                return { p + d, maptile( sm, point_sm_ms( lx + d.x, ly + d.y ) ) };
+            };
+            return { { at( 0 ), at( 1 ), at( 2 ), at( 3 ), at( 4 ), at( 5 ), at( 6 ), at( 7 ) } };
+        }
+    }
     // Find out which edges are in the bubble
     // Where possible, do just one bounds check for all the neighbors
     const bool west = p.x() > 0;
@@ -1200,7 +1216,12 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
             }
         }
 
-        here.spawn_items( p, new_content );
+        // spawn_items() with nothing to spawn has no effect (no rolls, no
+        // state change), but it costs two terrain flag lookups and an
+        // add_items_batch scope per burning tile per turn
+        if( !new_content.empty() || !fire_fast_paths::enabled ) {
+            here.spawn_items( p, new_content );
+        }
         smoke = roll_remainder( frd.smoke_produced );
         time_added = 1_turns * roll_remainder( frd.fuel_produced );
     }

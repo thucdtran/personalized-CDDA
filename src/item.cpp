@@ -37,6 +37,7 @@
 #include "faction.h"
 #include "fault.h"
 #include "field_type.h"
+#include "fire_burn.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
@@ -2379,6 +2380,24 @@ units::volume item::collapsed_volume_delta() const
 units::volume item::corpse_volume( const mtype *corpse ) const
 {
     units::volume corpse_volume = corpse->volume;
+    // These flags are all in the hot set: if none of their bits is set, the
+    // item has none of them (has_flag would say no to each).
+    constexpr uint64_t size_flags = static_cast<uint64_t>( hot_flag_bit::QUARTERED ) |
+                                    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS ) |
+                                    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS_FAILED ) |
+                                    static_cast<uint64_t>( hot_flag_bit::GIBBED ) |
+                                    static_cast<uint64_t>( hot_flag_bit::SKINNED );
+    if( fire_fast_paths::enabled && ( combined_hot_flags() & size_flags ) == 0 ) {
+        // the rest of the function with every flag test false
+        if( corpse_volume > MAX_ITEM_VOLUME ) {
+            corpse_volume = MAX_ITEM_VOLUME;
+        }
+        if( corpse_volume > 0_ml ) {
+            return corpse_volume;
+        }
+        debugmsg( "invalid monster volume for corpse of %s", corpse->id.str() );
+        return 0_ml;
+    }
     if( has_flag( flag_QUARTERED ) ) {
         corpse_volume *= 0.25;
     }
@@ -4141,13 +4160,16 @@ void item::set_item_specific_energy( const units::specific_energy &new_specific_
     reset_temp_check();
 }
 
-units::specific_energy item::get_specific_energy_from_temperature( const units::temperature
-        &new_temperature ) const
+namespace
 {
-    const float specific_heat_liquid = get_specific_heat_liquid(); // J/g K
-    const float specific_heat_solid = get_specific_heat_solid(); // J/g K
-    const float latent_heat = get_latent_heat(); // J/g
-    const float freezing_temperature = units::to_kelvin( get_freeze_point() );
+// get_specific_energy_from_temperature()'s arithmetic, given the item's
+// thermal properties (shared with item::heat_up's fast path, so both give
+// bit-identical results)
+units::specific_energy specific_energy_at( const units::temperature &new_temperature,
+        const float specific_heat_liquid, const float specific_heat_solid, const float latent_heat,
+        const units::temperature &freeze_point )
+{
+    const float freezing_temperature = units::to_kelvin( freeze_point );
     // Energy that the item would have if it was completely solid at freezing temperature
     const float completely_frozen_energy = specific_heat_solid * freezing_temperature;
     // Energy that the item would have if it was completely liquid at freezing temperature
@@ -4161,6 +4183,14 @@ units::specific_energy item::get_specific_energy_from_temperature( const units::
                               ( units::to_kelvin( new_temperature ) - freezing_temperature );
     }
     return units::from_joule_per_gram( new_specific_energy );
+}
+} // namespace
+
+units::specific_energy item::get_specific_energy_from_temperature( const units::temperature
+        &new_temperature ) const
+{
+    return specific_energy_at( new_temperature, get_specific_heat_liquid(), get_specific_heat_solid(),
+                               get_latent_heat(), get_freeze_point() );
 }
 
 void item::set_item_temperature( units::temperature new_temperature )
@@ -4641,15 +4671,40 @@ float item::get_item_thermal_energy() const
 
 void item::heat_up()
 {
-    unset_flag( flag_COLD );
-    unset_flag( flag_FROZEN );
-    unset_flag( flag_SHREDDED );
+    if( !fire_fast_paths::enabled ) {
+        unset_flag( flag_COLD );
+        unset_flag( flag_FROZEN );
+        unset_flag( flag_SHREDDED );
+    } else {
+        // What the three unset_flag() calls do, with one prefix/suffix cache
+        // rebuild instead of three: each rebuild starts from scratch and reads
+        // only the item's flags, so only the last one decides the caches.
+        // (A burning corpse or food item is heated up every turn.)
+        for( const flag_id &f : {
+                 flag_COLD, flag_FROZEN, flag_SHREDDED
+             } ) {
+            item_tags.erase( f );
+            hot_flags_own &= ~hot_bit_for( f );
+        }
+        update_prefix_suffix_flags();
+        requires_tags_processing = true;
+    }
     set_flag( flag_HOT );
     current_phase = type->phase;
     // Set item temperature to 60 C (333.15 K, 122 F)
     // Also set the energy to match
     temperature = units::from_celsius( 60 );
-    specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
+    const std::map<material_id, int> &mats = made_of();
+    if( !fire_fast_paths::enabled || is_comestible() || mats.empty() ) {
+        specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
+    } else {
+        // The getters read the first of made_of_types(), a vector built from
+        // made_of() on each of four calls; read made_of()'s first material.
+        const material_type &mat = mats.begin()->first.obj();
+        specific_energy = specific_energy_at( units::from_celsius( 60 ), mat.specific_heat_liquid(),
+                                              mat.specific_heat_solid(), mat.latent_heat(),
+                                              units::from_celsius( mat.freeze_point() ) );
+    }
 
     reset_temp_check();
 }
