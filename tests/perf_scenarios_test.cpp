@@ -34,6 +34,8 @@
 #include "inventory_ui.h"
 #include "item.h"
 #include "item_location.h"
+#include "item_lookup_reference.h"
+#include "item_pocket.h"
 #include "item_wakeup.h"
 #include "map.h"
 #include "map_helpers.h"
@@ -1261,3 +1263,200 @@ TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
         }
     }
 }
+
+namespace
+{
+
+const itype_id itype_backpack_lk( "backpack" );
+const itype_id itype_shotgun_d_lk( "shotgun_d" );
+const itype_id itype_barrel_small_lk( "barrel_small" );
+const itype_id itype_stock_none_lk( "stock_none" );
+const itype_id itype_belt223_lk( "belt223" );
+const itype_id itype_water_clean_lk( "water_clean" );
+
+// One item of a burning base, cycling through the shapes that make weight()
+// and the other per-item lookups take their different paths.
+item base_item( int n )
+{
+    const itype_id loose[] = { itype_2x4, itype_rock, itype_crowbar, itype_jeans, itype_tshirt,
+                               itype_socks, itype_can_beans, itype_scrap, itype_glass_shard
+                             };
+    switch( n % 6 ) {
+        case 0: {
+            // a packed backpack: nested containers, a sealed liquid
+            item pack( itype_backpack_lk );
+            pack.put_in( item( itype_jeans ), pocket_type::CONTAINER );
+            pack.put_in( item( itype_can_beans ), pocket_type::CONTAINER );
+            item bottle( itype_bottle_plastic );
+            bottle.put_in( item( itype_water_clean_lk, calendar::turn, 2 ), pocket_type::CONTAINER );
+            pack.put_in( bottle, pocket_type::CONTAINER );
+            return pack;
+        }
+        case 1: {
+            item gun( itype_shotgun_d_lk );
+            if( n % 12 == 1 ) {
+                gun.put_in( item( itype_stock_none_lk ), pocket_type::MOD );
+                gun.put_in( item( itype_barrel_small_lk ), pocket_type::MOD );
+            }
+            return gun;
+        }
+        case 2: {
+            item belt( itype_belt223_lk );
+            belt.ammo_set( belt.ammo_default() );
+            return belt;
+        }
+        default:
+            return item( loose[n % 9] );
+    }
+}
+
+void place_base( const tripoint_bub_ms &corner, int w, int h, int per_tile, bool burning,
+                 int corpse_every )
+{
+    map &here = get_map();
+    int n = 0;
+    for( int dx = 0; dx < w; ++dx ) {
+        for( int dy = 0; dy < h; ++dy ) {
+            const tripoint_bub_ms p = corner + tripoint( dx, dy, 0 );
+            for( int i = 0; i < per_tile; ++i ) {
+                here.add_item( p, base_item( n++ ) );
+            }
+            if( corpse_every > 0 && ( dx * h + dy ) % corpse_every == 0 ) {
+                place_corpses( p, 1, true );
+            }
+            if( burning ) {
+                here.add_field( p, field_fd_fire, 2 );
+            }
+        }
+    }
+}
+
+} // namespace
+
+// A burning base: a 20x20 block alight over packed backpacks, guns (some
+// sawn-off), full ammo belts, loose clutter and zombie corpses, next to an
+// unburnt 20x20 stockpile of the same. Reports full-turn cost while waiting,
+// and the cost of the repeated per-item lookups this profile is about.
+// CATA_PERF_BASE_PER_TILE (default 6) items per tile, CATA_PERF_BASE_TURNS (50).
+TEST_CASE( "perf_burning_base_lookups", "[.][perf][fire][lookups]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int per_tile = std::getenv( "CATA_PERF_BASE_PER_TILE" ) ?
+                         std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_PER_TILE" ) ) ) : 6;
+    const int turns = std::getenv( "CATA_PERF_BASE_TURNS" ) ?
+                      std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_TURNS" ) ) ) : 50;
+    setup_world();
+    calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+    avatar &u = get_avatar();
+    map &here = get_map();
+    const tripoint_bub_ms c = u.pos_bub();
+    const tripoint_bub_ms fire_corner = c + tripoint( 12, -10, 0 );
+    const tripoint_bub_ms stock_corner = c + tripoint( -32, -10, 0 );
+    place_base( fire_corner, 20, 20, per_tile, true, 4 );
+    place_base( stock_corner, 20, 20, per_tile, false, 4 );
+    here.build_map_cache( 0, true );
+
+    // lookup microbenchmarks over every top-level item of both blocks
+    std::vector<item *> all;
+    for( const tripoint_bub_ms &corner : { fire_corner, stock_corner } ) {
+        for( int dx = 0; dx < 20; ++dx ) {
+            for( int dy = 0; dy < 20; ++dy ) {
+                for( item &it : here.i_at( corner + tripoint( dx, dy, 0 ) ) ) {
+                    all.push_back( &it );
+                }
+            }
+        }
+    }
+    // Each lookup timed on the reference (original) and fast paths in the same
+    // process over the same items, interleaved, best of 7 rounds of 10 passes.
+    const auto time_pass = [&]( const std::function<int64_t( const item & )> &f, int64_t &sink ) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for( int r = 0; r < 10; ++r ) {
+            for( const item *it : all ) {
+                sink += f( *it );
+            }
+        }
+        return std::chrono::duration<double, std::micro>( std::chrono::steady_clock::now() -
+                t0 ).count() / 10;
+    };
+    const auto bench = [&]( const char *name, const std::function<int64_t( const item & )> &f ) {
+        double best[2] = { 1e300, 1e300 };
+        int64_t sums[2] = { 0, 0 };
+        for( int round = 0; round < 7; ++round ) {
+            for( int mode = 0; mode < 2; ++mode ) {
+                item_lookup_reference::scope sc( mode == 0 );
+                int64_t sink = 0;
+                best[mode] = std::min( best[mode], time_pass( f, sink ) );
+                sums[mode] = sink;
+            }
+        }
+        printf( "%-20s ref %9.1f us/pass %7.1f ns/item | fast %9.1f us/pass %7.1f ns/item | x%.2f %s\n",
+                name, best[0], best[0] * 1000.0 / all.size(), best[1], best[1] * 1000.0 / all.size(),
+                best[0] / best[1], sums[0] == sums[1] ? "same" : "DIFFERENT" );
+    };
+    printf( "\n%zu top-level items, %d per tile\n", all.size(), per_tile );
+    bench( "weight(true)", []( const item & it ) {
+        return static_cast<int64_t>( to_milligram( it.weight() ) );
+    } );
+    bench( "weight(false)", []( const item & it ) {
+        return static_cast<int64_t>( to_milligram( it.weight( false ) ) );
+    } );
+    bench( "get_var(gun_heat)", []( const item & it ) {
+        return static_cast<int64_t>( it.get_var( "gun_heat", 0.0 ) );
+    } );
+    bench( "processing_speed", []( const item & it ) {
+        return static_cast<int64_t>( it.processing_speed() );
+    } );
+    bench( "has_temperature", []( const item & it ) {
+        return static_cast<int64_t>( it.has_temperature() );
+    } );
+
+    // effect flag queries (Creature::has_effect_with_flag -> effect_type lookup)
+    // on an avatar carrying a dozen effects
+    {
+        const char *effs[] = { "bleed", "debugged", "intensified", "max_effected", "drunk", "high",
+                               "pkill1", "took_prozac", "cold", "hot", "wet", "bandaged"
+                             };
+        for( const char *e : effs ) {
+            const efftype_id id( e );
+            if( id.is_valid() ) {
+                u.add_effect( id, 1_hours );
+            }
+        }
+        const flag_id flags[] = { flag_id( "GRAB" ), flag_id( "GRAB_FILTER" ), flag_id( "LEVITATION" ),
+                                  flag_id( "INVISIBLE" ), flag_id( "BLIND" ), flag_id( "CANNOT_MOVE" )
+                                };
+        double best[2] = { 1e300, 1e300 };
+        int hits[2] = { 0, 0 };
+        const int calls = 200000;
+        for( int round = 0; round < 7; ++round ) {
+            for( int mode = 0; mode < 2; ++mode ) {
+                item_lookup_reference::scope sc( mode == 0 );
+                int hit = 0;
+                const auto t0 = std::chrono::steady_clock::now();
+                for( int i = 0; i < calls; ++i ) {
+                    hit += u.has_effect_with_flag( flags[i % 6] ) ? 1 : 0;
+                }
+                best[mode] = std::min( best[mode], std::chrono::duration<double, std::nano>(
+                                           std::chrono::steady_clock::now() - t0 ).count() / calls );
+                hits[mode] = hit;
+            }
+        }
+        printf( "has_effect_with_flag (%zu effects) ref %.1f ns/call | fast %.1f ns/call | x%.2f %s\n",
+                u.get_effects().size(), best[0], best[1], best[0] / best[1],
+                hits[0] == hits[1] ? "same" : "DIFFERENT" );
+        u.clear_effects();
+    }
+
+    // CATA_PERF_LOOKUP_REFERENCE=1 runs the turns on the reference paths
+    item_lookup_reference::scope turns_mode( std::getenv( "CATA_PERF_LOOKUP_REFERENCE" ) != nullptr );
+    u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
+    bool finished = false;
+    const std::vector<double> ms = run_game_turns_until_idle( turns + 5, finished );
+    const turn_stats s = summarize( "burning base", ms, finished );
+    printf( "burning base (%d/tile, %s paths): turns %d mean %.3f ms p50 %.3f max %.3f\n", per_tile,
+            item_lookup_reference::use_reference ? "reference" : "fast", s.turns, s.mean_ms, s.p50_ms,
+            s.max_ms );
+    fflush( stdout );
+}
+
