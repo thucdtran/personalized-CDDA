@@ -4,11 +4,14 @@
 // false is the old path).
 
 #include <functional>
+#include <list>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "activity_handlers.h"
+#include "avatar.h"
 #include "calendar.h"
 #include "cata_catch.h"
 #include "coordinates.h"
@@ -18,6 +21,7 @@
 #include "map_helpers.h"
 #include "mapgen.h"
 #include "mapgendata.h"
+#include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
 #include "string_formatter.h"
@@ -245,4 +249,28 @@ TEST_CASE( "add_items_batch_radio_tower_blueprint_matches_unbatched",
     // The pile is big enough to overflow the tile.
     CHECK( res.first.tiles.size() == 81 );
     check_same( res );
+}
+
+TEST_CASE( "add_items_batch_drop_on_map_matches_unbatched", "[map][items][add_items_batch]" )
+{
+    const tripoint_bub_ms center( 60, 60, 0 );
+    check_same( run_both( [&]( outcome & o ) {
+        clear_avatar();
+        avatar &u = get_avatar();
+        map &here = get_map();
+        const item rock( itype_rock );
+        while( here.free_volume( center ) >= rock.volume() * 30 ) {
+            here.add_item( center, rock );
+        }
+        for( int round = 0; round < 3; ++round ) {
+            const std::vector<item> v = mixed_items( 150 );
+            const std::list<item> dropped( v.begin(), v.end() );
+            for( const item_location &loc : drop_on_map( u, item_drop_reason::deliberate, dropped, &here,
+                    center ) ) {
+                o.returned.push_back( describe( *loc ) + string_format( " @%d,%d",
+                                      loc.pos_bub( here ).x(), loc.pos_bub( here ).y() ) );
+            }
+        }
+        snapshot( here, center, 3, o );
+    } ) );
 }

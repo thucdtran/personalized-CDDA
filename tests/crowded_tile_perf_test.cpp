@@ -8,10 +8,12 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <list>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "activity_handlers.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_catch.h"
@@ -181,6 +183,25 @@ TEST_CASE( "crowded_tile_spawn_items_batch", "[.][perf][crowded_tile]" )
             const std::vector<item> batch( k, item( itype_welding_rod_steel ) );
             const auto start = std::chrono::steady_clock::now();
             get_map().spawn_items( pile, batch );
+            pts.emplace_back( n, std::chrono::duration<double, std::micro>( std::chrono::steady_clock::now() -
+                              start ).count() / k );
+        }
+        print_points( enabled ? "  memo on" : "  memo off (old path)", pts );
+    }
+    printf( "drop_on_map of %d rods by the avatar onto a tile holding N items, per item\n", k );
+    for( bool enabled : {
+             false, true
+         } ) {
+        map::add_items_batch_enabled = enabled;
+        std::vector<std::pair<double, double>> pts;
+        for( int n : {
+                 250, 1000, 3800
+             } ) {
+            fresh_world();
+            fill_mixed( pile, n );
+            const std::list<item> batch( k, item( itype_welding_rod_steel ) );
+            const auto start = std::chrono::steady_clock::now();
+            drop_on_map( get_avatar(), item_drop_reason::deliberate, batch, &get_map(), pile );
             pts.emplace_back( n, std::chrono::duration<double, std::micro>( std::chrono::steady_clock::now() -
                               start ).count() / k );
         }

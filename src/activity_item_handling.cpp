@@ -567,6 +567,9 @@ std::vector<item_location> drop_on_map( Character &you, item_drop_reason reason,
         }
     }
     std::vector<item_location> items_dropped;
+    // Nothing in this loop changes items already on the map except
+    // add_item_or_charges_ret_loc, so tile volumes can be remembered across drops.
+    map::add_items_batch batch( *here );
     for( const item &it : items ) {
         // Use ret_loc variant so the item_location tracks the actual position,
         // which may differ from 'where' if the tile overflowed to an adjacent one.
