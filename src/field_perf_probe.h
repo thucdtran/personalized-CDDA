@@ -29,6 +29,18 @@ struct field_perf_probe {
     int64_t submaps = 0;
     int64_t tiles_scanned = 0;
     int64_t tiles_with_fields = 0;
+
+    // false: only the what-if switches below act, nothing is timed or counted
+    bool timing = true;
+
+    // "What if" switches for estimating bigger changes (perf tests only;
+    // they change the simulation, so results are not comparable):
+    // create_hot_air() adds nothing
+    bool what_if_no_hot_air = false;
+    // create_hot_air() adds this many puffs instead of 5 (-1: unchanged)
+    int what_if_hot_air_puffs = -1;
+    // gas entries (smoke, hot air, dust, ...) skip their processors
+    bool what_if_no_gas_processing = false;
 };
 
 // Pass nullptr to switch off.

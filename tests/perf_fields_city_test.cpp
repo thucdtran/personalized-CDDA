@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <map>
 #include <numeric>
 #include <string>
@@ -47,6 +48,10 @@
 // CATA_PERF_CITY_PROBE=1           also print the per-type / per-phase breakdown
 // CATA_PERF_FIELD_REFERENCE=1      run the original field code (kill switch)
 // CATA_PERF_FIELD_ALTERNATE=1      odd turns reference, even turns fast, same scene
+// CATA_PERF_CITY_WHATIF=hot_air    estimate: no hot air is created (whole run)
+// CATA_PERF_CITY_WHATIF=gas        estimate: gas entries skip their processors
+// CATA_PERF_CITY_WHATIF=puffs2     estimate: 2 hot air puffs per fire instead of 5
+//                                  (both change the simulation: timing only)
 
 // shared with field_process_equivalence_test.cpp
 void build_burning_city( int houses, int windspeed );
@@ -226,6 +231,8 @@ namespace
 
 struct census {
     std::map<std::string, int> per_type;
+    // type -> "intensity/out|in" -> count
+    std::map<std::string, std::map<std::string, int>> detail;
     std::map<int, int> per_z;
     int entries = 0;
     int tiles = 0;
@@ -241,6 +248,8 @@ census take_census()
             for( const auto &fe : here.field_at( p ) ) {
                 any = true;
                 c.per_type[fe.first.id().str()]++;
+                c.detail[fe.first.id().str()][std::to_string( fe.second.get_field_intensity() ) +
+                                              ( here.is_outside( p ) ? "/out" : "/in" )]++;
                 c.per_z[z]++;
                 c.entries++;
             }
@@ -248,6 +257,21 @@ census take_census()
         }
     }
     return c;
+}
+
+// CPU time of this thread: unlike wall time, not inflated when the machine
+// is busy and the thread waits for a core.
+double thread_cpu_ms()
+{
+    timespec ts{};
+    clock_gettime( CLOCK_THREAD_CPUTIME_ID, &ts );
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+double median( std::vector<double> v )
+{
+    std::sort( v.begin(), v.end() );
+    return v.empty() ? 0.0 : v[v.size() / 2];
 }
 
 double fit_exponent( const std::vector<std::pair<double, double>> &pts )
@@ -282,12 +306,24 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
     const bool reference = std::getenv( "CATA_PERF_FIELD_REFERENCE" ) != nullptr;
     const bool alternate = std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) != nullptr;
     std::vector<std::pair<double, double>> fit;
-    printf( "\n%-8s %8s %8s %8s %10s %10s %10s %18s\n", "houses", "fire", "entries", "tiles",
-            "ms/turn", "max ms", "us/entry", "digest" );
+    printf( "\n%-8s %8s %8s %8s %10s %10s %10s %10s %18s\n", "houses", "fire", "entries", "tiles",
+            "ms/turn", "cpu med", "max ms", "us/entry", "digest" );
+    const char *whatif = std::getenv( "CATA_PERF_CITY_WHATIF" );
+    field_perf_probe whatif_probe;
+    whatif_probe.timing = false;
+    if( whatif ) {
+        whatif_probe.what_if_no_hot_air = std::string( whatif ) == "hot_air";
+        whatif_probe.what_if_no_gas_processing = std::string( whatif ) == "gas";
+        if( std::string( whatif ).rfind( "puffs", 0 ) == 0 ) {
+            whatif_probe.what_if_hot_air_puffs = std::atoi( whatif + 5 );
+        }
+        printf( "what-if run: %s (changes the simulation; timing only)\n", whatif );
+    }
     for( const int houses : sizes ) {
         build_burning_city( houses, wind );
         map &here = get_map();
         set_field_fast_paths_enabled( !reference );
+        set_field_perf_probe( whatif ? &whatif_probe : nullptr );
         rng_set_engine_seed( 4242 );
         for( int t = 0; t < warmup; ++t ) {
             here.process_fields();
@@ -295,17 +331,20 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
         }
         const census c = take_census();
         std::vector<double> ms;
+        std::vector<double> cpu;
         std::vector<double> ms_ref;
         std::vector<double> ms_fast;
         for( int t = 0; t < turns; ++t ) {
             if( alternate ) {
                 set_field_fast_paths_enabled( t % 2 == 0 );
             }
+            const double c0 = thread_cpu_ms();
             const auto t0 = std::chrono::steady_clock::now();
             here.process_fields();
             ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
                           t0 ).count() );
-            ( t % 2 == 0 ? ms_fast : ms_ref ).push_back( ms.back() );
+            cpu.push_back( thread_cpu_ms() - c0 );
+            ( t % 2 == 0 ? ms_fast : ms_ref ).push_back( cpu.back() );
             calendar::turn += 1_turns;
         }
         set_field_fast_paths_enabled( !reference );
@@ -313,19 +352,28 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
         const double mx = *std::max_element( ms.begin(), ms.end() );
         const int fires = c.per_type.count( "fd_fire" ) ? c.per_type.at( "fd_fire" ) : 0;
         const uint64_t digest = burning_city_digest() ^ static_cast<uint64_t>( rng( 0, 1 << 30 ) );
-        printf( "%-8d %8d %8d %8d %10.3f %10.3f %10.3f %18llx\n", houses, fires, c.entries, c.tiles, mean,
-                mx, mean * 1000.0 / std::max( 1, c.entries ), static_cast<unsigned long long>( digest ) );
+        const double cpu_med = median( cpu );
+        printf( "%-8d %8d %8d %8d %10.3f %10.3f %10.3f %10.3f %18llx\n", houses, fires, c.entries,
+                c.tiles, mean, cpu_med, mx, cpu_med * 1000.0 / std::max( 1, c.entries ),
+                static_cast<unsigned long long>( digest ) );
         if( alternate ) {
-            const double r = std::accumulate( ms_ref.begin(), ms_ref.end(), 0.0 ) / ms_ref.size();
-            const double f = std::accumulate( ms_fast.begin(), ms_fast.end(), 0.0 ) / ms_fast.size();
-            printf( "  alternating turns: reference %.3f ms, fast %.3f ms, fast/reference %.3f\n", r, f,
-                    f / r );
+            const double r = median( ms_ref );
+            const double f = median( ms_fast );
+            printf( "  alternating turns (cpu median): %s off %.3f ms, on %.3f ms, on/off %.3f\n",
+                    "fast paths", r, f, f / r );
         }
-        fit.emplace_back( std::log( static_cast<double>( std::max( 1, c.entries ) ) ), std::log( mean ) );
+        fit.emplace_back( std::log( static_cast<double>( std::max( 1, c.entries ) ) ),
+                          std::log( cpu_med ) );
         if( want_probe ) {
             printf( "  census:" );
             for( const auto &e : c.per_type ) {
                 printf( " %s=%d", e.first.c_str(), e.second );
+            }
+            for( const auto &t : c.detail ) {
+                printf( "\n    %s:", t.first.c_str() );
+                for( const auto &e : t.second ) {
+                    printf( " %s=%d", e.first.c_str(), e.second );
+                }
             }
             printf( "\n  per z:" );
             for( const auto &e : c.per_z ) {
@@ -333,12 +381,15 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             }
             printf( "\n" );
             field_perf_probe probe;
+            probe.what_if_no_hot_air = whatif_probe.what_if_no_hot_air;
+            probe.what_if_no_gas_processing = whatif_probe.what_if_no_gas_processing;
+            probe.what_if_hot_air_puffs = whatif_probe.what_if_hot_air_puffs;
             set_field_perf_probe( &probe );
             for( int t = 0; t < turns; ++t ) {
                 here.process_fields();
                 calendar::turn += 1_turns;
             }
-            set_field_perf_probe( nullptr );
+            set_field_perf_probe( whatif ? &whatif_probe : nullptr );
             const double total = probe.total_ns / 1e6 / probe.calls;
             printf( "  probe on: %.3f ms/turn; submaps %.1f, tiles scanned %.0f, with fields %.0f per turn\n",
                     total, probe.submaps / static_cast<double>( probe.calls ),
@@ -363,6 +414,7 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             printf( "  timed in entries: %.3f ms/turn; rest (scan, newborn, removal, timer overhead): %.3f\n",
                     sum_ns / 1e6 / probe.calls, total - sum_ns / 1e6 / probe.calls );
         }
+        set_field_perf_probe( nullptr );
         fflush( stdout );
     }
     if( fit.size() >= 2 ) {
