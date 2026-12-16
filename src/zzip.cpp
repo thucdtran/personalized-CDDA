@@ -445,6 +445,60 @@ bool zzip::add_file( std::filesystem::path const &zzip_relative_path, std::strin
     return add_file_impl( zzip_relative_path, content, content.length(), false );
 }
 
+bool zzip::add_file( std::filesystem::path const &zzip_relative_path, std::string_view content,
+                     std::string_view precompressed, uint64_t precompressed_checksum )
+{
+    return add_file_impl( zzip_relative_path, precompressed, content.length(), true,
+                          precompressed_checksum );
+}
+
+namespace
+{
+// Per-thread compression contexts for compress_detached, set up exactly like
+// the cached contexts zzip::load creates (level 7, dictionary by reference).
+struct detached_cctx {
+    std::vector<char> dictionary;
+    ZSTD_CCtx *cctx = nullptr;
+    detached_cctx() = default;
+    detached_cctx( const detached_cctx & ) = delete;
+    detached_cctx &operator=( const detached_cctx & ) = delete;
+    ~detached_cctx() {
+        ZSTD_freeCCtx( cctx );
+    }
+};
+} // namespace
+
+std::optional<std::string> zzip::compress_detached( std::string_view content,
+        std::filesystem::path const &dictionary_path, uint64_t &checksum )
+{
+    thread_local std::unordered_map<std::string, std::unique_ptr<detached_cctx>> contexts;
+    const std::string key = from_u8string( dictionary_path.generic_u8string() );
+    auto it = contexts.find( key );
+    if( it == contexts.end() ) {
+        std::unique_ptr<detached_cctx> c = std::make_unique<detached_cctx>();
+        c->cctx = ZSTD_createCCtx();
+        ZSTD_CCtx_setParameter( c->cctx, ZSTD_c_compressionLevel, 7 );
+        if( !dictionary_path.empty() ) {
+            std::shared_ptr<const mmap_file> dictionary_file = mmap_file::map_file( dictionary_path );
+            c->dictionary.resize( dictionary_file->len() );
+            memcpy( c->dictionary.data(), dictionary_file->base(), dictionary_file->len() );
+            ZSTD_CCtx_loadDictionary_byReference( c->cctx, c->dictionary.data(), c->dictionary.size() );
+        }
+        it = contexts.emplace( key, std::move( c ) ).first;
+    }
+    std::string out;
+    out.resize( ZSTD_compressBound( content.size() ) );
+    size_t size = ZSTD_compress2( it->second->cctx, out.data(), out.size(), content.data(),
+                                  content.size() );
+    if( ZSTD_isError( size ) ) {
+        return std::nullopt;
+    }
+    out.resize( size );
+    // The same checksum write_file_at computes over the compressed frame.
+    checksum = XXH64( out.data(), out.size(), kCheckumSeed );
+    return out;
+}
+
 bool zzip::add_compressed_file( std::filesystem::path const &zzip_relative_path,
                                 std::string_view compressed, size_t content_size )
 {
@@ -452,7 +506,8 @@ bool zzip::add_compressed_file( std::filesystem::path const &zzip_relative_path,
 }
 
 bool zzip::add_file_impl( std::filesystem::path const &zzip_relative_path,
-                          std::string_view content, size_t content_size, bool content_is_compressed )
+                          std::string_view content, size_t content_size, bool content_is_compressed,
+                          std::optional<uint64_t> checksum )
 {
     // Sized from the uncompressed size either way, so the file grows exactly as it would
     // have when compressing here.
@@ -479,7 +534,7 @@ bool zzip::add_file_impl( std::filesystem::path const &zzip_relative_path,
         return false;
     }
 
-    size_t final_size = write_file_at( relative_path_string, content, old_content_end, std::nullopt,
+    size_t final_size = write_file_at( relative_path_string, content, old_content_end, checksum,
                                        content_is_compressed );
 
     if( ZSTD_isError( final_size ) ) {

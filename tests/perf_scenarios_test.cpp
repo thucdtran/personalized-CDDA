@@ -45,6 +45,7 @@
 #include "recipe.h"
 #include "recipe_dictionary.h"
 #include "rng.h"
+#include "save_accel.h"
 #include "skill.h"
 #include "temp_crafting_inventory.h"
 #include "point.h"
@@ -915,6 +916,76 @@ TEST_CASE( "perf_save_cost", "[.][perf][save]" )
         }
         printf( "%-44s %10.1f %10.1f %10.1f\n", sc.label.c_str(), t[0], t[1], t[2] );
         fflush( stdout );
+    }
+}
+
+// The autosave case: game turns pass between saves, so every submap in the
+// reality bubble really changed (turn_last_touched at least) and must be
+// written. Reports the accelerated save (save_accel.h) against the reference
+// path (both kill switches off) on the same scene, plus how many files the
+// accelerated save skipped as unchanged.
+TEST_CASE( "perf_save_cycle", "[.][perf][save]" )
+{
+    printf( "\n%-34s %8s %11s %11s %9s %13s %13s\n", "scene", "items", "ref ms", "accel ms",
+            "speedup", "quads w/skip", "omaps w/skip" );
+    std::vector<int> totals = { 0, 20000, 60000, 120000 };
+    if( const char *v = std::getenv( "CATA_PERF_SAVE_TOTALS" ) ) {
+        totals = { std::max( 0, std::atoi( v ) ) };
+    }
+    std::vector<std::pair<double, double>> ref_pts;
+    std::vector<std::pair<double, double>> acc_pts;
+    for( int items : totals ) {
+        base_scene sc;
+        sc.label = "base + stashes";
+        sc.base_items = items / 2;
+        sc.stashes = 8;
+        sc.stash_items = items / 16;
+        sc.scattered = 15;
+        sc.remote_corpses = 100;
+        override_option no_autosave( "AUTOSAVE", "false" );
+        run_base_scene( sc, 1 );
+        g->save(); // settle: first save writes everything once
+        auto cycle = [&]( bool accel ) {
+            save_accel::set_skip_unchanged( accel );
+            save_accel::set_parallel_compress( accel );
+            // reference = the original code, without mapbuffer's batching path either
+            if( accel ) {
+                unsetenv( "CATA_SAVE_THREADS" );
+            } else {
+                setenv( "CATA_SAVE_THREADS", "1", 1 );
+            }
+            double total = 0;
+            const int reps = 3;
+            for( int i = 0; i < reps; ++i ) {
+                bool finished = false;
+                get_avatar().assign_activity( wait_activity_actor( 5_turns ) );
+                run_game_turns_until_idle( 10, finished );
+                save_accel::reset_counters();
+                const auto start = std::chrono::steady_clock::now();
+                g->save();
+                total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                         start ).count();
+            }
+            return total / reps;
+        };
+        const double ref = cycle( false );
+        const double acc = cycle( true );
+        unsetenv( "CATA_SAVE_THREADS" );
+        const save_accel::counters q = save_accel::quad_counters();
+        const save_accel::counters o = save_accel::overmap_counters();
+        save_accel::set_skip_unchanged( true );
+        save_accel::set_parallel_compress( true );
+        printf( "%-34s %8d %11.1f %11.1f %8.2fx %6d/%-6d %6d/%-6d\n", sc.label.c_str(), items, ref, acc,
+                ref / std::max( acc, 0.001 ), q.written, q.skipped, o.written, o.skipped );
+        fflush( stdout );
+        if( items > 0 ) {
+            ref_pts.emplace_back( items, ref );
+            acc_pts.emplace_back( items, acc );
+        }
+    }
+    if( ref_pts.size() >= 2 ) {
+        printf( "fitted k (time ~ N^k, N>0): reference %.2f, accelerated %.2f\n",
+                fit_exponent( ref_pts ), fit_exponent( acc_pts ) );
     }
 }
 

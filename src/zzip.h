@@ -90,6 +90,25 @@ class zzip
         bool add_file( std::filesystem::path const &zzip_relative_path, std::string_view content );
 
         /**
+         * Same as add_file( path, content ), but takes the compressed frame and its
+         * checksum that compress_detached( content, <this zzip's dictionary> )
+         * returned instead of computing them here. Everything a reader of the zzip
+         * can see ends up identical to add_file( path, content ).
+         */
+        bool add_file( std::filesystem::path const &zzip_relative_path, std::string_view content,
+                       std::string_view precompressed, uint64_t precompressed_checksum );
+
+        /**
+         * Compresses content exactly as add_file would with the given dictionary
+         * (same level, same dictionary, one zstd frame), without touching any zzip.
+         * Thread-safe: each thread uses its own zstd contexts.
+         * Returns std::nullopt on a zstd error; sets checksum to the entry checksum
+         * add_file would compute for the frame.
+         */
+        static std::optional<std::string> compress_detached( std::string_view content,
+                std::filesystem::path const &dictionary, uint64_t &checksum );
+
+        /**
          * Same as add_file( zzip_relative_path, content ), with the compression already done:
          * @p compressed must be what zzip_compressor::compress( content ) returned for a
          * compressor made with this zzip's dictionary, and @p content_size the size of
@@ -230,7 +249,8 @@ class zzip
                               std::optional<uint64_t> force_checksum = std::nullopt,
                               bool content_is_compressed = false );
         bool add_file_impl( std::filesystem::path const &zzip_relative_path, std::string_view content,
-                            size_t content_size, bool content_is_compressed );
+                            size_t content_size, bool content_is_compressed,
+                            std::optional<uint64_t> checksum = std::nullopt );
 
         bool update_footer( JsonObject const &original_footer, size_t content_end,
                             const std::vector<compressed_entry> &entries, bool shrink_to_fit = false );

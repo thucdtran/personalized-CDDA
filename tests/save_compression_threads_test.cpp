@@ -23,6 +23,7 @@
 #include "mmap_file.h"
 #include "path_info.h"
 #include "point.h"
+#include "save_accel.h"
 #include "rng.h"
 #include "type_id.h"
 #include "worldfactory.h"
@@ -119,13 +120,21 @@ void replace_tree( const std::filesystem::path &dest, const std::filesystem::pat
     std::filesystem::copy( src, dest, std::filesystem::copy_options::recursive );
 }
 
+// Also turns off the save_accel.h path (which has its own parallel compression and
+// its own test, save_accel_test.cpp) so MAPBUFFER.save runs the batching path here.
 struct scoped_save_threads {
+    bool old_skip = save_accel::skip_unchanged();
+    bool old_parallel = save_accel::parallel_compress();
     explicit scoped_save_threads( const char *n ) {
+        save_accel::set_skip_unchanged( false );
+        save_accel::set_parallel_compress( false );
         // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
         setenv( "CATA_SAVE_THREADS", n, 1 );
     }
     ~scoped_save_threads() {
         unsetenv( "CATA_SAVE_THREADS" );
+        save_accel::set_skip_unchanged( old_skip );
+        save_accel::set_parallel_compress( old_parallel );
     }
 };
 
