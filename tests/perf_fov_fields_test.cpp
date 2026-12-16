@@ -230,7 +230,9 @@ TEST_CASE( "fov_cast_matches_reference_through_fields",
     };
     int casts = 0;
     for( int turn = 0; turn < 6; ++turn ) {
-        drift_smoke( 20 + turn * 15, turn == 0 ? 100 : 30 );
+        // turn 0 is a quiet town with no fields at all (pulping, walking
+        // around); then smoke and fire grow denser
+        drift_smoke( turn == 0 ? 0 : 5 + turn * 15, turn <= 1 ? 100 : 30 );
         here.build_map_cache( 0, true );
         capture( in );
         // some hand made transparency: random values, also between levels

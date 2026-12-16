@@ -18,6 +18,26 @@ changes in view every turn, so there is about one cast per `do_turn()`
 (measured: 66 casts in 61 turns of `perf_fire_over_items`). There were no
 duplicate casts to remove, so the work went into the cast itself.
 
+### Finding the trigger in a save
+
+Start the game (or a test) with `CATA_PERF_FOV_TRACE=1`. stderr then gets:
+
+- one `FOV recast` line per avatar cast;
+- `FOV recast cause:` lines naming what forced it: a level marked, a vision
+  overlay or transparency change, position, range, eye level, vehicle vision
+  parts, or monster cameras;
+- `FOV marked:` lines naming what marked a level: the first reached tile whose
+  transparency changed (with its old and new values), or a floor cache rebuild.
+  A floor cache rebuild always marks a recast, even if no floor changed.
+
+Quiet case (pulping, nothing burning): in the synthetic pulp scenes
+(`perf_pulp_with_clutter`) and the town with no fields, nothing recasts after
+setup. Blood and gore fields cannot change transparency: they are transparent
+and do not dirty the cache. Profiles of the user's corpse-pile save show a cast
+every pulping turn (about 27% of a 6.5 ms turn), so something in that save
+marks it. Candidates are smoke or gas anywhere in view, or a floor cache
+rebuild. Run with the trace to see which.
+
 ## Why the cast gets slow
 
 Every change of transparency along a row splits the cast's spans. Smoke with
@@ -42,14 +62,17 @@ The results are the same, bit for bit:
 `src/shadowcasting_reference.cpp` is a frozen copy of the original cast. These
 tests compare the two on every tile of every level:
 
-- `fov_cast_matches_reference_through_fields` covers burning town scenes with
-  changing smoke and fire, plus sparse random transparency and floor holes. It
+- `fov_cast_matches_reference_through_fields` covers a quiet town with no
+  fields, then burning town scenes with changing smoke and fire, plus sparse random transparency and floor holes. It
   uses 8 origins, up/down/both, offsets 0 and 7, and circular and square
   distances: 576 casts.
 - `shrapnel_cast_matches_reference` runs the same template for explosion
   shrapnel.
 
 Both tests are tagged `[perf_equivalence]` and run in normal test runs.
+
+Measured on the town with no fields (`CATA_PERF_FOV_DENSITY=0`), a forced cast
+takes 2.13 ms with the reference and 1.15 ms optimised.
 
 ## Benchmarks (hidden)
 
