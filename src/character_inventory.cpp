@@ -63,7 +63,6 @@
 #include "mutation.h"
 #include "overmapbuffer.h"
 #include "pickup.h"
-#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "pocket_type.h"
 #include "requirements.h"
@@ -294,11 +293,6 @@ units::volume Character::max_single_item_volume() const
 {
     return std::max( weapon.max_containable_volume(), worn.max_single_item_volume() );
 }
-
-namespace pickup_fastpath
-{
-bool reference_path = false;
-} // namespace pickup_fastpath
 
 std::pair<item_location, item_pocket *> Character::best_pocket( const item &it, const item *avoid,
         bool ignore_settings )

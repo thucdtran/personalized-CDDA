@@ -60,7 +60,6 @@
 #include "output.h"
 #include "overmapbuffer.h"
 #include "pathfinding.h"
-#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "point.h"
 #include "ranged.h"
@@ -1993,7 +1992,7 @@ invlet_snapshot active_invlet_snapshot;
 invlet_snapshot *usable_invlet_snapshot( const avatar &who )
 {
     invlet_snapshot *snap = &active_invlet_snapshot;
-    if( snap->owner != &who || pickup_fastpath::reference_path ) {
+    if( snap->owner != &who ) {
         return nullptr;
     }
     if( !snap->built ) {
@@ -2145,18 +2144,16 @@ itype_id avatar::get_itype_by_invlet( const char invlet ) const
 
 char avatar::free_assigned_invlet( const itype_id &id )
 {
-    if( !pickup_fastpath::reference_path ) {
-        // No letter assigned to this type: skip walking the inventory for allocated letters.
-        bool any_assigned = false;
-        for( const auto &iter : assigned_invlet ) {
-            if( iter.second == id ) {
-                any_assigned = true;
-                break;
-            }
+    // No letter assigned to this type: skip walking the inventory for allocated letters.
+    bool any_assigned = false;
+    for( const auto &iter : assigned_invlet ) {
+        if( iter.second == id ) {
+            any_assigned = true;
+            break;
         }
-        if( !any_assigned ) {
-            return 0;
-        }
+    }
+    if( !any_assigned ) {
+        return 0;
     }
     const invlets_bitset cur_inv = allocated_invlets();
     for( const auto &iter : assigned_invlet ) {

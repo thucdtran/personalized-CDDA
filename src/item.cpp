@@ -70,7 +70,6 @@
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
-#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "pocket_type.h"
 #include "point.h"
@@ -1583,7 +1582,7 @@ void item::on_pickup( Character &p, const item_location &self )
     contents.on_pickup( p, this );
 
     p.flag_encumbrance();
-    if( self && !pickup_fastpath::reference_path ) {
+    if( self ) {
         // Same location form_loc_recursive would build, without searching p's inventory.
         p.on_item_acquire( self );
     } else {
