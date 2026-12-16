@@ -1,11 +1,14 @@
 
 #include "temp_crafting_inventory.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "calendar.h"
 #include "character.h"
@@ -135,7 +138,67 @@ const temp_crafting_inventory::type_index *temp_crafting_inventory::cached_index
 void temp_crafting_inventory::drop_caches() const
 {
     index.reset();
+    quality_candidates.reset();
     provider_quality_answers.clear();
+}
+
+bool &temp_crafting_inventory::quality_index_enabled()
+{
+    static bool enabled = true;
+    return enabled;
+}
+
+bool temp_crafting_inventory::visit_quality_candidates( const quality_id &qual,
+        const std::function<bool( const item & )> &fn ) const
+{
+    if( !quality_index_enabled() || !prepare_query_cache() ) {
+        return false;
+    }
+    if( !quality_candidates ) {
+        quality_index &idx = quality_candidates.emplace();
+        std::vector<quality_id> quals;
+        const auto note_type = [&quals]( const item & it ) {
+            for( const auto &q : it.type->qualities ) {
+                quals.push_back( q.first );
+            }
+            for( const auto &q : it.type->charged_qualities ) {
+                quals.push_back( q.first );
+            }
+        };
+        // the walk of has_quality_internal: each top-level entry, then its whole subtree;
+        // per item, what provider_quality_level reads quality levels from
+        visit_items( [&]( const item_location & root ) {
+            root->visit_items( [&]( item * e, item * ) {
+                quals.clear();
+                note_type( *e );
+                for( int pk = 0; pk < static_cast<int>( pocket_type::LAST ); ++pk ) {
+                    const pocket_type pk_type = static_cast<pocket_type>( pk );
+                    if( pk_type == pocket_type::CONTAINER || !e->has_pocket_type( pk_type ) ) {
+                        continue;
+                    }
+                    for( const item *nested : e->all_items_ptr( pk_type ) ) {
+                        note_type( *nested );
+                    }
+                }
+                std::sort( quals.begin(), quals.end() );
+                quals.erase( std::unique( quals.begin(), quals.end() ), quals.end() );
+                for( const quality_id &q : quals ) {
+                    idx[q].push_back( e );
+                }
+                return VisitResponse::NEXT;
+            } );
+            return VisitResponse::SKIP;
+        } );
+    }
+    const auto found = quality_candidates->find( qual );
+    if( found != quality_candidates->end() ) {
+        for( const item *it : found->second ) {
+            if( !fn( *it ) ) {
+                break;
+            }
+        }
+    }
+    return true;
 }
 
 std::optional<bool> temp_crafting_inventory::recall_provider_quality(
