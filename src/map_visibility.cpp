@@ -40,6 +40,8 @@
 #include "vehicle.h"
 #include "vpart_position.h"
 #include "vpart_range.h"
+#include "weather.h"
+#include "weather_type.h"
 
 void map::set_seen_cache_dirty( const tripoint_bub_ms &change_location )
 {
@@ -568,9 +570,30 @@ void map::update_sunlight()
     if( natural_light == sunlight_natural_light && revisions == sunlight_scene_revisions ) {
         return;
     }
-    build_sunlight_cache();
+    // A level's sunlight depends only on the levels above it and its own
+    // caches, so a pass needn't redo the levels above the highest one whose
+    // scene changed. One level more: a level's changes can write the caches of
+    // the level above it (a vehicle the floor over it, furniture under a floor
+    // whether it is a sun roof), bumping only its own revision.
+    const int zlev_max = std::min( calc_max_populated_zlev() + 1, OVERMAP_HEIGHT );
+    const float sight_penalty = get_weather().weather_id->sight_penalty;
+    int from_z = OVERMAP_HEIGHT;
+    if( !light_cast_reference_mode && natural_light == sunlight_natural_light &&
+        revisions.size() == sunlight_scene_revisions.size() && zlev_max == sunlight_zlev_max &&
+        sight_penalty == sunlight_sight_penalty ) {
+        int highest_changed = -OVERMAP_DEPTH;
+        for( size_t i = 0; i < revisions.size(); ++i ) {
+            if( revisions[i] != sunlight_scene_revisions[i] ) {
+                highest_changed = std::max( highest_changed, static_cast<int>( i / 2 ) - OVERMAP_DEPTH );
+            }
+        }
+        from_z = std::min( highest_changed + 1, OVERMAP_HEIGHT );
+    }
+    build_sunlight_cache( from_z );
     sunlight_natural_light = std::move( natural_light );
     sunlight_scene_revisions = std::move( revisions );
+    sunlight_zlev_max = zlev_max;
+    sunlight_sight_penalty = sight_penalty;
 }
 
 void map::rebuild_vision_caches_from_scratch( const int zlev )

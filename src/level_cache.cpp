@@ -45,6 +45,7 @@ void level_cache::clear()
     field_revision = next_cache_generation();
     sun_revision = next_cache_generation();
     sun_uniform = -1.0f;
+    sun_fill = -1.0f;
     light_full = false;
     light_changes_by_turn = false;
     light_tint = light_color_rgb{};

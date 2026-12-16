@@ -2167,8 +2167,11 @@ class map
         // on level zlev, with the value each takes
         std::vector<std::pair<point_bub_ms, float>> observer_vision_overrides( int zlev ) const;
         // fills sun_lm of every level up to the highest populated one, and
-        // sun_uniform of the open sky above
-        void build_sunlight_cache();
+        // sun_uniform of the open sky above. Levels above from_z keep what the
+        // last pass left: update_sunlight passes the highest level whose
+        // sunlight can have changed. A level whose sunlight comes out the same
+        // keeps its sun_revision, so its light needn't be rebuilt.
+        void build_sunlight_cache( int from_z = OVERMAP_HEIGHT );
         // rebuilds sun_lm when natural light or the scene changed
         void update_sunlight();
         // gives level zlev sunlight alone when its light predates the last
@@ -2506,6 +2509,11 @@ class map
         // what the last sunlight pass read
         std::vector<float> sunlight_natural_light;
         std::vector<uint64_t> sunlight_scene_revisions;
+        int sunlight_zlev_max = 0;
+        float sunlight_sight_penalty = -1.0f;
+        // the two flags the last pass carried into each level, from the levels
+        // above it: { fully_outside, fully_inside }
+        std::array<std::pair<bool, bool>, OVERMAP_LAYERS> sunlight_flags_in{};
         // what each level's last visibility build read
         std::array<visibility_inputs, OVERMAP_LAYERS> visibility_keys;
         // inputs visibility_variables_cache was last set from

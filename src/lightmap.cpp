@@ -410,18 +410,26 @@ void map::apply_character_light( Character &p )
 // toward the lower limit. Since it's sunlight, the rays are parallel.
 // Each layer consults the next layer up to determine the intensity of the light that reaches it.
 // Once this is complete, additional operations add more dynamic lighting.
-void map::build_sunlight_cache()
+void map::build_sunlight_cache( const int from_z )
 {
     const int zlev_min = -OVERMAP_DEPTH;
     // Start at the topmost populated zlevel to avoid unnecessary raycasting
     // Plus one zlevel to prevent clipping inside structures
     const int zlev_max = std::min( calc_max_populated_zlev() + 1, OVERMAP_HEIGHT );
+    // reference: rewrite every level and bump every revision, as upstream does
+    const bool keep_unchanged = !light_cast_reference_mode;
     // levels above that are open sky: one value each, no grid to fill
-    for( int zlev = OVERMAP_HEIGHT; zlev > zlev_max; zlev-- ) {
+    for( int zlev = std::min( OVERMAP_HEIGHT, from_z ); zlev > zlev_max; zlev-- ) {
         level_cache &map_cache = get_cache( zlev );
-        map_cache.natural_light_level_cache = g->natural_light_level( zlev );
+        const float natural = g->natural_light_level( zlev );
+        const float uniform = g->natural_light_level( 0 );
+        if( keep_unchanged && map_cache.natural_light_level_cache == natural &&
+            map_cache.sun_uniform == uniform ) {
+            continue;
+        }
+        map_cache.natural_light_level_cache = natural;
         map_cache.sun_revision = next_cache_generation();
-        map_cache.sun_uniform = g->natural_light_level( 0 );
+        map_cache.sun_uniform = uniform;
     }
 
     // true if all previous z-levels are fully transparent to light (no floors, transparency >= air)
@@ -437,13 +445,34 @@ void map::build_sunlight_cache()
     //    ↓
     // when fully below ground: fully_outside=false, fully_inside=true  (fast fill)
 
+    // the levels above from_z are as the last pass left them, and so are the
+    // flags they hand down
+    const int first_z = std::min( zlev_max, from_z );
+    if( first_z < zlev_max ) {
+        fully_outside = sunlight_flags_in[first_z + OVERMAP_DEPTH].first;
+        fully_inside = sunlight_flags_in[first_z + OVERMAP_DEPTH].second;
+    }
+    // a level the slow path lights is built here first, then compared
+    static const std::unique_ptr<cata::mdarray<four_quadrants, point_bub_ms>> scratch_storage =
+                std::make_unique<cata::mdarray<four_quadrants, point_bub_ms>>();
+
     // Iterate top to bottom because sunlight cache needs to construct in that order.
-    for( int zlev = zlev_max; zlev >= zlev_min; zlev-- ) {
+    for( int zlev = first_z; zlev >= zlev_min; zlev-- ) {
+        sunlight_flags_in[zlev + OVERMAP_DEPTH] = { fully_outside, fully_inside };
         level_cache &map_cache = get_cache( zlev );
-        map_cache.natural_light_level_cache = g->natural_light_level( zlev );
-        map_cache.sun_revision = next_cache_generation();
-        map_cache.sun_uniform = -1.0f;
-        auto &lm = map_cache.sun_lm;
+        const float natural = g->natural_light_level( zlev );
+        // the level's sunlight is v in every quadrant of every tile
+        const auto publish_fill = [&]( const float v ) {
+            if( keep_unchanged && map_cache.sun_fill == v && map_cache.sun_uniform < 0.0f &&
+                map_cache.natural_light_level_cache == natural ) {
+                return;
+            }
+            std::fill_n( &map_cache.sun_lm[0][0], MAPSIZE_X * MAPSIZE_Y, four_quadrants( v ) );
+            map_cache.sun_fill = v;
+            map_cache.natural_light_level_cache = natural;
+            map_cache.sun_revision = next_cache_generation();
+            map_cache.sun_uniform = -1.0f;
+        };
         // Grab illumination at ground level.
         const float outside_light_level = g->natural_light_level( 0 );
         // TODO: if zlev < 0 is open to sunlight, this won't calculate correct light, but neither does g->natural_light_level()
@@ -452,7 +481,7 @@ void map::build_sunlight_cache()
 
         // all light was blocked before
         if( fully_inside ) {
-            std::fill_n( &lm[0][0], MAPSIZE_X * MAPSIZE_Y, four_quadrants( inside_light_level ) );
+            publish_fill( inside_light_level );
             continue;
         }
 
@@ -460,7 +489,7 @@ void map::build_sunlight_cache()
         // for light to be blocked.
         if( fully_outside ) {
             //fill with full light
-            std::fill_n( &lm[0][0], MAPSIZE_X * MAPSIZE_Y, four_quadrants( outside_light_level ) );
+            publish_fill( outside_light_level );
 
             const auto &this_floor_cache = map_cache.floor_cache;
             const auto &this_transparency_cache = map_cache.transparency_cache;
@@ -481,6 +510,7 @@ void map::build_sunlight_cache()
             continue;
         }
 
+        auto &lm = keep_unchanged ? *scratch_storage : map_cache.sun_lm;
         // Replace this with a calculated shift based on time of day and date.
         // At first compress the angle such that it takes no more than one tile of shift per level.
         // To exceed that, we'll have to handle casting light from the side instead of the top.
@@ -546,6 +576,18 @@ void map::build_sunlight_cache()
                     }
                 }
             }
+        }
+        if( !keep_unchanged || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
+            map_cache.natural_light_level_cache != natural ||
+            std::memcmp( &lm[0][0], &map_cache.sun_lm[0][0],
+                         sizeof( four_quadrants ) * MAPSIZE_X * MAPSIZE_Y ) != 0 ) {
+            if( keep_unchanged ) {
+                map_cache.sun_lm = lm;
+            }
+            map_cache.sun_fill = -1.0f;
+            map_cache.natural_light_level_cache = natural;
+            map_cache.sun_revision = next_cache_generation();
+            map_cache.sun_uniform = -1.0f;
         }
     }
 }
@@ -1203,6 +1245,8 @@ static const auto &trig_dist_2d_lut()
     ();
     return lut;
 }
+
+bool light_cast_reference_mode = false;
 
 int trig_dist_2d( point delta )
 {

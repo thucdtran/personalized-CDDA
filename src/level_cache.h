@@ -158,6 +158,10 @@ struct level_cache : level_cache_default_zero_members {
         // light of every tile when the level lies above all populated ones and
         // the sunlight pass left sun_lm unwritten; negative otherwise
         float sun_uniform = -1.0f;
+        // sun_lm holds this value in every quadrant of every tile; negative when
+        // it is not one value throughout. Lets a sunlight pass that would fill
+        // the level with the same value leave it as it is
+        float sun_fill = -1.0f;
         // sun_revision of the sun_lm lm was last built from
         uint64_t lightmap_sun_revision = 0;
         // set from next_cache_generation each time update_visibility_cache
