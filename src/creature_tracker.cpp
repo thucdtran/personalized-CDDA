@@ -34,6 +34,162 @@ static const efftype_id effect_ridden( "ridden" );
 
 #define dbg(x) DebugLog((x),D_GAME) << __FILE__ << ":" << __LINE__ << ": "
 
+// Option REACHABILITY_SKY_SHORTCUT (see options.cpp); off by default.
+bool reachability_sky_shortcut = false;
+// How many floods took the open-sky path (for tests).
+int reachability_sky_shortcut_floods = 0;
+
+namespace
+{
+
+/**
+ * The same span fill as ff::flood_fill_visit_10_connected, except that the
+ * levels [sky_bottom, OVERMAP_HEIGHT - 1] are open sky: every tile on them
+ * passes the horizontal predicate and both vertical predicates (the caller
+ * checks this). Whenever the plain fill would reach any of those levels it
+ * would visit all of their tiles, and from the lowest one it would try to go
+ * down into every tile of the level below. So the first span that would land
+ * on a sky level calls enter_sky() (which visits whatever needs visiting up
+ * there) and queues downward spans covering the whole level below; spans into
+ * the sky are dropped after that. The set of visited tiles below the sky is
+ * the same as the plain fill's; the order of visits is not.
+ * Level OVERMAP_HEIGHT is never reached from below by the plain fill either,
+ * so the caller must not use this for an origin on that level.
+ */
+template<typename UnaryPredicate, typename UnaryVisitor, typename SkyVisitor>
+void flood_fill_10_connected_open_sky( const tripoint_bub_ms &starting_point,
+                                       UnaryPredicate predicate, UnaryVisitor visitor,
+                                       int sky_bottom, SkyVisitor enter_sky )
+{
+    using ff::span;
+    using ff::add_span;
+    std::array<std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X>, OVERMAP_LAYERS> visited;
+    std::array<std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X>, OVERMAP_LAYERS> visited_vertically;
+    std::array<std::vector<span>, OVERMAP_LAYERS> spans_to_process;
+    bool sky_entered = false;
+    const auto push = [&]( int startX, int endX, int y, int dy, int z, int dz ) {
+        if( z >= sky_bottom && z <= OVERMAP_HEIGHT - 1 ) {
+            if( !sky_entered ) {
+                sky_entered = true;
+                enter_sky();
+                if( sky_bottom - 1 >= -OVERMAP_DEPTH ) {
+                    for( int sy = 0; sy < MAPSIZE_Y; ++sy ) {
+                        add_span( spans_to_process[sky_bottom - 1 + OVERMAP_DEPTH], 0, MAPSIZE_X - 1, sy, 0,
+                                  sky_bottom - 1, -1 );
+                    }
+                }
+            }
+            return;
+        }
+        add_span( spans_to_process[z + OVERMAP_DEPTH], startX, endX, y, dy, z, dz );
+    };
+    int current_z = starting_point.z();
+    push( starting_point.x(), starting_point.x(), starting_point.y(), 1, starting_point.z(), 0 );
+    push( starting_point.x(), starting_point.x(), starting_point.y() - 1, -1, starting_point.z(), 0 );
+    auto check = [&predicate, &visited]( const tripoint_bub_ms loc, int dir ) {
+        return loc.z() >= -OVERMAP_DEPTH && loc.z() <= OVERMAP_HEIGHT &&
+               loc.y() >= 0 && loc.y() < MAPSIZE_Y &&
+               loc.x() >= 0 && loc.x() < MAPSIZE_X &&
+               !visited[loc.z() + OVERMAP_DEPTH][loc.y()][loc.x()] && predicate( loc, dir );
+    };
+    auto check_vertical = [&predicate, &visited_vertically]( const tripoint_bub_ms loc,
+    int dir ) {
+        return loc.z() >= -OVERMAP_DEPTH && loc.z() <= OVERMAP_HEIGHT &&
+               loc.y() >= 0 && loc.y() < MAPSIZE_Y &&
+               loc.x() >= 0 && loc.x() < MAPSIZE_X &&
+               !visited_vertically[loc.z() + OVERMAP_DEPTH][loc.y()][loc.x()] && predicate( loc, dir );
+    };
+    while( true ) {
+        span current_span;
+        if( !spans_to_process[current_z + OVERMAP_DEPTH].empty() ) {
+            current_span = spans_to_process[current_z + OVERMAP_DEPTH].back();
+            spans_to_process[current_z + OVERMAP_DEPTH].pop_back();
+        } else {
+            for( current_z = OVERMAP_HEIGHT; current_z >= -OVERMAP_DEPTH; current_z-- ) {
+                if( !spans_to_process[current_z + OVERMAP_DEPTH].empty() ) {
+                    current_span = spans_to_process[current_z + OVERMAP_DEPTH].back();
+                    spans_to_process[current_z + OVERMAP_DEPTH].pop_back();
+                    break;
+                }
+            }
+            if( current_z < -OVERMAP_DEPTH ) {
+                break;
+            }
+        }
+        tripoint_bub_ms current_point{ static_cast<int>( current_span.startX ), static_cast <int>( current_span.y ), static_cast<int>( current_span.z ) };
+        if( current_span.dz != 0 ) {
+            bool span_found = false;
+            span new_span{
+                current_span.startX, current_span.endX, current_span.y, current_span.dy, current_span.z, 0
+            };
+            while( current_point.x() <= current_span.endX ) {
+                if( check_vertical( current_point, current_span.dz ) ) {
+                    span_found = true;
+                    new_span.endX = current_point.x();
+                    visited_vertically[current_point.z() + OVERMAP_DEPTH][current_point.y()].set( current_point.x() );
+                } else {
+                    if( span_found ) {
+                        push( new_span.startX, new_span.endX, new_span.y, 1, current_point.z(), 0 );
+                        push( new_span.startX, new_span.endX, new_span.y - 1, -1, current_point.z(), 0 );
+                    }
+                    new_span.startX = current_point.x() + 1;
+                    span_found = false;
+                }
+                current_point.x()++;
+            }
+            if( span_found ) {
+                push( new_span.startX, new_span.endX, new_span.y, 1, current_point.z(), 0 );
+                push( new_span.startX, new_span.endX, new_span.y - 1, -1, current_point.z(), 0 );
+            }
+            continue;
+        }
+
+        if( check( current_point, 0 ) ) {
+            current_point.x()--;
+            while( check( current_point, 0 ) ) {
+                visitor( current_point );
+                visited[current_point.z() + OVERMAP_DEPTH][current_point.y()].set( current_point.x() );
+                current_point.x()--;
+            }
+            current_point.x()++;
+            if( current_point.x() < current_span.startX ) {
+                push( current_point.x() - 1, current_span.startX - 1, current_span.y - current_span.dy,
+                      -current_span.dy, current_point.z(), 0 );
+            }
+        }
+        int furthestX = current_point.x();
+        current_point.x() = current_span.startX;
+        while( current_point.x() <= current_span.endX ) {
+            while( check( current_point, 0 ) ) {
+                visitor( current_point );
+                visited[current_point.z() + OVERMAP_DEPTH][current_point.y()].set( current_point.x() );
+                current_point.x()++;
+            }
+            if( current_point.x() > furthestX ) {
+                push( furthestX - 1, current_point.x(), current_span.y + current_span.dy, current_span.dy,
+                      current_span.z, 0 );
+                if( current_z + 1 < OVERMAP_HEIGHT ) {
+                    push( furthestX, current_point.x() - 1, current_span.y, 0, current_span.z + 1, 1 );
+                }
+                if( current_z - 1 >= -OVERMAP_DEPTH ) {
+                    push( furthestX, current_point.x() - 1, current_span.y, 0, current_span.z - 1, -1 );
+                }
+            }
+            if( current_point.x() - 1 > current_span.endX ) {
+                push( current_span.endX + 1, current_point.x(), current_span.y - current_span.dy,
+                      -current_span.dy, current_span.z, 0 );
+            }
+            current_point.x()++;
+            while( current_point.x() < current_span.endX && !predicate( current_point, 0 ) ) {
+                current_point.x()++;
+            }
+            furthestX = current_point.x();
+        }
+    }
+}
+
+} // namespace
+
 creature_tracker::creature_tracker() = default;
 
 creature_tracker::~creature_tracker() = default;
@@ -485,8 +641,7 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
     // cache that does not exist yet.
     std::array<const level_cache *, OVERMAP_LAYERS> caches{};
 
-    ff::flood_fill_visit_10_connected( origin.pos_bub(),
-    [&here, &caches]( const tripoint_bub_ms & loc, int direction ) {
+    const auto predicate = [&here, &caches]( const tripoint_bub_ms & loc, int direction ) {
         if( direction == 0 ) {
             if( !here.inbounds( loc ) ) {
                 return false;
@@ -531,8 +686,48 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
             }
         }
         return false;
-    },
-    [this]( const tripoint_bub_ms & loc ) {
+    };
+    // The lowest level L such that every level from L up to OVERMAP_HEIGHT - 1
+    // is open sky for the predicate: every tile passes the horizontal check
+    // (all see-through), and the vertical checks into and out of the level
+    // pass. Each such level must hold one terrain and one furniture everywhere
+    // and be see-through everywhere; the vertical checks only depend on those
+    // (and on the same for the level above, which is also sky), so checking
+    // one tile per level gives the answer for all of them. Returns
+    // OVERMAP_HEIGHT when the top level fails.
+    const auto open_sky_bottom = [&here]( const auto & pred ) {
+        int bottom = OVERMAP_HEIGHT;
+        for( int z = OVERMAP_HEIGHT - 1; z >= -OVERMAP_DEPTH; --z ) {
+            const level_cache &cache = here.get_cache_ref( z );
+            bool open = true;
+            for( int x = 0; x < MAPSIZE_X && open; ++x ) {
+                open = cache.transparent_cache_wo_fields[x].all();
+            }
+            if( !open ) {
+                break;
+            }
+            const tripoint_bub_ms first( 0, 0, z );
+            const maptile first_tile = here.maptile_at( first );
+            const ter_id ter = first_tile.get_ter();
+            const furn_id furn = first_tile.get_furn();
+            for( int x = 0; x < MAPSIZE_X && open; ++x ) {
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    const maptile tile = here.maptile_at( tripoint_bub_ms( x, y, z ) );
+                    if( tile.get_ter() != ter || tile.get_furn() != furn ) {
+                        open = false;
+                        break;
+                    }
+                }
+            }
+            if( !open || !pred( first, 0 ) || !pred( first, 1 ) ||
+                ( z < OVERMAP_HEIGHT - 1 && !pred( first, -1 ) ) ) {
+                break;
+            }
+            bottom = z;
+        }
+        return bottom;
+    };
+    const auto visitor = [this]( const tripoint_bub_ms & loc ) {
         if( !occupied[loc.z() + OVERMAP_DEPTH][loc.x()][loc.y()] ) {
             return;
         }
@@ -543,7 +738,28 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
                 creature->set_reachable_zone( n );
             }
         }
-    } );
+    };
+
+    const int sky_bottom = reachability_sky_shortcut && origin.posz() < OVERMAP_HEIGHT ?
+                           open_sky_bottom( predicate ) : OVERMAP_HEIGHT;
+    if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
+        ff::flood_fill_visit_10_connected( origin.pos_bub(), predicate, visitor );
+    } else {
+        ++reachability_sky_shortcut_floods;
+        flood_fill_10_connected_open_sky( origin.pos_bub(), predicate, visitor, sky_bottom,
+        [&]() {
+            // Every tile of the sky levels is visited; only occupied ones matter.
+            for( int z = sky_bottom; z <= OVERMAP_HEIGHT - 1; ++z ) {
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    for( int x = 0; x < MAPSIZE_X; ++x ) {
+                        if( occupied[z + OVERMAP_DEPTH][x][y] ) {
+                            visitor( tripoint_bub_ms( x, y, z ) );
+                        }
+                    }
+                }
+            }
+        } );
+    }
     if( zone_number_ == std::numeric_limits<int>::max() ) {
         zone_number_ = 1;
     } else {

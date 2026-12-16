@@ -3041,6 +3041,12 @@ void options_manager::add_options_debug()
          false
        );
 
+    add( "REACHABILITY_SKY_SHORTCUT", "debug",
+         to_translation( "Skip empty sky in monster reachability" ),
+         to_translation( "Before monsters look for other monsters to fight, follow or swarm, the game works out which areas are connected.  The open sky connects all outdoor areas, and filling it tile by tile is most of the cost whenever terrain changes (for example in a burning town).  If enabled, sky levels that are entirely open air are handled in one step.  Every monster gets exactly the same set of candidates; only the order they are considered in changes, which can change which of two equally good targets is picked.  Takes effect immediately." ),
+         false
+       );
+
     add_empty_line();
 
     add( "SKIP_VERIFICATION", "debug", to_translation( "Skip verification step during loading" ),
@@ -4284,12 +4290,15 @@ std::string options_manager::migrateOptionValue( const std::string &name,
 
 // Defined in item.cpp; declared here to keep it out of the widely included headers.
 extern bool food_no_material_default_heat;
+// Defined in creature_tracker.cpp.
+extern bool reachability_sky_shortcut;
 
 void options_manager::update_options_cache()
 {
     // cache to global due to heavy usage.
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
     food_no_material_default_heat = ::get_option<bool>( "FOOD_NO_MATERIAL_DEFAULT_HEAT" );
+    reachability_sky_shortcut = ::get_option<bool>( "REACHABILITY_SKY_SHORTCUT" );
     use_tiles = ::get_option<bool>( "USE_TILES" );
 
     // Since these are external options they aren't loaded before the first time

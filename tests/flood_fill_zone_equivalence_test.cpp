@@ -37,6 +37,10 @@
 #include "submap.h"
 #include "type_id.h"
 
+// Defined in creature_tracker.cpp.
+extern bool reachability_sky_shortcut;
+extern int reachability_sky_shortcut_floods;
+
 namespace
 {
 
@@ -275,7 +279,124 @@ void check_all_zones( const std::vector<Creature *> &creatures )
     CHECK( zone_lists.size() >= 3 );
 }
 
+std::vector<const Creature *> sorted( std::vector<const Creature *> v )
+{
+    std::sort( v.begin(), v.end() );
+    return v;
+}
+
+// Like check_all_zones, but only compares who is in each zone, not the order:
+// with the sky shortcut the flood visits the sky in one step, so creatures are
+// found in a different order while the zones stay exactly the same.
+void check_all_zone_members( const std::vector<Creature *> &creatures )
+{
+    get_creature_tracker().invalidate_reachability_cache();
+    std::vector<std::vector<const Creature *>> zone_lists;
+    std::unordered_map<const Creature *, std::size_t> zone_of;
+    for( Creature *c : creatures ) {
+        if( zone_of.count( c ) ) {
+            continue;
+        }
+        zone_lists.push_back( sorted( flatten( reference_zone( *c ) ) ) );
+        for( const Creature *member : zone_lists.back() ) {
+            zone_of[member] = zone_lists.size() - 1;
+        }
+        zone_of.emplace( c, zone_lists.size() - 1 );
+    }
+    for( Creature *c : creatures ) {
+        CAPTURE( c->pos_bub() );
+        CAPTURE( c->disp_name() );
+        CHECK( sorted( tracker_zone( *c ) ) == zone_lists[zone_of[c]] );
+    }
+    std::size_t mismatches = 0;
+    for( Creature *a : creatures ) {
+        for( Creature *b : creatures ) {
+            if( ( zone_of[a] == zone_of[b] ) != ( a->get_reachable_zone() == b->get_reachable_zone() ) ) {
+                ++mismatches;
+            }
+        }
+    }
+    CHECK( mismatches == 0 );
+    CHECK( zone_lists.size() >= 3 );
+}
+
+// Two yards walled up to z=1 and open above: they only connect through the sky
+// (z=2 and up), so a shortcut that skipped the sky would split them.
+void build_open_yards( std::vector<Creature *> &creatures )
+{
+    map &here = get_map();
+    for( const point_bub_ms &corner : {
+             point_bub_ms( 70, 50 ), point_bub_ms( 82, 50 )
+         } ) {
+        for( int x = 0; x < 9; ++x ) {
+            for( int y = 0; y < 9; ++y ) {
+                const bool edge = x == 0 || y == 0 || x == 8 || y == 8;
+                const tripoint_bub_ms p0( corner + point( x, y ), 0 );
+                const tripoint_bub_ms p1( corner + point( x, y ), 1 );
+                here.ter_set( p0, edge ? ter_id( "t_concrete_wall" ) : ter_id( "t_floor" ) );
+                here.ter_set( p1, edge ? ter_id( "t_concrete_wall" ) : ter_id( "t_open_air" ) );
+            }
+        }
+        creatures.push_back( &spawn_test_monster( "mon_zombie",
+                             tripoint_bub_ms( corner + point( 3, 3 ), 0 ) ) );
+        creatures.push_back( &spawn_test_monster( "mon_dog",
+                             tripoint_bub_ms( corner + point( 5, 4 ), 0 ) ) );
+    }
+}
+
 } // namespace
+
+TEST_CASE( "flood_fill_zone_sky_shortcut_same_members", "[creature][monster][vision]" )
+{
+    const bool was = reachability_sky_shortcut;
+    clear_map_without_vision( -2, 1 );
+    clear_npcs();
+    map &here = get_map();
+    const layout l = build_layout();
+    std::vector<Creature *> creatures;
+    build_open_yards( creatures );
+    rebuild_caches();
+    spawn_population( creatures );
+    // Flying creatures up in the open sky, low and high.
+    creatures.push_back( &spawn_test_monster( "mon_crow", tripoint_bub_ms( 66, 66, 2 ) ) );
+    creatures.push_back( &spawn_test_monster( "mon_crow", tripoint_bub_ms( 20, 90, 6 ) ) );
+    REQUIRE( creatures.size() > 50 );
+
+    reachability_sky_shortcut = true;
+    const int floods_before = reachability_sky_shortcut_floods;
+
+    SECTION( "open sky above everything" ) {
+        check_all_zone_members( creatures );
+    }
+    SECTION( "a tower reaching z=4 keeps the lower sky levels on the slow path" ) {
+        for( int z = 0; z <= 4; ++z ) {
+            here.ter_set( tripoint_bub_ms( 100, 100, z ), ter_id( "t_concrete_wall" ) );
+        }
+        rebuild_caches();
+        check_all_zone_members( creatures );
+    }
+    SECTION( "after opening doors, breaking walls and moving creatures" ) {
+        here.ter_set( l.closed_door, ter_id( "t_door_o" ) );
+        here.ter_set( l.wall_gap, ter_id( "t_floor" ) );
+        here.ter_set( tripoint_bub_ms( 74, 50, 1 ), ter_id( "t_open_air" ) );
+        rebuild_caches();
+        check_all_zone_members( creatures );
+        for( Creature *c : creatures ) {
+            monster *mon = c->as_monster();
+            if( mon == nullptr || mon->posz() > 1 ) {
+                continue;
+            }
+            const tripoint_bub_ms dest = mon->pos_bub() + tripoint_rel_ms( rng( -1, 1 ), rng( -1, 1 ), 0 );
+            if( here.passable( dest ) && !get_creature_tracker().creature_at<Creature>( dest, true ) ) {
+                mon->setpos( here, dest );
+            }
+        }
+        check_all_zone_members( creatures );
+    }
+    // The shortcut must actually have been taken.
+    CHECK( reachability_sky_shortcut_floods > floods_before );
+    reachability_sky_shortcut = was;
+}
 
 TEST_CASE( "flood_fill_zone_matches_reference", "[creature][monster][vision]" )
 {
@@ -353,9 +474,19 @@ TEST_CASE( "flood_fill_zone_perf", "[.][perf][creature]" )
         sink += tracker_zone( origin ).size();
     }
     const clock::time_point t2 = clock::now();
+    const bool was = reachability_sky_shortcut;
+    reachability_sky_shortcut = true;
+    for( int i = 0; i < reps; ++i ) {
+        tracker.invalidate_reachability_cache();
+        sink += tracker_zone( origin ).size();
+    }
+    reachability_sky_shortcut = was;
+    const clock::time_point t3 = clock::now();
     const double ref_ms = std::chrono::duration<double, std::milli>( t1 - t0 ).count() / reps;
     const double new_ms = std::chrono::duration<double, std::milli>( t2 - t1 ).count() / reps;
-    printf( "flood_fill_zone_perf: %zu creatures, %zu in zone, reference %.3f ms/flood, tracker %.3f ms/flood\n",
-            creatures.size(), biggest_size, ref_ms, new_ms );
+    const double sky_ms = std::chrono::duration<double, std::milli>( t3 - t2 ).count() / reps;
+    printf( "flood_fill_zone_perf: %zu creatures, %zu in zone, reference %.3f ms/flood, tracker %.3f ms/flood, "
+            "tracker with sky shortcut %.3f ms/flood\n",
+            creatures.size(), biggest_size, ref_ms, new_ms, sky_ms );
     CHECK( sink > 0 );
 }
