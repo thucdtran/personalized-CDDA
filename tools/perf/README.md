@@ -234,6 +234,84 @@ every bubble submap really changed; prints reference vs accelerated and the
 files written/skipped) and `perf_save_cost` (back-to-back saves, nothing
 changed in between). `CATA_PERF_SAVE_TOTALS=N` picks one item count.
 
+### NPCs crafting next to a stockpile (`tests/perf_npc_craft_cache_test.cpp`)
+
+```bash
+./tests/cata_test "perf_npc_craft_cache_scaling"
+```
+
+```bash
+CATA_NO_NPC_CRAFT_CACHE=1 ./tests/cata_test "perf_npc_craft_cache_scaling"
+```
+
+K follower NPCs (1, 2, 4, 8) craft a 10-day recipe that needs HAMMER and CUT from tools at
+the far end of an N-item pile (1k, 5k, 20k non-food items on 5×5 tiles). Three scenes: fed NPCs,
+hungry NPCs, and the avatar crafting with K idle NPC helpers. Each row gives ms per game turn
+(every NPC's `process_npc_turn`) and the wall time of the `make_craft` calls that started the
+crafts. `CATA_PERF_NPC_CRAFT_ONLY=N,K` and `CATA_PERF_NPC_CRAFT_SCENARIO=0|1|2` pick one case;
+`CATA_PERF_NPC_CRAFT_TRACE=1` prints each NPC's activity per turn.
+
+What it shows:
+- Steady crafting is cheap: 8 fed NPCs at 20k items cost about 1.1 ms per turn. It is O(N)
+  only through one-off work: each NPC's first multi-activity dispatch builds a crafting
+  inventory at the craft spot.
+- **Starting a craft** costs about 25-30 ms per NPC at 20k items (k ≈ 0.95): `craft_command::execute`
+  builds three crafting inventories (its own, the character's cached one, and one in
+  `create_in_progress_craft`) and walks every item for components and for each quality, four times
+  over (`can_make` and three `can_start_craft`). A `query_cache_scope` around those checks was
+  tried and measured; it gave no gain (building the type and quality indexes costs as much as the
+  early-stopping walks), so it is not in the code.
+- **Hungry, thirsty or cold NPCs** scan every item within 6 tiles on many turns
+  (`npc::find_nearby_food`, `find_nearby_warm_clothing`, `find_nearby_water_sources`), whatever
+  activity they are on. Fixed below for piles that are mostly not food. With lots of food in the
+  pile the cost is `Character::will_eat` on every food item (see remaining hotspots).
+
+Change (`src/npc_craft_cache.h`, kill switch `npc_craft_cache::enabled`, env
+`CATA_NO_NPC_CRAFT_CACHE=1`): the scans test the pure item filter (`fitting.accept`, or
+`get_warmth() > 0`) before building an `item_location` (a heap allocation each), skip the
+line-of-sight test on tiles with no accepted item and no vehicle (nothing there could be
+added), and the water scan tests terrain before sight. Same results, same order, no RNG involved
+(`map::sees` only fills its own memo cache).
+
+Equivalence (regular tests, `./tests/cata_test "[npc_craft_cache]"`; it also runs the hidden probe):
+
+| test | checks |
+|---|---|
+| `npc_nearby_scans_match_original` | every scan (food any / food only / drink only, clothing, water) with the switch off and on, on a scene with food and clothing scattered in a pile, a wall hiding a pool and bread, water tiles and a shopping cart with food and a coat: identical lists (item, tile, address, score), same next random number |
+| `npc_craft_near_stockpile_matches_original` | 150 turns of 2-3 NPCs crafting next to a 600-item pile (fed; hungry with food, they walk to it and eat; hungry without food; components in the pile; avatar crafting with hungry helpers), switch off and on from the same seed: identical activities, positions, moves, inventories, pile, messages every 25 turns, and the same next random number |
+
+Before/after, ms per game turn (mean of two alternating runs, 90 turns each):
+
+| scene | K | N=1k | N=5k | N=20k | k(N) |
+|---|---|---|---|---|---|
+| hungry NPCs, original | 1 | 0.244 | 0.344 | 0.548 | 0.27 |
+| hungry NPCs, now | 1 | 0.053 | 0.088 | 0.267 | 0.54 |
+| hungry NPCs, original | 8 | 2.29 | 3.49 | 5.33 | 0.28 |
+| hungry NPCs, now | 8 | 0.397 | 0.753 | 2.36 | 0.59 |
+| fed NPCs, original / now | 8 | 0.37 / 0.34 | 0.58 / 0.53 | 1.13 / 1.11 | 0.37 / 0.40 |
+| avatar + idle helpers, original / now | 8 | 0.23 / 0.25 | 0.23 / 0.26 | 0.24 / 0.23 | 0.0 |
+| start 8 crafts (`make_craft`), original / now | 8 | 13 / 13 ms | 58 / 55 ms | 187 / 184 ms | 0.9 |
+
+k(K) ≈ 1 everywhere: each NPC does its own work, nothing is shared. k(N) for hungry NPCs went
+up because the fixed part (line of sight on 169 tiles, twice) went away; what is left is the
+filter pass over the items. On `tests/perf_npc_crafting_test.cpp` (branch `claude/perf-benchmark`),
+whose pile is one sixth canned food, 8 hungry NPCs at 20k went from about 32 to 27 ms per turn
+(noisy: the NPCs walk to food).
+
+Remaining hotspots, with options (none done; each changes no behaviour if done right, but needs
+its own equivalence tests):
+- `Character::will_eat` on every food item in reach, every scan (68% of that scene):
+  `compute_effective_nutrients`, `compute_effective_food_volume_ratio`, `can_eat`. An exact memo
+  needs a key covering everything those read from the item (type, flags, components, rot,
+  temperature, materials), per character state. Alternatively rate first and call `will_eat` in
+  score order, but `std::sort` is not stable, so the original set must be filtered first to keep
+  the order of equal scores.
+- Craft start: the three crafting inventories in one `make_craft`, and the dispatch's own.
+  Sharing them across NPCs or turns needs a map-wide item generation counter. Items change in
+  place through references (charges, contents, rot) without any map call, so a counter that
+  catches every change is an audit of its own.
+- Fetch planning (`fetch_required_activity_actor`, see the benchmark branch): not looked at here.
+
 ### Zone sorting in a large base (`tests/perf_zones_test.cpp`)
 
 ```bash

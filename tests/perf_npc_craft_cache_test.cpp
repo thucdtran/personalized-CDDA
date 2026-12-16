@@ -5,6 +5,7 @@
 //
 // Env: CATA_PERF_NPC_CRAFT_TURNS  timed turns per configuration (default 30)
 //      CATA_PERF_NPC_CRAFT_ONLY=N,K   run one configuration (for perf record)
+//      CATA_PERF_NPC_CRAFT_SCENARIO=0|1|2  fed NPCs / hungry NPCs / avatar with NPC helpers only
 //      CATA_NO_NPC_CRAFT_CACHE=1  run the original code paths (npc_craft_cache.h kill switch)
 
 #include <algorithm>
@@ -88,8 +89,21 @@ run_result run_one( int items, int npcs, bool avatar_crafts, bool hungry, int tu
         }
     }
     const auto start = std::chrono::steady_clock::now();
+    std::vector<std::string> trace( s.npcs.size() );
     for( int t = 0; t < turns; ++t ) {
         npc_craft_fixture::run_turn( s, avatar_crafts );
+        if( std::getenv( "CATA_PERF_NPC_CRAFT_TRACE" ) ) {
+            for( size_t i = 0; i < s.npcs.size(); ++i ) {
+                const std::string a = s.npcs[i]->activity.id().str();
+                trace[i] += a == "ACT_CRAFT" ? "c" : a == "ACT_MULTIPLE_CRAFT" ? "M" : a == "ACT_NULL" ? "_" :
+                            a.substr( 4, 2 );
+            }
+        }
+    }
+    if( std::getenv( "CATA_PERF_NPC_CRAFT_TRACE" ) ) {
+        for( const std::string &tr : trace ) {
+            printf( "\n    %s", tr.c_str() );
+        }
     }
     const double ms = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
                       start ).count();
@@ -126,6 +140,11 @@ TEST_CASE( "perf_npc_craft_cache_scaling", "[.][perf][npc_craft_cache]" )
     for( const int scenario : {
              0, 1, 2
          } ) {
+        if( const char *only = std::getenv( "CATA_PERF_NPC_CRAFT_SCENARIO" ) ) {
+            if( std::atoi( only ) != scenario ) {
+                continue;
+            }
+        }
         const bool avatar_crafts = scenario == 2;
         const bool hungry = scenario == 1;
         printf( "%s\n", scenario == 0 ? "K fed NPCs crafting" : scenario == 1 ?
