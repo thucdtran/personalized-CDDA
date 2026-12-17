@@ -492,6 +492,9 @@ void bp_qualities_provided::load( const JsonObject &jo )
 void body_part_type::reset()
 {
     body_part_factory.reset();
+    // Filled by finalize(); left over, a world with fewer mods inherited the previous
+    // load's parts (e.g. Xedra Evolved's stalker_eyes as similar to eyes).
+    combined_similar_bodyparts.clear();
 }
 
 void body_part_type::finalize_all()

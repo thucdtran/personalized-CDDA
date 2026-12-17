@@ -44,11 +44,7 @@ namespace background_load
 namespace
 {
 
-// Off by default until the main menu waits for the worker on every path that
-// reads game data: opening the character creator while the worker was still
-// verifying crashed in Item_factory::find_template. Opt in with CATA_BG_LOAD=1.
-const bool enabled = std::getenv( "CATA_BG_LOAD" ) != nullptr &&
-                     std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
+const bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
 
 thread_local bool tl_on_worker = false;
 
