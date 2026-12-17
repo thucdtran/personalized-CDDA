@@ -319,5 +319,5 @@ Known test flake: once in ~10 runs of `./tests/cata_test "*field*"` (not
 seen with `[flat_fields]` alone, nor in later runs of either), a scent
 comparison in `flat_fields_are_equivalent` failed. The failing run's output
 wasn't kept, so it's unknown whether it was the original-storage replay
-check or the flat comparison; 20 later runs passed. If it recurs, the
+check or the flat comparison; 12 later runs passed. If it recurs, the
 output names the scene and comparison (INFO lines).
