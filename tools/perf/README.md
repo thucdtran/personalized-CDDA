@@ -4,7 +4,7 @@ Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMEL
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
-Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (`CATA_NO_FIRE_FUEL_SUMMARY=1`).
+Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (kill switches `CATA_NO_FIRE_FUEL_SUMMARY=1`, `CATA_NO_FLAT_FIELDS=1`; checks `CATA_FIRE_FUEL_VERIFY=1`, `CATA_FLAT_FIELDS_VERIFY=1`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how

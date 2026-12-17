@@ -254,3 +254,70 @@ All identical. Whole game: `[determinism]` (200 `do_turn()`s) gives the same
 digest file with flat fields on, off, and from the step-1 binary; the
 burning-city digests of `perf_fields_city` (10×10 calm, 4×4 and 10×10 wind
 30) are the same as before step 2.
+
+### Stage (b): fire lookups
+
+`maptile::find_field()` (fire's neighbour checks for fire, smoke, hot air)
+and `field::add_field()` on an existing entry (hot air: 5 adds per fire per
+turn, nearly all onto existing entries) answer from the block's arrays
+without touching the field or entry objects; the causer flag moved into
+the arrays too, so only setting or dropping a real causer touches an entry.
+Same values, same order.
+
+### Stages (c) and (d)
+
+Acid, electricity, vents, spawns, slime, radiation, wandering fields and
+every other non-gas processor run their original code on the entry
+objects, which read and write the arrays through `field_entry`'s
+accessors; `creature_in_field()` runs where it always did. Covered by the
+"rare fields" and "creatures in gas (do_turn)" scenes and by the existing
+suites; no separate kernel was written for them (rare per turn, as the
+study expected).
+
+### Time saved (step 2)
+
+Same process, alternating blocks of 10 turns between the original storage
+and flat fields (`submap::set_flat_fields()` converts the bubble; both
+give identical states, so the run continues exactly). CPU median per turn,
+**unprofiled**, 3 runs each:
+
+| measurement | original storage | flat fields | ratio |
+|---|---:|---:|---:|
+| `perf_fields_city`, 10×10, gas only (fires put out after warm-up): `process_fields()` | 4.54 / 4.41 (stage a: 4.96 / 4.07 / 4.38) | 2.47 / 2.58 (stage a: 2.87 / 2.40 / 2.60) | **0.54–0.59** |
+| `perf_fields_city`, 10×10 with fire: `process_fields()` | 28.4 / 25.9 / 25.3 | 27.0 / 23.1 / 22.4 | **0.89–0.95** (−1.4 to −2.9 ms) |
+| `perf_city_game_turns`, 10×10 burning city, whole `game::do_turn()`, 80 turns | 26.8 / 26.0 / 25.0 | 25.8 / 23.8 / 23.3 | **0.92–0.96** (−1.1 to −2.1 ms) |
+
+The study's prototype (`perf_flat_fields`, EXACT on per-level byte planes,
+outside the game) runs the gas-only scene in ~1.0–1.2 ms against the game's
+4.1–5.5 ms; the in-game kernel reaches ~2.5 ms. The rest of the gap: the
+in-game kernel still goes through the per-entry loop shared with every
+other processor (iterator, type lookups, probes), its planes are per
+submap with int32 intensities rather than per-level bytes, and entries that
+pass their spread roll continue in the original object-based spread code.
+With fire, 57% of `process_fields()` is fire's own logic, of which item
+burning (`burn_amount()`'s flag and corpse checks on burnable items) is a
+third; flat storage doesn't touch that.
+
+What was **not** done from the brief, and why:
+
+- **Per-level planes**: per-submap blocks instead (see Design); the scan
+  order and RNG draws are the same.
+- **Terrain facts for shelter, wind, can-fall/can-rise**: not cached. Shelter
+  and wind are computed per entry as before (only for entries above
+  intensity 1, ~a third), and the fall/rise test only for the ~10% that
+  pass their spread roll, so caching them would save little and need
+  vehicle-, weather- and two-level invalidation; gas passability (asked for
+  up to 10 neighbours of every spreading entry) is the one fact cached.
+  Outside comes from the map's existing `outside_cache`.
+- **Kill switch scope**: `CATA_NO_FLAT_FIELDS` is read at startup; the
+  storage of an existing submap changes only through
+  `submap::set_flat_fields()` (tests, perf A/B).
+
+No game rule had to change; every comparison above is exact.
+
+Known test flake: once in ~10 runs of `./tests/cata_test "*field*"` (not
+seen with `[flat_fields]` alone, nor in later runs of either), a scent
+comparison in `flat_fields_are_equivalent` failed. The failing run's output
+wasn't kept, so it's unknown whether it was the original-storage replay
+check or the flat comparison; 20 later runs passed. If it recurs, the
+output names the scene and comparison (INFO lines).

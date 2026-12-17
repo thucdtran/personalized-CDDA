@@ -337,6 +337,9 @@ class submap
         field_block *get_field_block() {
             return is_uniform() ? nullptr : m->fblk.blk.get();
         }
+        const field_block *get_field_block() const {
+            return is_uniform() ? nullptr : m->fblk.blk.get();
+        }
 
         struct cosmetic_t {
             point_sm_ms pos;
@@ -523,6 +526,17 @@ class maptile_impl
 
         using FieldEntry = cata::copy_const<Submap, field_entry>;
         FieldEntry *find_field( const field_type_id &field_to_find ) {
+            // flat fields: field::find_field() answered from the block's
+            // arrays, without touching the field or entry objects
+            if( auto *const b = sm->get_field_block() ) {
+                const int tile = pos_.x() * SEEY + pos_.y();
+                const int s = b->find_slot( field_to_find );
+                if( !b->has( s, tile ) ) {
+                    return nullptr;
+                }
+                const field_plane_data &d = b->plane( s );
+                return d.intensity[tile] > 0 && d.alive[tile] ? &b->at( s, tile ).second : nullptr;
+            }
             return sm->get_field( pos() ).find_field( field_to_find );
         }
 

@@ -104,7 +104,7 @@ field_entry::field_entry( const field_entry &other ) : type( other.type ),
     intensity( other.get_field_intensity() ), age( other.get_field_age() ),
     decay_time( other.get_decay_time() ), is_alive( other.is_alive_raw() )
 {
-    if( other.has_causer ) {
+    if( other.causer_flag() ) {
         set_causer( other.get_effect_source() );
     }
 }
@@ -126,7 +126,7 @@ field_entry &field_entry::operator=( const field_entry &other )
 void field_entry::drop_causer()
 {
     field_causers().erase( this );
-    has_causer = false;
+    set_causer_flag( false );
 }
 
 Creature *field_entry::get_causer() const
@@ -137,18 +137,18 @@ Creature *field_entry::get_causer() const
 void field_entry::set_causer( effect_source source )
 {
     if( is_empty_source( source ) ) {
-        if( has_causer ) {
+        if( causer_flag() ) {
             drop_causer();
         }
         return;
     }
     field_causers()[this] = std::move( source );
-    has_causer = true;
+    set_causer_flag( true );
 }
 
 effect_source field_entry::get_effect_source() const
 {
-    if( !has_causer ) {
+    if( !causer_flag() ) {
         return effect_source();
     }
     return field_causers().at( this );
@@ -288,6 +288,7 @@ field_block::value_type &field_block::emplace( int tile, const field_type_id &t,
     d.age[tile] = to_turns<int>( fe.age );
     d.decay[tile] = to_turn<int>( fe.decay_time );
     d.alive[tile] = fe.is_alive ? 1 : 0;
+    d.has_causer[tile] = fe.has_causer ? 1 : 0;
     fe.home = &d;
     fe.tile = tile;
     mask[tile] |= uint64_t( 1 ) << si;
@@ -424,6 +425,28 @@ bool field::add_field( const field_type_id &field_type_to_add, const int new_int
     // sanity check, we don't want to store fd_null
     if( !field_type_to_add ) {
         return false;
+    }
+    if( blk_ ) {
+        const int s = blk_->find_slot( field_type_to_add );
+        if( blk_->has( s, tile_ ) ) {
+            // the code below for an existing entry, on the slot's arrays
+            // (set_field_age(), set_field_intensity()); only a causer to set
+            // or drop touches the entry
+            field_plane_data &d = blk_->plane( s );
+            int prev_intensity = d.intensity[tile_];
+            if( !( d.intensity[tile_] > 0 && d.alive[tile_] ) ) {
+                d.decay[tile_] = 0;
+                d.age[tile_] = to_turns<int>( new_age );
+                prev_intensity = 0;
+            }
+            const int v = prev_intensity + new_intensity;
+            d.alive[tile_] = v > 0;
+            d.intensity[tile_] = std::max( std::min( v, field_type_to_add.obj().get_max_intensity() ), 1 );
+            if( d.has_causer[tile_] || !is_empty_source( source ) ) {
+                blk_->at( s, tile_ ).second.set_causer( source );
+            }
+            return false;
+        }
     }
     field_entry *existing = nullptr;
     if( blk_ ) {

@@ -35,6 +35,7 @@ struct field_plane_data {
     std::array<int32_t, SEEX * SEEY> age;     // turns
     std::array<int32_t, SEEX * SEEY> decay;   // turn; 0: not drawn yet
     std::array<uint8_t, SEEX * SEEY> alive;
+    std::array<uint8_t, SEEX * SEEY> has_causer;
 };
 
 /**
@@ -62,7 +63,7 @@ class field_entry
             return *this = static_cast<const field_entry &>( other );
         }
         ~field_entry() {
-            if( has_causer ) {
+            if( causer_flag() ) {
                 drop_causer();
             }
         }
@@ -162,6 +163,16 @@ class field_entry
         field_plane_data *home = nullptr;
         int tile = 0;
         friend class field_block;
+        bool causer_flag() const {
+            return home ? home->has_causer[tile] != 0 : has_causer;
+        }
+        void set_causer_flag( bool v ) {
+            if( home ) {
+                home->has_causer[tile] = v;
+            } else {
+                has_causer = v;
+            }
+        }
         bool is_alive_raw() const {
             return home ? home->alive[tile] != 0 : is_alive;
         }
