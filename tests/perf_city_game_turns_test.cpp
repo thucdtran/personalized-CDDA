@@ -1,0 +1,82 @@
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <vector>
+
+#include "avatar.h"
+#include "calendar.h"
+#include "cata_catch.h"
+#include "game.h"
+#include "map.h"
+#include "options_helpers.h"
+#include "rng.h"
+#include "weather.h"
+
+// Whole game turns (game::do_turn()) in the synthetic burning city of
+// perf_fields_city_test.cpp: the "real game run" measurement for
+// tools/perf/FLAT_FIELDS_RESULTS.md. Hidden.
+//
+//   ./tests/cata_test "perf_city_game_turns"
+//
+// CATA_PERF_GAME_HOUSES=10  city size
+// CATA_PERF_GAME_WARMUP=10  unmeasured turns first
+// CATA_PERF_GAME_TURNS=40   measured turns
+// The kill switches (CATA_NO_FIRE_FUEL_SUMMARY, CATA_NO_FLAT_FIELDS) are read
+// at startup: run the binary once with and once without.
+
+void build_burning_city( int houses, int windspeed );
+
+namespace
+{
+int env_int( const char *name, int def )
+{
+    const char *v = std::getenv( name );
+    return v ? std::atoi( v ) : def;
+}
+
+double thread_cpu_ms()
+{
+    timespec ts{};
+    clock_gettime( CLOCK_THREAD_CPUTIME_ID, &ts );
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+} // namespace
+
+TEST_CASE( "perf_city_game_turns", "[.][perf][fields]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int houses = env_int( "CATA_PERF_GAME_HOUSES", 10 );
+    const int warmup = env_int( "CATA_PERF_GAME_WARMUP", 10 );
+    const int turns = env_int( "CATA_PERF_GAME_TURNS", 40 );
+    rng_set_engine_seed( 1001 );
+    build_burning_city( houses, 0 );
+    g->new_game = false;
+    avatar &u = get_avatar();
+    rng_set_engine_seed( 2002 );
+    std::vector<double> cpu;
+    std::vector<double> wall;
+    for( int t = 0; t < warmup + turns; ++t ) {
+        u.set_moves( 0 );
+        u.set_all_parts_hp_to_max();
+        const double c0 = thread_cpu_ms();
+        const auto w0 = std::chrono::steady_clock::now();
+        g->do_turn();
+        if( t >= warmup ) {
+            cpu.push_back( thread_cpu_ms() - c0 );
+            wall.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                            w0 ).count() );
+        }
+    }
+    std::vector<double> sc = cpu;
+    std::sort( sc.begin(), sc.end() );
+    double sum = 0;
+    for( const double w : wall ) {
+        sum += w;
+    }
+    printf( "\ngame turns, %dx%d burning city: %d turns, cpu median %.2f ms, cpu p10 %.2f, p90 %.2f, wall mean %.2f ms (unprofiled)\n",
+            houses, houses, turns, sc[sc.size() / 2], sc[sc.size() / 10], sc[sc.size() * 9 / 10],
+            sum / wall.size() );
+    printf( "next roll %d\n", rng( 0, 1000000000 ) );
+}

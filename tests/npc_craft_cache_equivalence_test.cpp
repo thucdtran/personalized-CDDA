@@ -26,11 +26,14 @@
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "sounds.h"
+#include "scent_map.h"
 #include "string_formatter.h"
 #include "type_id.h"
 #include "units.h"
 #include "vehicle.h"
 #include "vpart_position.h"
+#include "weather.h"
 
 static const itype_id itype_apple( "apple" );
 static const itype_id itype_bread( "bread" );
@@ -105,9 +108,20 @@ TEST_CASE( "npc_nearby_scans_match_original", "[npc][npc_craft_cache]" )
 {
     switch_guard guard;
     override_option food_on( "NO_NPC_FOOD", "false" );
+    npc_craft_fixture::stable_conditions conditions;
+    // the determinism_test harness: what an earlier test leaves behind must not matter
+    rng_set_engine_seed( 9001 );
     clear_map_without_vision();
     clear_avatar();
+    clear_npcs();
+    clear_creatures();
     set_time( calendar::turn_zero + 12_hours );
+    sounds::reset_sounds();
+    sounds::reset_markers();
+    get_scent().reset();
+    get_weather().set_nextweather( calendar::turn );
+    get_weather().update_weather();
+    rng_set_engine_seed( 9001 );
     map &here = get_map();
     const tripoint_bub_ms c = get_avatar().pos_bub() + point( 0, 10 );
     npc &guy = spawn_npc( c.xy(), "test_talker" );
@@ -231,6 +245,7 @@ run_trace run_scene( const npc_craft_fixture::options &opt, int food, int turns,
 TEST_CASE( "npc_craft_near_stockpile_matches_original", "[npc][crafting][npc_craft_cache]" )
 {
     switch_guard guard;
+    npc_craft_fixture::stable_conditions conditions;
     override_option food_on( "NO_NPC_FOOD", "false" );
     npc_craft_fixture::options opt;
     opt.recipe = recipe_cudgel_test_perf_npc_quality;
@@ -278,6 +293,7 @@ TEST_CASE( "npc_craft_near_stockpile_matches_original", "[npc][crafting][npc_cra
 TEST_CASE( "will_eat_matches_original_for_every_comestible", "[npc][consumption][npc_craft_cache]" )
 {
     switch_guard guard;
+    npc_craft_fixture::stable_conditions conditions;
     clear_map_without_vision();
     clear_avatar();
     set_time( calendar::turn_zero + 12_hours );

@@ -61,6 +61,7 @@
 #include "messages.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npc_craft_cache.h"
 #include "options.h"
 #include "overmapbuffer.h"
 #include "pathfinding.h"
@@ -3439,6 +3440,30 @@ static fetch_lines open_fetch_lines( const requirement_data &reference, Characte
     return open;
 }
 
+// false only where item::has_quality( qual, level ) is false: when every pocket of the item is
+// empty (empty_with_no_mods: each pocket in its default state, so empty), has_quality visits only
+// the item itself, whose get_quality is the best of its type's qualities (charged ones when
+// charged) and 0 from the empty pockets; below level >= 1 unless its type lists the quality.
+// Otherwise true.
+static bool may_have_quality( const item &it, const quality_id &qual, const int level )
+{
+    if( !npc_craft_cache::enabled || level < 1 ) {
+        return true;
+    }
+    const auto lists = []( const auto & quals, const quality_id & q ) {
+        for( const auto &entry : quals ) {
+            if( entry.first == q ) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if( lists( it.type->qualities, qual ) || lists( it.type->charged_qualities, qual ) ) {
+        return true;
+    }
+    return !it.get_contents().empty_with_no_mods();
+}
+
 // counted as item_comp::has does: only copies usable as components
 static int still_missing( const item_comp &comp, const temp_crafting_inventory &have )
 {
@@ -3522,10 +3547,14 @@ std::vector<std::tuple<tripoint_bub_ms, itype_id, int>>
     }
     // a vector of every item in every tile that matches any part of the requirements.
     // will be filtered for amounts/charges afterwards.
+    // fast path (npc_craft_cache): the per-tile tally below is a std::map summed over the tile's
+    // items, so their order does not matter, only which items are counted. Walk the same items
+    // fetchable_items_at returns (top-level items not holding a reserved provider, then every
+    // non-liquid item inside their CONTAINER pockets) without building an item_location for each.
+    const bool fast = npc_craft_cache::enabled;
     for( const tripoint_bub_ms &point_elem : pickup_task ? loot_spots : combined_spots ) {
         std::map<itype_id, int> temp_map;
-        for( const item_location &loc : fetchable_items_at( point_elem ) ) {
-            const item &stack_elem = *loc;
+        const auto tally = [&]( const item & stack_elem ) {
             for( std::vector<item_comp> &elem : req_comps ) {
                 for( item_comp &comp_elem : elem ) {
                     if( comp_elem.type == stack_elem.typeId() ) {
@@ -3553,7 +3582,8 @@ std::vector<std::tuple<tripoint_bub_ms, itype_id, int>>
                 for( quality_requirement &comp_elem : elem ) {
                     const quality_id tool_qual = comp_elem.type;
                     const int qual_level = comp_elem.level;
-                    if( stack_elem.has_quality( tool_qual, qual_level ) ) {
+                    if( may_have_quality( stack_elem, tool_qual, qual_level ) &&
+                        stack_elem.has_quality( tool_qual, qual_level ) ) {
                         if( !pickup_task &&
                             std::find( already_there_spots.begin(), already_there_spots.end(),
                                        point_elem ) != already_there_spots.end() ) {
@@ -3562,6 +3592,24 @@ std::vector<std::tuple<tripoint_bub_ms, itype_id, int>>
                         temp_map[stack_elem.typeId()] += stack_elem.count();
                     }
                 }
+            }
+        };
+        if( fast ) {
+            for( item &top : here.i_at( point_elem ) ) {
+                if( craft_reservation::contains_reserved( top ) ) {
+                    continue;
+                }
+                tally( top );
+                top.visit_items( [&]( const item * node, const item * ) {
+                    if( node != &top && !node->made_of_from_type( phase_id::LIQUID ) ) {
+                        tally( *node );
+                    }
+                    return VisitResponse::NEXT;
+                } );
+            }
+        } else {
+            for( const item_location &loc : fetchable_items_at( point_elem ) ) {
+                tally( *loc );
             }
         }
         for( const auto &map_elem : temp_map ) {

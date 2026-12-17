@@ -73,6 +73,7 @@
 #include "output.h"
 #include "pimpl.h"
 #include "player_activity.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "point.h"
 #include "proficiency.h"
@@ -2386,6 +2387,8 @@ void craft_relocated( const item_location &landed )
     if( crafts.empty() ) {
         return;
     }
+    // sets craft fields directly
+    pocket_sum_cache::suspend no_sums;
 
     for( item_location &craft : crafts ) {
         craft->set_reserved_tile( craft_site_tile( craft ) );

@@ -350,7 +350,11 @@ bool map::flammable_items_at( const tripoint_bub_ms &p, int threshold )
         return false;
     }
 
-    for( const item &i : i_at( p ) ) {
+    // read through the const submap: i_at() would count as a change of the
+    // tile's items (submap::item_stamp(), the fire's fuel summary)
+    point_sm_ms l;
+    const submap *const current_submap = unsafe_get_submap_at( p, l );
+    for( const item &i : current_submap->get_items( l ) ) {
         if( i.flammable( threshold ) ) {
             return true;
         }
@@ -1906,11 +1910,14 @@ void map::add_tree_tops( const tripoint_rel_sm &grid )
         return;
     }
 
+    // runs on every tile of every level a shift loads: the flag name built
+    // once, the terrain reached by its int id
+    static const std::string flag_empty_space( "EMPTY_SPACE" );
     for( int x = 0; x < SEEX; x++ ) {
         for( int y = 0; y < SEEY; y++ ) {
             const ter_id &ter_here = sub_here->get_ter( { x, y } );
 
-            if( !ter_here.id()->has_flag( "EMPTY_SPACE" ) ) {
+            if( !ter_here.obj().has_flag( flag_empty_space ) ) {
                 continue;
             }
 

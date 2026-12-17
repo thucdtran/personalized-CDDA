@@ -421,12 +421,17 @@ void reset_scenarios_blacklist()
 
 std::vector<string_id<profession>> scenario::permitted_professions( bool is_npc ) const
 {
-    if( !cached_permitted_professions.empty() ) {
-        return cached_permitted_professions;
+    std::vector<string_id<profession>> &cache = cached_permitted_professions[is_npc ? 1 : 0];
+    if( cache.empty() ) {
+        cache = compute_permitted_professions( is_npc );
     }
+    return cache;
+}
 
+std::vector<string_id<profession>> scenario::compute_permitted_professions( bool is_npc ) const
+{
     const std::vector<profession> &all = profession::get_all();
-    std::vector<string_id<profession>> &res = cached_permitted_professions;
+    std::vector<string_id<profession>> res;
     for( const profession &p : all ) {
         if( p.is_hobby() || p.is_blacklisted() || ( is_npc && !p.chargen_allow_npc() ) ) {
             continue;
@@ -463,12 +468,17 @@ std::vector<string_id<profession>> scenario::permitted_professions( bool is_npc 
 
 std::vector<string_id<profession>> scenario::permitted_hobbies( bool is_npc ) const
 {
-    if( !cached_permitted_hobbies.empty() ) {
-        return cached_permitted_hobbies;
+    std::vector<string_id<profession>> &cache = cached_permitted_hobbies[is_npc ? 1 : 0];
+    if( cache.empty() ) {
+        cache = compute_permitted_hobbies( is_npc );
     }
+    return cache;
+}
 
+std::vector<string_id<profession>> scenario::compute_permitted_hobbies( bool is_npc ) const
+{
     std::vector<string_id<profession>> all = profession::get_all_hobbies();
-    std::vector<string_id<profession>> &res = cached_permitted_hobbies;
+    std::vector<string_id<profession>> res;
     for( const string_id<profession> &hobby : all ) {
         if( hobby->is_blacklisted() ) {
             continue;
