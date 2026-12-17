@@ -208,6 +208,11 @@ bool monster_perf::on( fast f )
     return !reference_paths && !fast_disabled()[static_cast<int>( f )];
 }
 
+bool monster_perf::path_enabled( fast f )
+{
+    return !fast_disabled()[static_cast<int>( f )];
+}
+
 void monster_perf::set( fast f, bool enabled )
 {
     fast_disabled()[static_cast<int>( f )] = !enabled;

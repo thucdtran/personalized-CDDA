@@ -55,10 +55,12 @@ static const field_type_str_id field_fd_clairvoyant( "fd_clairvoyant" );
 
 // CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
 // view for a recast (tools/perf/FOV.md)
+// lightmap.cpp (CATA_PERF_FOV_TRACE)
+extern bool perf_fov_trace;
+
 static bool fov_trace()
 {
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
+    return perf_fov_trace;
 }
 
 static level_cache nullcache; // Dummy cache for z-levels outside bounds
