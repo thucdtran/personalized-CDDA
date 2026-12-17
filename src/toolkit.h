@@ -5,8 +5,8 @@
 // Personal-fork feature: named toolkits of tool qualities.
 //
 // An item joins a toolkit the way it gets a label: an item variable holding the
-// toolkit's name.  It is toggled like a favorite (TOGGLE_TOOLKIT next to
-// TOGGLE_FAVORITE) and marked in the item's name next to the favorite asterisk.
+// toolkit's name.  Its key (TOGGLE_TOOLKIT) sits next to TOGGLE_FAVORITE and opens a
+// menu to add, move or remove; the item's name is marked next to the favorite asterisk.
 //
 // Toolkits at home are not loaded while you are away, so a registry saved with the
 // avatar remembers each tagged item's qualities and last position.  It is rebuilt
@@ -15,6 +15,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -99,7 +100,18 @@ class registry
          * Forget records for carried items and for positions inside the loaded map, then
          * add a record for each tagged item found carried by @p you or on @p here.
          */
-        void rescan( const Character &you, map &here );
+        void rescan( Character &you, map &here );
+
+        /**
+         * Rename or delete a whole toolkit.  Records change at once; tagged items change
+         * when next seen by rescan(), so items in unloaded areas catch up later.
+         */
+        void rename( const std::string &from, const std::string &to );
+        void forget( const std::string &name );
+        /** A name chosen for tagging is live again, even if it was renamed or deleted before. */
+        void use_name( const std::string &name );
+        /** Apply pending renames/deletions to @p it.  @return whether it changed. */
+        bool apply_pending( item &it ) const;
 
         std::vector<std::string> toolkit_names() const;
         quality_levels levels_of( const std::string &toolkit ) const;
@@ -124,6 +136,10 @@ class registry
 
     private:
         std::vector<record> records_;
+        // old name -> new name, for tagged items not yet seen since a rename
+        std::map<std::string, std::string> renamed_;
+        // deleted names, for tagged items not yet seen since the deletion
+        std::set<std::string> deleted_;
 };
 
 registry &get_registry();
@@ -144,14 +160,13 @@ comparison compare( const item &it, const quality_levels &against );
 std::string compare_line( const item &it, const Character &you );
 
 /**
- * Toggle @p items in or out of a toolkit.  If the first is in one, all are removed;
- * otherwise asks which toolkit (existing or new) and adds them all.  Rescans after.
- * @return whether anything changed.
+ * Ask which toolkit @p items belong in: an existing one (the current one is marked), a new
+ * one, or none.  Moves them all there and rescans.  @return whether anything changed.
  */
-bool toggle( const std::vector<item *> &items, const Character &you );
+bool choose( const std::vector<item *> &items, Character &you );
 
 /** The qualities screen: one row per quality, columns for on person and each toolkit. */
-void show_screen( const Character &you );
+void show_screen( Character &you );
 
 } // namespace toolkit
 

@@ -1891,7 +1891,7 @@ void advanced_inventory::process_action( const std::string &input_action )
         for( item_location &loc : sitem->items ) {
             stack.push_back( loc.get_item() );
         }
-        toolkit::toggle( stack, get_player_character() );
+        toolkit::choose( stack, get_player_character() );
         recalc = true;
     } else if( action == "MOVE_SINGLE_ITEM" ||
                action == "MOVE_VARIABLE_ITEM" ||

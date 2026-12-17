@@ -124,6 +124,8 @@ std::vector<quality_id> all_known_qualities()
 void registry::clear()
 {
     records_.clear();
+    renamed_.clear();
+    deleted_.clear();
     target = compare_target::everything;
     target_toolkit.clear();
     show_missing = false;
@@ -140,7 +142,74 @@ static record make_record( const item &it, const std::optional<tripoint_abs_ms> 
     return r;
 }
 
-void registry::rescan( const Character &you, map &here )
+void registry::rename( const std::string &from, const std::string &to )
+{
+    if( from == to || to.empty() ) {
+        return;
+    }
+    for( record &r : records_ ) {
+        if( r.toolkit == from ) {
+            r.toolkit = to;
+        }
+    }
+    for( auto &entry : renamed_ ) {
+        if( entry.second == from ) {
+            entry.second = to;
+        }
+    }
+    renamed_[from] = to;
+    use_name( to );
+    if( target_toolkit == from ) {
+        target_toolkit = to;
+    }
+}
+
+void registry::forget( const std::string &name )
+{
+    records_.erase( std::remove_if( records_.begin(), records_.end(), [&name]( const record & r ) {
+        return r.toolkit == name;
+    } ), records_.end() );
+    for( auto it = renamed_.begin(); it != renamed_.end(); ) {
+        if( it->second == name ) {
+            deleted_.insert( it->first );
+            it = renamed_.erase( it );
+        } else {
+            ++it;
+        }
+    }
+    renamed_.erase( name );
+    deleted_.insert( name );
+    if( target == compare_target::one_toolkit && target_toolkit == name ) {
+        target = compare_target::everything;
+        target_toolkit.clear();
+    }
+}
+
+void registry::use_name( const std::string &name )
+{
+    renamed_.erase( name );
+    deleted_.erase( name );
+}
+
+bool registry::apply_pending( item &it ) const
+{
+    if( !has_toolkit( it ) ) {
+        return false;
+    }
+    const std::string name = toolkit_of( it );
+    if( deleted_.count( name ) ) {
+        set_toolkit( it, "" );
+        return true;
+    }
+    auto found = renamed_.find( name );
+    if( found != renamed_.end() ) {
+        set_toolkit( it, found->second );
+        return true;
+    }
+    return false;
+}
+
+void registry::rescan( Character &you, map &here )
 {
     std::vector<record> kept;
     for( record &r : records_ ) {
@@ -149,9 +218,12 @@ void registry::rescan( const Character &you, map &here )
         }
     }
 
-    you.visit_items( [&kept]( const item_location & loc ) {
-        if( has_toolkit( *loc ) ) {
-            kept.push_back( make_record( *loc, std::nullopt ) );
+    you.visit_items( [this, &kept]( const item_location & loc ) {
+        item_location mutable_loc( loc );
+        item &it = *mutable_loc;
+        apply_pending( it );
+        if( has_toolkit( it ) ) {
+            kept.push_back( make_record( it, std::nullopt ) );
         }
         return VisitResponse::NEXT;
     } );
@@ -167,7 +239,8 @@ void registry::rescan( const Character &you, map &here )
                 }
                 const tripoint_abs_ms abs = here.get_abs( p );
                 for( const item &top : here.i_at( p ) ) {
-                    top.visit_items( [&kept, &abs]( item * node, item * ) {
+                    top.visit_items( [this, &kept, &abs]( item * node, item * ) {
+                        apply_pending( *node );
                         if( has_toolkit( *node ) ) {
                             kept.push_back( make_record( *node, abs ) );
                         }
@@ -275,6 +348,8 @@ void registry::serialize( JsonOut &json ) const
     json.member( "target", static_cast<int>( target ) );
     json.member( "target_toolkit", target_toolkit );
     json.member( "show_missing", show_missing );
+    json.member( "renamed", renamed_ );
+    json.member( "deleted", deleted_ );
     json.member( "records" );
     json.start_array();
     for( const record &r : records_ ) {
@@ -302,6 +377,8 @@ void registry::deserialize( const JsonObject &jo )
     target = static_cast<compare_target>( std::clamp( t, 0, 2 ) );
     jo.read( "target_toolkit", target_toolkit );
     jo.read( "show_missing", show_missing );
+    jo.read( "renamed", renamed_ );
+    jo.read( "deleted", deleted_ );
     for( JsonObject ro : jo.get_array( "records" ) ) {
         ro.allow_omitted_members();
         record r;
@@ -396,36 +473,56 @@ std::string compare_line( const item &it, const Character &you )
 
 // ---- tagging ----
 
-bool toggle( const std::vector<item *> &items, const Character &you )
+static std::optional<std::string> ask_name( const std::string &title, const std::string &initial )
+{
+    string_input_popup popup;
+    popup.title( title ).width( 30 ).max_length( 30 ).text( initial );
+    const std::string name = popup.query_string();
+    if( popup.canceled() || name.empty() ) {
+        return std::nullopt;
+    }
+    return name;
+}
+
+bool choose( const std::vector<item *> &items, Character &you )
 {
     if( items.empty() || items.front() == nullptr ) {
         return false;
     }
     registry &reg = get_registry();
+    const std::string current = toolkit_of( *items.front() );
+    const std::vector<std::string> names = reg.toolkit_names();
+
+    uilist menu;
+    menu.text = current.empty() ? _( "Add to which toolkit?" ) :
+                string_format( _( "In toolkit <info>%s</info>.  Move to:" ), current );
+    for( size_t i = 0; i < names.size(); ++i ) {
+        const bool is_current = names[i] == current;
+        menu.addentry( static_cast<int>( i ), !is_current, -1,
+                       is_current ? string_format( _( "%s (current)" ), names[i] ) : names[i] );
+    }
+    const int new_entry = static_cast<int>( names.size() );
+    const int remove_entry = new_entry + 1;
+    menu.addentry( new_entry, true, 'n', _( "New toolkit…" ) );
+    if( !current.empty() ) {
+        menu.addentry( remove_entry, true, 'r', _( "Remove from toolkit" ) );
+    }
+    menu.query();
+
     std::string name;
-    if( !has_toolkit( *items.front() ) ) {
-        const std::vector<std::string> names = reg.toolkit_names();
-        uilist menu;
-        menu.text = _( "Add to which toolkit?" );
-        for( size_t i = 0; i < names.size(); ++i ) {
-            menu.addentry( static_cast<int>( i ), true, -1, names[i] );
-        }
-        const int new_entry = static_cast<int>( names.size() );
-        menu.addentry( new_entry, true, 'n', _( "New toolkit…" ) );
-        menu.query();
-        if( menu.ret < 0 || menu.ret > new_entry ) {
+    if( menu.ret >= 0 && menu.ret < new_entry ) {
+        name = names[menu.ret];
+    } else if( menu.ret == new_entry ) {
+        std::optional<std::string> typed = ask_name( _( "New toolkit name:" ), std::string() );
+        if( !typed ) {
             return false;
         }
-        if( menu.ret == new_entry ) {
-            string_input_popup popup;
-            popup.title( _( "Toolkit name:" ) ).width( 30 ).max_length( 30 );
-            name = popup.query_string();
-            if( popup.canceled() || name.empty() ) {
-                return false;
-            }
-        } else {
-            name = names[menu.ret];
-        }
+        name = *typed;
+    } else if( menu.ret != remove_entry || current.empty() ) {
+        return false;
+    }
+    if( !name.empty() ) {
+        reg.use_name( name );
     }
     for( item *it : items ) {
         if( it != nullptr ) {
@@ -434,6 +531,47 @@ bool toggle( const std::vector<item *> &items, const Character &you )
     }
     reg.rescan( you, get_map() );
     return true;
+}
+
+static void manage_toolkits( Character &you )
+{
+    registry &reg = get_registry();
+    const std::vector<std::string> names = reg.toolkit_names();
+    if( names.empty() ) {
+        return;
+    }
+    uilist pick;
+    pick.text = _( "Which toolkit?" );
+    for( size_t i = 0; i < names.size(); ++i ) {
+        pick.addentry( static_cast<int>( i ), true, -1, names[i] );
+    }
+    pick.query();
+    if( pick.ret < 0 || pick.ret >= static_cast<int>( names.size() ) ) {
+        return;
+    }
+    const std::string name = names[pick.ret];
+
+    uilist action;
+    action.text = string_format( _( "Toolkit <info>%s</info>" ), name );
+    action.addentry( 0, true, 'r', _( "Rename" ) );
+    action.addentry( 1, true, 'd', _( "Delete (untag its items)" ) );
+    action.query();
+    if( action.ret == 0 ) {
+        std::optional<std::string> typed = ask_name( _( "Rename toolkit to:" ), name );
+        if( typed && *typed != name ) {
+            reg.rename( name, *typed );
+        }
+    } else if( action.ret == 1 ) {
+        if( !query_yn( _( "Delete toolkit %s?  Its items stay where they are but are no longer tagged; items you are not near are untagged when you next are." ),
+                       name ) ) {
+            return;
+        }
+        reg.forget( name );
+    } else {
+        return;
+    }
+    // Apply to everything nearby now; the rest catches up on later rescans.
+    reg.rescan( you, get_map() );
 }
 
 // ---- screen ----
@@ -460,13 +598,13 @@ static std::string pad( const std::string &s, int width )
     return w >= width ? s + " " : s + std::string( width - w, ' ' );
 }
 
-void show_screen( const Character &you )
+void show_screen( Character &you )
 {
     registry &reg = get_registry();
     reg.rescan( you, get_map() );
 
     // Row entries use their index; the two settings sit far above any row count.
-    enum : int { ENTRY_TARGET = 1000000, ENTRY_MISSING = 1000001 };
+    enum : int { ENTRY_TARGET = 1000000, ENTRY_MISSING = 1000001, ENTRY_MANAGE = 1000002 };
     constexpr int name_width = 24;
     constexpr int col_width = 12;
     int selected = 0;
@@ -509,6 +647,8 @@ void show_screen( const Character &you )
                             string_format( _( "Show qualities nobody has: %s" ),
                                            reg.show_missing ? _( "yes" ) : _( "no" ) ),
                             _( "List every quality some item could give, including ones you lack." ) );
+        menu.addentry_desc( ENTRY_MANAGE, !names.empty(), 't', _( "Rename or delete a toolkit…" ),
+                            _( "To move or remove a single item, use the toolkit key on it in your inventory, the advanced inventory or its item menu." ) );
 
         for( size_t i = 0; i < rows.size(); ++i ) {
             const quality_id &q = rows[i];
@@ -561,6 +701,8 @@ void show_screen( const Character &you )
             }
         } else if( menu.ret == ENTRY_MISSING ) {
             reg.show_missing = !reg.show_missing;
+        } else if( menu.ret == ENTRY_MANAGE ) {
+            manage_toolkits( you );
         } else if( menu.ret < 0 ) {
             break;
         }

@@ -163,3 +163,62 @@ TEST_CASE( "toolkit_line_in_item_info", "[toolkit]" )
     get_avatar().i_add( item( itype_hammer ) );
     CHECK( versus_line().empty() );
 }
+
+TEST_CASE( "toolkit_rename_and_delete", "[toolkit]" )
+{
+    clear_map();
+    clear_avatar();
+    avatar &u = get_avatar();
+    map &here = get_map();
+    toolkit::registry &reg = toolkit::get_registry();
+    reg.clear();
+
+    const tripoint_bub_ms pos = u.pos_bub() + tripoint::east;
+    item hammer( itype_hammer );
+    toolkit::set_toolkit( hammer, "Shed" );
+    here.add_item( pos, hammer );
+    reg.rescan( u, here );
+    REQUIRE( reg.toolkit_names() == std::vector<std::string> { "Shed" } );
+
+    // Stands in for a tagged item in an area that is not loaded.
+    item faraway( itype_saw );
+    toolkit::set_toolkit( faraway, "Shed" );
+
+    SECTION( "rename changes records now and items when seen" ) {
+        reg.rename( "Shed", "Workshop" );
+        CHECK( reg.toolkit_names() == std::vector<std::string> { "Workshop" } );
+        reg.rescan( u, here );
+        CHECK( toolkit::toolkit_of( here.i_at( pos ).only_item() ) == "Workshop" );
+        CHECK( reg.apply_pending( faraway ) );
+        CHECK( toolkit::toolkit_of( faraway ) == "Workshop" );
+    }
+
+    SECTION( "delete untags items, even ones seen later" ) {
+        reg.forget( "Shed" );
+        CHECK( reg.toolkit_names().empty() );
+        reg.rescan( u, here );
+        CHECK_FALSE( toolkit::has_toolkit( here.i_at( pos ).only_item() ) );
+        CHECK( reg.apply_pending( faraway ) );
+        CHECK_FALSE( toolkit::has_toolkit( faraway ) );
+    }
+
+    SECTION( "reusing a deleted name starts fresh" ) {
+        reg.forget( "Shed" );
+        reg.use_name( "Shed" );
+        CHECK_FALSE( reg.apply_pending( faraway ) );
+        CHECK( toolkit::toolkit_of( faraway ) == "Shed" );
+    }
+
+    SECTION( "pending renames survive a save" ) {
+        reg.rename( "Shed", "Workshop" );
+        std::ostringstream os;
+        JsonOut jsout( os );
+        reg.serialize( jsout );
+        reg.clear();
+        JsonValue jv = json_loader::from_string( os.str() );
+        reg.deserialize( jv.get_object() );
+        CHECK( reg.apply_pending( faraway ) );
+        CHECK( toolkit::toolkit_of( faraway ) == "Workshop" );
+    }
+    reg.clear();
+}
