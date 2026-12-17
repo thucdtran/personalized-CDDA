@@ -654,11 +654,15 @@ bool Creature::sees( const map &here, const Creature &critter ) const
         return false;
     }
 
-    // Check means to detect invisibility here
-    if( ( has_flag( json_flag_TRUE_SEEING ) || has_flag( mon_flag_TRUESIGHT ) ) &&
-        ( critter.has_flag( mon_flag_CAMOUFLAGE ) || critter.has_effect_with_flag( json_flag_INVISIBLE ) ||
-          critter.has_flag( mon_flag_NIGHT_INVISIBILITY ) ||
-          critter.has_flag( mon_flag_PERMANENT_INVISIBILITY ) ) ) {
+    // Check means to detect invisibility here. All of these are pure queries, so
+    // the order only changes cost: the critter's own flags are cheap and almost
+    // always false, while the observer's json flag check (Character::has_flag walks
+    // mutations, bionics, effects, worn items) used to run for every creature it
+    // was asked about.
+    if( ( critter.has_flag( mon_flag_CAMOUFLAGE ) || critter.has_flag( mon_flag_NIGHT_INVISIBILITY ) ||
+          critter.has_flag( mon_flag_PERMANENT_INVISIBILITY ) ||
+          critter.has_effect_with_flag( json_flag_INVISIBLE ) ) &&
+        ( has_flag( json_flag_TRUE_SEEING ) || has_flag( mon_flag_TRUESIGHT ) ) ) {
         return true;
     }
 
