@@ -562,13 +562,14 @@ TEST_CASE( "efile_menu_lists_equivalence", "[efiles]" )
         } else if( which == 1 ) {
             inv.add_contained_efiles( s.laptop_a );
             inv.add_contained_efiles( s.laptop_b );
-        } else {
+        } else if( which == 2 ) {
             inv.add_contained_ebooks( s.laptop_a );
+        } else {
             inv.add_character_ebooks( u );
         }
         return menu_rows( inv );
     };
-    for( int which = 0; which < 3; ++which ) {
+    for( int which = 0; which < 4; ++which ) {
         CAPTURE( which );
         efile_fastpath::set_override( 0 );
         const std::vector<std::string> slow = build( which );

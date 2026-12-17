@@ -14,7 +14,12 @@ kill switch and an equivalence test that runs both ways.
 | `CATA_NO_EFILE_FASTPATH=1` | file menu stats cache and per-device memo, activity start memo, item-info recipe lists, e-file listing in menus |
 | `CATA_NO_AGGREGATE_FASTPATH=1` | deferred grouping in `item::aggregated_contents()` (container and device names) |
 
-Equivalence tests: `./tests/cata_test --rng-seed 1 "[efiles]"` (`tests/efile_equivalence_test.cpp`, 7 cases, ~38k assertions).
+Equivalence tests: `./tests/cata_test --rng-seed 1 "[efiles]"` (`tests/efile_equivalence_test.cpp`, 7 cases, ~14k assertions).
+
+Full suite (`./tests/cata_test --rng-seed 1`, 2410 cases, 36.5M assertions): 1 failure,
+the known upstream `available_reloadables`. One more error is logged by
+`overmap_safe_scan_matches_full` (`perf_mapgen_test.cpp`: "Globally unique overmap special
+placed more than once: evac_center"); it appears with both kill switches set too, so it predates this branch.
 
 ## How e-files are stored
 
@@ -128,7 +133,7 @@ Equivalence (`[efiles]`):
   run to completion both ways from the same seed: same total time, turns, files on
   every device (gallery JSON included), messages, skill and the next RNG value.
 * `efile_item_info_equivalence`: the whole info text with none, half or all recipes known.
-* `efile_menu_lists_equivalence`: the read menu, the e-file list and the e-book list:
+* `efile_menu_lists_equivalence`: the read menu, the e-file list, one device's e-books and the character's e-books:
   names, stack sizes, categories, item and pocket of every location, order.
 * `aggregated_contents_deferred_equivalence`: aggregate (header, count, segment bits),
   `tname`, plural `tname` and `display_name`, with and without the older shared-stacking
