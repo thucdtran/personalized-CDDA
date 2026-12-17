@@ -424,3 +424,48 @@ Settings:
 Before/after numbers against the fork base and the remaining breakdown:
 [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). The scripts that produced them are in
 [benchmark/](benchmark/), and `bucket_profile.py` groups a folded profile into buckets.
+
+## 7. Guard against slowdowns: `bench.sh`
+
+One command builds two commits and compares them on fixed scenes:
+
+```bash
+tools/perf/bench.sh --base 825a9cf7 --head f9ebf895 --reps 3 --set turns,menus,load \
+    --md bench.md --json bench.json
+```
+
+- `--base` and `--head` take commits. Each is built in its own cached git worktree under
+  `~/.cache/cata-bench` (or `--cache DIR`), with the same flags: `RELEASE=1 TILES=0 BACKTRACE=1
+  LOCALIZE=0 CCACHE=1 TESTS=1 RUNTESTS=0` plus frame pointers. `--head` can also be a directory
+  holding a checkout, which is built in place. Without `--head`, this checkout is the head.
+- Worktrees are reused across runs. When a worktree's commit changes, its objects are wiped,
+  because the `.d` files list only the precompiled header.
+- The scenes come from this checkout. `tests/perf_bench_test.cpp` and
+  `tests/perf_bench_compat.h` are copied into both trees, so an old commit runs the same scenes
+  as the new one. To keep the bench file compiling on old commits, use only long-standing game
+  APIs in it, and add a shim to the compat header when one is missing.
+- Other `*_test.cpp` files are left out of the cached worktrees to shorten builds.
+- Each rep runs base and head alternately and prints a markdown table: scene, base, head,
+  change, spread. The spread is the larger half-range of the two sides. A row is marked
+  REGRESSION when head is slower by more than twice the spread and by more than 3%. `--json`
+  writes one dataset per scene (id, label, unit, base, head, plus the runs).
+- `--set` picks scene groups, and `--only id1,id2` picks single scenes.
+  - **turns:** burning city; city with 200 monsters; fight; quiet town; 8 hours of waiting
+    (wall time and ms per turn); pulping 200 corpses (wall time and turns); hungry NPCs at a
+    20k stockpile.
+  - **menus:** crafting menu open, tab and filter keypress; AIM tile, 's' sort and 9 tiles at
+    16k; examine; pickup menu at 16k identical and distinct.
+  - **load:** game data load (the whole `cata_test` start-up), and reloading the bubble from a
+    saved world.
+- `--build-only` just builds.
+
+Run a scene by hand: `CATA_BENCH_ONLY=pulp_200_wall ./tests/cata_test bench_turns`. Each
+result is one `BENCH|id|value|unit|label` line.
+
+**Linux:** needs git, make, g++ or clang++, python3, and optionally ccache. A first run builds
+two trees: about 40 minutes each on 4 cores, much less with a warm ccache.
+
+**macOS:** the TILES=0 (curses) build works with Apple clang. Install the Xcode command line
+tools, plus `brew install ccache` (optional), then run the same command. The script uses only
+bash 3.2 features and no GNU-only options. It leaves out `-mno-omit-leaf-frame-pointer` on
+macOS. Close other apps while it runs.
