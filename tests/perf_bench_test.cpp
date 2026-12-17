@@ -57,6 +57,7 @@
 #include "map_helpers.h"
 #include "map_helpers_tests.h"
 #include "mapbuffer.h"
+#include "messages.h"
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
@@ -85,11 +86,14 @@ static const field_type_str_id field_fd_fire( "fd_fire" );
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_UPS_off( "UPS_off" );
 static const itype_id itype_angle_grinder( "angle_grinder" );
+static const itype_id itype_anvil_scavenged( "anvil_scavenged" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_battery_ups( "battery_ups" );
 static const itype_id itype_engine_block_large( "engine_block_large" );
 static const itype_id itype_flashlight_on( "flashlight_on" );
 static const itype_id itype_hammer( "hammer" );
+static const itype_id itype_heavy_battery_cell( "heavy_battery_cell" );
+static const itype_id itype_heavy_plus_battery_cell( "heavy_plus_battery_cell" );
 static const itype_id itype_jack( "jack" );
 static const itype_id itype_wearable_light_on( "wearable_light_on" );
 static const itype_id itype_wrench( "wrench" );
@@ -486,14 +490,18 @@ void ups_scene( bool ups )
     u.worn.wear_item( u, item( itype_backpack ), false, false );
     if( ups ) {
         item pack( itype_UPS_off );
-        pack.ammo_set( itype_battery );
+        item cell( itype_heavy_plus_battery_cell );
+        cell.ammo_set( itype_battery );
+        pack.put_in( cell, pocket_type::MAGAZINE_WELL );
         u.i_add( pack );
         u.worn.wear_item( u, ups_powered( itype_wearable_light_on, true ), false, false );
         u.i_add( ups_powered( itype_flashlight_on, true ) );
         u.i_add( ups_powered( itype_angle_grinder, false ) );
     } else {
         item grinder( itype_angle_grinder );
-        grinder.ammo_set( itype_battery );
+        item cell( itype_heavy_battery_cell );
+        cell.ammo_set( itype_battery );
+        grinder.put_in( cell, pocket_type::MAGAZINE_WELL );
         u.i_add( grinder );
     }
     u.set_stored_kcal( u.get_healthy_kcal() );
@@ -509,8 +517,9 @@ void keep_crafter_going( avatar &u )
     u.set_focus( 100 );
 }
 
-// returns 1 while the avatar is still crafting at the end
-int craft_scene( craft_kind kind, int turns, std::vector<double> &ms )
+// Runs the craft to the end (at most max_turns); returns 1 if it finished.
+// ms: every turn from the first one of the craft.
+int craft_scene( craft_kind kind, int max_turns, std::vector<double> &ms )
 {
     ups_scene( kind != craft_kind::plain );
     avatar &u = get_avatar();
@@ -541,18 +550,37 @@ int craft_scene( craft_kind kind, int turns, std::vector<double> &ms )
     }
     here.build_map_cache( 0, true );
     u.make_craft( recipe_anvil_scavenged, 1 );
-    for( int t = 0; t < 3 + turns; ++t ) {
+    if( std::getenv( "CATA_BENCH_DEBUG" ) ) {
+        printf( "craft: activity %s, can_make %d, ups %d kJ\n", u.activity.id().c_str(),
+                u.can_make( &recipe_anvil_scavenged.obj(), 1 ) ? 1 : 0,
+                static_cast<int>( units::to_kilojoule( u.available_ups() ) ) );
+        for( const std::pair<std::string, std::string> &m : Messages::recent_messages( 20 ) ) {
+            printf( "  msg: %s\n", m.second.c_str() );
+        }
+    }
+    for( int t = 0; t < max_turns && u.activity; ++t ) {
         keep_crafter_going( u );
         const bench_clock::time_point t0 = bench_clock::now();
         try {
             g->do_turn();
         } catch( const std::runtime_error & ) {
         }
-        if( t >= 3 ) {
-            ms.push_back( ms_since( t0 ) );
+        ms.push_back( ms_since( t0 ) );
+    }
+    if( std::getenv( "CATA_BENCH_DEBUG" ) ) {
+        printf( "end: activity %s, turn %d\n", u.activity.id().c_str(),
+                to_turn<int>( calendar::turn ) );
+        for( const std::pair<std::string, std::string> &m : Messages::recent_messages( 20 ) ) {
+            printf( "  msg: %s\n", m.second.c_str() );
         }
     }
-    return u.activity && u.activity.id().str() == "ACT_CRAFT" ? 1 : 0;
+    int done = u.has_amount( itype_anvil_scavenged, 1 ) ? 1 : 0;
+    for( const tripoint_bub_ms &p : here.points_in_radius( c, 1 ) ) {
+        for( const item &it : here.i_at( p ) ) {
+            done += it.typeId() == itype_anvil_scavenged ? 1 : 0;
+        }
+    }
+    return done;
 }
 
 // ---------------------------------------------------------------------------
@@ -997,12 +1025,15 @@ TEST_CASE( "bench_turns", "[.][bench]" )
             continue;
         }
         std::vector<double> ms;
-        const int active = craft_scene( cs.kind, std::max( 300, turns ), ms );
-        report( ( std::string( cs.id ) + "_active" ).c_str(), active, "flag",
-                "still crafting at the end (1 = yes)" );
-        report( cs.id, median( ms ), "ms per turn", cs.label );
+        const int done = craft_scene( cs.kind, 60000, ms );
+        const std::string base( cs.id );
+        const std::string wall = base.substr( 0, base.size() - 5 ) + "_wall";
+        report( wall.c_str(), std::accumulate( ms.begin(), ms.end(), 0.0 ) / 1000.0, "s",
+                std::string( cs.label ) + ": the whole craft (wall time)" );
+        report( ( base + "s" ).c_str(), ms.size(), "turns", "game turns the craft took" );
+        report( cs.id, mean( ms ), "ms per turn", std::string( cs.label ) + " (mean)" );
         report_tail( cs.id, ms, cs.label );
-        CHECK( active == 1 );
+        CHECK( done == 1 );
     }
     if( wanted( "wait_ups_20k_turn" ) ) {
         // upstream #47264: waiting (reading, sleeping) with switched-on UPS items
