@@ -256,10 +256,16 @@ static void rng_trace_record( const cata_default_random_engine &eng )
     rng_trace().push_back( e );
 }
 
-cata_default_random_engine &rng_get_engine()
+static cata_default_random_engine &rng_world_engine()
 {
     // NOLINTNEXTLINE(cata-determinism)
     static cata_default_random_engine eng( rng_get_first_seed() );
+    return eng;
+}
+
+cata_default_random_engine &rng_get_engine()
+{
+    cata_default_random_engine &eng = rng_world_engine();
     if( rng_tracing ) {
         rng_trace_record( eng );
     }
@@ -271,6 +277,11 @@ static cata_default_random_engine &rng_item_seed_engine()
     // NOLINTNEXTLINE(cata-determinism)
     static cata_default_random_engine eng( rng_get_first_seed() ^ 0x5eed17e3U );
     return eng;
+}
+
+rng_state_snapshot rng_snapshot_state()
+{
+    return { rng_world_engine(), rng_item_seed_engine() };
 }
 
 int rng_item_seed()
