@@ -314,3 +314,57 @@ turns.
 (`CATA_NO_FAST_MONSTER_TURNS=1`), and once with them on. It passes alone.
 The assertion count of the set varies between runs, so something in it isn't
 deterministic. Not caused by this work.
+
+## 9. Round 3: repath spikes, `field_facts`
+
+**What a spike turn costs.** I profiled only the opening turns of the
+burning city, when every monster plans a fresh route; 8 runs, 9,999 Hz.
+- Inside the route search, the avoid test is 46%; nearly all the rest is the
+  straight-line check, and that is the pathfinding-cache refresh.
+- Inside the avoid test, `will_move_to`'s walk over the tile's fields is about
+  70%: `int_id<field_type>::obj()` 454 samples, `get_intensity_level` 275 and
+  `field::begin` 356, out of about 1,130.
+- Burning tiles carry fire and smoke, and each field was looked up through
+  the generic factory twice: once for `block_mtypes`, once for the
+  intensity's move cost.
+
+**`field_facts`** (src/monmove.cpp). A table by field type id says whether
+the type can block some monster type (non-empty `block_mtypes`) and whether
+any of its intensity levels is impassable (`move_cost < 0`).
+- `will_move_to` reads a field's full data only for types the table marks,
+  and skips the field loop entirely when no loaded type is marked. The base
+  game has none, so in normal play the loop never runs.
+- The table is rebuilt whenever the field type factory's version changes.
+  The version changes on every load, finalize and reset, so it can't go stale
+  across data reloads or mods.
+- **Why exact:** a field type that can't block and can't be impassable can't
+  make the loop return false or mark the tile impassable, so skipping it
+  gives the same answer.
+- Switch: `CATA_NO_FAST_MONSTER=field_facts`.
+- **Equivalence:** every `will_move_to` comparison (burning city, blocking
+  fields, the tile grid) now checks the original against all fast paths and
+  against each fast path turned off alone. `monster_turns_field_facts_match_loaded_types`
+  checks the cached table against a fresh computation.
+  - The test-data mod defines a blocking field and an impassable one, so
+    under tests the per-type branch is what runs.
+  - Ignoring the "blocks" entry fails the blocking-fields test.
+- **Timing setup.** `CATA_TEST_NO_TEST_DATA=1`, a new tests-only switch in
+  tests/test_main.cpp, leaves the test-data mod out. The A/B then runs what
+  the real game runs, with the loop skipped.
+
+**Numbers.** Interleaved A/B in one process, alternating order, 20 turns per
+run, monster ms per turn:
+
+| scene | reps | original mean / p50 / p95 / p99 / max | `field_facts` mean / p50 / p95 / p99 / max | rep means original → fast |
+|---|---|---|---|---|
+| burning, 121 | 6 | 6.43 / 6.22 / 8.95 / 10.10 / 12.63 | 4.99 / 4.86 / 6.68 / 7.29 / 8.60 | 6.07–6.76 → 4.74–5.24 |
+| burning, 187 | 6 | 9.95 / 10.07 / 12.70 / 15.10 / 15.26 | 7.68 / 7.60 / 10.39 / 11.24 / 13.94 | 9.09–11.45 → 7.11–8.32 |
+| burning, 187 | 4 | 7.88 / 7.54 / 11.99 / 13.65 / 13.65 | 6.35 / 6.34 / 9.15 / 9.68 / 9.68 | 7.54–8.27 → 6.00–6.73 |
+| quiet, 300 | 4 | 6.32 / 6.29 / 8.10 / 9.43 / 9.43 | 6.10 / 6.18 / 7.78 / 8.75 / 8.75 | 6.17–6.48 → 5.81–6.48 |
+| town, 300 | 4 | 6.28 / 6.30 / 8.45 / 9.04 / 9.04 | 6.26 / 6.14 / 9.00 / 9.51 / 9.51 | 6.18–6.42 → 5.44–6.64 |
+
+- **Burning city:** −19 to −23% monster time at the mean, and −26 to −29% at
+  p99. The rep ranges don't overlap. Whole turn at 187 monsters: mean
+  39.5 → 36.7 ms, p99 55.3 → 46.4 ms. The whole-turn spread is larger because
+  fields dominate it.
+- **Quiet and town:** few fields, so no change beyond noise.

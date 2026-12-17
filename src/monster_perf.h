@@ -25,6 +25,10 @@ enum class fast : int {
     // will_move_to: read the tile's terrain and furniture once for all its
     // flag tests ("tile_flags")
     tile_flags = 0,
+    // will_move_to: per field type, whether it can block a monster type or be
+    // impassable, so the field loop reads only those types' data, and is
+    // skipped when no loaded field type can do either ("field_facts")
+    field_facts,
     num
 };
 bool on( fast f );
@@ -35,6 +39,10 @@ const char *name( fast f );
 // settings and get_path_avoid()), through whichever path reference_paths
 // selects. For tests comparing the two.
 std::vector<tripoint_bub_ms> route_to( const monster &mon, const tripoint_bub_ms &dest );
+
+// For tests: the cached per-field-type facts agree with the loaded field
+// types, recomputed from scratch.
+bool field_facts_match_data();
 } // namespace monster_perf
 
 #endif // CATA_SRC_MONSTER_PERF_H

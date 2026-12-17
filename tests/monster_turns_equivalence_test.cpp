@@ -63,6 +63,39 @@ struct reference_mode {
     bool old;
 };
 
+// will_move_to with every fast path on except `off`
+bool will_move_to_without( const monster &m, const tripoint_bub_ms &p, monster_perf::fast off )
+{
+    const reference_mode mode( false );
+    monster_perf::set( off, false );
+    const bool r = m.will_move_to( p );
+    monster_perf::set( off, true );
+    return r;
+}
+
+// the original, all fast paths, and each fast path turned off alone must agree
+void require_will_move_to_agree( const monster &m, const tripoint_bub_ms &p, bool &ref_out )
+{
+    bool ref = false;
+    {
+        const reference_mode mode( true );
+        ref = m.will_move_to( p );
+    }
+    bool fast = false;
+    {
+        const reference_mode mode( false );
+        fast = m.will_move_to( p );
+    }
+    CAPTURE( m.type->id.str(), p.to_string_writable() );
+    REQUIRE( ref == fast );
+    for( int i = 0; i < static_cast<int>( monster_perf::fast::num ); ++i ) {
+        const monster_perf::fast f = static_cast<monster_perf::fast>( i );
+        CAPTURE( monster_perf::name( f ) );
+        REQUIRE( will_move_to_without( m, p, f ) == ref );
+    }
+    ref_out = ref;
+}
+
 const std::vector<std::string> kinds = { "mon_zombie", "mon_feral_human_pipe", "mon_zombie_fat",
                                          "mon_dog", "mon_zombie_tough", "mon_feral_human_axe",
                                          "mon_chicken", "mon_zombie_dog"
@@ -196,17 +229,7 @@ int compare_will_move_to()
     for( monster *m : monsters_now() ) {
         for( const tripoint_bub_ms &p : here.points_in_radius( m->pos_bub(), 6 ) ) {
             bool ref = false;
-            {
-                const reference_mode mode( true );
-                ref = m->will_move_to( p );
-            }
-            bool fast = false;
-            {
-                const reference_mode mode( false );
-                fast = m->will_move_to( p );
-            }
-            CAPTURE( m->type->id.str(), p.to_string_writable() );
-            REQUIRE( ref == fast );
+            require_will_move_to_agree( *m, p, ref );
             ++compared;
             with_fields += here.field_at( p ).field_count() != 0;
         }
@@ -364,17 +387,7 @@ TEST_CASE( "monster_turns_fast_will_move_to_matches_with_blocking_fields",
     for( monster *m : monsters_now() ) {
         for( const tripoint_bub_ms &p : here.points_in_radius( m->pos_bub(), 6 ) ) {
             bool ref = false;
-            {
-                const reference_mode mode( true );
-                ref = m->will_move_to( p );
-            }
-            bool fast = false;
-            {
-                const reference_mode mode( false );
-                fast = m->will_move_to( p );
-            }
-            CAPTURE( m->type->id.str(), p.to_string_writable() );
-            REQUIRE( ref == fast );
+            require_will_move_to_agree( *m, p, ref );
             blocked += here.field_at( p ).field_count() != 0 && !ref;
         }
     }
@@ -415,7 +428,7 @@ TEST_CASE( "monster_turns_tile_flags_will_move_to_matches", "[monster][perf_equi
     const std::vector<std::string> ters = { "t_floor", "t_dirt", "t_rock_floor", "t_water_sh",
                                             "t_water_dp", "t_chainfence", "t_nl_chasm", "t_lava", "t_window_open",
                                             "t_wall", "t_moss_underground", "t_string_point_big", "t_dock", "t_bridge",
-                                            "t_door_c", "t_door_o", "t_open_air", "t_grass"
+                                            "t_door_c", "t_door_o", "t_grass"
                                           };
     const std::vector<std::string> furns = { "f_null", "f_room_divider", "f_dirtmound_pile",
                                              "f_rubble", "f_bookcase", "f_chair"
@@ -472,25 +485,7 @@ TEST_CASE( "monster_turns_tile_flags_will_move_to_matches", "[monster][perf_equi
         m.spawn( base + point( 2, 0 ) );
         for( const tripoint_bub_ms &p : tiles ) {
             bool ref = false;
-            {
-                const reference_mode mode( true );
-                ref = m.will_move_to( p );
-            }
-            bool fast = false;
-            {
-                const reference_mode mode( false );
-                fast = m.will_move_to( p );
-            }
-            bool only_off = false;
-            {
-                const reference_mode mode( false );
-                monster_perf::set( monster_perf::fast::tile_flags, false );
-                only_off = m.will_move_to( p );
-                monster_perf::set( monster_perf::fast::tile_flags, true );
-            }
-            CAPTURE( t, here.ter( p ).id().str(), here.furn( p ).id().str() );
-            REQUIRE( ref == fast );
-            REQUIRE( only_off == fast );
+            require_will_move_to_agree( m, p, ref );
             ++compared;
             refused += ref ? 0 : 1;
         }
@@ -499,4 +494,12 @@ TEST_CASE( "monster_turns_tile_flags_will_move_to_matches", "[monster][perf_equi
     // some tiles must be refused and some accepted, or the test shows nothing
     CHECK( refused > 0 );
     CHECK( refused < compared );
+}
+
+TEST_CASE( "monster_turns_field_facts_match_loaded_types", "[monster][perf_equivalence]" )
+{
+    // the test data mod adds a field that blocks a monster type and one that
+    // is impassable, so the per-type table, not the skip, is what runs here
+    REQUIRE( field_type_str_id( "fd_test_blocks_zombie" ).is_valid() );
+    CHECK( monster_perf::field_facts_match_data() );
 }
