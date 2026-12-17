@@ -53,6 +53,42 @@ fire_fuel_store &submap::fire_fuel()
     return *fire_fuel_;
 }
 
+void maptile_soa::set_flat_fields( bool flat )
+{
+    if( flat == ( fblk.blk != nullptr ) ) {
+        return;
+    }
+    std::unique_ptr<field_block> old = std::move( fblk.blk );
+    if( flat ) {
+        fblk.blk = std::make_unique<field_block>();
+    }
+    for( int x = 0; x < SEEX; x++ ) {
+        for( int y = 0; y < SEEY; y++ ) {
+            fld[x][y].set_storage( fblk.blk.get(), x * SEEY + y );
+        }
+    }
+}
+
+bool submap::gas_passable_uncached( const point_sm_ms &p ) const
+{
+    const ter_t &ter = get_ter( p ).obj();
+    const furn_t &frn = get_furn( p ).obj();
+    // map_field.cpp's ter_furn_movecost() > 0 || either has PERMEABLE
+    const bool moves = ter.movecost != 0 && frn.movecost >= 0 && ter.movecost + frn.movecost > 0;
+    return moves || ter.has_flag( ter_furn_flag::TFLAG_PERMEABLE ) ||
+           frn.has_flag( ter_furn_flag::TFLAG_PERMEABLE );
+}
+
+void submap::build_gas_facts() const
+{
+    for( int x = 0; x < SEEX; x++ ) {
+        for( int y = 0; y < SEEY; y++ ) {
+            gas_facts_.passable[x * SEEY + y] = gas_passable_uncached( point_sm_ms( x, y ) );
+        }
+    }
+    gas_facts_.stamp = ter_stamp_;
+}
+
 submap::submap() = default;
 submap::submap( submap && ) noexcept( map_is_noexcept ) = default;
 submap::~submap() = default;
@@ -249,6 +285,7 @@ void submap::rotate( int turns )
         for( int j = 0, je = SEEY / 2; j < je; ++j ) {
             for( int i = j, ie = SEEX - j; i < ie; ++i ) {
                 m->swap_soa_tile( { i, j }, rotate_point( { i, j } ) );
+                renew_ter_stamp();
             }
         }
         // Swap vertical stripes so that they don't overlap with
@@ -373,6 +410,7 @@ void submap::revert_submap( submap &sr )
         }
     }
     renew_item_stamps();
+    renew_ter_stamp();
     // copy cosmetics to new submap
     // since their positions are stored in point_sm_ms, cosmetics do not require location updates.
     cosmetics = sr.cosmetics;
@@ -438,8 +476,9 @@ void submap::merge_submaps( submap *copy_from, bool copy_from_is_overlay )
                 this->active_items.add( *iter, point_sm_ms( x, y ) );
             }
             this->m->itm_stamp[x][y] = ++submap_item_stamp_counter;
+            this->renew_ter_stamp();
 
-            for( std::map<field_type_id, field_entry>::iterator it = copy_from->m->fld[x][y].begin();
+            for( field::iterator it = copy_from->m->fld[x][y].begin();
                  it != copy_from->m->fld[x][y].end(); it++ ) {
                 if( !this->m->fld[x][y].find_field( it->first, false ) ) {
                     this->m->fld[x][y].add_field( it->first, it->second.get_field_intensity(),
@@ -451,7 +490,7 @@ void submap::merge_submaps( submap *copy_from, bool copy_from_is_overlay )
                 }
             }
 
-            for( std::map<field_type_id, field_entry>::iterator it = this->m->fld[x][y].begin();
+            for( field::iterator it = this->m->fld[x][y].begin();
                  it != this->m->fld[x][y].end(); it++ ) {
                 this->field_count++;
             }

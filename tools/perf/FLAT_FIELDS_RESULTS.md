@@ -131,3 +131,126 @@ share of inert items isn't measured.
 
 What remains in the fire item walk is the burnable items themselves
 (`burn_amount()`'s flag and corpse checks on 2x4s: ~10% of `process_fields`).
+
+## Step 2: flat field store with the EXACT kernel
+
+### Design as built, and where it differs from FLAT_DATA.md §3.1
+
+- **Per-submap blocks, not per-level planes.** Submaps own their fields:
+  they move in and out of the bubble on every map shift, live on in the
+  mapbuffer, and tinymaps (mapgen, NPC planning) reach the same submap
+  objects. Planes owned by the map would need an export/import on every
+  shift and would be invisible to tinymaps. So each submap holds a
+  `field_block` (`src/field.h`): per field type present in the submap a
+  *slot* with SoA arrays `field_plane_data` (intensity, age, decay turn,
+  alive; 144 tiles each), plus a 64-bit type mask per tile (bit = slot,
+  slots kept in type-id order, so walking the bits is the `std::map`'s
+  order). Tiles are numbered in the game's scan order (local x, then y), so
+  a block is FLAT_DATA's "contiguous run of 144 tiles" and a level is the
+  submaps' blocks side by side.
+- **`field` / `field_entry` keep their API; no call site changed** (two
+  spelled-out `std::map` iterator types in `submap.cpp` became
+  `field::iterator`). A block also keeps one `field_entry` object per entry,
+  at a fixed address, so the ~130 places holding `field_entry *` /
+  `field_entry &` work unchanged; such an entry's accessors read and write
+  the block's arrays (`field_entry::home`), the field loop reads the arrays
+  and never touches the objects. Pointers stay valid exactly as long as a
+  `std::map` node's would (until the entry is removed).
+- **Causer side table**: `field_entry::causer` moved to a table keyed by the
+  entry's address (set on few entries: fire, some attacks); copies copy it,
+  destruction drops it. `sizeof( field_entry )` 64 → 40 bytes (it also carries the block pointer).
+- **Iteration semantics kept**: type-id order; an entry added during the
+  walk is visited if its type comes later; removing the current entry with
+  `remove_field( it++ )` works; the iterator carries the current type id, so
+  it survives slots being added or dropped meanwhile.
+- **Copies are snapshots**: copying a `field` (e.g. `field fields_here =
+  here.field_at( p )`) copies its entries into the copy's own `std::map`;
+  `maptile_soa` copies (revert submaps) get no block. Assigning into a block
+  field keeps its storage.
+- **Kill switch `CATA_NO_FLAT_FIELDS=1`**: submaps keep their fields in the
+  original `std::map`s and the field loop runs the original code. Each
+  `field` supports both storages, and `submap::set_flat_fields( bool )`
+  converts a submap in place (every value, decay timer and causer kept), so
+  tests run both from one state in one process.
+- **Save format unchanged**: `submap::store()` / `load()` go through the
+  `field` API as before.
+- 64 field types per submap at most (a debugmsg beyond that; the game has
+  ~100 types in all, a submap typically holds a handful).
+
+### The EXACT gas kernel (stage a: gas processors and hot air)
+
+`map::process_fields_in_submap()` on a block-backed submap:
+
+- skips tiles by their mask word instead of touching 144 `field` objects
+  (in a block the mask is non-zero exactly when the field's displayed type
+  is set, which is what the original test asks);
+- for an entry whose type's only processor is `spread_gas` (hot air 1–4,
+  smoke, dust, splinters, toxic gas, ...), does `spread_gas_fast()`'s steps
+  up to the spread roll (scent, outdoor ageing, shelter, local wind, the
+  roll) and `field_entry::do_decay()` directly on the slot's arrays; an
+  entry that passes its roll (≈1 in 10) continues in the original
+  `spread_gas_fast()` code (`gas_move_request`), whose neighbour tests read
+  the arrays too (`map::gas_can_spread_to()`);
+- everything else (fire, acid, electricity, vents, spawns, slime,
+  radiation, wandering fields, newborn and dead entries) runs the original
+  code on the entry objects, in the same position of the same scan.
+
+Fire's hot air is gas added through `map::add_field()`; it lands in the
+blocks and is then processed by the kernel. `creature_in_field()` when gas
+is added on the player's tile runs where it always did (inside
+`map::add_field()`), so stage (d) needed nothing special; the creature
+scene below checks it, with monsters too.
+
+**Terrain facts**: gas passability (move cost > 0 or PERMEABLE, terrain plus
+furniture) is a per-submap bitset (`submap::gas_passable()`), rebuilt when
+the submap's terrain stamp changes. The stamp is renewed by every write to
+terrain or furniture: `set_ter`, `set_furn`, `set_all_ter`, `set_all_furn`,
+`ensure_nonuniform`, load, revert, merge, rotate. `ter`/`frn` are private
+to `submap`, so this is every change (same argument as the item stamp in
+step 1), including map shifts (the facts travel with the submap) and
+mapgen. Outside is read from the map's existing `outside_cache` (the same
+read `map::is_outside()` makes). Shelter and local wind are **not** cached:
+they're computed per entry as before (only for entries above intensity 1),
+so no vehicle-movement or weather invalidation is needed; shelter's vehicle
+lookup is skipped when indoors or underground decides it (the same boolean,
+`veh_at()` has no side effects). Check: with `CATA_FLAT_FIELDS_VERIFY=1`
+(set by the tests) every fact used is compared with a fresh computation,
+and the tests also compare every bubble tile's fact after every turn.
+
+**Batched `on_field_modified()`** (`src/field_batch.h`): during one
+`process_fields()` pass a tile's repeated notifications with flags it
+already had are skipped (everything the function does is idempotent except
+the field revision); each level notified takes one more new cache
+generation when the pass ends, so the revision is newer than anything seen
+during the pass.
+
+### Equivalence
+
+`tests/flat_fields_equivalence_test.cpp` (`[field][fire][flat_fields]`):
+each scene built from a fixed seed, run on the original storage twice (the
+scene must replay exactly, else the comparison means nothing) and on flat
+fields; after every turn: every field entry on every level (type,
+intensity, alive, age, **decay timer**, causer), scent, the transparency
+and outside caches (rebuilt incrementally every 5 turns), the avatar's and
+every monster's hit points and effects, the next world roll; plus every
+terrain fact against a fresh computation.
+
+| scene | turns |
+|---|---:|
+| 6×6 burning city (fire, hot air, smoke, dust) | 30 |
+| 4×4 burning city, wind 35 | 30 |
+| a room with a cellar below and an open floor above, smoke and toxic gas falling through holes and rising; at turn 8 a wall opens, a hole closes, a table appears | 40 |
+| avatar and monsters standing in smoke, tear gas and toxic gas, full `game::do_turn()` | 20 |
+| acid (falling, on two levels), blood, electricity, dust next to the fires | 30 |
+| 6×6 city with every bubble submap saved (`submap::store`) and loaded (`submap::load`) at turn 12 | 25 |
+
+Plus `flat_fields_storage_matches_map`: 20,000 random operations (add,
+remove, find and modify, walk while adding and removing, copy, assign,
+clear, storage conversion) on four block fields and four `std::map` fields
+side by side; contents, order, displayed type and count identical after
+each.
+
+All identical. Whole game: `[determinism]` (200 `do_turn()`s) gives the same
+digest file with flat fields on, off, and from the step-1 binary; the
+burning-city digests of `perf_fields_city` (10×10 calm, 4×4 and 10×10 wind
+30) are the same as before step 2.

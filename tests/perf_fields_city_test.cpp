@@ -24,12 +24,14 @@
 #include "map_helpers.h"
 #include "map_helpers_tests.h"
 #include "map_scale_constants.h"
+#include "mapbuffer.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
 #include "scent_map.h"
+#include "submap.h"
 #include "type_id.h"
 #include "weather.h"
 
@@ -48,6 +50,9 @@
 // CATA_PERF_CITY_PROBE=1           also print the per-type / per-phase breakdown
 // CATA_PERF_FIELD_REFERENCE=1      run the original field code (kill switch)
 // CATA_PERF_FIELD_ALTERNATE=1      odd turns reference, even turns fast, same scene
+// CATA_PERF_FLAT_ALTERNATE=1       blocks of 10 turns, the bubble's fields in
+//                                  std::maps / field_blocks (flat fields) in turn
+// CATA_PERF_CITY_GAS_ONLY=1        put the fires out after the warm-up (gas only)
 // CATA_PERF_CITY_WHATIF=hot_air    estimate: no hot air is created (whole run)
 // CATA_PERF_CITY_WHATIF=gas        estimate: gas entries skip their processors
 // CATA_PERF_CITY_WHATIF=puffs2     estimate: 2 hot air puffs per fire instead of 5
@@ -268,6 +273,23 @@ double thread_cpu_ms()
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
+void set_bubble_flat( bool flat )
+{
+    set_flat_fields_enabled( flat );
+    map &here = get_map();
+    const tripoint_abs_sm origin = here.get_abs_sub();
+    for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+        for( int x = 0; x < MAPSIZE; ++x ) {
+            for( int y = 0; y < MAPSIZE; ++y ) {
+                submap *sm = MAPBUFFER.lookup_submap( tripoint_abs_sm( origin.x() + x, origin.y() + y, z ) );
+                if( sm != nullptr ) {
+                    sm->set_flat_fields( flat );
+                }
+            }
+        }
+    }
+}
+
 double median( std::vector<double> v )
 {
     std::sort( v.begin(), v.end() );
@@ -305,6 +327,7 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
     const bool want_probe = std::getenv( "CATA_PERF_CITY_PROBE" ) != nullptr;
     const bool reference = std::getenv( "CATA_PERF_FIELD_REFERENCE" ) != nullptr;
     const bool alternate = std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) != nullptr;
+    const bool flat_alternate = std::getenv( "CATA_PERF_FLAT_ALTERNATE" ) != nullptr;
     std::vector<std::pair<double, double>> fit;
     printf( "\n%-8s %8s %8s %8s %10s %10s %10s %10s %18s\n", "houses", "fire", "entries", "tiles",
             "ms/turn", "cpu med", "max ms", "us/entry", "digest" );
@@ -329,14 +352,28 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             here.process_fields();
             calendar::turn += 1_turns;
         }
+        if( std::getenv( "CATA_PERF_CITY_GAS_ONLY" ) ) {
+            for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+                for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
+                    if( here.get_field( p, field_fd_fire ) ) {
+                        here.remove_field( p, field_fd_fire );
+                    }
+                }
+            }
+        }
         const census c = take_census();
         std::vector<double> ms;
         std::vector<double> cpu;
         std::vector<double> ms_ref;
         std::vector<double> ms_fast;
+        std::vector<double> ms_map;
+        std::vector<double> ms_flat;
         for( int t = 0; t < turns; ++t ) {
             if( alternate ) {
                 set_field_fast_paths_enabled( t % 2 == 0 );
+            }
+            if( flat_alternate && t % 10 == 0 ) {
+                set_bubble_flat( ( t / 10 ) % 2 == 1 );
             }
             const double c0 = thread_cpu_ms();
             const auto t0 = std::chrono::steady_clock::now();
@@ -345,6 +382,9 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
                           t0 ).count() );
             cpu.push_back( thread_cpu_ms() - c0 );
             ( t % 2 == 0 ? ms_fast : ms_ref ).push_back( cpu.back() );
+            if( flat_alternate ) {
+                ( ( t / 10 ) % 2 == 1 ? ms_flat : ms_map ).push_back( cpu.back() );
+            }
             calendar::turn += 1_turns;
         }
         set_field_fast_paths_enabled( !reference );
@@ -356,6 +396,11 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
         printf( "%-8d %8d %8d %8d %10.3f %10.3f %10.3f %10.3f %18llx\n", houses, fires, c.entries,
                 c.tiles, mean, cpu_med, mx, cpu_med * 1000.0 / std::max( 1, c.entries ),
                 static_cast<unsigned long long>( digest ) );
+        if( flat_alternate ) {
+            set_bubble_flat( true );
+            printf( "  alternating blocks of 10 turns (cpu median): std::map storage %.3f ms, flat fields %.3f ms, flat/map %.3f\n",
+                    median( ms_map ), median( ms_flat ), median( ms_flat ) / median( ms_map ) );
+        }
         if( alternate ) {
             const double r = median( ms_ref );
             const double f = median( ms_fast );
