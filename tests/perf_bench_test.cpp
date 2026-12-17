@@ -53,6 +53,7 @@
 #include "map_helpers_tests.h"
 #include "mapbuffer.h"
 #include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
@@ -871,4 +872,55 @@ TEST_CASE( "bench_load", "[.][bench]" )
         report( "world_load", median( ms ), "ms",
                 "reload the bubble's submaps from a saved world (town, 20k items)" );
     }
+}
+
+// A digest of the quiet-town wait after CATA_BENCH_DIGEST_HOURS (default 2) hours
+// with a fixed seed: every monster's type, position, hp and moves, the
+// avatar's needs, the turn and the next random number. Two builds that
+// simulate the world identically print the same digest (tools/perf/PERF_WAIT.md).
+TEST_CASE( "bench_wait_digest", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const char *h_env = std::getenv( "CATA_BENCH_DIGEST_HOURS" );
+    const int hours = h_env ? std::max( 1, std::atoi( h_env ) ) : 2;
+    build_town( 8, false );
+    rng_set_engine_seed( 4242 );
+    populate( 150 );
+    wall_in_avatar();
+    avatar &u = get_avatar();
+    const time_point end_turn = calendar::turn + time_duration::from_hours( hours );
+    u.assign_activity( wait_activity_actor( time_duration::from_hours( hours ) ) );
+    while( calendar::turn < end_turn ) {
+        u.set_all_parts_hp_to_max();
+        u.set_stored_kcal( u.get_healthy_kcal() );
+        u.set_thirst( 0 );
+        u.set_sleepiness( 0 );
+        if( !u.activity ) {
+            u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
+        }
+        try {
+            g->do_turn();
+        } catch( const std::runtime_error & ) {
+        }
+    }
+    uint64_t h = 1469598103934665603ULL;
+    const auto mix = [&h]( uint64_t v ) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    int monsters = 0;
+    for( const monster &m : g->all_monsters() ) {
+        ++monsters;
+        mix( std::hash<std::string>()( m.type->id.str() ) );
+        mix( static_cast<uint64_t>( m.pos_abs().x() ) * 1000003ULL + m.pos_abs().y() );
+        mix( static_cast<uint64_t>( m.get_hp() ) );
+        mix( static_cast<uint64_t>( m.get_moves() + 100000 ) );
+    }
+    mix( static_cast<uint64_t>( u.get_stamina() ) );
+    mix( static_cast<uint64_t>( u.get_hunger() + 1000 ) );
+    mix( static_cast<uint64_t>( to_turns<int>( calendar::turn - calendar::turn_zero ) ) );
+    mix( static_cast<uint64_t>( rng( 0, 1000000 ) ) );
+    printf( "BENCH|wait_digest_%dh|%d|monsters|digest %016llx after %d hours\n", hours, monsters,
+            static_cast<unsigned long long>( h ), hours );
+    fflush( stdout );
 }
