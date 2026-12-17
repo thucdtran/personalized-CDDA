@@ -30,6 +30,7 @@
 #include "field.h"
 #include "field_type.h"
 #include "game.h"
+#include "generic_factory.h"
 #include "gates.h"
 #include "item.h"
 #include "line.h"
@@ -124,7 +125,7 @@ bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" )
 namespace
 {
 constexpr int fast_count = static_cast<int>( monster_perf::fast::num );
-const std::array<const char *, fast_count> fast_names = { "tile_flags" };
+const std::array<const char *, fast_count> fast_names = { "tile_flags", "field_facts" };
 
 std::array<bool, fast_count> fast_disabled_from_env()
 {
@@ -147,6 +148,60 @@ std::array<bool, fast_count> &fast_disabled()
     return off;
 }
 } // namespace
+
+namespace
+{
+// What will_move_to needs to know about each field type, by int id: can it
+// block some monster type, can any of its intensity levels be impassable.
+// Field types don't change after loading; the factory's version changes on
+// every load, finalize and reset, so the table is rebuilt after any of them.
+struct field_type_facts {
+    std::vector<char> blocks;
+    std::vector<char> impassable;
+    bool any_blocks = false;
+    bool any_impassable = false;
+};
+
+field_type_facts compute_field_type_facts()
+{
+    field_type_facts facts;
+    for( const field_type &ft : field_types::get_all() ) {
+        const size_t i = static_cast<size_t>( ft.id.id().to_i() );
+        if( facts.blocks.size() <= i ) {
+            facts.blocks.resize( i + 1, 0 );
+            facts.impassable.resize( i + 1, 0 );
+        }
+        facts.blocks[i] = ft.block_mtypes.empty() ? 0 : 1;
+        facts.impassable[i] = std::any_of( ft.intensity_levels.begin(), ft.intensity_levels.end(),
+        []( const field_intensity_level & lvl ) {
+            return lvl.move_cost < 0;
+        } ) ? 1 : 0;
+        facts.any_blocks = facts.any_blocks || facts.blocks[i];
+        facts.any_impassable = facts.any_impassable || facts.impassable[i];
+    }
+    return facts;
+}
+
+const field_type_facts &cached_field_type_facts()
+{
+    static field_type_facts facts;
+    static generic_factory<field_type>::Version version;
+    generic_factory<field_type> &factory = get_all_field_types();
+    if( !factory.is_valid( version ) ) {
+        facts = compute_field_type_facts();
+        version = factory.get_version();
+    }
+    return facts;
+}
+} // namespace
+
+bool monster_perf::field_facts_match_data()
+{
+    const field_type_facts &cached = cached_field_type_facts();
+    const field_type_facts fresh = compute_field_type_facts();
+    return cached.blocks == fresh.blocks && cached.impassable == fresh.impassable &&
+           cached.any_blocks == fresh.any_blocks && cached.any_impassable == fresh.any_impassable;
+}
 
 bool monster_perf::on( fast f )
 {
@@ -272,13 +327,31 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
         // fields (which allocates) only when there is one. Same answers: both
         // loops only read, and the list is used only below.
         bool any_impassable = false;
-        for( const std::pair<const int_id<field_type>, field_entry> &pair :
-             here->field_at( p ) ) {
-            const field_type &ft = pair.first.obj();
-            if( !ft.block_mtypes.empty() && ft.block_mtypes.count( type->id ) > 0 ) {
-                return false;
+        if( monster_perf::on( monster_perf::fast::field_facts ) ) {
+            // Only field types that can block a monster type or be impassable
+            // can change the answer; skip the others' data, and the loop when
+            // none is loaded (the base game has none).
+            const field_type_facts &facts = cached_field_type_facts();
+            if( facts.any_blocks || facts.any_impassable ) {
+                for( const std::pair<const int_id<field_type>, field_entry> &pair :
+                     here->field_at( p ) ) {
+                    const size_t i = static_cast<size_t>( pair.first.to_i() );
+                    if( facts.blocks[i] && pair.first.obj().block_mtypes.count( type->id ) > 0 ) {
+                        return false;
+                    }
+                    any_impassable = any_impassable ||
+                                     ( facts.impassable[i] && pair.second.get_intensity_level().move_cost < 0 );
+                }
             }
-            any_impassable = any_impassable || pair.second.get_intensity_level().move_cost < 0;
+        } else {
+            for( const std::pair<const int_id<field_type>, field_entry> &pair :
+                 here->field_at( p ) ) {
+                const field_type &ft = pair.first.obj();
+                if( !ft.block_mtypes.empty() && ft.block_mtypes.count( type->id ) > 0 ) {
+                    return false;
+                }
+                any_impassable = any_impassable || pair.second.get_intensity_level().move_cost < 0;
+            }
         }
         if( any_impassable ) {
             impassable_field_ids = here->get_impassable_field_type_ids_at( p );
