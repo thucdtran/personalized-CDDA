@@ -258,6 +258,8 @@ build.
 | `CATA_NO_LAZY_AVAILABILITY=1` | display fields computed in the constructor |
 | `CATA_NO_BUTCHER_STACK_INDEX=1` | butcher rows grouped by linear scan |
 | `CATA_NO_KEEP_RECIPE_IDS=1` | `recipe_subset::include()` drops the id set `contains()` uses |
+| `CATA_NO_CRAFT_ESTIMATE_CACHE=1` | the info panel asks the character for the time estimate and success chance on every frame |
+| `CATA_NO_SAVED_RECIPES_FASTPATH=1` | `item::get_saved_recipes()` parses the `EIPC_RECIPES` variable even when the item has none |
 
 ## Random NPC spawn: recipe ids kept across include()
 
@@ -282,3 +284,67 @@ In between, it asks `contains()` with copies of recipe objects (same id, other a
 so only the id set can answer them). It compares the answers with a scan of every recipe,
 for the growing subset and for an older copy that shares its set, with `remove()` mixed
 in. `recipe_subset_lazy_index_answers_as_eager` still passes.
+
+## Batch C: `bench_menus` crafting scenes (main 285303dd, Linux)
+
+The scenes are `craft_menu_open`, `craft_menu_tab` and `craft_menu_filter_key`: 16k salt
+on the 3×3 around the avatar, every recipe known, skills 10.
+
+**Profile at main.**
+- **Filter key:** the largest share (34%) was the info panel's time estimate for the
+  selected recipe, `Character::expected_time_to_craft()`. Through
+  `crafting_cost_context::for_recipe()` → `compute_tool_speeds()` →
+  `inventory::has_quality()`, it walks every item for tool speeds.
+  - The real menu asks for it on every frame. It redraws about every 10 ms
+    (`ctxt.set_timeout( 10 )`), so this ran even while the player only looks.
+- **Open:**
+  - availability of the FOOD tab: 52%, of which the per-session type index is 20%;
+  - the recipe set: 32% (crafting inventory build 9%, books scan 10%, e-books scan 5%);
+  - the sort's book bonuses: 5%.
+
+**Changes, all exact:**
+- **Estimate cache** (`CATA_NO_CRAFT_ESTIMATE_CACHE`):
+  - `crafting_session_caches` keeps `expected_time_to_craft()` (per crafter, recipe and
+    batch size) and `recipe_success_chance()` (per crafter and recipe).
+  - Nothing they read changes while the menu is open: no game time passes, and the
+    crafting inventory is fixed for the session.
+  - The GUI's info panel uses them.
+  - The session equivalence test now draws two info-panel frames per view, through the
+    cache and directly, and compares the values and both RNG engines. They match: the
+    calls draw nothing.
+- **Saved-recipes fast path** (`CATA_NO_SAVED_RECIPES_FASTPATH`): `item::get_saved_recipes()`
+  returns at once when an item has no `EIPC_RECIPES` variable, which is what the parse of
+  `""` gave. Every item in reach is asked this whenever the recipe set is built.
+- **The benchmark's menu model** now holds the `crafting_session_caches` the real menu
+  holds:
+  - the filter memo;
+  - the sort context;
+  - the estimates.
+
+  With the three switches set (`CATA_NO_CRAFT_ESTIMATE_CACHE`,
+  `CATA_NO_INCREMENTAL_RECIPE_FILTER`, `CATA_NO_SORT_CONTEXT_CACHE`) it runs exactly the
+  old model.
+
+**Numbers** (ms, the bench's per-run median; p50/p95 over 5 alternating runs, old model vs
+new):
+
+| scene | old p50 | old p95 | new p50 | new p95 |
+|---|---:|---:|---:|---:|
+| craft_menu_filter_key | 8.93 | 11.35 | 1.63 | 2.09 |
+| craft_menu_tab | 2.64 | 3.02 | 1.16 | 1.53 |
+| craft_menu_open | 26.9 | 38.1 | 27.2 | 35.3 |
+
+Only `CATA_NO_CRAFT_ESTIMATE_CACHE=1` off vs on (3 runs each):
+- filter key: 6.2–7.8 vs 1.5–2.6 ms;
+- tab switch: 1.7–2.0 vs 1.2–1.6 ms.
+
+The saved-recipes fast path, open, 5 alternating runs: p50 27.4 → 23.6 ms (noisy; about
+1–3 ms).
+
+**Not done:**
+- **Availability (52% of open):** it needs every requirement check.
+- **Type index (20% of open):** built once per menu session.
+- **Merging the book and e-book scans (~2 ms):** two visits of every item. A refactor of
+  `Character::get_available_recipes` for a small gain.
+- **Book bonuses:** `book_bonuses_nearby()` walks the map. It is reachable-item based,
+  not crafting-inventory based, so swapping it is not obviously exact.
