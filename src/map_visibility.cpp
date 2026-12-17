@@ -31,6 +31,7 @@
 
 #include "map_scale_constants.h"
 #include "mapdata.h"
+#include "mapgen_perf.h"
 #include "mdarray.h"
 #include "point.h"
 #include "scent_map.h"
@@ -71,9 +72,16 @@ bool map::cast_reached( const tripoint_bub_ms &p ) const
            ch.ledge_hidden[p.x()][p.y()];
 }
 
+bool mapgen_lazy_caches = std::getenv( "CATA_MAPGEN_EAGER_CACHES" ) == nullptr;
+
 void map::set_lightmap_cache_dirty( const int zlev )
 {
     if( inbounds_z( zlev ) ) {
+        // a level with no cache yet gets one that starts out dirty; mapgen's
+        // scratch maps would otherwise allocate and clear one per level
+        if( mapgen_lazy_caches && get_cache_lazy( zlev ) == nullptr ) {
+            return;
+        }
         get_cache( zlev ).lightmap_dirty = true;
     }
 }
@@ -82,6 +90,9 @@ void map::set_lightmap_cache_dirty_below( const int zlev )
 {
     for( int z = zlev; z >= -OVERMAP_DEPTH; z-- ) {
         if( inbounds_z( z ) ) {
+            if( mapgen_lazy_caches && get_cache_lazy( z ) == nullptr ) {
+                continue;
+            }
             get_cache( z ).lightmap_dirty = true;
         }
     }
