@@ -137,7 +137,11 @@ running; it does what the main thread would do later. On a 4-core machine (or
 Apple Silicon) it uses one core for the length of the load (about 7 s warm,
 14 s cold here) while the main thread sleeps waiting for input.
 
-Off with `CATA_NO_BG_LOAD=1`.
+**Turning it off:** set the environment variable `CATA_NO_BG_LOAD=1` when starting
+the game, e.g. `CATA_NO_BG_LOAD=1 ./cataclysm-tiles` (macOS app:
+`CATA_NO_BG_LOAD=1 open -a Cataclysm`, or `export CATA_NO_BG_LOAD=1` in the launcher
+script). The data is then loaded after you pick the world, exactly as before.
+`debug.log` says "Background data load used" or "... not used: <reason>" for each load.
 
 Measured (curses game, DDA + Magiclysm + MoM + Xedra, small save; *Enter to in
 game* is from pressing Enter on the Load tab until the game screen):
