@@ -591,7 +591,11 @@ struct vehicle_part {
 
     public:
         /** Get part definition common to all parts of this type */
-        const vpart_info &info() const;
+        // inline: vehicle code calls it for every part of every vehicle every
+        // turn (tools/perf/VEHICLES.md)
+        const vpart_info &info() const {
+            return *info_;
+        }
 
         void serialize( JsonOut &json ) const;
         void deserialize( const JsonObject &data );
@@ -1547,7 +1551,9 @@ class vehicle
                           &pos ); // not const because it calls refresh_insides
         bool enclosed_at( const tripoint_abs_ms &pos ); // not const because it calls refresh_insides
         // Returns the location of the vehicle in global map square coordinates.
-        tripoint_abs_ms pos_abs() const;
+        tripoint_abs_ms pos_abs() const {
+            return coords::project_to<coords::ms>( sm_pos ) + rebase_rel( pos );
+        }
         // Returns the location of the vehicle in global overmap terrain coordinates.
         tripoint_abs_omt pos_abs_omt() const;
         // Returns the coordinates (in map squares) of the vehicle relative to the local map.
@@ -2388,15 +2394,23 @@ class vehicle
                                  const tripoint_rel_ms &neighbor_precalc ) const;
     public:
         // Number of parts contained in this vehicle
-        int part_count() const;
+        int part_count() const {
+            return static_cast<int>( parts.size() );
+        }
         // Number of real parts in this vehicle, iterates parts to count
         int part_count_real() const;
         // Number of real parts in this vehicle, returns parts.size() - fake_parts.size()
-        int part_count_real_cached() const;
+        int part_count_real_cached() const {
+            return static_cast<int>( parts.size() - fake_parts.size() );
+        }
 
         // Returns the vehicle_part with the given part number
-        vehicle_part &part( int part_num );
-        const vehicle_part &part( int part_num ) const;
+        vehicle_part &part( int part_num ) {
+            return parts[part_num];
+        }
+        const vehicle_part &part( int part_num ) const {
+            return parts[part_num];
+        }
         // get the parent part of a fake part or return part_num otherwise
         int get_non_fake_part( int part_num ) const;
         // Updates active state on all fake_mounts based on whether they can fill a gap
@@ -2727,4 +2741,19 @@ class MapgenRemovePartHandler : public RemovePartHandler
 std::unique_ptr<talker> get_talker_for( vehicle &me );
 std::unique_ptr<const_talker> get_talker_for( const vehicle &me );
 std::unique_ptr<talker> get_talker_for( vehicle *me );
+
+// Part range filters, inline: every walk over a vehicle's parts calls one per
+// part (tools/perf/VEHICLES.md). The feature filters stay in vehicle.cpp, as
+// they need vpart_info.
+inline bool vehicle_part_range::matches( const size_t part ) const
+{
+    return !this->vehicle().part( part ).is_fake;
+}
+
+inline bool vehicle_part_with_fakes_range::matches( const size_t part ) const
+{
+    return this->with_inactive_fakes_ ||
+           ( static_cast<int>( part ) < this->vehicle().part_count() &&
+             this->vehicle().part( part ).is_real_or_active_fake() );
+}
 #endif // CATA_SRC_VEHICLE_H

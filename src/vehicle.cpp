@@ -3805,11 +3805,6 @@ monster *vehicle::get_monster( const map &here, int p ) const
     return nullptr;
 }
 
-tripoint_abs_ms vehicle::pos_abs() const
-{
-    return coords::project_to<coords::ms>( sm_pos ) + rebase_rel( pos );
-}
-
 tripoint_abs_omt vehicle::pos_abs_omt() const
 {
     return project_to<coords::omt>( pos_abs() );
@@ -9028,16 +9023,6 @@ bounding_box vehicle::get_bounding_box( bool use_precalc, bool no_fake )
     return b;
 }
 
-vehicle_part &vehicle::part( int part_num )
-{
-    return parts[part_num];
-}
-
-const vehicle_part &vehicle::part( int part_num ) const
-{
-    return parts[part_num];
-}
-
 int vehicle::get_non_fake_part( const int part_num ) const
 {
     if( part_num < 0 || part_num >= part_count() ) {
@@ -9054,22 +9039,12 @@ vehicle_part_range vehicle::get_all_parts() const
     return vehicle_part_range( const_cast<vehicle &>( *this ) );
 }
 
-int vehicle::part_count() const
-{
-    return static_cast<int>( parts.size() );
-}
-
 int vehicle::part_count_real() const
 {
     return std::count_if( parts.begin(), parts.end(),
     []( const vehicle_part & vp ) {
         return !vp.is_fake;
     } );
-}
-
-int vehicle::part_count_real_cached() const
-{
-    return static_cast<int>( parts.size() - fake_parts.size() );
 }
 
 std::vector<std::reference_wrapper<const vehicle_part>> vehicle::real_parts() const
@@ -9274,18 +9249,6 @@ bool vehicle_part_with_feature_range<vpart_bitflags>::matches( const size_t part
            ( !( part_status_flag::working & required_ ) || !vp.is_broken() ) &&
            ( !( part_status_flag::available & required_ ) || vp.is_available() ) &&
            ( !( part_status_flag::enabled & required_ ) || vp.enabled );
-}
-
-bool vehicle_part_range::matches( const size_t part ) const
-{
-    return !this->vehicle().part( part ).is_fake;
-}
-
-bool vehicle_part_with_fakes_range::matches( const size_t part ) const
-{
-    return this->with_inactive_fakes_ ||
-           ( static_cast<int>( part ) < this->vehicle().part_count() &&
-             this->vehicle().part( part ).is_real_or_active_fake() );
 }
 
 void MapgenRemovePartHandler::add_item_or_charges(

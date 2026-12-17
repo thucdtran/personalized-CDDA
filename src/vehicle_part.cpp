@@ -695,11 +695,6 @@ bool vehicle_part::is_wheel() const
     return info().wheel_info.has_value();
 }
 
-const vpart_info &vehicle_part::info() const
-{
-    return *info_;
-}
-
 void vehicle::set_hp( vehicle_part &pt, int qty, bool keep_degradation, int new_degradation )
 {
     int dur = pt.info().durability;
