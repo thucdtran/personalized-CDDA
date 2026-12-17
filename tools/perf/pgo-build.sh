@@ -146,6 +146,20 @@ supported() {
     echo 'int main(){return 0;}' | "${CXX_CMD}" -Werror "$@" -x c++ -fsyntax-only - >/dev/null 2>&1
 }
 
+# links_ok "FLAGS": true if a trivial program compiles AND links with FLAGS
+# (word-split on purpose). Catches linker-side flags before an hour-long build.
+links_ok() {
+    local d rc=0
+    d="$(mktemp -d "${TMPDIR:-/tmp}/pgo-probe.XXXXXX")"
+    echo 'int main(){return 0;}' > "${d}/t.cpp"
+    # shellcheck disable=SC2086
+    "${CXX_CMD}" -O2 $1 "${d}/t.cpp" -o "${d}/t" >"${d}/log" 2>&1 || rc=1
+    [ "${rc}" = 0 ] || PROBE_LOG="$(cat "${d}/log")"
+    rm -rf "${d}"
+    return "${rc}"
+}
+PROBE_LOG=""
+
 if [ "${UI}" = tiles ]; then
     MAKE_VARS+=(TILES=1)
     if [ "${OS}" = Darwin ]; then
@@ -236,6 +250,11 @@ verify() {
     rm -rf "${ud}"
     echo "[perf_equivalence] $(grep -E 'All tests passed|test cases' "${REPO}/.pgo/perf_equivalence.log" | tail -1)"
 }
+
+if [ "${FAMILY}" = clang ] && ! links_ok "${LTO_CXX} ${LTO_LD}"; then
+    die "a trivial ThinLTO link (${LTO_CXX} ${LTO_LD}) fails with this toolchain:
+${PROBE_LOG}"
+fi
 
 mkdir -p "${REPO}/.pgo"
 T_START=$(now)
@@ -337,7 +356,12 @@ if [ "${FAMILY}" = clang ]; then
     # tools/perf/pgo-noprofile.mk).
     if supported -mllvm -pgso=false; then
         USE_CXX="${USE_CXX} -mllvm -pgso=false"
-        USE_LD="${USE_LD} -Wl,-mllvm,-pgso=false"
+        # ThinLTO codegen runs in the linker, so it needs the option too
+        if links_ok "${LTO_CXX} ${LTO_LD} -Wl,-mllvm,-pgso=false"; then
+            USE_LD="${USE_LD} -Wl,-mllvm,-pgso=false"
+        else
+            echo "note: the linker does not take -mllvm -pgso=false; using it at compile time only"
+        fi
     fi
     USE_MAKE=()
 else
