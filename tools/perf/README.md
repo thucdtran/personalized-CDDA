@@ -19,6 +19,7 @@ they scale, and reproduce your slow moments.
 | **`attach-profile.sh`** | Which *functions* are slow? Flame graph of the running game | Linux |
 | **`stack-sample.sh`** | Where is it stuck right now? (gdb, no perf needed) | Linux/macOS |
 | **`[perf]` tests** | Scripted scenarios plus **complexity probes** (time ∝ N^k) | all |
+| **`pgo-build.sh`** | One-command PGO + LTO build (about −20% on the trained scenes) | all ([section 7](#7-pgo--lto-build-pgo-buildsh)) |
 | **`[determinism]` test, `rng-trace-diff.sh`** | Does the same seed give the same world, turn for turn? Where does it first differ? ([DETERMINISM.md](DETERMINISM.md)) | all (script: Linux) |
 
 ## 0. Build for profiling
@@ -462,3 +463,39 @@ results is used. `--verify` builds the optimized `cata_test` and runs the
 instrumented one, which has normal codegen) and the optimized build. It
 requires the per-turn digest files (`CATA_DET_OUT`) to be byte-identical,
 then runs `[perf_equivalence]`.
+
+**Measured** (Linux, 4-core VM, curses build, median of 3 alternating runs, ms;
+`cata_test` of each variant; lower is better). The scenes are the ones the
+profile was trained on, so they are a best case for PGO.
+
+| build | burning city ms/turn (8×8, CPU median) | crafting menu open, 16k | type filter, 16k | pickup 50, 16k carried |
+|---|---|---|---|---|
+| clang-18 normal | 21.3 | 78.4 | 224.0 | 891 |
+| clang-18 LTO only | 19.3 (−9%) | 75.9 (−3%) | 193.6 (−14%) | 925 (+4%) |
+| clang-18 PGO + ThinLTO | **17.2 (−19%)** | **61.8 (−21%)** | **159.6 (−29%)** | 863 (−3%) |
+| gcc 13 normal | 17.8 | 87.9 | 238.1 | 902 |
+| gcc 13 LTO only | 17.3 (−3%) | 81.1 (−8%) | 207.4 (−13%) | 908 (+1%) |
+| gcc 13 PGO + LTO | **13.0 (−27%)** | 77.8 (−11%) | 189.5 (−20%) | 865 (−4%) |
+
+Single runs vary by ±10–20% on this VM; differences under ~5% are noise.
+The burning-city world digest is identical across normal, LTO and PGO builds
+of the same compiler (gcc and clang differ from each other, at turn 3 of
+`[determinism]`, independent of PGO). Pickup is flat: its cost isn't in code
+these optimizations change.
+
+Build time on the same machine (game + `cata_test`, 4 jobs):
+
+| | clang-18 | gcc 13 |
+|---|---|---|
+| normal | 27 min | 25 min |
+| LTO only | 27 min | ~30 min |
+| PGO: instrumented / training / optimized | 24 / 18 / ~30 min | 32 / 49 / 29 min |
+
+Without `--verify`/`--tests` the optimized step skips `cata_test`. gcc's
+instrumented binary is about 3× slower than clang's, because of the atomic
+counters (`-fprofile-update=prefer-atomic`).
+
+**Notes:**
+- **Linux clang** needs the profiling runtime (`libclang-rt-NN-dev`), `lld` and `llvm-ar`. The script test-links with the instrumentation and LTO flags before building, so a missing piece fails in seconds.
+- **gcc warnings:** the gcc optimized build prints many `Missing counts for called function` warnings. These are functions the training never ran (`-fprofile-partial-training` keeps them at normal optimization), and gcc has no switch to turn the warning off. So that one build runs without `-Werror` (`RELEASE_FLAGS=-Wno-error`).
+- **Re-running:** the instrumented build is incremental. Training and the optimized build always start fresh, because a new profile changes every object.
