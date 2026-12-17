@@ -149,6 +149,9 @@ With the user's mods (`--mods=magiclysm,mindovermatter,xedra_evolved`): see the 
 
 ### 1. Don't repeat a food scan that found nothing usable (estimated −70…−90% of the lift scene)
 
+**Batch E** (the user's decision: caches that live across turns are deferred to batch E). Not
+started; if built, it goes on its own branch `claude/perf-activities-ups-e`.
+
 The helpers spend almost all their time re-deriving the same answer. A remembered result
 could skip most scans, to about the 3–4 s of the plain craft. It is only exact if the
 remembered answer is dropped whenever anything it depends on may have changed:
