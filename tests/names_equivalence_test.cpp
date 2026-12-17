@@ -4,23 +4,33 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "advanced_inv.h"
+#include "advanced_inv_listitem.h"
+#include "advanced_inv_pane.h"
 #include "auto_pickup.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_catch.h"
 #include "cata_utility.h"
 #include "crafting_gui_helpers.h"
+#include "game.h"
+#include "inventory_ui.h"
 #include "item.h"
+#include "item_location.h"
 #include "item_factory.h"
 #include "item_search.h"
 #include "item_tname.h"
 #include "itype.h"
+#include "map.h"
+#include "map_entity_stack.h"
 #include "map_helpers.h"
+#include "map_helpers_tests.h"
 #include "name_perf.h"
 #include "options_helpers.h"
 #include "pocket_type.h"
@@ -29,6 +39,7 @@
 #include "recipe_dictionary.h"
 #include "rng.h"
 #include "skill.h"
+#include "surroundings_menu.h"
 #include "uistate.h"
 
 std::vector<item> perf_names_corpus( int n );
@@ -459,4 +470,135 @@ TEST_CASE( "autopickup_has_rule_same_answers", "[names][advanced_inv]" )
         CHECK( ( std::count( orig.begin(), orig.end(), true ) > 0 ) == ( rules > 0 ) );
     }
     settings.clear_character_rules();
+}
+
+namespace
+{
+class names_test_selector : public inventory_selector
+{
+    public:
+        using inventory_selector::inventory_selector;
+        using inventory_selector::get_all_columns;
+};
+class names_test_pickup : public pickup_selector
+{
+    public:
+        using pickup_selector::pickup_selector;
+        using inventory_selector::get_all_columns;
+};
+
+template<typename Sel>
+std::vector<std::string> menu_rows( Sel &sel, const std::string &filter )
+{
+    if( !filter.empty() ) {
+        sel.set_filter( filter );
+    }
+    std::vector<std::string> out;
+    for( inventory_column *col : sel.get_all_columns() ) {
+        col->prepare_paging( filter );
+        for( inventory_entry *e : col->get_entries( []( const inventory_entry & ) {
+        return true;
+    }, false ) ) {
+            std::string row = e->is_item() ? e->any_item()->tname( e->get_stack_size() ) : "-";
+            for( const item_location &loc : e->locations ) {
+                row += "|" + std::to_string( reinterpret_cast<uintptr_t>( loc.get_item() ) );
+            }
+            out.push_back( row );
+        }
+    }
+    return out;
+}
+
+template<typename Build>
+void compare_both_ways( const Build &build, size_t min_rows )
+{
+    std::vector<std::string> orig;
+    {
+        fastpath_switch off( false );
+        orig = build();
+    }
+    const std::vector<std::string> fast = build();
+    CHECK( orig.size() >= min_rows );
+    CHECK( orig.size() == fast.size() );
+    for( size_t i = 0; i < std::min( orig.size(), fast.size() ); ++i ) {
+        if( orig[i] != fast[i] ) {
+            CAPTURE( i, orig[i], fast[i] );
+            FAIL_CHECK( "row differs" );
+            break;
+        }
+    }
+}
+
+// as perf_aim_test.cpp's init_panes: the source pane shows the east tile, the other the west
+void advinv_show( advanced_inventory &advinv, const std::string &src_action,
+                  const std::string &dst_action )
+{
+    if( advinv.get_pane( advinv.get_src() ).get_area() != AIM_WEST ) {
+        advinv.process_action( dst_action );
+    }
+    advinv.process_action( "TOGGLE_TAB" );
+    if( advinv.get_pane( advinv.get_src() ).get_area() != AIM_EAST ) {
+        advinv.process_action( src_action );
+    }
+    advinv.recalc_pane( advanced_inventory::side::left );
+    advinv.recalc_pane( advanced_inventory::side::right );
+}
+} // namespace
+
+TEST_CASE( "item_menus_same_with_and_without_name_fastpaths", "[names][inventory][advanced_inv]" )
+{
+    clear_avatar();
+    clear_map_without_vision();
+    set_time_to_day();
+    g->place_player( tripoint_bub_ms( 60, 60, 0 ) );
+    map &here = get_map();
+    here.build_map_cache( 0, true );
+    const tripoint_bub_ms east = get_avatar().pos_bub() + tripoint::east;
+    for( const item &it : perf_names_corpus( 200 ) ) {
+        here.add_item( east, it );
+    }
+    here.add_item( get_avatar().pos_bub() + tripoint::west, item( itype_id( "welding_rod_steel" ) ) );
+    for( const std::string filter : {
+             "", "rod", "-rod", "c:food", "water", "b:a;e"
+         } ) {
+        CAPTURE( filter );
+        compare_both_ways( [&]() {
+            names_test_pickup ps( get_avatar() );
+            ps.add_map_items( east );
+            return menu_rows( ps, filter );
+        }, filter.empty() ? 20 : 1 );
+        compare_both_ways( [&]() {
+            names_test_selector sel( get_avatar() );
+            sel.add_nearby_items( 1 );
+            return menu_rows( sel, filter );
+        }, filter.empty() ? 20 : 1 );
+        compare_both_ways( [&]() {
+            advanced_inventory advinv;
+            advinv.init();
+            advinv_show( advinv, "ITEMS_E", "ITEMS_W" );
+            advanced_inventory_pane &pane = advinv.get_pane( advinv.get_src() );
+            pane.sortby = SORTBY_NAME;
+            pane.set_filter( filter );
+            advinv.recalc_pane( advinv.get_src() );
+            std::vector<std::string> rows;
+            for( const advanced_inv_listitem &li : pane.items ) {
+                rows.push_back( li.name + "|" + li.name_without_prefix + "|" + std::to_string( li.stacks ) + "|" +
+                                std::to_string( li.autopickup ) );
+            }
+            return rows;
+        }, filter.empty() ? 20 : 1 );
+        compare_both_ways( [&]() {
+            uistate.list_item_filter = filter;
+            uistate.list_item_filter_active = !filter.empty();
+            item_tab_data t;
+            t.init( get_avatar(), here );
+            std::vector<std::string> rows;
+            for( map_entity_stack<item> *st : t.filtered_list ) {
+                rows.push_back( st->get_selected_entity()->tname() + "|" + std::to_string( st->totalcount ) );
+            }
+            uistate.list_item_filter.clear();
+            uistate.list_item_filter_active = false;
+            return rows;
+        }, filter.empty() ? 20 : 1 );
+    }
 }
