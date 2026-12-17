@@ -3,6 +3,7 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
