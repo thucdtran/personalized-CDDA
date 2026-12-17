@@ -55,6 +55,7 @@
 #include "trade_ui.h"
 #include "translation.h"
 #include "translation_cache.h"
+#include "toolkit.h"
 #include "translations.h"
 #include "type_id.h"
 #include "uilist.h"
@@ -1365,13 +1366,22 @@ void inventory_column::on_input( const inventory_input &input )
         } else if( input.action == "TOGGLE_FAVORITE" ) {
             inventory_entry &selected = get_highlighted();
             set_stack_favorite( selected, !selected.any_item()->is_favorite );
+        } else if( input.action == "TOGGLE_TOOLKIT" ) {
+            inventory_entry &selected = get_highlighted();
+            if( selected.is_item() ) {
+                std::vector<item *> stack;
+                for( item_location &loc : selected.locations ) {
+                    stack.push_back( loc.get_item() );
+                }
+                toolkit::toggle( stack, get_player_character() );
+            }
         } else if( input.action == "SHOW_HIDE_CONTENTS" ) {
             inventory_entry &selected = get_highlighted();
             selected.collapsed ? set_collapsed( selected, false ) : set_collapsed( selected, true );
         }
     }
 
-    if( input.action == "TOGGLE_FAVORITE" ) {
+    if( input.action == "TOGGLE_FAVORITE" || input.action == "TOGGLE_TOOLKIT" ) {
         // Favoriting items in one column may change item names in another column
         // if that column contains an item that contains the favorited item. So
         // we invalidate every column on TOGGLE_FAVORITE action.
@@ -3670,6 +3680,7 @@ inventory_selector::inventory_selector( Character &u, const inventory_selector_p
     ctxt.register_action( "QUIT", to_translation( "Cancel" ) );
     ctxt.register_action( "CATEGORY_SELECTION", to_translation( "Switch category selection mode" ) );
     ctxt.register_action( "TOGGLE_FAVORITE", to_translation( "Toggle favorite" ) );
+    ctxt.register_action( "TOGGLE_TOOLKIT", to_translation( "Add to / remove from toolkit" ) );
     ctxt.register_action( "HOME", to_translation( "Home" ) );
     ctxt.register_action( "END", to_translation( "End" ) );
     ctxt.register_action( "CLICK_AND_DRAG" );
@@ -3885,7 +3896,7 @@ void inventory_selector::on_input( const inventory_input &input )
             elem->on_input( input );
         }
         refresh_active_column(); // Columns can react to actions by losing their activation capacity
-        if( input.action == "TOGGLE_FAVORITE" ) {
+        if( input.action == "TOGGLE_FAVORITE" || input.action == "TOGGLE_TOOLKIT" ) {
             // Favoriting items changes item name length which may require resizing
             shared_ptr_fast<ui_adaptor> current_ui = ui.lock();
             if( current_ui ) {
@@ -4839,7 +4850,7 @@ std::pair<const item *, const item *> inventory_compare_selector::execute()
                           ctxt.get_desc( "TOGGLE_ENTRY" ) );
         } else if( input.action == "QUIT" ) {
             return std::make_pair( nullptr, nullptr );
-        } else if( input.action == "TOGGLE_FAVORITE" ) {
+        } else if( input.action == "TOGGLE_FAVORITE" || input.action == "TOGGLE_TOOLKIT" ) {
             // TODO: implement favoriting in multi selection menus while maintaining selection
         } else {
             inventory_selector::on_input( input );

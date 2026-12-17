@@ -118,6 +118,7 @@
 #include "submap.h"
 #include "text_snippets.h"
 #include "tileray.h"
+#include "toolkit.h"
 #include "units_utility.h"
 #include "value_ptr.h"
 #include "veh_type.h"
@@ -1586,6 +1587,9 @@ void avatar::store( JsonOut &json ) const
                  may_activity_occupancy_after_end_items_loc );
 
     json.member_as_string( "desired_move_mode",  desired_move_mode );
+
+    json.member( "toolkits" );
+    toolkit::get_registry().serialize( json );
 }
 
 void avatar::deserialize( const JsonObject &data )
@@ -1597,6 +1601,11 @@ void avatar::deserialize( const JsonObject &data )
 void avatar::load( const JsonObject &data )
 {
     Character::load( data );
+    if( data.has_object( "toolkits" ) ) {
+        toolkit::get_registry().deserialize( data.get_object( "toolkits" ) );
+    } else {
+        toolkit::get_registry().clear();
+    }
     // standing where the save left you counts from now
     relocation_anchor = pos_abs();
     relocated_at = calendar::turn;

@@ -206,6 +206,7 @@
 #include "temp_crafting_inventory.h"
 #include "text_snippets.h"
 #include "tile_food_summary.h"
+#include "toolkit.h"
 #include "tileray.h"
 #include "timed_event.h"
 #include "translation.h"
@@ -691,6 +692,7 @@ void game::reenter_fullscreen()
 void game::setup()
 {
     new_game = true;
+    toolkit::get_registry().clear();
     // The data may already have been loaded in the background at the main menu.
     if( background_load::take_prepared( world_generator->active_world ) ) {
         calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
@@ -2284,6 +2286,9 @@ int game::inventory_item_menu( item_location locThisItem,
                 addentry( 'f', oThisItem.is_favorite ? pgettext( "action", "unfavorite" ) : pgettext( "action",
                           "favorite" ),
                           hint_rating::good );
+                addentry( 'K', toolkit::has_toolkit( oThisItem ) ?
+                          string_format( pgettext( "action", "remove from toolkit %s" ), toolkit::toolkit_of( oThisItem ) ) :
+                          pgettext( "action", "add to toolkit" ), hint_rating::good );
                 addentry( 'V', pgettext( "action", "view recipe" ), rate_action_view_recipe( u, oThisItem ) );
                 addentry( '>', pgettext( "action", "hide contents" ), rate_action_collapse( oThisItem ) );
                 addentry( '<', pgettext( "action", "show contents" ), rate_action_expand( oThisItem ) );
@@ -2470,6 +2475,10 @@ int game::inventory_item_menu( item_location locThisItem,
                             debugmsg( "parent container does not contain item" );
                         }
                     }
+                    break;
+                case 'K':
+                    ui_impl.reset();
+                    toolkit::toggle( { &oThisItem }, u );
                     break;
                 case 'v':
                     if( oThisItem.is_container() ) {

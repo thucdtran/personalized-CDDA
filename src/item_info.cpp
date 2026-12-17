@@ -86,6 +86,7 @@
 #include "temp_crafting_inventory.h"
 #include "text_snippets.h"
 #include "translation.h"
+#include "toolkit.h"
 #include "translations.h"
 #include "type_id.h"
 #include "units.h"
@@ -3460,6 +3461,13 @@ void item::qualities_info( std::vector<iteminfo> &info, const iteminfo_query *pa
         }
         for( const std::pair<const quality_id, int> &q : most_quality ) {
             name_quality( q );
+        }
+    }
+
+    if( parts->test( iteminfo_parts::QUALITIES_TOOLKIT ) && has_any_qualities ) {
+        const std::string versus = toolkit::compare_line( *this, get_player_character() );
+        if( !versus.empty() ) {
+            info.emplace_back( "QUALITIES", "", versus );
         }
     }
 }
