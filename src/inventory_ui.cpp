@@ -1,6 +1,7 @@
 #include "inventory_ui.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
@@ -26,6 +27,7 @@
 #include "game_constants.h"
 #include "game_inventory.h"
 #include "input.h"
+#include "inventory_listing_fastpath.h"
 #include "pickup.h"
 #include "input_enums.h"
 #include "item.h"
@@ -95,6 +97,11 @@ static const item_category_id item_category_WEAPON_HELD( "WEAPON_HELD" );
 static const itype_id itype_water_faucet( "water_faucet" );
 static const quality_id qual_HOSE( "HOSE" );
 
+namespace inventory_listing
+{
+bool skip_childless = std::getenv( "CATA_NO_LISTING_LEAF_SKIP" ) == nullptr;
+} // namespace inventory_listing
+
 namespace
 {
 using startup_timer = std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
@@ -131,6 +138,14 @@ item_name_t &get_cached_name( item const *it )
     }
 
     return iter->second;
+}
+
+// Whether every pocket of `it` is empty (then no pocket type lists anything).
+bool holds_nothing( const item &it )
+{
+    return it.get_pockets( []( const item_pocket & p ) {
+        return !p.empty();
+    } ).empty();
 }
 
 // get topmost visible parent in an unbroken chain
@@ -2205,6 +2220,22 @@ bool inventory_selector::add_entry_rec( inventory_column &entry_column,
 {
     // is_shown can be costly, so ask once per item
     const bool shown = preset.is_shown( loc );
+    // An item whose pockets are all empty has no children: add_contained_items()
+    // would find no items, add nothing and return false (its columns are
+    // discarded). Skip building them; the entry is added exactly as below.
+    if( inventory_listing::skip_childless && !( add_efiles && loc->is_estorage() ) &&
+        holds_nothing( *loc ) ) {
+        inventory_entry *const nentry = shown
+                                        ? add_shown_entry( entry_column, std::vector<item_location>( 1, loc ),
+                                                entry_category, 0, topmost_parent )
+                                        : nullptr;
+        if( nentry == nullptr ) {
+            return false;
+        }
+        nentry->chevron = false;
+        nentry->indent = indent;
+        return true;
+    }
     inventory_column temp_children( preset );
     bool vis_contents;
     if( add_efiles && loc->is_estorage() ) {
