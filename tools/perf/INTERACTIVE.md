@@ -14,6 +14,61 @@ keypress, taken from one modelled menu session.
   open 69 vs 75, tab 29 vs 28, 4-key filter 214 vs 217.
 - This VM is noisy (±15%). The ranges below cover two alternating runs.
 
+## After merging main (with perf-names), commit 6653726c
+
+`claude/perf-names` (now in main) caches `recipe::result_name()`. After the first call
+it no longer builds a temporary item, so it makes no draws. Its sort also looks up each
+recipe's name once. That made this branch's sort keys and name-draw replay (item 1
+under "What changed" below) redundant, so they were dropped in the merge.
+
+What this branch still adds on top of main:
+- **Incremental filter:** now makes the same `result_name()` calls as `filter_recipes()`;
+  it only skips `lcmatch()`.
+- **Lazy recipe-subset index:** including the fast `contains()` and the one-component
+  `of_component()`.
+- **Lazy availability display fields.**
+- **Per-session sort context:** `CATA_NO_SORT_CONTEXT_CACHE`.
+- **Butcher rows:** grouped with a hash map.
+
+### Crafting menu, 16k items (ms per keypress, two alternating runs)
+
+"main" is this binary with all of this branch's switches set:
+`CATA_NO_INCREMENTAL_RECIPE_FILTER`, `CATA_NO_LAZY_RECIPE_INDEX`,
+`CATA_NO_LAZY_AVAILABILITY`, `CATA_NO_SORT_CONTEXT_CACHE`.
+
+| action | salt carried: main | salt carried: this branch | rods boxed: main | rods boxed: this branch |
+|---|---:|---:|---:|---:|
+| open (first after the player acted) | 60–70 | 29 | 45–46 | 16–17 |
+| … recipe set alone | 30–39 | 3–3.5 | 30–50 | 3.4–4 |
+| reopen with nothing changed | 52–56 | 20 | 44–68 | 14–16 |
+| first open after adding an item | 60–66 | 27–28 | 44–69 | 14–16 |
+| tab FOOD→ARMOR | 16–19 | 12 | 13–16 | 11 |
+| filter: first key `s` | 37–43 | 23–24 | 34–44 | 20–22 |
+| `a` | 15–17 | 11 | 10–18 | 8–9 |
+| `l`, `t`, backspace, clear | 4–7 | 2–3 | 1–4 | 0.5–1 |
+| `c:s` | 30–31 | 13–14 | 24–32 | 11–12 |
+| `c:sa` | 13–14 | 7 | 7–11 | 5 |
+
+All of these are now under 30 ms.
+
+About the reopen rows:
+- A reopen in the same turn reuses the crafting inventory.
+- The recipe set is rebuilt in these rows because test mode skips its per-turn cache; the
+  game would reuse it too (about 3 ms less).
+- Most of the rest is availability for the first tab.
+
+Availability is not kept across menu opens. That would need a key proven to change
+whenever anything availability reads changes, and toggling a favourite takes no game
+time, so no turn-based key covers it.
+
+Equivalence and test runs:
+- `crafting_menu_session_test` clears the name caches before each run, so both runs start
+  alike.
+- `[crafting]`, `[recipe]`, `[inventory]` and `[item]` pass.
+- Every changed `.cpp` passes `clang++-18 -fsyntax-only -Werror -Wall -Wextra`.
+
+The sections below describe the branch before the merge, measured against the old code.
+
 ## Crafting menu, 16k seasoning salt carried (ms per keypress)
 
 | keypress | before | after |
@@ -150,7 +205,8 @@ build.
 
 | env var | off means |
 |---|---|
-| `CATA_NO_RECIPE_SORT_KEYS=1` | sort calls `result_name()` per comparison; context built per list |
+| `CATA_NO_RECIPE_SORT_KEYS=1` | (removed in the merge with main; see above) |
+| `CATA_NO_SORT_CONTEXT_CACHE=1` | the sort's book bonuses are rebuilt for every list |
 | `CATA_NO_INCREMENTAL_RECIPE_FILTER=1` | every keypress runs `filter_recipes()` |
 | `CATA_NO_LAZY_RECIPE_INDEX=1` | eager index, linear `contains()` |
 | `CATA_NO_LAZY_AVAILABILITY=1` | display fields computed in the constructor |
