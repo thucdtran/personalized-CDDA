@@ -70,6 +70,7 @@
 #include "temp_crafting_inventory.h"
 #include "text.h"
 #include "translation.h"
+#include "tile_food_summary.h"
 #include "translations.h"
 #include "type_id.h"
 #include "ui_manager.h"
@@ -823,34 +824,10 @@ class comestible_inventory_preset : public inventory_selector_preset
         }
 
         std::string get_denial( const item_location &loc ) const override {
-            map &here = get_map();
-
-            const item &med = *loc;
-
-            if(
-                ( loc->made_of_from_type( phase_id::LIQUID ) &&
-                  loc.where() != item_location::type::container ) &&
-                !here.has_flag_furn( ter_furn_flag::TFLAG_LIQUIDCONT, loc.pos_bub( here ) ) ) {
-                return _( "Can't drink spilt liquids." );
+            const std::string denial = tile_food_summary::consume_denial( you, loc );
+            if( !denial.empty() ) {
+                return denial;
             }
-            if(
-                loc->made_of_from_type( phase_id::GAS ) &&
-                loc.where() != item_location::type::container ) {
-                return _( "Can't consume spilt gasses." );
-            }
-
-            if( med.is_medication() && !you.can_use_heal_item( med ) && !med.is_craft() ) {
-                return _( "Your biology is not compatible with that item." );
-            }
-
-            const item &it = *loc;
-            const ret_val<edible_rating> res =
-                it.is_medical_tool() ? ret_val<edible_rating>::make_success() : you.can_eat( it );
-
-            if( !res.success() ) {
-                return res.str();
-            }
-
             return inventory_selector_preset::get_denial( loc );
         }
 

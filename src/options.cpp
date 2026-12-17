@@ -1996,6 +1996,10 @@ void options_manager::add_options_interface()
         "WORN" );
     } );
 
+    add( "LOOK_FOOD_TOTALS", "interface", to_translation( "Show food totals when looking" ),
+         to_translation( "If true, looking at a tile with food adds a line totaling the calories and quench of everything there you could eat or drink right now.  Can be flipped for the session from look-around." ),
+         false );
+
     add_empty_line();
 
     add_option_group( "interface", Group( "accessibility", to_translation( "Accessibility options" ),
