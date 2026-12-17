@@ -37,6 +37,11 @@ bool string_id<end_screen>::is_valid() const
     return end_screen_factory.is_valid( *this );
 }
 
+void end_screen::reset()
+{
+    end_screen_factory.reset();
+}
+
 void end_screen::load_end_screen( const JsonObject &jo, const std::string &src )
 {
     end_screen_factory.load( jo, src );

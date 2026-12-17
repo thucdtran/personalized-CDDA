@@ -95,6 +95,8 @@ void sub_body_part_type::load( const JsonObject &jo, std::string_view )
 void sub_body_part_type::reset()
 {
     sub_body_part_factory.reset();
+    // Filled by finalize(); left over, the next load inherited the previous one's parts.
+    combined_similar_sub_bodyparts.clear();
 }
 
 void sub_body_part_type::finalize_all()

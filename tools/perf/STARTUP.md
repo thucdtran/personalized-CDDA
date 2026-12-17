@@ -137,15 +137,32 @@ running; it does what the main thread would do later. On a 4-core machine (or
 Apple Silicon) it uses one core for the length of the load (about 7 s warm,
 14 s cold here) while the main thread sleeps waiting for input.
 
-**Currently off by default.** Opening the character creator while the worker
-was still verifying the data crashed (`Item_factory::find_template` from
-`player_difficulty`, macOS tiles). Until every main-menu path waits for the
-worker, it only runs with `CATA_BG_LOAD=1`.
+**Currently off by default; turn it on with `CATA_BG_LOAD=1`** (e.g.
+`CATA_BG_LOAD=1 ./cataclysm-tiles`; macOS app: `open --env CATA_BG_LOAD=1 -a
+Cataclysm` (macOS 13+), or `export CATA_BG_LOAD=1` in the launcher script).
+`CATA_NO_BG_LOAD=1` forces it off. When it is off the data is loaded after you
+pick the world, exactly as before.
 
-**Turning it off:** set the environment variable `CATA_NO_BG_LOAD=1` when starting
-the game, e.g. `CATA_NO_BG_LOAD=1 ./cataclysm-tiles` (macOS app:
-`open --env CATA_NO_BG_LOAD=1 -a Cataclysm` (macOS 13+), or `export CATA_NO_BG_LOAD=1` in the launcher
-script). The data is then loaded after you pick the world, exactly as before.
+It was turned off after a crash in the character creator
+(`Item_factory::find_template` from `player_difficulty`). The cause was not the
+worker: every menu path that uses game data already goes through `game::setup()`,
+which waits for or discards the worker. It was an older bug in loading a second
+world with different mods in one session, which the background load makes common
+(it loads the last-played world first, then you start a character in another):
+
+* `player_difficulty` kept an "average" NPC whose profession pointer came from the
+  first load. It is now rebuilt after the data is unloaded.
+* `unload_data` did not clear several registries (attack vectors, dimensions and
+  their region layouts, end screens, profession groups, fault groups) or the
+  similar-body-part caches, so a world with fewer mods kept the first world's
+  entries and failed with "invalid body part id" errors.
+
+Reproduction: `tools/perf/newchar-world-switch.sh <curses binary> <userdir>`
+(new character in one world, back out, new character in a world with other mods;
+`REVERSE=1` for the other order, `GAME_ENV=CATA_BG_LOAD=1` for the background
+load). It crashes or fails on the code before the fix, with or without the
+background load, and passes in all four combinations after it.
+
 `debug.log` says "Background data load used" or "... not used: <reason>" for each load.
 
 Measured (curses game, DDA + Magiclysm + MoM + Xedra, small save; *Enter to in

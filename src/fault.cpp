@@ -92,6 +92,7 @@ void faults::reset()
 {
     fault_factory.reset();
     fault_fixes_factory.reset();
+    fault_group_factory.reset();
     faults_by_type.clear();
 }
 

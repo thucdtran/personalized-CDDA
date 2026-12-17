@@ -37,12 +37,20 @@ static const itype_id itype_swbodyguard( "swbodyguard" );
 
 static const profession_id profession_unemployed( "unemployed" );
 
-player_difficulty::player_difficulty()
+bool player_difficulty::average_is_stale = false;
+
+void player_difficulty::make_average()
 {
     // set up an average NPC
     average = npc();
     reset_npc( average );
     average.prof = &profession_unemployed.obj();
+    average_is_stale = false;
+}
+
+player_difficulty::player_difficulty()
+{
+    make_average();
     ratings = {
         {rating_category::Defense, OP_level::Underpowered},
         {rating_category::Combat, OP_level::Underpowered},
