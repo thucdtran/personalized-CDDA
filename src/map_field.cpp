@@ -1897,7 +1897,9 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
                 maximum_intensity = 3;
             } else {
                 for( auto &neigh : neighs ) {
-                    if( neigh.second.get_field().find_field( fd_fire ) ) {
+                    // (maptile::find_field(): the same answer, from the
+                    // block's arrays when the submap has one)
+                    if( neigh.second.find_field( fd_fire ) ) {
                         adjacent_fires++;
                     }
                 }
