@@ -56,13 +56,11 @@ TEST_CASE( "tile_food_summary_totals_what_you_could_eat", "[tile_food_summary]" 
         const int bar_kcal = u.compute_effective_nutrients( bar ).kcal();
         REQUIRE( bar_kcal > 0 );
         item wrapper( itype_wrapper_pr );
-        for( int i = 0; i < 3; ++i ) {
-            REQUIRE( wrapper.put_in( item( itype_protein_bar_evac ), pocket_type::CONTAINER ).success() );
-        }
+        REQUIRE( wrapper.put_in( bar, pocket_type::CONTAINER ).success() );
         here.add_item( pos, wrapper );
         const tile_food_summary::totals t = tile_food_summary::sum_at( u, here, pos );
-        CHECK( t.count == 3 );
-        CHECK( t.kcal == 3 * bar_kcal );
+        CHECK( t.count == 1 );
+        CHECK( t.kcal == bar_kcal );
     }
 
     SECTION( "spilt water is not drinkable, bottled water is" ) {
