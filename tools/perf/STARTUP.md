@@ -139,7 +139,7 @@ Apple Silicon) it uses one core for the length of the load (about 7 s warm,
 
 **Turning it off:** set the environment variable `CATA_NO_BG_LOAD=1` when starting
 the game, e.g. `CATA_NO_BG_LOAD=1 ./cataclysm-tiles` (macOS app:
-`CATA_NO_BG_LOAD=1 open -a Cataclysm`, or `export CATA_NO_BG_LOAD=1` in the launcher
+`open --env CATA_NO_BG_LOAD=1 -a Cataclysm` (macOS 13+), or `export CATA_NO_BG_LOAD=1` in the launcher
 script). The data is then loaded after you pick the world, exactly as before.
 `debug.log` says "Background data load used" or "... not used: <reason>" for each load.
 
