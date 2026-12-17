@@ -1,5 +1,14 @@
 # Zone jobs next to a big stockpile
 
+**At a glance.**
+
+| | |
+|---|---|
+| Equivalence tests (normal, `[zones]`) | `zone_queries_match_legacy`, `zone_sort_activity_matches_legacy` (tests/zone_sort_equivalence_test.cpp); `zone_job_requirement_check_matches_legacy`, `zone_job_construction_check_matches_legacy`, `zone_jobs_match_legacy` (tests/zone_jobs_equivalence_test.cpp) |
+| Perf scenes (hidden) | `perf_zone_sort_scaling` (tests/perf_zones_test.cpp), `perf_zone_jobs` (tests/perf_zone_jobs_test.cpp), `perf_autosort` (tests/perf_autosort_test.cpp) |
+| Kill switches (env, read by game and tests; `=1` runs the old path) | `CATA_ZONE_LEGACY` (round 1: zone queries, sort scans), `CATA_ZONE_LEGACY_REQ_INVENTORY`, `CATA_ZONE_LEGACY_CONSTRUCT_INVENTORY`, `CATA_ZONE_LEGACY_DEST_CAPACITY`, `CATA_ZONE_LEGACY_SCAN_ZONE_MEMO`, `CATA_ZONE_LEGACY_BATCH_ZONE_PREFILTER`, `CATA_ZONE_LEGACY_BATCH_ORDER` |
+| Old vs new in one run | `perf_zone_sort_scaling` honours `CATA_PERF_ZONE_LEGACY=1`; the others honour the switches above |
+
 Zone auto-activities (construction blueprints, farm plots, chop-tree zones,
 butchering corpses, and loot sorting) run by the player or by NPC followers,
 when the base holds a stockpile of tens of thousands of items. What is slow,
