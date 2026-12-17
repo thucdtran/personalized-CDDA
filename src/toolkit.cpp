@@ -49,6 +49,11 @@ void set_toolkit( item &it, const std::string &name )
     }
 }
 
+bool is_penalty( const level &l )
+{
+    return l.value < 0;
+}
+
 bool better( const level &a, const level &b )
 {
     if( a.value != b.value ) {
@@ -69,17 +74,14 @@ void offer( quality_levels &out, const quality_id &q, const source &src )
 
 static void add_type_qualities( const item &it, quality_levels &out )
 {
-    // Levels below 1 (e.g. a saw's -90 butchering) are penalties, not a quality to have.
+    // Penalty levels (below 0, e.g. a saw's -90 butchering) still count: the tool can do
+    // the job, just badly, which beats not having the quality at all.
     const std::string name = it.label( 1 );
     for( const auto &q : it.type->qualities ) {
-        if( q.second.level > 0 ) {
-            offer( out, q.first, source{ level{ q.second.level, false }, name } );
-        }
+        offer( out, q.first, source{ level{ q.second.level, false }, name } );
     }
     for( const auto &q : it.type->charged_qualities ) {
-        if( q.second.level > 0 ) {
-            offer( out, q.first, source{ level{ q.second.level, true }, name } );
-        }
+        offer( out, q.first, source{ level{ q.second.level, true }, name } );
     }
 }
 
@@ -352,8 +354,14 @@ comparison compare( const item &it, const quality_levels &against )
 
 static std::string level_text( const level &l )
 {
-    return l.needs_charge ? string_format( _( "%d (needs charge)" ), l.value ) :
-           std::to_string( l.value );
+    std::string ret = std::to_string( l.value );
+    if( is_penalty( l ) ) {
+        ret += _( " (penalty)" );
+    }
+    if( l.needs_charge ) {
+        ret += _( " (needs charge)" );
+    }
+    return ret;
 }
 
 std::string compare_line( const item &it, const Character &you )
@@ -436,8 +444,14 @@ static std::string cell_text( const quality_levels &levels, const quality_id &q 
     if( it == levels.end() ) {
         return "-";
     }
-    return it->second.lvl.needs_charge ? string_format( "%d*", it->second.lvl.value ) :
-           std::to_string( it->second.lvl.value );
+    std::string ret = std::to_string( it->second.lvl.value );
+    if( is_penalty( it->second.lvl ) ) {
+        ret += "!";
+    }
+    if( it->second.lvl.needs_charge ) {
+        ret += "*";
+    }
+    return ret;
 }
 
 static std::string pad( const std::string &s, int width )
@@ -486,7 +500,7 @@ void show_screen( const Character &you )
             header += pad( c.first.substr( 0, col_width - 1 ), col_width );
         }
         menu.text = string_format( "%s\n<color_dark_gray>%s</color>", header,
-                                   _( "* needs charge.  Toolkits are as last seen; open this near them to refresh." ) );
+                                   _( "* needs charge, ! penalty (works, but poorly).  Toolkits are as last seen; open this near them to refresh." ) );
 
         menu.addentry_desc( ENTRY_TARGET, true, 'c',
                             string_format( _( "Compare examined items against: %s" ), reg.comparison_name() ),
@@ -506,9 +520,8 @@ void show_screen( const Character &you )
                 auto found = c.second.find( q );
                 if( found != c.second.end() ) {
                     anywhere = true;
-                    desc += string_format( _( "%s: %s (level %d%s)\n" ), c.first, found->second.item_name,
-                                           found->second.lvl.value,
-                                           found->second.lvl.needs_charge ? _( ", needs charge" ) : "" );
+                    desc += string_format( _( "%s: %s (level %s)\n" ), c.first, found->second.item_name,
+                                           level_text( found->second.lvl ) );
                 }
             }
             for( const std::string &n : names ) {
