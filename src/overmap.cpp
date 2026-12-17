@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <system_error>
 #include <stdexcept>
 #include <unordered_set>
 #include <vector>
@@ -50,6 +51,7 @@
 #include "path_info.h"
 #include "regional_settings.h"
 #include "rng.h"
+#include "save_accel.h"
 #include "rotatable_symbols.h"
 #include "sets_intersect.h"
 #include "simple_pathfinding.h"
@@ -3707,9 +3709,13 @@ void overmap::open( overmap_special_batch &enabled_specials )
                                                 ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path()
                                               );
 
-            if( z && read_from_zzip_optional( *z, terfilename_path, [this]( std::string_view sv ) {
+            if( z && read_from_zzip_optional( *z, terfilename_path, [this, &z, &terfilename_path](
+            std::string_view sv ) {
             std::istringstream is{ std::string( sv ) };
             unserialize( is );
+                // What the file holds now; lets the next save skip an unchanged rewrite.
+                saved_terrain_hash.emplace( save_accel::content_hash( sv ),
+                                            z->get_entry_size( terfilename_path ) );
             } ) ) {
                 const cata_path plrfilename = overmapbuffer::player_filename( loc );
                 read_from_file_optional( plrfilename, [this, &plrfilename]( std::istream & is ) {
@@ -3746,6 +3752,9 @@ void overmap::open( overmap_special_batch &enabled_specials )
 // Note: this may throw io errors from std::ofstream
 void overmap::save() const
 {
+    // This path does not track what it writes; forget what we knew.
+    saved_view_hash.reset();
+    saved_terrain_hash.reset();
     write_to_file( overmapbuffer::player_filename( loc ), [&]( std::ostream & stream ) {
         serialize_view( stream );
     } );
@@ -3787,6 +3796,114 @@ void overmap::save() const
         std::ostream & stream ) {
             serialize( stream );
         } );
+    }
+}
+
+overmap::save_job overmap::prepare_save() const
+{
+    save_job job;
+    {
+        std::ostringstream view;
+        serialize_view( view );
+        job.view = std::move( view ).str();
+    }
+    {
+        std::ostringstream terrain;
+        serialize( terrain );
+        job.terrain = std::move( terrain ).str();
+    }
+    if( !save_accel::skip_unchanged() ) {
+        return job;
+    }
+    const cata_path plrfilename = overmapbuffer::player_filename( loc );
+    if( saved_view_hash && saved_view_hash->second == job.view.size() &&
+        saved_view_hash->first == save_accel::content_hash( job.view ) ) {
+        std::error_code ec;
+        const std::uintmax_t size = std::filesystem::file_size( plrfilename.get_unrelative_path(), ec );
+        job.write_view = ec || size != job.view.size();
+    }
+    if( saved_terrain_hash && saved_terrain_hash->first == save_accel::content_hash( job.terrain ) ) {
+        const std::string terfilename = overmapbuffer::terrain_filename( loc );
+        if( world_generator->active_world->has_compression_enabled() ) {
+            const cata_path zzip_path = PATH_INFO::current_dimension_save_path() / zzip_overmap_directory /
+                                        std::filesystem::u8path( terfilename ) + zzip_suffix;
+            if( file_exist( zzip_path ) ) {
+                std::optional<zzip> z = zzip::load( zzip_path.get_unrelative_path(),
+                                                    ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path() );
+                job.write_terrain = !z || z->get_entry_size( std::filesystem::u8path( terfilename ) ) !=
+                                    saved_terrain_hash->second;
+            }
+        } else if( saved_terrain_hash->second == job.terrain.size() ) {
+            std::error_code ec;
+            const std::uintmax_t size = std::filesystem::file_size( ( PATH_INFO::current_dimension_save_path()
+                                        / terfilename ).get_unrelative_path(), ec );
+            job.write_terrain = ec || size != job.terrain.size();
+        }
+    }
+    return job;
+}
+
+// Same file operations, in the same order, as save(); only the serialisation
+// (prepare_save) and possibly the compression were done beforehand.
+void overmap::commit_save( save_job &job ) const
+{
+    save_accel::counters &cnt = save_accel::overmap_counters();
+    if( job.write_view ) {
+        write_to_file( overmapbuffer::player_filename( loc ), [&]( std::ostream & stream ) {
+            stream << job.view;
+        } );
+        saved_view_hash.emplace( save_accel::content_hash( job.view ), job.view.size() );
+        cnt.written++;
+    } else {
+        cnt.skipped++;
+    }
+    if( !job.write_terrain ) {
+        cnt.skipped++;
+        return;
+    }
+    cnt.written++;
+
+    if( world_generator->active_world->has_compression_enabled() ) {
+        const std::string terfilename = overmapbuffer::terrain_filename( loc );
+        const std::filesystem::path terfilename_path = std::filesystem::u8path( terfilename );
+        const cata_path overmaps_folder = PATH_INFO::current_dimension_save_path() / zzip_overmap_directory;
+        assure_dir_exist( overmaps_folder );
+        const cata_path zzip_path = overmaps_folder / terfilename_path + zzip_suffix;
+        std::optional<zzip> z = zzip::load( zzip_path.get_unrelative_path(),
+                                            ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path()
+                                          );
+        if( !z ) {
+            throw std::runtime_error(
+                string_format(
+                    "Failed to open %s",
+                    zzip_path.generic_u8string()
+                )
+            );
+        }
+
+        const bool added = job.compressed ?
+                           z->add_file( terfilename_path, job.terrain, *job.compressed,
+                                        job.compressed_checksum ) :
+                           z->add_file( terfilename_path, job.terrain );
+        if( !added ) {
+            throw std::runtime_error( string_format( "Failed to save omap %d.%d to %s", loc.x(),
+                                      loc.y(), zzip_path.generic_u8string() ) );
+        }
+        saved_terrain_hash.emplace( save_accel::content_hash( job.terrain ),
+                                    z->get_entry_size( terfilename_path ) );
+        cata_path tmp_path = zzip_path + ".tmp";
+        if( z->compact_to( tmp_path.get_unrelative_path(), 2.0 ) ) {
+            z.reset();
+            rename_file( tmp_path, zzip_path );
+        }
+    } else {
+        write_to_file( PATH_INFO::current_dimension_save_path() /
+                       overmapbuffer::terrain_filename(
+                           loc ), [&](
+        std::ostream & stream ) {
+            stream << job.terrain;
+        } );
+        saved_terrain_hash.emplace( save_accel::content_hash( job.terrain ), job.terrain.size() );
     }
 }
 

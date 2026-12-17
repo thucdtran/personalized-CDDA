@@ -631,6 +631,26 @@ class monster : public Creature
         std::function<bool( const tripoint_bub_ms & )> get_path_avoid() const override;
         std::vector<std::pair<std::string, std::string>> get_overlay_ids() const;
     private:
+        /**
+         * Which key(s) of creature_tracker::monsters_by_location hold this
+         * monster, maintained by the tracker so it can answer "is this monster
+         * filed under its own position?" without a hash lookup. Never copied:
+         * a copy is a different object, and assigning into a tracked monster
+         * doesn't change where the tracker files it.
+         */
+        struct tracker_location {
+            tripoint_abs_ms key;
+            // number of keys holding this monster; key is valid when it is 1
+            int count = 0;
+            tracker_location() = default;
+            tracker_location( const tracker_location & ) noexcept {}
+            tracker_location &operator=( const tracker_location & ) noexcept {
+                return *this;
+            }
+        };
+        tracker_location tracker_loc; // NOLINT(cata-serialize)
+        friend class creature_tracker;
+
         void process_trigger( mon_trigger trig, int amount );
         void process_trigger( mon_trigger trig, const std::function<int()> &amount_func );
 

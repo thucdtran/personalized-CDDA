@@ -133,7 +133,6 @@ TEST_CASE( "heat_radiation_fast_path_matches_reference", "[temperature][item_pro
 {
     setup_scene_base();
     build_heat_scene();
-    map &here = get_map();
     fastpath_switch on( true );
 
     int heated_tiles = 0;
@@ -274,6 +273,10 @@ void compare_results( const processing_result &ref, const processing_result &fas
 
 TEST_CASE( "item_processing_fast_paths_match_reference", "[item][temperature][item_processing]" )
 {
+    // Warm-up: some code paths draw from the RNG once per process the first time
+    // they run (lazy statics such as null_item_reference()).  Whichever variant ran
+    // first would take that draw, so run the scene once and discard the result.
+    run_processing_scene( false, true );
     for( bool engine_on : { false, true } ) {
         CAPTURE( engine_on );
         const processing_result ref = run_processing_scene( false, engine_on );

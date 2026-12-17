@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <set>
 #include <string>
@@ -68,6 +70,14 @@ bool map::has_floor_gap_flag( const ter_t &terrain ) const
            terrain.has_flag( ter_furn_flag::TFLAG_NO_FLOOR_WATER ) ||
            terrain.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) ||
            terrain.has_flag( ter_furn_flag::TFLAG_TRANSPARENT_FLOOR );
+}
+
+// CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
+// view for a recast (tools/perf/FOV.md)
+static bool fov_trace()
+{
+    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
+    return on;
 }
 
 void map::set_transparency_cache_dirty( const int zlev )
@@ -1010,6 +1020,9 @@ void map::build_floor_cache( const int zlev )
     // a floor gates every view across it, wherever a cast reached, so the
     // next cache build recasts however this rebuild was reached
     if( zlevels ) {
+        if( fov_trace() ) {
+            fprintf( stderr, "FOV marked: floor cache rebuilt on z=%d\n", zlev );
+        }
         ch.seen_cache_dirty = true;
     }
 }

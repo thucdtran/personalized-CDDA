@@ -149,6 +149,7 @@
 #include "weather.h"
 #include "weather_type.h"
 #include "wound.h"
+#include "zone_perf.h"
 
 static const activity_id ACT_AIM( "ACT_AIM" );
 static const activity_id ACT_ATM( "ACT_ATM" );
@@ -14985,13 +14986,21 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
             continue;
         }
 
+        // nothing changes until unload_item below: filtered zones can answer
+        // once for this item
+        std::optional<zone_perf::filter_memo_scope> filter_memo;
+        filter_memo.emplace();
+        // sort_skip_item works out the item's destination type from this
+        // position; reuse it rather than ask again
+        std::optional<zone_type_id> known_dest;
         if( zone_sorting::sort_skip_item( you, it->first, other_activity_items,
-                                          mgr.has( zone_type_LOOT_IGNORE_FAVORITES, src, fac_id ), src ) ) {
+                                          mgr.has( zone_type_LOOT_IGNORE_FAVORITES, src, fac_id ), src, nullptr,
+                                          &known_dest ) ) {
             continue;
         }
 
-        const zone_type_id zt_id = mgr.get_near_zone_type_for_item( thisitem, abspos,
-                                   MAX_VIEW_DISTANCE, fac_id );
+        const zone_type_id zt_id = !zone_perf::legacy && known_dest ? *known_dest :
+                                   mgr.get_near_zone_type_for_item( thisitem, abspos, MAX_VIEW_DISTANCE, fac_id );
 
         std::unordered_set<tripoint_abs_ms> dest_set =
             mgr.get_near( zt_id, abspos, MAX_VIEW_DISTANCE, &thisitem, fac_id );
@@ -15015,6 +15024,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
         }
 
 
+        filter_memo.reset();
         item_location loc;
         if( it->second ) {
             loc = item_location( vehicle_cursor( vp->vehicle(), vp->part_index() ), it->first );
@@ -15091,6 +15101,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
 
         if( !picked_up_stuff.empty() ) {
             bool thisitem_shares_existing_dest = false;
+            const zone_perf::filter_memo_scope dest_filter_memo;
             for( const tripoint_abs_ms &possible_dest : dropoff_coords ) {
                 zone_type_id zt_dest = mgr.get_near_zone_type_for_item( thisitem, possible_dest, 0, fac_id );
                 if( zt_dest == zt_id ) {
@@ -15458,6 +15469,8 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
 
             bool should_batch = false;
             tripoint_abs_ms batch_target;
+            // a pure scan: filtered zones can answer once per item
+            const zone_perf::filter_memo_scope batch_filter_memo;
             for( const auto &[cand_dist, candidate] : batch_candidates ) {
                 const tripoint_bub_ms cand_bub = here.get_bub( candidate );
                 const bool cand_has_terrain_unsorted =
@@ -15473,14 +15486,46 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                     if( !from_veh && !cand_has_terrain_unsorted ) {
                         continue;
                     }
+                    // Per-item capacity check with weight gates
+                    // a plain reference: lambdas may not capture structured bindings before C++20
+                    const auto &cur_it = it;
+                    const auto item_fits = [&]() {
+                        bool fits = false;
+                        if( batch_cart_vp &&
+                            batch_cart_vp->items().free_volume() >= cur_it->volume() ) {
+                            if( drag_worst_tile ) {
+                                const vehicle &bv = batch_cart_vp->vehicle();
+                                units::mass projected = bv.total_mass( here ) + cur_it->weight();
+                                fits = ( bv.drag_str_req_at( here, *drag_worst_tile, projected ) <=
+                                         you.get_arm_str() );
+                            } else {
+                                fits = true;
+                            }
+                        }
+                        if( !fits ) {
+                            // same gate the pickup path uses. a looser predicate picks
+                            // targets nothing can be taken from
+                            fits = zone_sorting::carry_gate_check( you, *cur_it, !picked_up_stuff.empty() ) ==
+                                   zone_sorting::carry_gate_result::ok;
+                        }
+                        return fits;
+                    };
+                    // every test on an item is free of effects, so the result is
+                    // the first item passing all of them in whatever order: test
+                    // the cheap capacity gate before the zone lookups (a full
+                    // carrier otherwise looks up every item on every closer tile)
+                    if( !zone_perf::legacy && !item_fits() ) {
+                        continue;
+                    }
+                    std::optional<zone_type_id> known_dest;
                     if( zone_sorting::sort_skip_item( you, it, other_activity_items,
                                                       mgr.has( zone_type_LOOT_IGNORE_FAVORITES, candidate, fac_id ),
-                                                      candidate ) ) {
+                                                      candidate, nullptr, &known_dest ) ) {
                         continue;
                     }
                     // Destination compatibility: exact zone-type match
-                    const zone_type_id cand_zt = mgr.get_near_zone_type_for_item(
-                                                     *it, abspos, MAX_VIEW_DISTANCE, fac_id );
+                    const zone_type_id cand_zt = !zone_perf::legacy && known_dest ? *known_dest :
+                                                 mgr.get_near_zone_type_for_item( *it, abspos, MAX_VIEW_DISTANCE, fac_id );
                     if( cand_zt == zone_type_id::NULL_ID() ) {
                         continue;
                     }
@@ -15495,25 +15540,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                     if( !shares_dest ) {
                         continue;
                     }
-                    // Per-item capacity check with weight gates
-                    bool fits = false;
-                    if( batch_cart_vp &&
-                        batch_cart_vp->items().free_volume() >= it->volume() ) {
-                        if( drag_worst_tile ) {
-                            const vehicle &bv = batch_cart_vp->vehicle();
-                            units::mass projected = bv.total_mass( here ) + it->weight();
-                            fits = ( bv.drag_str_req_at( here, *drag_worst_tile, projected ) <=
-                                     you.get_arm_str() );
-                        } else {
-                            fits = true;
-                        }
-                    }
-                    if( !fits ) {
-                        // same gate the pickup path uses. a looser predicate picks
-                        // targets nothing can be taken from
-                        fits = zone_sorting::carry_gate_check( you, *it, !picked_up_stuff.empty() ) ==
-                               zone_sorting::carry_gate_result::ok;
-                    }
+                    const bool fits = !zone_perf::legacy || item_fits();
                     if( fits ) {
                         should_batch = true;
                         batch_target = candidate;

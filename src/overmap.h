@@ -471,6 +471,23 @@ class overmap
         void save() const;
 
         /**
+         * Split form of save() used by overmapbuffer::save (see save_accel.h):
+         * prepare_save serialises on the calling thread and decides what is
+         * unchanged; the caller may fill compressed off-thread; commit_save
+         * then performs exactly the file operations save() would, in order.
+         */
+        struct save_job {
+            std::string view;
+            std::string terrain;
+            std::optional<std::string> compressed;
+            uint64_t compressed_checksum = 0;
+            bool write_view = true;
+            bool write_terrain = true;
+        };
+        save_job prepare_save() const;
+        void commit_save( save_job &job ) const;
+
+        /**
          * @return The (local) overmap terrain coordinates of a randomly
          * chosen place on the overmap with the specific overmap terrain.
          * Returns @ref tripoint_om_omt::invalid if no suitable place has been found.
@@ -529,6 +546,12 @@ class overmap
         void set_passable( const tripoint_om_ms &p, bool new_passable );
         void set_passable( const tripoint_abs_omt &p, const std::bitset<24 * 24> &new_passable );
     private:
+        // Hash of the text this session last wrote to / read from this overmap's
+        // view and terrain files, with the file or zzip entry size as a sanity check.
+        // NOLINTNEXTLINE(cata-serialize)
+        mutable std::optional<std::pair<uint64_t, size_t>> saved_view_hash;
+        // NOLINTNEXTLINE(cata-serialize)
+        mutable std::optional<std::pair<uint64_t, size_t>> saved_terrain_hash;
         void set_passable( const tripoint_abs_omt &p, std::shared_ptr<map_data_summary> new_passable );
         void set_passable( const tripoint_abs_omt &p, string_id<map_data_summary> new_passable );
         std::optional<tripoint_om_ms> find_open_space_in_submap( const tripoint_om_ms &submap_origin,

@@ -166,6 +166,14 @@ bool scent_map::inbounds( const point_bub_ms &p ) const
     return scent_map_boundaries.contains( p );
 }
 
+static bool scent_reference_from_env()
+{
+    const char *v = std::getenv( "CATA_SCENT_REFERENCE" );
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+}
+
+bool scent_map::use_reference_update = scent_reference_from_env();
+
 void scent_map::update( const tripoint_bub_ms &center, map &m )
 {
     // Stop updating scent after X turns of the player not moving.
@@ -177,6 +185,132 @@ void scent_map::update( const tripoint_bub_ms &center, map &m )
         return;
     }
 
+    if( use_reference_update ) {
+        update_reference( center, m );
+    } else {
+        update_fast( center, m );
+    }
+}
+
+// Fast path. Produces exactly the same grscent as update_reference():
+//
+// * The reference reads scent from the window W = [min-1, max+1]^2 and writes every cell of
+//   the output window O = [min, max]^2. An output cell whose own scent and all 8 neighbours'
+//   scent are zero gets temp_scent = 0 and an inflow sum of 0, so it is written 0 again
+//   (blocked cells are written 0 too). Such cells are therefore left alone here: only cells
+//   within one tile of the bounding box of non-zero scent in W are recomputed, and the
+//   blocker cache is only built for that box plus one tile (all the cells the reference reads
+//   flags from for those outputs). If W holds no scent at all, nothing changes and nothing
+//   is computed.
+// * The arithmetic per cell is the reference's, term for term, in the same order and the same
+//   int type. A blocked neighbour contributes weight 0, a REDUCE_SCENT one 2, others 10:
+//   adding w * scent with w == 0 is the reference skipping that neighbour.
+// * Intermediate sums are stored [x][y] like grscent (y contiguous) instead of transposed,
+//   so the inner loops run over contiguous memory and vectorise.
+void scent_map::update_fast( const tripoint_bub_ms &center, map &m )
+{
+    const int minx = center.x() - SCENT_RADIUS;
+    const int maxx = center.x() + SCENT_RADIUS;
+    const int miny = center.y() - SCENT_RADIUS;
+    const int maxy = center.y() + SCENT_RADIUS;
+
+    // Bounding box of non-zero scent inside the read window.
+    int nz_x0 = maxx + 2;
+    int nz_x1 = minx - 2;
+    int nz_y0 = maxy + 2;
+    int nz_y1 = miny - 2;
+    for( int x = minx - 1; x <= maxx + 1; ++x ) {
+        const std::array<int, MAPSIZE_Y> &col = grscent[x];
+        int any = 0;
+        for( int y = miny - 1; y <= maxy + 1; ++y ) {
+            any |= col[y];
+        }
+        if( any != 0 ) {
+            int lo = miny - 1;
+            while( col[lo] == 0 ) {
+                ++lo;
+            }
+            int hi = maxy + 1;
+            while( col[hi] == 0 ) {
+                --hi;
+            }
+            nz_x0 = std::min( nz_x0, x );
+            nz_x1 = x;
+            nz_y0 = std::min( nz_y0, lo );
+            nz_y1 = std::max( nz_y1, hi );
+        }
+    }
+    if( nz_x1 < nz_x0 ) {
+        // No scent anywhere the reference reads from: it would write 0 over 0 everywhere.
+        return;
+    }
+
+    // Output cells to recompute, and the (one larger) box whose flags/scent they read.
+    const int ox0 = std::max( minx, nz_x0 - 1 );
+    const int ox1 = std::min( maxx, nz_x1 + 1 );
+    const int oy0 = std::max( miny, nz_y0 - 1 );
+    const int oy1 = std::min( maxy, nz_y1 + 1 );
+    const int bx0 = ox0 - 1;
+    const int bx1 = ox1 + 1;
+    const int by0 = oy0 - 1;
+    const int by1 = oy1 + 1;
+
+    scent_array<bool> blocks_scent;
+    scent_array<bool> reduces_scent;
+    m.scent_blockers( blocks_scent, reduces_scent, point_bub_ms( bx0, by0 ), point_bub_ms( bx1, by1 ) );
+
+    const int diffusivity = 100;
+
+    // Per-cell diffusion weight (0 blocked, 2 REDUCE_SCENT, 10 otherwise) and weight * scent.
+    scent_array<int> weight;
+    scent_array<int> weighted;
+    for( int x = bx0; x <= bx1; ++x ) {
+        for( int y = by0; y <= by1; ++y ) {
+            const int w = blocks_scent[x][y] ? 0 : ( reduces_scent[x][y] ? 2 : 10 );
+            weight[x][y] = w;
+            weighted[x][y] = w * grscent[x][y];
+        }
+    }
+
+    // Vertical 3-sums, same layout as grscent.
+    scent_array<int> sum_3_scent_y;
+    scent_array<int> squares_used_y;
+    for( int x = bx0; x <= bx1; ++x ) {
+        const std::array<int, MAPSIZE_Y> &wc = weight[x];
+        const std::array<int, MAPSIZE_Y> &sc = weighted[x];
+        std::array<int, MAPSIZE_Y> &su = squares_used_y[x];
+        std::array<int, MAPSIZE_Y> &ss = sum_3_scent_y[x];
+        for( int y = oy0; y <= oy1; ++y ) {
+            ss[y] = sc[y - 1] + sc[y] + sc[y + 1];
+            su[y] = wc[y - 1] + wc[y] + wc[y + 1];
+        }
+    }
+
+    for( int x = ox0; x <= ox1; ++x ) {
+        std::array<int, MAPSIZE_Y> &out = grscent[x];
+        const std::array<bool, MAPSIZE_Y> &blk = blocks_scent[x];
+        const std::array<bool, MAPSIZE_Y> &red = reduces_scent[x];
+        const std::array<int, MAPSIZE_Y> &su_l = squares_used_y[x - 1];
+        const std::array<int, MAPSIZE_Y> &su_c = squares_used_y[x];
+        const std::array<int, MAPSIZE_Y> &su_r = squares_used_y[x + 1];
+        const std::array<int, MAPSIZE_Y> &ss_l = sum_3_scent_y[x - 1];
+        const std::array<int, MAPSIZE_Y> &ss_c = sum_3_scent_y[x];
+        const std::array<int, MAPSIZE_Y> &ss_r = sum_3_scent_y[x + 1];
+        for( int y = oy0; y <= oy1; ++y ) {
+            const int scent_here = out[y];
+            const int squares_used = su_l[y] + su_c[y] + su_r[y];
+            const int this_diffusivity = red[y] ? diffusivity / 5 : diffusivity;
+            int temp_scent = scent_here * ( 10 * 1000 - squares_used * this_diffusivity );
+            temp_scent -= scent_here * this_diffusivity * ( 90 - squares_used ) / 5;
+            const int diffused = ( temp_scent
+                                   + this_diffusivity * ( ss_l[y] + ss_c[y] + ss_r[y] ) ) / ( 1000 * 10 );
+            out[y] = blk[y] ? 0 : diffused;
+        }
+    }
+}
+
+void scent_map::update_reference( const tripoint_bub_ms &center, map &m )
+{
     // note: the next four intermediate matrices need to be at least
     // [2*SCENT_RADIUS+3][2*SCENT_RADIUS+1] in size to hold enough data
     // The code I'm modifying used [MAPSIZE_X]. I'm staying with that to avoid new bugs.

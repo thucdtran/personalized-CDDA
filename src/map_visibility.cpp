@@ -33,12 +33,15 @@
 #include "mapdata.h"
 #include "mdarray.h"
 #include "point.h"
+#include "scent_map.h"
 #include "submap.h"
 #include "type_id.h"
 #include "veh_type.h"
 #include "vehicle.h"
 #include "vpart_position.h"
 #include "vpart_range.h"
+#include "weather.h"
+#include "weather_type.h"
 
 void map::set_seen_cache_dirty( const tripoint_bub_ms &change_location )
 {
@@ -567,9 +570,30 @@ void map::update_sunlight()
     if( natural_light == sunlight_natural_light && revisions == sunlight_scene_revisions ) {
         return;
     }
-    build_sunlight_cache();
+    // A level's sunlight depends only on the levels above it and its own
+    // caches, so a pass needn't redo the levels above the highest one whose
+    // scene changed. One level more: a level's changes can write the caches of
+    // the level above it (a vehicle the floor over it, furniture under a floor
+    // whether it is a sun roof), bumping only its own revision.
+    const int zlev_max = std::min( calc_max_populated_zlev() + 1, OVERMAP_HEIGHT );
+    const float sight_penalty = get_weather().weather_id->sight_penalty;
+    int from_z = OVERMAP_HEIGHT;
+    if( !light_cast_reference_mode && natural_light == sunlight_natural_light &&
+        revisions.size() == sunlight_scene_revisions.size() && zlev_max == sunlight_zlev_max &&
+        sight_penalty == sunlight_sight_penalty ) {
+        int highest_changed = -OVERMAP_DEPTH;
+        for( size_t i = 0; i < revisions.size(); ++i ) {
+            if( revisions[i] != sunlight_scene_revisions[i] ) {
+                highest_changed = std::max( highest_changed, static_cast<int>( i / 2 ) - OVERMAP_DEPTH );
+            }
+        }
+        from_z = std::min( highest_changed + 1, OVERMAP_HEIGHT );
+    }
+    build_sunlight_cache( from_z );
     sunlight_natural_light = std::move( natural_light );
     sunlight_scene_revisions = std::move( revisions );
+    sunlight_zlev_max = zlev_max;
+    sunlight_sight_penalty = sight_penalty;
 }
 
 void map::rebuild_vision_caches_from_scratch( const int zlev )
@@ -691,8 +715,46 @@ void map::scent_blockers( std::array<std::array<bool, MAPSIZE_X>, MAPSIZE_Y> &bl
         return ITER_CONTINUE;
     };
 
-    function_over( tripoint_bub_ms( min, abs_sub.z() ), tripoint_bub_ms( max, abs_sub.z() ),
-                   fill_values );
+    if( scent_map::use_reference_update ) {
+        function_over( tripoint_bub_ms( min, abs_sub.z() ), tripoint_bub_ms( max, abs_sub.z() ),
+                       fill_values );
+    } else {
+        // Same per-tile result as fill_values, but each terrain / furniture type's flags are
+        // looked up once per call instead of once or twice per tile. An id outside the tables
+        // (never expected) is looked up directly, as the reference does.
+        // Terrain code: -1 unknown, 0 neither flag, 1 NO_SCENT, 2 REDUCE_SCENT (and not NO_SCENT).
+        std::vector<int8_t> ter_code( ter_t::count(), -1 );
+        std::vector<int8_t> furn_reduces( furn_t::count(), -1 );
+        auto fill_values_memo = [&]( const tripoint_rel_sm & gp, const submap * sm,
+        const point_sm_ms & lp ) {
+            const point_sm_ms p = lp + coords::project_to<coords::ms>( gp.xy() );
+            const ter_id t = sm->get_ter( lp );
+            const size_t ti = static_cast<size_t>( t.to_i() );
+            int8_t scratch_t = -1;
+            int8_t &tc = ti < ter_code.size() ? ter_code[ti] : scratch_t;
+            if( tc < 0 ) {
+                const ter_t &tt = t.obj();
+                tc = tt.has_flag( block ) ? 1 : ( tt.has_flag( reduce ) ? 2 : 0 );
+            }
+            bool blocks = tc == 1;
+            bool reduces = tc == 2;
+            if( tc == 0 ) {
+                const furn_id f = sm->get_furn( lp );
+                const size_t fi = static_cast<size_t>( f.to_i() );
+                int8_t scratch_f = -1;
+                int8_t &fc = fi < furn_reduces.size() ? furn_reduces[fi] : scratch_f;
+                if( fc < 0 ) {
+                    fc = f.obj().has_flag( reduce ) ? 1 : 0;
+                }
+                reduces = fc == 1;
+            }
+            blocks_scent[p.x()][p.y()] = blocks;
+            reduces_scent[p.x()][p.y()] = reduces;
+            return ITER_CONTINUE;
+        };
+        function_over( tripoint_bub_ms( min, abs_sub.z() ), tripoint_bub_ms( max, abs_sub.z() ),
+                       fill_values_memo );
+    }
 
     const inclusive_rectangle<point_bub_ms> local_bounds( min, max );
 

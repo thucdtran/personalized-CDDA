@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "avatar.h"
 #include "calendar.h"
@@ -417,6 +418,21 @@ void map::resolve_appliance_grid_power()
     }
 }
 
+// A run-independent order for vehicles (containers of vehicle * are ordered
+// by address, which differs between runs).
+static bool vehicle_stable_less( const vehicle *a, const vehicle *b )
+{
+    const tripoint_abs_ms pa = a->pos_abs();
+    const tripoint_abs_ms pb = b->pos_abs();
+    if( pa != pb ) {
+        return pa < pb;
+    }
+    if( a->name != b->name ) {
+        return a->name < b->name;
+    }
+    return a->face.dir() < b->face.dir();
+}
+
 void map::vehmove()
 {
     // give vehicles movement points
@@ -430,7 +446,12 @@ void map::vehmove()
             continue;
         }
         level_cache &cache = *cache_lazy;
-        for( vehicle *veh : cache.vehicle_list ) {
+        // vehicle_list is ordered by address, which differs between runs:
+        // process in a stable order so that the random draws below and the
+        // tie-breaks in vehproceed() don't depend on heap layout
+        std::vector<vehicle *> ordered( cache.vehicle_list.begin(), cache.vehicle_list.end() );
+        std::sort( ordered.begin(), ordered.end(), vehicle_stable_less );
+        for( vehicle *veh : ordered ) {
             if( veh->is_following ) {
                 veh->drive_to_local_target( this, player_pos, true );
             } else if( veh->is_patrolling ) {
@@ -484,7 +505,13 @@ void map::vehmove()
     for( vehicle *connected_veh : ordered_connected ) {
         vehs.emplace( connected_veh, false ); // add with 'false' if does not exist (off map)
     }
-    for( const std::pair<vehicle *const, bool> &veh_pair : vehs ) {
+    // idle() draws random numbers: stable order, not vehs' address order
+    std::vector<std::pair<vehicle *, bool>> ordered_vehs( vehs.begin(), vehs.end() );
+    std::sort( ordered_vehs.begin(), ordered_vehs.end(), []( const std::pair<vehicle *, bool> &a,
+    const std::pair<vehicle *, bool> &b ) {
+        return vehicle_stable_less( a.first, b.first );
+    } );
+    for( const std::pair<vehicle *, bool> &veh_pair : ordered_vehs ) {
         veh_pair.first->process_effects();
         veh_pair.first->recalculate_enchantment_cache();
         veh_pair.first->idle( *this, /* on_map = */ veh_pair.second );

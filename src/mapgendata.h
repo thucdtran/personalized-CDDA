@@ -158,6 +158,14 @@ class mapgendata
         std::vector<mapgen_phase> skip;
 
         /**
+         * When set, pieces whose only effect is to put items on the map (item groups,
+         * loot, single items, liquids, corpses) are not applied.  For callers that run
+         * mapgen only to see which terrain and furniture it produces, e.g. blueprint
+         * requirement calculation, where placing thousands of items is wasted work.
+         */
+        bool skip_item_pieces = false;
+
+        /**
          * Creates a copy of this mapgen data, but stores a different @ref terrain_type.
          * Useful when you want to create a base map (e.g. forest/field/river), that gets
          * refined later:

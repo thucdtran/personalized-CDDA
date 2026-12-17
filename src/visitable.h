@@ -147,6 +147,14 @@ class read_only_visitable
             return std::nullopt;
         }
         virtual void remember_provider_quality( const provider_quality_key &, bool ) const {}
+        // For containers whose items are fixed between mutations: call fn on each item that
+        // has_provider_quality would visit and whose provider_quality_level for `qual` can be
+        // above INT_MIN (in any order, each once) until fn returns false, then return true.
+        // Return false without calling fn when no such list is at hand.
+        virtual bool visit_quality_candidates( const quality_id &,
+                                               const std::function<bool( const item & )> & ) const {
+            return false;
+        }
 };
 
 /**

@@ -1056,7 +1056,7 @@ static void draw_ascii( const catacurses::window &w, overmap_draw_data_t &data )
                 } else {
                     iter->second.count++;
                     // Randomly change to new NPC's color
-                    if( iter->second.color != np_color && one_in( iter->second.count ) ) {
+                    if( iter->second.color != np_color && one_in_cosmetic( iter->second.count ) ) {
                         iter->second.color = np_color;
                     }
                 }
@@ -1098,7 +1098,7 @@ static void draw_ascii( const catacurses::window &w, overmap_draw_data_t &data )
             } else {
                 iter->second.count++;
                 // Randomly change to new NPC's color
-                if( iter->second.color != np_color && one_in( iter->second.count ) ) {
+                if( iter->second.color != np_color && one_in_cosmetic( iter->second.count ) ) {
                     iter->second.color = np_color;
                 }
             }

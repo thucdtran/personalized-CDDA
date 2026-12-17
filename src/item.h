@@ -699,6 +699,15 @@ class item
          */
         bool display_stacked_with( const item &rhs, bool check_components = false ) const;
         /**
+         * A hash of properties that display_stacked_with() requires to be equal
+         * (type, variant, charges, damage, tags, vars, corpse, freshness...; the
+         * list is in item.cpp).
+         * If a.display_stacked_with( b ) then a.display_stack_key() == b.display_stack_key().
+         * Different keys mean the items never display-stack, so list builders can
+         * skip the full comparison; equal keys mean nothing (compare as usual).
+         */
+        size_t display_stack_key() const;
+        /**
          * Check whether each element of tname::segments stacks, ie. whether the respective
          * pieces of information are considered equal for display purposes
          *
@@ -2042,6 +2051,11 @@ class item
          * from worn vector or weapon slot. The item is considered already carried.
          */
         void on_pickup( Character &p );
+        /**
+         * As above, when the caller already knows where in p's inventory this item is.
+         * @param self location of this item in p's inventory; skips searching for it.
+         */
+        void on_pickup( Character &p, const item_location &self );
         /**
          * Callback when contents of the item are affected in any way other than just processing.
          */
@@ -3723,7 +3737,7 @@ class item
         int player_id = -1;        // Only give a mission to the right player!
         int wetness = 0;           // Turns until this item is completely dry.
 
-        int seed = rng( 0, INT_MAX );  // A random seed for layering and other options
+        int seed = rng_item_seed();  // A random seed for layering and other options
 
         harvest_drop_type_id dropped_from =
             harvest_drop_type_id::NULL_ID(); // The drop type this item spawned from

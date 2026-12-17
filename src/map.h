@@ -671,6 +671,9 @@ class map
                          const time_duration &outdoor_age_speedup, scent_block &sblk,
                          const oter_id &om_ter );
         void create_hot_air( const tripoint_bub_ms &p, int intensity );
+        void spread_gas_fast( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
+                              const time_duration &outdoor_age_speedup, scent_block &sblk,
+                              const oter_id &om_ter );
         bool gas_can_spread_to( field_entry &cur, const maptile &dst );
         void gas_spread_to( field_entry &cur, maptile &dst, const tripoint_bub_ms &p );
         int burn_body_part( Character &you, field_entry &cur, const bodypart_id &bp, int scale );
@@ -1477,6 +1480,31 @@ class map
                                    bool overflow = true );
 
         /**
+         * While one of these is alive, add_item_or_charges remembers the stored volume of
+         * the tiles it adds to and updates it by the volume each add contributes, instead
+         * of re-summing every item on the tile for every add (O(n) per add, O(n^2) for a
+         * pile). Only open it around code that changes this map's items solely through
+         * add_item_or_charges (mapgen item spawns, spawn_items). Anything that may touch
+         * other items (drop actions, add_item processing a temperature-tracked item)
+         * drops the memo. Scopes nest; the memo is cleared when the outermost one ends.
+         */
+        class add_items_batch
+        {
+            public:
+                explicit add_items_batch( map &m );
+                ~add_items_batch();
+                add_items_batch( const add_items_batch & ) = delete;
+                add_items_batch &operator=( const add_items_batch & ) = delete;
+            private:
+                map &m;
+                bool counted = false;
+        };
+        /** Kill switch for add_items_batch (tests compare both paths; env CATA_NO_ADD_ITEMS_BATCH). */
+        static bool add_items_batch_enabled;
+        /** Forget all remembered tile volumes (call after changing items some other way). */
+        void invalidate_add_items_batch();
+
+        /**
          * Gets spawn_rate value for item category of 'itm'.
          * If spawn_rate is more than or equal to 1.0, it will use roll_remainder on it.
         */
@@ -2139,8 +2167,11 @@ class map
         // on level zlev, with the value each takes
         std::vector<std::pair<point_bub_ms, float>> observer_vision_overrides( int zlev ) const;
         // fills sun_lm of every level up to the highest populated one, and
-        // sun_uniform of the open sky above
-        void build_sunlight_cache();
+        // sun_uniform of the open sky above. Levels above from_z keep what the
+        // last pass left: update_sunlight passes the highest level whose
+        // sunlight can have changed. A level whose sunlight comes out the same
+        // keeps its sun_revision, so its light needn't be rebuilt.
+        void build_sunlight_cache( int from_z = OVERMAP_HEIGHT );
         // rebuilds sun_lm when natural light or the scene changed
         void update_sunlight();
         // gives level zlev sunlight alone when its light predates the last
@@ -2478,6 +2509,11 @@ class map
         // what the last sunlight pass read
         std::vector<float> sunlight_natural_light;
         std::vector<uint64_t> sunlight_scene_revisions;
+        int sunlight_zlev_max = 0;
+        float sunlight_sight_penalty = -1.0f;
+        // the two flags the last pass carried into each level, from the levels
+        // above it: { fully_outside, fully_inside }
+        std::array<std::pair<bool, bool>, OVERMAP_LAYERS> sunlight_flags_in{};
         // what each level's last visibility build read
         std::array<visibility_inputs, OVERMAP_LAYERS> visibility_keys;
         // inputs visibility_variables_cache was last set from

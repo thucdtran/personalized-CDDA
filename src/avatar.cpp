@@ -60,6 +60,7 @@
 #include "output.h"
 #include "overmapbuffer.h"
 #include "pathfinding.h"
+#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "point.h"
 #include "ranged.h"
@@ -1969,6 +1970,85 @@ void monster_visible_info::remove_npc( npc *n )
     }
 }
 
+namespace
+{
+// One walk of the avatar's items answering every invlet question update_invlet asks.
+// Without it each question (invlet_to_item, allocated_invlets) walks everything carried
+// again, several times per item picked up.
+// Only valid while no invlet changes: update_invlet uses it only while the new item has
+// no invlet (so the new item is never a match), and nothing else changes invlets then.
+struct invlet_snapshot {
+    const avatar *owner = nullptr;
+    bool built = false;
+    // first item, in visit_items order, holding each invlet (what invlet_to_item returns)
+    std::array<const item *, 256> first_with{};
+    // exactly what allocated_invlets() returns
+    invlets_bitset allocated;
+    // an invlet outside the bitset was seen: allocated_invlets() must take its own path
+    bool allocated_out_of_range = false;
+};
+// owner is set only while an invlet_snapshot_scope is open
+invlet_snapshot active_invlet_snapshot;
+
+invlet_snapshot *usable_invlet_snapshot( const avatar &who )
+{
+    invlet_snapshot *snap = &active_invlet_snapshot;
+    if( snap->owner != &who || pickup_fastpath::reference_path ) {
+        return nullptr;
+    }
+    if( !snap->built ) {
+        who.visit_items( [snap]( const item_location & node ) {
+            const char c = node->invlet;
+            const item *&slot = snap->first_with[static_cast<unsigned char>( c )];
+            if( slot == nullptr ) {
+                slot = node.get_item();
+            }
+            const size_t bit = static_cast<size_t>( c );
+            if( bit < snap->allocated.size() ) {
+                snap->allocated.set( bit );
+            } else {
+                snap->allocated_out_of_range = true;
+            }
+            return VisitResponse::NEXT;
+        } );
+        snap->allocated[0] = false;
+        snap->built = true;
+    }
+    return snap;
+}
+
+// Same answer as who.invlet_to_item( invlet ).get_item(), with nullptr for none.
+const item *item_with_invlet( const avatar &who, char invlet )
+{
+    if( invlet_snapshot *snap = usable_invlet_snapshot( who ) ) {
+        return snap->first_with[static_cast<unsigned char>( invlet )];
+    }
+    item_location loc = who.invlet_to_item( invlet );
+    return loc.valid() ? loc.get_item() : nullptr;
+}
+
+class invlet_snapshot_scope
+{
+    public:
+        explicit invlet_snapshot_scope( const avatar &who ) {
+            if( active_invlet_snapshot.owner == nullptr ) {
+                active_invlet_snapshot = invlet_snapshot();
+                active_invlet_snapshot.owner = &who;
+                owns = true;
+            }
+        }
+        ~invlet_snapshot_scope() {
+            if( owns ) {
+                active_invlet_snapshot = invlet_snapshot();
+            }
+        }
+        invlet_snapshot_scope( const invlet_snapshot_scope & ) = delete;
+        invlet_snapshot_scope &operator=( const invlet_snapshot_scope & ) = delete;
+    private:
+        bool owns = false;
+};
+} // namespace
+
 char avatar::find_usable_cached_invlet( const itype_id &item_type )
 {
 
@@ -1978,7 +2058,7 @@ char avatar::find_usable_cached_invlet( const itype_id &item_type )
             continue;
         }
         // Check if anything is using this invlet.
-        if( invlet_to_item( invlet ).valid() ) {
+        if( item_with_invlet( *this, invlet ) != nullptr ) {
             continue;
         }
         return invlet;
@@ -2028,13 +2108,17 @@ void avatar::update_invlet( item &newit, const item *ignore_invlet_collision_wit
         }
     }
 
+    // From here on newit has no invlet while the inventory is searched, and nothing else
+    // changes invlets, so one snapshot of the inventory's invlets answers every search.
+    invlet_snapshot_scope snapshot_scope( *this );
+
     // Remove letters that have been assigned to other items in the inventory
     if( newit.invlet ) {
         char tmp_invlet = newit.invlet;
         newit.invlet = '\0';
-        item_location collidingItem = invlet_to_item( tmp_invlet );
+        const item *collidingItem = item_with_invlet( *this, tmp_invlet );
 
-        if( !collidingItem.valid() || collidingItem.get_item() == ignore_invlet_collision_with ) {
+        if( collidingItem == nullptr || collidingItem == ignore_invlet_collision_with ) {
             newit.invlet = tmp_invlet;
         }
     }
@@ -2061,7 +2145,19 @@ itype_id avatar::get_itype_by_invlet( const char invlet ) const
 
 char avatar::free_assigned_invlet( const itype_id &id )
 {
-
+    if( !pickup_fastpath::reference_path ) {
+        // No letter assigned to this type: skip walking the inventory for allocated letters.
+        bool any_assigned = false;
+        for( const auto &iter : assigned_invlet ) {
+            if( iter.second == id ) {
+                any_assigned = true;
+                break;
+            }
+        }
+        if( !any_assigned ) {
+            return 0;
+        }
+    }
     const invlets_bitset cur_inv = allocated_invlets();
     for( const auto &iter : assigned_invlet ) {
         if( iter.second == id && !cur_inv[iter.first] ) {
@@ -2128,6 +2224,11 @@ void avatar::assign_empty_invlet( item &it, const bool force )
 
 invlets_bitset avatar::allocated_invlets() const
 {
+    if( invlet_snapshot *snap = usable_invlet_snapshot( *this ) ) {
+        if( !snap->allocated_out_of_range ) {
+            return snap->allocated;
+        }
+    }
     invlets_bitset invlets;
 
     visit_items(

@@ -33,6 +33,7 @@
 #include "item_contents.h"
 #include "item_factory.h"
 #include "item_location.h"
+#include "item_lookup_reference.h"
 #include "itype.h"
 #include "json.h"
 #include "json_loader.h"
@@ -43,6 +44,7 @@
 #include "messages.h"
 #include "output.h"
 #include "path_info.h"
+#include "pickup_fastpath.h"
 #include "string_formatter.h"
 #include "subbodypart.h"
 #include "translations.h"
@@ -367,7 +369,13 @@ item *item_pocket::restack( /*const*/ item *it )
 
 bool item_pocket::has_item_stacks_with( const item &it ) const
 {
+    const bool quick_reject = !pickup_fastpath::reference_path;
     for( const item &inside : contents ) {
+        // stacks_with (no liquid combining) requires equal tags; comparing them first
+        // skips the full comparison for the many same-type items that can't stack.
+        if( quick_reject && it.get_flags() != inside.get_flags() ) {
+            continue;
+        }
         if( it.stacks_with( inside ) ) {
             return true;
         }
@@ -648,12 +656,25 @@ units::volume item_pocket::item_size_modifier() const
 units::mass item_pocket::item_weight_modifier() const
 {
     units::mass total_mass = 0_gram;
-    for( const item &it : contents ) {
-        if( is_type( pocket_type::MOD ) ) {
-            total_mass += it.weight( true, true ) * data->weight_multiplier;
-        } else {
-            total_mass += it.weight() * data->weight_multiplier;
+    if( item_lookup_reference::use_reference ) {
+        for( const item &it : contents ) {
+            if( is_type( pocket_type::MOD ) ) {
+                total_mass += it.weight( true, true ) * data->weight_multiplier;
+            } else {
+                total_mass += it.weight() * data->weight_multiplier;
+            }
         }
+        return total_mass;
+    }
+    // Empty pockets (most of them) never read their pocket_data; the others
+    // read it once instead of once per item.
+    if( contents.empty() ) {
+        return total_mass;
+    }
+    const bool mod_pocket = is_type( pocket_type::MOD );
+    const float multiplier = data->weight_multiplier;
+    for( const item &it : contents ) {
+        total_mass += it.weight( true, mod_pocket ) * multiplier;
     }
     return total_mass;
 }
@@ -2308,8 +2329,16 @@ std::pair<item_location, item_pocket *> item_pocket::best_pocket_in_contents(
         !get_pocket_data()->get_flag_restrictions().empty() ||
         settings.priority() > 0 || is_holster();
 
+    const bool skip_pocketless = !pickup_fastpath::reference_path;
+    const bool estorable = skip_pocketless && it.is_estorable_exclusive();
     for( item &contained_item : contents ) {
         if( &contained_item == &it || &contained_item == avoid ) {
+            continue;
+        }
+        // item_contents::best_pocket only ever picks CONTAINER pockets (or E_FILE_STORAGE
+        // for e-storable items); an item with neither can't hold it. Skip building a location.
+        if( skip_pocketless && !contained_item.has_pocket_type( pocket_type::CONTAINER ) &&
+            !( estorable && contained_item.has_pocket_type( pocket_type::E_FILE_STORAGE ) ) ) {
             continue;
         }
         item_location new_loc( this_loc, &contained_item );

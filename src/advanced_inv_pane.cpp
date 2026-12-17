@@ -4,6 +4,7 @@
 #include <iterator>
 #include <list>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "advanced_inv_area.h"
@@ -12,6 +13,7 @@
 #include "cata_assert.h"
 #include "character.h"
 #include "character_attire.h"
+#include "display_stack_key.h"
 #include "enums.h"
 #include "flag.h"
 #include "item.h"
@@ -102,9 +104,10 @@ bool advanced_inventory_pane::is_filtered( const item &it ) const
     return !filter_function( it );
 }
 
-/** converts a raw list of items to "stacks" - items that are not count_by_charges that otherwise stack go into one stack */
-static std::vector<std::vector<item_location>> item_list_to_stack(
-            const item_location &parent, std::list<item *> item_list )
+/** converts a raw list of items to "stacks" - items that are not count_by_charges that otherwise stack go into one stack.
+ * The original version, kept as the reference for item_list_to_stack (see display_stack_key.h). */
+std::vector<std::vector<item_location>> item_list_to_stack_reference(
+        const item_location &parent, std::list<item *> item_list )
 {
     std::vector<std::vector<item_location>> ret;
     for( auto iter_outer = item_list.begin(); iter_outer != item_list.end(); ++iter_outer ) {
@@ -115,6 +118,74 @@ static std::vector<std::vector<item_location>> item_list_to_stack(
                 iter_inner = item_list.erase( iter_inner );
             } else {
                 ++iter_inner;
+            }
+        }
+        ret.push_back( item_stack );
+    }
+    return ret;
+}
+
+/** converts a raw list of items to "stacks" - items that are not count_by_charges that otherwise stack go into one stack */
+std::vector<std::vector<item_location>> item_list_to_stack(
+        const item_location &parent, const std::list<item *> &item_list )
+{
+    if( !display_stacking::use_keys ) {
+        return item_list_to_stack_reference( parent, item_list );
+    }
+    // Same result as item_list_to_stack_reference: in list order, each item not
+    // yet taken starts a stack and takes every later untaken item it
+    // display-stacks with. Items that stack share display_stack_key(), so only
+    // later items with the same key are compared. Before that, a stack takes
+    // the untaken items right after its founder while they match: the
+    // reference takes those too, and a list of identical items then needs no
+    // keys at all. Keys are computed the first time such a run ends early.
+    const std::vector<item *> items( item_list.begin(), item_list.end() );
+    std::vector<size_t> keys;
+    std::unordered_map<size_t, std::vector<size_t>> by_key;
+    std::vector<bool> taken( items.size(), false );
+    const auto build_keys = [&]() {
+        keys.resize( items.size(), 0 );
+        for( size_t i = 0; i < items.size(); ++i ) {
+            if( !taken[i] ) {
+                keys[i] = items[i]->display_stack_key();
+                by_key[keys[i]].push_back( i );
+            }
+        }
+    };
+    std::vector<std::vector<item_location>> ret;
+    for( size_t i = 0; i < items.size(); ++i ) {
+        if( taken[i] ) {
+            continue;
+        }
+        taken[i] = true;
+        std::vector<item_location> item_stack( { item_location( parent, items[i] ) } );
+        // a charge-counted item display-stacks with nothing
+        if( items[i]->count_by_charges() ) {
+            ret.push_back( item_stack );
+            continue;
+        }
+        size_t j = i + 1;
+        for( ; j < items.size(); ++j ) {
+            if( taken[j] ) {
+                continue;
+            }
+            if( !items[i]->display_stacked_with( *items[j] ) ) {
+                break;
+            }
+            item_stack.emplace_back( parent, items[j] );
+            taken[j] = true;
+        }
+        if( j < items.size() ) {
+            // items[j] does not match; look for later ones by key
+            if( keys.empty() ) {
+                build_keys();
+                keys[i] = items[i]->display_stack_key();
+            }
+            for( const size_t k : by_key[keys[i]] ) {
+                if( k > j && !taken[k] && items[i]->display_stacked_with( *items[k] ) ) {
+                    item_stack.emplace_back( parent, items[k] );
+                    taken[k] = true;
+                }
             }
         }
         ret.push_back( item_stack );

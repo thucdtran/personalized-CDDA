@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "bodypart.h"
@@ -17,6 +18,7 @@
 #include "flag.h"
 #include "flexbuffer_json.h"
 #include "generic_factory.h"
+#include "item_lookup_reference.h"
 #include "json.h"
 #include "magic_enchantment.h"
 #include "messages.h"
@@ -58,6 +60,34 @@ static std::map<efftype_id, effect_migration> effect_migrations;
 namespace
 {
 std::map<efftype_id, effect_type> effect_types;
+
+// Hash index over effect_types for string_id<effect_type>::obj(), which runs
+// for every effect on every flag query (Creature::has_effect_with_flag): one
+// hash probe on the interned id instead of a red-black tree descent. Entries
+// are pointers into effect_types (std::map nodes never move); nullptr records
+// an id known to be missing. Dropped on every change to effect_types.
+std::unordered_map<efftype_id, const effect_type *> effect_type_index;
+
+void effect_types_changed()
+{
+    effect_type_index.clear();
+}
+
+const effect_type *find_effect_type( const efftype_id &id )
+{
+    if( item_lookup_reference::use_reference ) {
+        const auto iter = effect_types.find( id );
+        return iter == effect_types.end() ? nullptr : &iter->second;
+    }
+    const auto cached = effect_type_index.find( id );
+    if( cached != effect_type_index.end() ) {
+        return cached->second;
+    }
+    const auto iter = effect_types.find( id );
+    const effect_type *found = iter == effect_types.end() ? nullptr : &iter->second;
+    effect_type_index.emplace( id, found );
+    return found;
+}
 } // namespace
 
 void vitamin_rate_effect::load( const JsonObject &jo )
@@ -111,20 +141,20 @@ void effect_dur_mod::deserialize( const JsonObject &jo )
 template<>
 const effect_type &string_id<effect_type>::obj() const
 {
-    const auto iter = effect_types.find( *this );
-    if( iter == effect_types.end() ) {
+    const effect_type *found = find_effect_type( *this );
+    if( found == nullptr ) {
         debugmsg( "invalid effect type id %s", c_str() );
         static const effect_type dummy{};
         return dummy;
     }
-    return iter->second;
+    return *found;
 }
 
 /** @relates string_id */
 template<>
 bool string_id<effect_type>::is_valid() const
 {
-    return effect_types.count( *this ) > 0;
+    return find_effect_type( *this ) != nullptr;
 }
 
 void weed_msg( Character &p )
@@ -1638,6 +1668,7 @@ void load_effect_type( const JsonObject &jo, std::string_view src )
     }
     mod_tracker::assign_src( new_etype, src );
     effect_types[new_etype.id] = new_etype;
+    effect_types_changed();
 }
 
 bool effect::has_flag( const flag_id &flag ) const
@@ -1686,6 +1717,7 @@ event_type effect::death_event() const
 void reset_effect_types()
 {
     effect_types.clear();
+    effect_types_changed();
 }
 
 const std::map<efftype_id, effect_type> &get_effect_types()
@@ -1701,6 +1733,7 @@ void effect_type::register_ma_buff_effect( const effect_type &eff )
         return;
     }
     effect_types.insert( std::make_pair( eff.id, eff ) );
+    effect_types_changed();
 }
 
 const effect_source &effect::get_source() const

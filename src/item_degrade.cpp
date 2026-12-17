@@ -45,6 +45,7 @@
 #include "item_components.h"
 #include "item_contents.h"
 #include "item_factory.h"
+#include "item_lookup_reference.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
 #include "itype.h"
@@ -1198,17 +1199,55 @@ constexpr int burn_cache_intensities = 8;
 std::unordered_map<const itype *, std::array<burn_simulation, burn_cache_intensities>>
 burn_simulation_cache;
 bool burn_simulation_cache_enabled = true;
+
+// A direct-mapped front for burn_simulation_cache: the entry for a type, found
+// without hashing into the map (a division and a node walk per burning item
+// per turn). It holds pointers to the map's own entries, which stay put until
+// the map is cleared, and is cleared with it. Not used on the reference path.
+struct burn_front_slot {
+    const itype *type = nullptr;
+    std::array<burn_simulation, burn_cache_intensities> *entry = nullptr;
+};
+constexpr size_t burn_front_slots = 256;
+std::array<burn_front_slot, burn_front_slots> burn_simulation_front;
+
+std::array<burn_simulation, burn_cache_intensities> &burn_simulation_entry( const itype *t )
+{
+    if( !fire_fast_paths::enabled ) {
+        return burn_simulation_cache[t];
+    }
+    const uint64_t h = static_cast<uint64_t>( reinterpret_cast<uintptr_t>( t ) ) *
+                       0x9E3779B97F4A7C15ULL;
+    burn_front_slot &slot = burn_simulation_front[h >> 56];
+    if( slot.type != t || slot.entry == nullptr ) {
+        slot.type = t;
+        slot.entry = &burn_simulation_cache[t];
+    }
+    return *slot.entry;
+}
+
+void clear_burn_front()
+{
+    burn_simulation_front.fill( burn_front_slot() );
+}
 } // namespace
+
+namespace fire_fast_paths
+{
+bool enabled = true;
+} // namespace fire_fast_paths
 
 void clear_burn_simulation_cache()
 {
     burn_simulation_cache.clear();
+    clear_burn_front();
 }
 
 void set_burn_simulation_cache_enabled( const bool enabled )
 {
     burn_simulation_cache_enabled = enabled;
     burn_simulation_cache.clear();
+    clear_burn_front();
 }
 
 fire_item_burn burn_item_in_fire( item &fuel, fire_data &frd )
@@ -1237,14 +1276,23 @@ fire_item_burn burn_item_in_fire( item &fuel, fire_data &frd )
     return ret;
 }
 
+namespace
+{
+// Whether simulate_burn() may use the per-type cache for `it` in this fire.
+bool burn_cacheable( const item &it, const int cache_intensity )
+{
+    return burn_simulation_cache_enabled && cache_intensity >= 1 &&
+           cache_intensity < burn_cache_intensities && !it.is_corpse() &&
+           !it.is_craft() && !it.count_by_charges() && !it.made_of( phase_id::LIQUID );
+}
+} // namespace
+
 float item::simulate_burn( fire_data &frd ) const
 {
     const int cache_intensity = frd.contained ? 3 : frd.fire_intensity;
     burn_simulation *cached = nullptr;
-    if( burn_simulation_cache_enabled && cache_intensity >= 1 &&
-        cache_intensity < burn_cache_intensities && !is_corpse() &&
-        !is_craft() && !count_by_charges() && !made_of( phase_id::LIQUID ) ) {
-        cached = &burn_simulation_cache[type][cache_intensity];
+    if( burn_cacheable( *this, cache_intensity ) ) {
+        cached = &burn_simulation_entry( type )[cache_intensity];
         if( cached->known ) {
             frd.fuel_produced += cached->time_added;
             frd.smoke_produced += cached->smoke_added;
@@ -1266,8 +1314,49 @@ float item::simulate_burn( fire_data &frd ) const
 }
 
 
+namespace
+{
+// Whether items of type `t` can hold anything in a CONTAINER pocket through
+// their type: its own pocket list has a CONTAINER pocket, or a MOD pocket
+// (mods can add container pockets, see item::update_modified_pockets). The
+// only other way is an attached pocket item (item_contents::add_pocket), which
+// shows as has_additional_pockets().
+bool type_may_have_container_pocket( const itype &t )
+{
+    for( const pocket_data &pd : t.pockets ) {
+        if( pd.type == pocket_type::CONTAINER || pd.type == pocket_type::MOD ) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 float item::burn_amount( fire_data &frd ) const
 {
+    // Most items on a long-burning tile are inert (metal, glass, stone): their
+    // type's cached burn adds no fuel, no smoke and no burn. For those the
+    // answer is 0 with frd untouched whether or not the item is UNBREAKABLE,
+    // so skip the flag lookup (item, type and inherited flag sets).
+    if( fire_fast_paths::enabled ) {
+        const int cache_intensity = frd.contained ? 3 : frd.fire_intensity;
+        if( burn_cacheable( *this, cache_intensity ) ) {
+            // (simulate_burn() would look up and insert the same entry)
+            const burn_simulation &c = burn_simulation_entry( type )[cache_intensity];
+            if( c.known ) {
+                if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
+                    return 0.0f;
+                }
+                if( has_flag( flag_UNBREAKABLE ) ) {
+                    return 0.0f;
+                }
+                // simulate_burn()'s cache hit, without looking it up again
+                frd.fuel_produced += c.time_added;
+                frd.smoke_produced += c.smoke_added;
+                return c.burn_added;
+            }
+        }
+    }
     if( has_flag( flag_UNBREAKABLE ) ) {
         return 0.0f;
     }
@@ -1310,7 +1399,12 @@ bool item::apply_burn( const float burn_added )
         heat_up();
     }
 
-    contents.heat_up();
+    // Heating contents walks every pocket. Only CONTAINER pockets are heated,
+    // so items that cannot have one skip the walk.
+    if( item_lookup_reference::use_reference || contents.has_additional_pockets() ||
+        type_may_have_container_pocket( *type ) ) {
+        contents.heat_up();
+    }
 
     burnt += roll_remainder( burn_added );
 

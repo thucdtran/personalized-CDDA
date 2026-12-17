@@ -57,6 +57,9 @@ class scent_map
 
         const game &gm; // NOLINT(cata-serialize)
 
+        void update_reference( const tripoint_bub_ms &center, map &m );
+        void update_fast( const tripoint_bub_ms &center, map &m );
+
     public:
         explicit scent_map( const game &g ) : gm( g ) { }
 
@@ -66,6 +69,14 @@ class scent_map
         void draw( const catacurses::window &win, int div, const tripoint_bub_ms &center ) const;
 
         void update( const tripoint_bub_ms &center, map &m );
+
+        /**
+         * Kill switch: when true, update() runs the original (reference) diffusion code,
+         * which rebuilds the blocker cache for the whole scent window and diffuses every
+         * cell. The default fast path is bit-identical (see tests/scent_map_equivalence_test.cpp).
+         * Also settable with the environment variable CATA_SCENT_REFERENCE=1.
+         */
+        static bool use_reference_update;
         void reset();
         void decay();
         void shift( const point_rel_ms &sm_shift );

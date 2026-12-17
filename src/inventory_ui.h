@@ -180,6 +180,11 @@ class inventory_entry
 
         size_t get_available_count() const;
         const item_category *get_category_ptr() const;
+        /// The first item and its display_stack_key(), as they were when first
+        /// asked for (nullptr and 0 if the item was gone): add_entry's searches
+        /// compare these before the costly checks (see display_stack_key.h).
+        size_t get_stack_key() const;
+        const item *get_stack_key_item() const;
         int get_invlet() const;
         nc_color get_invlet_color() const;
         void update_cache();
@@ -223,6 +228,10 @@ class inventory_entry
     private:
         mutable item_category const *custom_category = nullptr;
         mutable item_category const *cached_category_ptr = nullptr;
+        void cache_stack_key() const;
+        mutable bool stack_key_cached = false;
+        mutable item const *stack_key_item = nullptr;
+        mutable size_t stack_key = 0;
     protected:
         /// Indent the entry if it is contained in an item.
         bool _indent = true;
@@ -424,6 +433,14 @@ class inventory_column
                    std::vector< std::pair<inclusive_rectangle<point>, inventory_entry *>> &rect_entry_map );
 
         inventory_entry *add_entry( const inventory_entry &entry );
+        /**
+         * Between these, add_entry() finds duplicates and stacks through an
+         * index instead of comparing with every entry (O(N^2) for N items that
+         * don't stack). Only for loops where nothing but add_entry() changes
+         * this column; see display_stack_key.h. Nesting is not supported.
+         */
+        void begin_bulk_add();
+        void end_bulk_add();
         void move_entries_to( inventory_column &dest );
         void clear();
         void set_stack_favorite( inventory_entry &entry, bool favorite );
@@ -592,6 +609,10 @@ class inventory_column
         std::vector<cell_t> cells;
 
         std::optional<bool> indent_entries_override = std::nullopt;
+
+        struct add_index;
+        // set between begin_bulk_add() and end_bulk_add()
+        std::shared_ptr<add_index> bulk_index;
         /** @return Number of visible cells. */
         size_t visible_cells() const;
         void _get_entries( get_entries_t *res, entries_t const &ent,

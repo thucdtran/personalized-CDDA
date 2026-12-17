@@ -2695,7 +2695,7 @@ unsigned int cata_tiles::get_variant_seed( const tile_type &display_tile, TILE_C
             break;
         case TILE_CATEGORY::PORTRAIT:
         case TILE_CATEGORY::WEATHER:
-            seed = rng_bits(); // Doesn't need to be deterministic
+            seed = rng_cosmetic_bits(); // Doesn't need to be deterministic
             break;
         case TILE_CATEGORY::MONSTER:
             // FIXME: add persistent id to Creature type, instead of using monster pointer address

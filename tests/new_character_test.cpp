@@ -93,17 +93,14 @@ struct failure {
     std::string reason;
 };
 
-} // namespace
-
-namespace std
+// Only the profession orders failures, as before (newer libc++ rejects a
+// std::less specialization here).
+bool operator<( const failure &lhs, const failure &rhs )
 {
-template<>
-struct less<failure> {
-    bool operator()( const failure &lhs, const failure &rhs ) const {
-        return lhs.prof < rhs.prof;
-    }
-};
-} // namespace std
+    return lhs.prof < rhs.prof;
+}
+
+} // namespace
 
 // TODO: According to profiling (interrupt, backtrace, wait a few seconds, repeat) with a sample
 // size of 20, 70% of the time is due to the call to Character::set_mutation in try_set_traits.

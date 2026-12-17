@@ -1,6 +1,11 @@
 # Performance tooling (personal fork)
 
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
+Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
+Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
+Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
+Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how
@@ -14,6 +19,7 @@ they scale, and reproduce your slow moments.
 | **`attach-profile.sh`** | Which *functions* are slow? Flame graph of the running game | Linux |
 | **`stack-sample.sh`** | Where is it stuck right now? (gdb, no perf needed) | Linux/macOS |
 | **`[perf]` tests** | Scripted scenarios plus **complexity probes** (time ∝ N^k) | all |
+| **`[determinism]` test, `rng-trace-diff.sh`** | Does the same seed give the same world, turn for turn? Where does it first differ? ([DETERMINISM.md](DETERMINISM.md)) | all (script: Linux) |
 
 ## 0. Build for profiling
 
@@ -88,9 +94,10 @@ lines of `input.log`).
 Each key is delivered only when the game reaches the turn it was pressed on, so
 wall-clock-gated polling (activity interrupt checks, animations) doesn't
 desync the stream. The replay reports how many events ran at a different
-position or turn ("desyncs"). It isn't guaranteed bit-exact (some code uses
-wall-clock time or unseeded randomness), but it reliably puts the game back
-into the situation that was slow, which is what profiling needs.
+position or turn ("desyncs"). It isn't guaranteed bit-exact (some code still uses
+wall-clock time), but it reliably puts the game back into the situation that
+was slow, which is what profiling needs. See [DETERMINISM.md](DETERMINISM.md)
+for what was fixed and how to check reproducibility.
 
 Bundles contain your world save; they can be large.
 
@@ -108,7 +115,8 @@ The first records until Ctrl-C; the second records for 20 seconds. Output:
 `top-self.txt` (where CPU time is spent), `top-inclusive.txt` (which callers
 own it), `callers.txt`, `folded.txt`, and `flamegraph.svg` when
 [FlameGraph](https://github.com/brendangregg/FlameGraph) is available
-(`FLAMEGRAPH_DIR=...`). `folded.txt` also loads directly into
+(`FLAMEGRAPH_DIR=...`; `shorten-frames.pl` drops C++ argument and template
+lists first, and FlameGraph's `difffolded.pl` compares two runs). `folded.txt` also loads directly into
 <https://www.speedscope.app>.
 
 If attaching is refused: `sudo sysctl kernel.perf_event_paranoid=1`.
@@ -174,3 +182,214 @@ The item-processing fast paths (`src/item_processing_fastpath.h`) can be
 switched off for A/B timing with `CATA_NO_ITEM_FASTPATH=1`; with it set the
 original code runs. `tests/item_processing_equivalence_test.cpp` (normal tags
 `[item_processing]`) runs both and compares the results exactly.
+
+## 6. Save / autosave cost (`src/save_accel.*`)
+
+A save used to spend about 60% of its time in zstd (level 7) compressing
+overmaps and submap quads, one after another, and rewrote every loaded overmap
+even when nothing in it had changed. Now:
+
+- **Parallel compression.** Each overmap and quad is serialised on the main
+  thread as before; compressing the text (a pure function of text, dictionary
+  and level) runs on worker threads while the main thread serialises the next
+  one. All file operations then happen on the main thread in the original
+  order. Nothing reads game state off the main thread.
+- **Skip unchanged.** If an overmap's view or terrain text, or a quad's text,
+  hashes (XXH64) the same as what this session last wrote to or read from that
+  file, and the stored size still matches, the file is not rewritten. Submaps in
+  the reality bubble are rewritten anyway: their `turn_last_touched` changes
+  each turn.
+- **Cheaper JSON output.** `JsonOut::write( string_view )` writes unescaped
+  runs in one call; the item output archive takes member names as
+  `string_view`.
+
+Kill switches: `CATA_SAVE_NO_PARALLEL=1` and `CATA_SAVE_NO_SKIP=1`. With both set,
+the original code paths run (`mapbuffer::save_reference`, `overmap::save`).
+`CATA_SAVE_THREADS=N` sets how many threads compress, the main thread included
+(default: hardware threads, at most 16).
+
+The skip cache costs one hash map entry per quad file this session wrote or
+read and still has in memory (about 150-200 bytes: the path string plus the
+node), and two 16-byte values per loaded overmap. It is dropped with
+`MAPBUFFER.clear()` (world load/unload) and per quad when the quad leaves
+memory at a save; overmap entries live and die with their overmap.
+
+Equivalence (regular tests, `./tests/cata_test "save_accel_*"`):
+
+| test | checks |
+|---|---|
+| `save_accel_detached_compression_is_byte_identical` | zzip built from off-thread frames == zzip built by `add_file` (maps dictionary and none, empty to 300 kB, rewrites): same layout, same bytes everywhere a reader looks; byte-identical after compaction |
+| `save_accel_game_save_matches_reference` | whole `g->save()`: reference vs parallel with 1, 2 and 4 threads → every quad/overmap file identical (zzips: every readable byte); with skipping → every stored file has identical content; also after changing one tile |
+| `save_accel_cache_dropped_for_evicted_quads` | loading far-away submaps and saving leaves no cache entries behind |
+| `save_accel_game_save_matches_reference_uncompressed` | the same with world compression off (plain files, byte-identical) |
+| `save_accel_json_string_escaping_matches_reference` | new `JsonOut::write` vs the old per-character code on all bytes and 2000 random strings |
+| `save_accel_item_json_matches_previous_build` | item JSON for a fixed set of items == text captured from the build before the archive change |
+
+The one byte-level difference: when zstd compresses in place inside the zzip
+it can leave scratch bytes in the unused slack between the last entry and the
+footer. No reader looks there (the footer is found from the frame at the start
+of the file; entries by the offsets in the footer), and compaction drops it.
+With skipping on, a skipped file is not appended to again, so the zzip holds
+one copy of the entry instead of two; the content is the same.
+
+Measure: `./tests/cata_test "perf_save_cycle"` (turns pass between saves, so
+every bubble submap really changed; prints reference vs accelerated and the
+files written/skipped) and `perf_save_cost` (back-to-back saves, nothing
+changed in between). `CATA_PERF_SAVE_TOTALS=N` picks one item count.
+
+### NPCs crafting next to a stockpile (`tests/perf_npc_craft_cache_test.cpp`)
+
+```bash
+./tests/cata_test "perf_npc_craft_cache_scaling"
+```
+
+```bash
+CATA_NO_NPC_CRAFT_CACHE=1 ./tests/cata_test "perf_npc_craft_cache_scaling"
+```
+
+K follower NPCs (1, 2, 4, 8) craft a 10-day recipe that needs HAMMER and CUT from tools at
+the far end of an N-item pile (1k, 5k, 20k non-food items on 5×5 tiles). Three scenes: fed NPCs,
+hungry NPCs, and the avatar crafting with K idle NPC helpers. Each row gives ms per game turn
+(every NPC's `process_npc_turn`) and the wall time of the `make_craft` calls that started the
+crafts. `CATA_PERF_NPC_CRAFT_ONLY=N,K` and `CATA_PERF_NPC_CRAFT_SCENARIO=0|1|2` pick one case;
+`CATA_PERF_NPC_CRAFT_TRACE=1` prints each NPC's activity per turn.
+
+What it shows:
+- Steady crafting is cheap: 8 fed NPCs at 20k items cost about 1.1 ms per turn. It is O(N)
+  only through one-off work: each NPC's first multi-activity dispatch builds a crafting
+  inventory at the craft spot.
+- **Starting a craft** costs about 25-30 ms per NPC at 20k items (k ≈ 0.95): `craft_command::execute`
+  builds three crafting inventories (its own, the character's cached one, and one in
+  `create_in_progress_craft`) and walks every item for components and for each quality, four times
+  over (`can_make` and three `can_start_craft`). A `query_cache_scope` around those checks was
+  tried and measured; it gave no gain (building the type and quality indexes costs as much as the
+  early-stopping walks), so it is not in the code.
+- **Hungry, thirsty or cold NPCs** scan every item within 6 tiles on many turns
+  (`npc::find_nearby_food`, `find_nearby_warm_clothing`, `find_nearby_water_sources`), whatever
+  activity they are on. With lots of food in the pile the cost is `Character::will_eat`, run on
+  every food item in reach on every scan.
+
+Change (`src/npc_craft_cache.h`, kill switch `npc_craft_cache::enabled`, env
+`CATA_NO_NPC_CRAFT_CACHE=1`): the scans test the pure item filter (`fitting.accept`, or
+`get_warmth() > 0`) before building an `item_location` (a heap allocation each), skip the
+line-of-sight test on tiles with no accepted item and no vehicle (nothing there could be
+added), and the water scan tests terrain before sight. Same results, same order, no RNG involved
+(`map::sees` only fills its own memo cache).
+
+Food-heavy piles, same switch:
+- `item::has_vitamin` recomputes the food's default nutrients (`default_character_compute_effective_nutrients`,
+  through a static dummy NPC) on every call, and `will_eat` called it once per TOXIN vitamin and
+  once more for human flesh. `will_eat` now computes them once and answers each question from
+  them the way `has_vitamin` does.
+- `will_eat` looked every vitamin up by id (`v.first->type()`) on every call, while iterating the
+  map that holds the vitamin itself; it reads `v.second.type()` (the same object).
+- `find_nearby_food` rated each accepted food twice (`score_item`, then again for the result);
+  it rates once and tests the filter once per item.
+- `can_eat` and `will_eat` ask `Character::has_flag` (diet, parasite and humanitarian flags) for
+  every food, and `has_flag` walks traits, bionics, effects, body parts and martial arts buffs.
+  Nothing in the scan changes the NPC (every call in it is const), so `find_nearby_food` opens a
+  `npc_craft_cache::flag_memo_scope` that remembers that NPC's answers until the scan ends. Other
+  characters, and everything outside the scope, are unaffected.
+
+Not done, from the list of candidates:
+- `will_eat` builds message strings (and `tname()` for parasite food) that `find_nearby_food` never
+  reads. Profiled, they are a few percent: under `LOCALIZE=0` the `_()` calls are cheap and the
+  `tname()` only runs for parasite food. Not worth a second code path.
+- Grouping identical items (the same can of beans many times) and evaluating once per group: not
+  provable. `will_eat` and `rate_food` read rot, temperature (frozen), own flags, components,
+  poison, ownership and the parent pocket, and `stacks_with` does not compare all of them exactly.
+- Reusing one `find_nearby_food` result within a turn: in the extreme-need branch `address_needs`
+  calls it twice with the same filter, but in between it may try `consume_food_from_camp`,
+  `consume_food` and `consume_food_at` on adjacent food; proving that a failed attempt changes
+  nothing the scan reads is an audit of its own.
+
+Equivalence (regular tests, `./tests/cata_test "[npc_craft_cache]"`; it also runs the hidden probe):
+
+| test | checks |
+|---|---|
+| `npc_nearby_scans_match_original` | every scan (food any / food only / drink only, clothing, water) with the switch off and on, on a scene with food and clothing scattered in a pile, a wall hiding a pool and bread, water tiles and a shopping cart with food and a coat: identical lists (item, tile, address, score), same next random number |
+| `npc_craft_near_stockpile_matches_original` | 150 turns of 2-3 NPCs crafting next to a 600-item pile (fed; hungry with food, they walk to it and eat; hungry with 400 apples, bread and canned beans in the pile; hungry without food; components in the pile; avatar crafting with hungry helpers), switch off and on from the same seed: identical activities, positions, moves, inventories, pile, messages every 25 turns, and the same next random number |
+| `will_eat_matches_original_for_every_comestible` | `will_eat` on every comestible type in the game, switch off and on and inside a flag memo scope, for a plain NPC and NPCs that are paraimmune + saprovore, carnivore, and vegan + cannibal + nauseous: same success, same code, same message (over 300 types, over 20 refused each time) |
+| `character_flag_memo_is_scoped` | the memo answers only for its character, only while the scope is alive, and not at all with the switch off |
+
+Before/after, ms per game turn (mean of two alternating runs, 90 turns each):
+
+| scene | K | N=1k | N=5k | N=20k | k(N) |
+|---|---|---|---|---|---|
+| hungry NPCs, original | 1 | 0.244 | 0.344 | 0.548 | 0.27 |
+| hungry NPCs, now | 1 | 0.053 | 0.088 | 0.267 | 0.54 |
+| hungry NPCs, original | 8 | 2.29 | 3.49 | 5.33 | 0.28 |
+| hungry NPCs, now | 8 | 0.397 | 0.753 | 2.36 | 0.59 |
+| fed NPCs, original / now | 8 | 0.37 / 0.34 | 0.58 / 0.53 | 1.13 / 1.11 | 0.37 / 0.40 |
+| avatar + idle helpers, original / now | 8 | 0.23 / 0.25 | 0.23 / 0.26 | 0.24 / 0.23 | 0.0 |
+| start 8 crafts (`make_craft`), original / now | 8 | 13 / 13 ms | 58 / 55 ms | 187 / 184 ms | 0.9 |
+
+k(K) ≈ 1 everywhere: each NPC does its own work, nothing is shared. k(N) for hungry NPCs went
+up because the fixed part (line of sight on 169 tiles, twice) went away; what is left is the
+filter pass over the items. On `tests/perf_npc_crafting_test.cpp` (branch `claude/perf-benchmark`),
+whose pile is one sixth canned food, 8 hungry NPCs (`CATA_PERF_NPC_HUNGRY=1`, 120 turns, mean of
+8 alternating runs over two builds, 4 each with the switch off and on):
+
+| 8 hungry NPCs, food-heavy pile | N=1k | N=5k | N=20k | k(N) |
+|---|---|---|---|---|
+| original | 2.94 ms | 7.76 ms | 26.4 ms | 0.73 |
+| now | 1.87 ms | 4.59 ms | 14.6 ms | 0.68 |
+
+Single turns still reach 55 ms at 20k (72 ms before). What is left there (perf, 20k): the NPC's own
+effective nutrients for the stomach-volume check (`compute_effective_food_volume_ratio`) 17%,
+the one remaining default-nutrients computation per food 14%, the rest of `will_eat` 16%, the
+scan loop itself (filter, locations, sort) 22%, `may_take` 6%, `rate_food` 5%, `can_eat` 4%
+(was 11%), line of sight 4%.
+
+Remaining hotspots, with options (none done; each changes no behaviour if done right, but needs
+its own equivalence tests):
+- `Character::will_eat` on every food item in reach, every scan: two nutrient computations per
+  food (default and the NPC's own). An exact memo needs a key covering everything those read from
+  the item (type, flags, components, materials), per character state. Calling `will_eat` lazily in
+  score order does not work as is: `std::sort` is not stable, so the set must be filtered first to
+  keep the order of equal scores.
+- Craft start: the three crafting inventories in one `make_craft`, and the dispatch's own.
+  Sharing them across NPCs or turns needs a map-wide item generation counter. Items change in
+  place through references (charges, contents, rot) without any map call, so a counter that
+  catches every change is an audit of its own.
+- Fetch planning (`fetch_required_activity_actor`, see the benchmark branch): not looked at here.
+
+### Zone sorting in a large base (`tests/perf_zones_test.cpp`)
+
+```bash
+./tests/cata_test "perf_zone_sort_scaling"
+```
+
+```bash
+CATA_PERF_ZONE_LEGACY=1 ./tests/cata_test "perf_zone_sort_scaling"
+```
+
+```bash
+CATA_PERF_ZONE_DEBUG=1 CATA_PERF_ZONE_ONLY=20000,20,1 ./tests/cata_test "perf_zone_sort_scaling"
+```
+
+Builds a synthetic base (`tests/zone_base_fixture.*`): a 7×7 unsorted pile next
+to the avatar (who wears a backpack) and Z destination zones of 3×3 tiles
+(category zones plus `LOOT_CUSTOM` filters), then times the sort-loot activity.
+"scan" is the first dispatch (finding work); "per-turn" is the activity's time
+per player turn over `CATA_PERF_ZONE_TURNS` turns (default 40; walking is not
+timed). The unsortable variant leaves out the zones the pile could go to, so
+the scan has to look at every item.
+
+The first runs N = 1k–20k items at Z = 20 and Z = 10–50 at N = 5k. The second
+runs the same with the pre-change code paths (`src/zone_perf.h` kill switch) for
+before/after numbers. The third runs one configuration, printing each turn
+(N, Z, sortable 1/0), and is the one to profile.
+`zone_sort_equivalence_test.cpp` (not hidden) runs both code paths and compares
+every dispatch, the final item layout, messages and the next random roll.
+
+Item-list menus (`tests/perf_aim_test.cpp`): `./tests/cata_test "perf_aim_scaling"`
+times the advanced inventory manager (open a pane, re-sort, filter, move one
+item and refresh) on one tile, all nine tiles, a container and vehicle cargo,
+plus the container examine menu, the pickup menu and the `V` list, at 1k, 4k
+and 16k items that are identical, of 10 kinds, labelled (no two stack) or two
+interleaved variants. `CATA_PERF_AIM_NS=500,2000` changes the item counts,
+`CATA_PERF_AIM_SECTION=1|2|3` runs one group, and `CATA_PERF_AIM_REFERENCE=1`
+times the original code paths (the kill switches in `src/display_stack_key.h`
+and `item_tab_data::use_name_index` off) for before/after numbers from one
+binary. In the game, `CATA_NO_DISPLAY_STACK_KEY=1` turns the stacking key off.

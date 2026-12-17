@@ -1,0 +1,30 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_out
+{
+    float4 out_color [[color(0)]];
+};
+
+struct main0_in
+{
+    float4 v_vertex_color [[user(locn0)]];
+    float2 v_uv [[user(locn1)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> u_atlas [[texture(0)]], sampler u_atlasSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    float4 sample_color = u_atlas.sample(u_atlasSmplr, in.v_uv);
+    float3 rgb = sample_color.xyz;
+    float black = step((rgb.x + rgb.y) + rgb.z, 0.0);
+    float av = ((rgb.x + rgb.y) + rgb.z) / 3.0;
+    float result = fast::max(av * 0.625, 0.0039215688593685626983642578125);
+    float3 grayscale_rgb = mix(float3(result), rgb, float3(black));
+    float tint_strength = 1.0 - in.v_vertex_color.w;
+    out.out_color = float4(mix(grayscale_rgb, in.v_vertex_color.xyz, float3(tint_strength)), sample_color.w);
+    return out;
+}
+

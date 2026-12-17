@@ -30,20 +30,24 @@
 #include "craft_reservation.h"
 #include "creature.h"
 #include "debug.h"
+#include "display_stack_key.h"
 #include "effect.h" // for weed_msg
 #include "enum_bitset.h"
 #include "enums.h"
 #include "faction.h"
 #include "fault.h"
 #include "field_type.h"
+#include "fire_burn.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
 #include "game_constants.h"
+#include "hash_utils.h"
 #include "iexamine.h"
 #include "item_category.h"
 #include "item_factory.h"
 #include "item_group.h"
+#include "item_lookup_reference.h"
 #include "item_tname.h"
 #include "item_transformation.h"
 #include "item_wakeup.h"
@@ -58,6 +62,7 @@
 #include "map_selector.h"
 #include "mapdata.h"
 #include "martialarts.h"
+#include "math_parser_diag_value.h"
 #include "material.h"
 #include "messages.h"
 #include "monster.h"
@@ -67,6 +72,7 @@
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
+#include "pickup_fastpath.h"
 #include "pimpl.h"
 #include "pocket_type.h"
 #include "point.h"
@@ -855,6 +861,95 @@ bool _stacks_components( item const &lhs, item const &rhs, bool check_components
 
 } // namespace
 
+namespace
+{
+// item_vars that stacks_with() ignores; display_stack_key() must ignore the same ones.
+const std::set<std::string> &stacking_ignored_var_keys()
+{
+    static const std::set<std::string> ignore_keys = { "dirt", "shot_counter", "spawn_location", "ethereal", "last_act_by_char_id", "activity_var", "CAMERA_EXTENDED_PHOTOS_count", "CAMERA_MONSTER_PHOTOS_count", "EIPC_RECIPES_count" };
+    return ignore_keys;
+}
+
+// Hash of a var's value that equal values (operator== on diag_value) share.
+// Doubles compare with a tolerance, so their value is left out.
+size_t stacking_var_value_hash( const diag_value &v )
+{
+    size_t h = v.data.index();
+    if( const std::string *s = std::get_if<std::string>( &v.data ) ) {
+        cata::hash_combine( h, *s );
+    } else if( const diag_value::legacy_value *l = std::get_if<diag_value::legacy_value>( &v.data ) ) {
+        cata::hash_combine( h, l->val );
+    } else if( const tripoint_abs_ms *t = std::get_if<tripoint_abs_ms>( &v.data ) ) {
+        cata::hash_combine( h, t->x() );
+        cata::hash_combine( h, t->y() );
+        cata::hash_combine( h, t->z() );
+    } else if( const diag_array *a = std::get_if<diag_array>( &v.data ) ) {
+        cata::hash_combine( h, a->size() );
+    }
+    return h;
+}
+} // namespace
+
+namespace display_stacking
+{
+bool use_keys = std::getenv( "CATA_NO_DISPLAY_STACK_KEY" ) == nullptr;
+} // namespace display_stacking
+
+size_t item::display_stack_key() const
+{
+    // Every field here is one stacks_with() requires to be equal when called
+    // the way display_stacked_with() calls it (no category check, not
+    // combining liquids, imprecise damage and wetness, same type and variant).
+    // Keep the two in sync; display_stack_key_test checks it on a corpus.
+    size_t h = std::hash<const itype *>()( type );
+    cata::hash_combine( h, charges );
+    cata::hash_combine( h, is_favorite );
+    cata::hash_combine( h, damage_level() );
+    cata::hash_combine( h, degradation_ );
+    cata::hash_combine( h, burnt );
+    cata::hash_combine( h, active );
+    for( const flag_id &f : *item_tags ) {
+        cata::hash_combine( h, f );
+    }
+    // order-independent: item_vars is an unordered_map
+    size_t vars = 0;
+    const std::set<std::string> &ignored = stacking_ignored_var_keys();
+    for( const auto &[key, value] : *item_vars ) {
+        if( ignored.count( key ) ) {
+            continue;
+        }
+        size_t e = std::hash<std::string>()( key );
+        cata::hash_combine( e, stacking_var_value_hash( value ) );
+        vars += e;
+    }
+    cata::hash_combine( h, vars );
+    cata::hash_combine( h, corpse != nullptr );
+    if( corpse != nullptr ) {
+        cata::hash_combine( h, corpse->id );
+        cata::hash_combine( h, corpse_name );
+    }
+    // _stacks_variant
+    const bool variant = has_itype_variant();
+    cata::hash_combine( h, variant );
+    if( variant ) {
+        cata::hash_combine( h, itype_variant().id );
+    }
+    // imprecise wetness
+    cata::hash_combine( h, wetness > 0 );
+    // freshness bucket (_stacks_rot): items of one type stack only if both or
+    // neither go bad, and when they do, only within the same bucket
+    const bool bad = goes_bad();
+    cata::hash_combine( h, bad );
+    if( bad ) {
+        const std::pair<int, clipped_unit> fresh =
+            clipped_time( std::max( get_shelf_life() - get_rot(), 0_seconds ) );
+        cata::hash_combine( h, fresh.first );
+        cata::hash_combine( h, static_cast<int>( fresh.second ) );
+        cata::hash_combine( h, rotten() );
+    }
+    return h;
+}
+
 stacking_info item::stacks_with( const item &rhs, bool check_components, bool combine_liquid,
                                  bool check_cat, int depth, int maxdepth, bool precise ) const
 {
@@ -928,7 +1023,7 @@ stacking_info item::stacks_with( const item &rhs, bool check_components, bool co
     // Guns that differ only by dirt/shot_counter can still stack,
     // but other item_vars such as label/note will prevent stacking.
     // CAMERA_*_PHOTOS_count and EIPC_RECIPES_count are derived caches; not part of identity.
-    static const std::set<std::string> ignore_keys = { "dirt", "shot_counter", "spawn_location", "ethereal", "last_act_by_char_id", "activity_var", "CAMERA_EXTENDED_PHOTOS_count", "CAMERA_MONSTER_PHOTOS_count", "EIPC_RECIPES_count" };
+    const std::set<std::string> &ignore_keys = stacking_ignored_var_keys();
     bits.set( tname::segments::TRAITS, template_traits == rhs.template_traits );
     bits.set( tname::segments::VARS,
               both_empty_vars ||
@@ -1473,6 +1568,11 @@ void item::handle_pickup_ownership( Character &c )
 
 void item::on_pickup( Character &p )
 {
+    on_pickup( p, item_location::nowhere );
+}
+
+void item::on_pickup( Character &p, const item_location &self )
+{
     // Fake characters are used to determine pickup weight and volume
     if( p.is_fake() ) {
         return;
@@ -1485,7 +1585,12 @@ void item::on_pickup( Character &p )
     contents.on_pickup( p, this );
 
     p.flag_encumbrance();
-    p.on_item_acquire( item_location::form_loc_recursive( p, *this ) );
+    if( self && !pickup_fastpath::reference_path ) {
+        // Same location form_loc_recursive would build, without searching p's inventory.
+        p.on_item_acquire( self );
+    } else {
+        p.on_item_acquire( item_location::form_loc_recursive( p, *this ) );
+    }
 }
 
 void item::update_inherited_flags()
@@ -1995,6 +2100,57 @@ int item::price_no_contents( bool practical, std::optional<int> price_override )
     return price;
 }
 
+namespace item_lookup_reference
+{
+bool use_reference = false;
+} // namespace item_lookup_reference
+
+namespace
+{
+// Whether items of type `t` have a MOD pocket, the only place gunmods live.
+// An item's MOD pocket comes from its type's pocket list: Item_factory adds one
+// to every gun and tool, JSON may list one explicitly, and nothing else adds
+// MOD pockets later (pocket mods add CONTAINER pockets, gunmods magazine
+// wells). Answering true when unsure is always safe: it only means the full
+// search runs.
+bool type_has_mod_pocket( const itype &t )
+{
+    if( t.gun || t.tool ) {
+        return true;
+    }
+    for( const pocket_data &pd : t.pockets ) {
+        if( pd.type == pocket_type::MOD ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Weight of `charges` implicit linkages of type `link`, as
+// `item links( link ); links.charges = charges; links.weight()` computes it,
+// without constructing an item per call. A freshly built linkage item is the
+// same whatever the turn, so one prototype per linkage type stands in for it;
+// weight() reads nothing of it that differs between fresh copies but charges.
+// The prototypes point into item type data, so they are dropped whenever the
+// item factory reloads.
+units::mass linkage_weight( const itype_id &link, int charges )
+{
+    static std::unordered_map<itype_id, std::unique_ptr<item>> prototypes;
+    static generic_factory<itype>::Version prototypes_version;
+    generic_factory<itype> &factory = item_controller->get_generic_factory();
+    if( !factory.is_valid( prototypes_version ) ) {
+        prototypes.clear();
+        prototypes_version = factory.get_version();
+    }
+    std::unique_ptr<item> &proto = prototypes[link];
+    if( !proto ) {
+        proto = std::make_unique<item>( link );
+    }
+    proto->charges = charges;
+    return proto->weight();
+}
+} // namespace
+
 // TODO: MATERIALS add a density field to materials.json
 units::mass item::weight( bool include_contents, bool integral ) const
 {
@@ -2035,10 +2191,31 @@ units::mass item::weight( bool include_contents, bool integral ) const
         ret_mul *= 0.75;
     }
 
-    // if this is a gun apply all of its gunmods' weight multipliers
-    if( type->gun ) {
-        for( const item *mod : gunmods() ) {
-            ret_mul *= mod->type->gunmod->weight_multiplier;
+    // Gunmods only live in MOD pockets, so items whose type has none (most
+    // items) skip both the multiplier walk and the sawn-off searches below.
+    // The reference path walks the pockets three times, as it originally did.
+    const bool reference = item_lookup_reference::use_reference;
+    bool sawn_barrel = false;
+    bool sawn_stock = false;
+    if( reference ) {
+        // if this is a gun apply all of its gunmods' weight multipliers
+        if( type->gun ) {
+            for( const item *mod : gunmods() ) {
+                ret_mul *= mod->type->gunmod->weight_multiplier;
+            }
+        }
+        sawn_barrel = gunmod_find( itype_barrel_small ) != nullptr;
+        sawn_stock = gunmod_find( itype_stock_none ) != nullptr;
+    } else if( type_has_mod_pocket( *type ) ) {
+        const std::vector<const item *> mods = gunmods();
+        for( const item *mod : mods ) {
+            // if this is a gun apply all of its gunmods' weight multipliers
+            if( type->gun ) {
+                ret_mul *= mod->type->gunmod->weight_multiplier;
+            }
+            const itype_id &mod_id = mod->typeId();
+            sawn_barrel = sawn_barrel || mod_id == itype_barrel_small;
+            sawn_stock = sawn_stock || mod_id == itype_stock_none;
         }
     }
 
@@ -2081,13 +2258,17 @@ units::mass item::weight( bool include_contents, bool integral ) const
 
     // if this is an ammo belt add the weight of any implicitly contained linkages
     if( type->magazine && type->magazine->linkage ) {
-        item links( *type->magazine->linkage );
-        links.charges = ammo_remaining( );
-        ret += links.weight();
+        if( reference ) {
+            item links( *type->magazine->linkage );
+            links.charges = ammo_remaining( );
+            ret += links.weight();
+        } else {
+            ret += linkage_weight( *type->magazine->linkage, ammo_remaining() );
+        }
     }
 
     // reduce weight for sawn-off barrel capped to the apportioned weight of the barrel
-    if( gunmod_find( itype_barrel_small ) ) {
+    if( sawn_barrel ) {
         const units::volume b = type->gun->barrel_volume;
         const units::mass max_barrel_weight = units::from_gram( to_milliliter( b ) );
         const units::mass barrel_weight = units::from_gram( b.value() * type->weight.value() /
@@ -2096,7 +2277,7 @@ units::mass item::weight( bool include_contents, bool integral ) const
     }
 
     // reduce weight for sawn-off stock
-    if( gunmod_find( itype_stock_none ) ) {
+    if( sawn_stock ) {
         // Length taken from item::length(), height and width are "average" values
         const float stock_dimensions = 0.26f * 0.11f * 0.04f; // length * height * width = 0.00114 m3.
         // density of 'wood' material
@@ -2199,6 +2380,24 @@ units::volume item::collapsed_volume_delta() const
 units::volume item::corpse_volume( const mtype *corpse ) const
 {
     units::volume corpse_volume = corpse->volume;
+    // These flags are all in the hot set: if none of their bits is set, the
+    // item has none of them (has_flag would say no to each).
+    constexpr uint64_t size_flags = static_cast<uint64_t>( hot_flag_bit::QUARTERED ) |
+                                    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS ) |
+                                    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS_FAILED ) |
+                                    static_cast<uint64_t>( hot_flag_bit::GIBBED ) |
+                                    static_cast<uint64_t>( hot_flag_bit::SKINNED );
+    if( fire_fast_paths::enabled && ( combined_hot_flags() & size_flags ) == 0 ) {
+        // the rest of the function with every flag test false
+        if( corpse_volume > MAX_ITEM_VOLUME ) {
+            corpse_volume = MAX_ITEM_VOLUME;
+        }
+        if( corpse_volume > 0_ml ) {
+            return corpse_volume;
+        }
+        debugmsg( "invalid monster volume for corpse of %s", corpse->id.str() );
+        return 0_ml;
+    }
     if( has_flag( flag_QUARTERED ) ) {
         corpse_volume *= 0.25;
     }
@@ -3208,10 +3407,30 @@ const mtype *item::get_mtype() const
     return corpse;
 }
 
+// Option FOOD_NO_MATERIAL_DEFAULT_HEAT, cached by options_manager::update_options_cache().
+// A comestible's heat values are the average over its materials, so one that lists no
+// materials gets 0/0 = NaN; such food sits at its freezing point forever and redoes its
+// temperature update every time it is processed. When set, those foods use the
+// islot_comestible defaults (water-like values) instead. Off by default: original behaviour.
+bool food_no_material_default_heat = false;
+
+namespace
+{
+float comestible_heat( float value, float islot_comestible::*field )
+{
+    if( food_no_material_default_heat && std::isnan( value ) ) {
+        static const islot_comestible defaults{};
+        return defaults.*field;
+    }
+    return value;
+}
+} // namespace
+
 float item::get_specific_heat_liquid() const
 {
     if( is_comestible() ) {
-        return get_comestible()->specific_heat_liquid;
+        return comestible_heat( get_comestible()->specific_heat_liquid,
+                                &islot_comestible::specific_heat_liquid );
     }
     return made_of_types()[0]->specific_heat_liquid();
 }
@@ -3219,7 +3438,8 @@ float item::get_specific_heat_liquid() const
 float item::get_specific_heat_solid() const
 {
     if( is_comestible() ) {
-        return get_comestible()->specific_heat_solid;
+        return comestible_heat( get_comestible()->specific_heat_solid,
+                                &islot_comestible::specific_heat_solid );
     }
     return made_of_types()[0]->specific_heat_solid();
 }
@@ -3227,7 +3447,7 @@ float item::get_specific_heat_solid() const
 float item::get_latent_heat() const
 {
     if( is_comestible() ) {
-        return get_comestible()->latent_heat;
+        return comestible_heat( get_comestible()->latent_heat, &islot_comestible::latent_heat );
     }
     return made_of_types()[0]->latent_heat();
 }
@@ -3940,13 +4160,16 @@ void item::set_item_specific_energy( const units::specific_energy &new_specific_
     reset_temp_check();
 }
 
-units::specific_energy item::get_specific_energy_from_temperature( const units::temperature
-        &new_temperature ) const
+namespace
 {
-    const float specific_heat_liquid = get_specific_heat_liquid(); // J/g K
-    const float specific_heat_solid = get_specific_heat_solid(); // J/g K
-    const float latent_heat = get_latent_heat(); // J/g
-    const float freezing_temperature = units::to_kelvin( get_freeze_point() );
+// get_specific_energy_from_temperature()'s arithmetic, given the item's
+// thermal properties (shared with item::heat_up's fast path, so both give
+// bit-identical results)
+units::specific_energy specific_energy_at( const units::temperature &new_temperature,
+        const float specific_heat_liquid, const float specific_heat_solid, const float latent_heat,
+        const units::temperature &freeze_point )
+{
+    const float freezing_temperature = units::to_kelvin( freeze_point );
     // Energy that the item would have if it was completely solid at freezing temperature
     const float completely_frozen_energy = specific_heat_solid * freezing_temperature;
     // Energy that the item would have if it was completely liquid at freezing temperature
@@ -3960,6 +4183,14 @@ units::specific_energy item::get_specific_energy_from_temperature( const units::
                               ( units::to_kelvin( new_temperature ) - freezing_temperature );
     }
     return units::from_joule_per_gram( new_specific_energy );
+}
+} // namespace
+
+units::specific_energy item::get_specific_energy_from_temperature( const units::temperature
+        &new_temperature ) const
+{
+    return specific_energy_at( new_temperature, get_specific_heat_liquid(), get_specific_heat_solid(),
+                               get_latent_heat(), get_freeze_point() );
 }
 
 void item::set_item_temperature( units::temperature new_temperature )
@@ -4252,8 +4483,12 @@ void item::calc_temp( const units::temperature &temp, const float insulation,
     }
     const float mass = to_gram( weight() ); // g
 
-    // If item has negative energy set to environment temperature (it not been processed ever)
-    if( units::to_joule_per_gram( specific_energy ) < 0 ) {
+    // If item has negative energy set to environment temperature (it not been processed ever).
+    // Energy left NaN by a food without materials is reset the same way once its heat values
+    // are valid, only with FOOD_NO_MATERIAL_DEFAULT_HEAT on; with it off nothing changes here.
+    const float stored_energy = units::to_joule_per_gram( specific_energy );
+    if( stored_energy < 0 || ( food_no_material_default_heat && std::isnan( stored_energy ) &&
+                               !std::isnan( get_specific_heat_solid() ) ) ) {
         set_item_temperature( temp );
         return;
     }
@@ -4436,15 +4671,51 @@ float item::get_item_thermal_energy() const
 
 void item::heat_up()
 {
-    unset_flag( flag_COLD );
-    unset_flag( flag_FROZEN );
-    unset_flag( flag_SHREDDED );
+    if( !fire_fast_paths::enabled ) {
+        unset_flag( flag_COLD );
+        unset_flag( flag_FROZEN );
+        unset_flag( flag_SHREDDED );
+    } else {
+        // What the three unset_flag() calls do, with one prefix/suffix cache
+        // rebuild instead of three: each rebuild starts from scratch and reads
+        // only the item's flags, so only the last one decides the caches.
+        // (A burning corpse or food item is heated up every turn.)
+        for( const flag_id &f : {
+                 flag_COLD, flag_FROZEN, flag_SHREDDED
+             } ) {
+            item_tags.erase( f );
+            hot_flags_own &= ~hot_bit_for( f );
+        }
+        update_prefix_suffix_flags();
+        requires_tags_processing = true;
+    }
     set_flag( flag_HOT );
     current_phase = type->phase;
     // Set item temperature to 60 C (333.15 K, 122 F)
     // Also set the energy to match
     temperature = units::from_celsius( 60 );
-    specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
+    const std::map<material_id, int> &mats = made_of();
+    const cata::value_ptr<islot_comestible> &comest = get_comestible();
+    if( !fire_fast_paths::enabled ) {
+        specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
+    } else if( comest ) {
+        // the getters' comestible branch, without asking is_comestible() and
+        // get_comestible() four times each
+        specific_energy = specific_energy_at( units::from_celsius( 60 ),
+                                              comestible_heat( comest->specific_heat_liquid, &islot_comestible::specific_heat_liquid ),
+                                              comestible_heat( comest->specific_heat_solid, &islot_comestible::specific_heat_solid ),
+                                              comestible_heat( comest->latent_heat, &islot_comestible::latent_heat ),
+                                              units::from_celsius( comest->freeze_point ) );
+    } else if( mats.empty() ) {
+        specific_energy = get_specific_energy_from_temperature( units::from_celsius( 60 ) );
+    } else {
+        // The getters read the first of made_of_types(), a vector built from
+        // made_of() on each of four calls; read made_of()'s first material.
+        const material_type &mat = mats.begin()->first.obj();
+        specific_energy = specific_energy_at( units::from_celsius( 60 ), mat.specific_heat_liquid(),
+                                              mat.specific_heat_solid(), mat.latent_heat(),
+                                              units::from_celsius( mat.freeze_point() ) );
+    }
 
     reset_temp_check();
 }

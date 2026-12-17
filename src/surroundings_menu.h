@@ -98,10 +98,17 @@ class item_tab_data : public tab_data
         void priority_popup( bool high ) override;
         void set_filter_active( bool active ) const override;
 
+        // Kill switch: false finds names with the original linear search
+        // (kept as the reference for tests/display_stack_key_test.cpp).
+        static bool use_name_index;
+
     private:
         std::map<std::string, map_entity_stack<item>> items;
         void find_nearby_items( const Character &you, map &m );
-        void add_item_recursive( std::vector<std::string> &item_order, const item *it,
+        // item_order lists names in first-seen order; known holds the same
+        // names for lookup (std::find over item_order made the list O(N * names)).
+        void add_item_recursive( std::vector<std::string> &item_order,
+                                 std::unordered_set<std::string> &known, const item *it,
                                  const tripoint_rel_ms &relative_pos );
 };
 

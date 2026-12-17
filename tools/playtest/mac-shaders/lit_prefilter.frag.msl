@@ -1,0 +1,513 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#pragma clang diagnostic ignored "-Wmissing-braces"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+template<typename T, size_t Num>
+struct spvUnsafeArray
+{
+    T elements[Num ? Num : 1];
+    
+    thread T& operator [] (size_t pos) thread
+    {
+        return elements[pos];
+    }
+    constexpr const thread T& operator [] (size_t pos) const thread
+    {
+        return elements[pos];
+    }
+    
+    device T& operator [] (size_t pos) device
+    {
+        return elements[pos];
+    }
+    constexpr const device T& operator [] (size_t pos) const device
+    {
+        return elements[pos];
+    }
+    
+    constexpr const constant T& operator [] (size_t pos) const constant
+    {
+        return elements[pos];
+    }
+    
+    threadgroup T& operator [] (size_t pos) threadgroup
+    {
+        return elements[pos];
+    }
+    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup
+    {
+        return elements[pos];
+    }
+};
+
+struct lit_texel
+{
+    short valid;
+    float light;
+    float3 chroma;
+    short detail;
+    short barrier;
+};
+
+struct filter_result
+{
+    float light;
+    float3 chroma;
+    float in_sight;
+};
+
+struct lit_params
+{
+    int4 u_size;
+    int4 u_mode;
+    int4 u_flags;
+    float4 u_tone;
+    float4 u_custom_dark;
+    float4 u_custom_light;
+    float4 u_look;
+    int4 u_prefilter;
+    int4 u_prefilter_grid;
+};
+
+struct main0_out
+{
+    float4 out_color [[color(0)]];
+};
+
+struct main0_in
+{
+    float4 v_vertex_color [[user(locn0)]];
+};
+
+static inline __attribute__((always_inline))
+lit_texel fetch_light(thread const int2& cell, thread const int& level0, constant lit_params& _67, texture2d<float> u_light, sampler u_lightSmplr)
+{
+    lit_texel o;
+    o.valid = short(false);
+    o.light = 0.0;
+    o.chroma = float3(0.0);
+    o.detail = short(false);
+    o.barrier = short(false);
+    int top = level0 * _67.u_size.z;
+    bool _76 = cell.x < 0;
+    bool _86;
+    if (!_76)
+    {
+        _86 = cell.x >= _67.u_size.w;
+    }
+    else
+    {
+        _86 = _76;
+    }
+    bool _95;
+    if (!_86)
+    {
+        _95 = cell.y < top;
+    }
+    else
+    {
+        _95 = _86;
+    }
+    bool _106;
+    if (!_95)
+    {
+        _106 = cell.y >= (top + _67.u_size.z);
+    }
+    else
+    {
+        _106 = _95;
+    }
+    if (_106)
+    {
+        return o;
+    }
+    float4 t = u_light.read(uint2(cell), 0);
+    int flags = int((t.w * 255.0) + 0.5);
+    o.valid = short(true);
+    o.light = t.x;
+    o.chroma = float3(t.y, t.z, fast::max((1.0 - t.y) - t.z, 0.0));
+    o.detail = short((flags & _67.u_flags.x) != 0);
+    o.barrier = short((flags & _67.u_flags.y) != 0);
+    return o;
+}
+
+static inline __attribute__((always_inline))
+float bspline(thread float& x)
+{
+    x = abs(x);
+    if (x >= 2.0)
+    {
+        return 0.0;
+    }
+    if (x >= 1.0)
+    {
+        float a = 2.0 - x;
+        return ((a * a) * a) / 6.0;
+    }
+    return ((4.0 - ((6.0 * x) * x)) + (((3.0 * x) * x) * x)) / 6.0;
+}
+
+static inline __attribute__((always_inline))
+uint fetch_reach(thread const int2& cell, constant lit_params& _67, texture2d<float> u_light, sampler u_lightSmplr)
+{
+    uint4 b = uint4((u_light.read(uint2(int2(cell.x + _67.u_size.w, cell.y)), 0) * 255.0) + float4(0.5));
+    return ((b.x | (b.y << uint(8))) | (b.z << uint(16))) | (b.w << uint(24));
+}
+
+static inline __attribute__((always_inline))
+bool reaches(thread const uint& mask, thread const int2& d)
+{
+    return (mask & (1u << uint((((d.y + 2) * 5) + d.x) + 2))) != 0u;
+}
+
+static inline __attribute__((always_inline))
+filter_result filter_light(thread const int2& own, thread const int& level0, thread const float2& local, constant lit_params& _67, texture2d<float> u_light, sampler u_lightSmplr)
+{
+    int2 param = own;
+    int param_1 = level0;
+    lit_texel own_texel = fetch_light(param, param_1, _67, u_light, u_lightSmplr);
+    float2 st = (float2(own) + local) - float2(0.5);
+    int2 base = int2(floor(st));
+    float2 f = st - float2(base);
+    spvUnsafeArray<float, 4> wx;
+    spvUnsafeArray<float, 4> wy;
+    for (int k = 0; k < 4; k++)
+    {
+        float param_2 = st.x - float((base.x + k) - 1);
+        float _301 = bspline(param_2);
+        wx[k] = _301;
+        float param_3 = st.y - float((base.y + k) - 1);
+        float _315 = bspline(param_3);
+        wy[k] = _315;
+    }
+    int2 param_4 = base;
+    int param_5 = level0;
+    lit_texel c0 = fetch_light(param_4, param_5, _67, u_light, u_lightSmplr);
+    int2 param_6 = base + int2(1, 0);
+    int param_7 = level0;
+    lit_texel c1 = fetch_light(param_6, param_7, _67, u_light, u_lightSmplr);
+    int2 param_8 = base + int2(0, 1);
+    int param_9 = level0;
+    lit_texel c2 = fetch_light(param_8, param_9, _67, u_light, u_lightSmplr);
+    int2 param_10 = base + int2(1);
+    int param_11 = level0;
+    lit_texel c3 = fetch_light(param_10, param_11, _67, u_light, u_lightSmplr);
+    bool _359;
+    if (bool(c0.valid))
+    {
+        _359 = bool(c0.barrier) == bool(own_texel.barrier);
+    }
+    else
+    {
+        _359 = bool(c0.valid);
+    }
+    bool j0 = _359;
+    bool _370;
+    if (bool(c1.valid))
+    {
+        _370 = bool(c1.barrier) == bool(own_texel.barrier);
+    }
+    else
+    {
+        _370 = bool(c1.valid);
+    }
+    bool j1 = _370;
+    bool _381;
+    if (bool(c2.valid))
+    {
+        _381 = bool(c2.barrier) == bool(own_texel.barrier);
+    }
+    else
+    {
+        _381 = bool(c2.valid);
+    }
+    bool j2 = _381;
+    bool _392;
+    if (bool(c3.valid))
+    {
+        _392 = bool(c3.barrier) == bool(own_texel.barrier);
+    }
+    else
+    {
+        _392 = bool(c3.valid);
+    }
+    bool j3 = _392;
+    int own_k = (((own.y - base.y) * 2) + own.x) - base.x;
+    bool _409;
+    if (own_k == 0)
+    {
+        _409 = j1;
+    }
+    else
+    {
+        bool _416;
+        if (own_k == 1)
+        {
+            _416 = j0;
+        }
+        else
+        {
+            _416 = (own_k == 2) ? j3 : j2;
+        }
+        _409 = _416;
+    }
+    bool side_x = _409;
+    bool _431;
+    if (own_k == 0)
+    {
+        _431 = j2;
+    }
+    else
+    {
+        bool _438;
+        if (own_k == 1)
+        {
+            _438 = j3;
+        }
+        else
+        {
+            _438 = (own_k == 2) ? j0 : j1;
+        }
+        _431 = _438;
+    }
+    bool side_y = _431;
+    bool diagonal_ok = side_x || side_y;
+    bool _461;
+    if (j0)
+    {
+        _461 = (own_k != 3) || diagonal_ok;
+    }
+    else
+    {
+        _461 = j0;
+    }
+    j0 = _461;
+    bool _469;
+    if (j1)
+    {
+        _469 = (own_k != 2) || diagonal_ok;
+    }
+    else
+    {
+        _469 = j1;
+    }
+    j1 = _469;
+    bool _477;
+    if (j2)
+    {
+        _477 = (own_k != 1) || diagonal_ok;
+    }
+    else
+    {
+        _477 = j2;
+    }
+    j2 = _477;
+    bool _485;
+    if (j3)
+    {
+        _485 = (own_k != 0) || diagonal_ok;
+    }
+    else
+    {
+        _485 = j3;
+    }
+    j3 = _485;
+    uint _491;
+    if (j0 && bool(c0.detail))
+    {
+        int2 param_12 = base;
+        _491 = fetch_reach(param_12, _67, u_light, u_lightSmplr);
+    }
+    else
+    {
+        _491 = 0u;
+    }
+    uint m0 = _491;
+    uint _504;
+    if (j1 && bool(c1.detail))
+    {
+        int2 param_13 = base + int2(1, 0);
+        _504 = fetch_reach(param_13, _67, u_light, u_lightSmplr);
+    }
+    else
+    {
+        _504 = 0u;
+    }
+    uint m1 = _504;
+    uint _518;
+    if (j2 && bool(c2.detail))
+    {
+        int2 param_14 = base + int2(0, 1);
+        _518 = fetch_reach(param_14, _67, u_light, u_lightSmplr);
+    }
+    else
+    {
+        _518 = 0u;
+    }
+    uint m2 = _518;
+    uint _532;
+    if (j3 && bool(c3.detail))
+    {
+        int2 param_15 = base + int2(1);
+        _532 = fetch_reach(param_15, _67, u_light, u_lightSmplr);
+    }
+    else
+    {
+        _532 = 0u;
+    }
+    uint m3 = _532;
+    float4 a0 = float4(0.0);
+    float4 a1 = float4(0.0);
+    float4 a2 = float4(0.0);
+    float4 a3 = float4(0.0);
+    float w0 = 0.0;
+    float w1 = 0.0;
+    float w2 = 0.0;
+    float w3 = 0.0;
+    for (int j = -1; j <= 2; j++)
+    {
+        for (int i = -1; i <= 2; i++)
+        {
+            int2 param_16 = base + int2(i, j);
+            int param_17 = level0;
+            lit_texel t = fetch_light(param_16, param_17, _67, u_light, u_lightSmplr);
+            if (!bool(t.detail))
+            {
+                continue;
+            }
+            float w = wx[i + 1] * wy[j + 1];
+            float4 v = float4(t.light, t.chroma) * w;
+            int2 d = int2(i, j);
+            uint param_18 = m0;
+            int2 param_19 = d;
+            if (reaches(param_18, param_19))
+            {
+                a0 += v;
+                w0 += w;
+            }
+            uint param_20 = m1;
+            int2 param_21 = d - int2(1, 0);
+            if (reaches(param_20, param_21))
+            {
+                a1 += v;
+                w1 += w;
+            }
+            uint param_22 = m2;
+            int2 param_23 = d - int2(0, 1);
+            if (reaches(param_22, param_23))
+            {
+                a2 += v;
+                w2 += w;
+            }
+            uint param_24 = m3;
+            int2 param_25 = d - int2(1);
+            if (reaches(param_24, param_25))
+            {
+                a3 += v;
+                w3 += w;
+            }
+        }
+    }
+    float4 sum = float4(0.0);
+    float blend_weight = 0.0;
+    float sight_sum = 0.0;
+    float sight_weight = 0.0;
+    float b0 = (1.0 - f.x) * (1.0 - f.y);
+    float b1 = f.x * (1.0 - f.y);
+    float b2 = (1.0 - f.x) * f.y;
+    float b3 = f.x * f.y;
+    if (j0)
+    {
+        sight_weight += b0;
+        if (bool(c0.detail))
+        {
+            sight_sum += b0;
+            sum += ((a0 * b0) / float4(w0));
+            blend_weight += b0;
+        }
+    }
+    if (j1)
+    {
+        sight_weight += b1;
+        if (bool(c1.detail))
+        {
+            sight_sum += b1;
+            sum += ((a1 * b1) / float4(w1));
+            blend_weight += b1;
+        }
+    }
+    if (j2)
+    {
+        sight_weight += b2;
+        if (bool(c2.detail))
+        {
+            sight_sum += b2;
+            sum += ((a2 * b2) / float4(w2));
+            blend_weight += b2;
+        }
+    }
+    if (j3)
+    {
+        sight_weight += b3;
+        if (bool(c3.detail))
+        {
+            sight_sum += b3;
+            sum += ((a3 * b3) / float4(w3));
+            blend_weight += b3;
+        }
+    }
+    float _800;
+    if (blend_weight > 9.9999997473787516355514526367188e-05)
+    {
+        _800 = sum.x / blend_weight;
+    }
+    else
+    {
+        _800 = 0.0;
+    }
+    filter_result r;
+    r.light = _800;
+    float3 _812;
+    if (blend_weight > 9.9999997473787516355514526367188e-05)
+    {
+        _812 = sum.yzw / float3(blend_weight);
+    }
+    else
+    {
+        _812 = float3(0.3333333432674407958984375);
+    }
+    r.chroma = _812;
+    float _827;
+    if (sight_weight > 9.9999997473787516355514526367188e-05)
+    {
+        _827 = sight_sum / sight_weight;
+    }
+    else
+    {
+        _827 = 0.0;
+    }
+    r.in_sight = _827;
+    return r;
+}
+
+fragment main0_out main0(main0_in in [[stage_in]], constant lit_params& _67 [[buffer(0)]], texture2d<float> u_light [[texture(0)]], sampler u_lightSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    int2 t = int2(floor(in.v_vertex_color.xy));
+    int side = _67.u_prefilter_grid.x + 1;
+    int2 block = t / int2(side);
+    int2 sub = t - (block * int2(side));
+    int level0 = _67.u_prefilter.w + (block.y / _67.u_prefilter.z);
+    int2 own = int2(_67.u_prefilter.x + block.x, ((level0 * _67.u_size.z) + _67.u_prefilter.y) + (block.y % _67.u_prefilter.z));
+    int2 param = own;
+    int param_1 = level0;
+    float2 param_2 = float2(sub) / float2(float(_67.u_prefilter_grid.x));
+    filter_result r = filter_light(param, param_1, param_2, _67, u_light, u_lightSmplr);
+    out.out_color = float4(r.light, r.chroma.x, r.chroma.y, r.in_sight);
+    return out;
+}
+
