@@ -140,9 +140,21 @@ original code, so the cache and marks are as before.
   worker carry; messages; and the next random roll. All are identical old vs
   new, and the new path run again on the same seed matches as well.
 
-All three: 242 assertions pass. The existing `[crafting]`, `[zones]`,
-`[activities]`, `[construction]`, `[npc]`, `[camp]`, `[basecamp]` and `[fetch]`
-tests also pass (495 cases).
+All three: 242 assertions pass, alone and after the achievement tests in the
+same process. The existing `[crafting]`, `[zones]`, `[activities]`,
+`[construction]`, `[npc]`, `[camp]`, `[basecamp]` and `[fetch]` tests also pass
+(495 cases).
+
+Full suite: 2343 of 2350 cases pass. Excluding my own test (since fixed), these
+failures are unrelated:
+
+- `map_helpers_tests`, `reloadables` and `speed_description` failed before
+  these changes too.
+- `flood_fill_zone_equivalence` (creature vision zones) and
+  `npc_craft_cache_equivalence` pass alone; the other branch already has an
+  ordering fix for the latter.
+- `stats_tracker` reads past-game achievement files left in the test machine's
+  config directory.
 
 ## Numbers (old paths → new, `perf_zone_jobs`, ms)
 
