@@ -27,6 +27,7 @@
 #include "pickup_fastpath.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "rng.h"
 #include "string_formatter.h"
@@ -141,10 +142,13 @@ void pick_up_all_from_ground( avatar &u )
 // The scenario: nested and whitelisted containers, more items than invlets,
 // a user-assigned invlet, colliding invlets, copies, charges, liquids, and a
 // pickup from the ground of items that don't stack with what is carried.
-pickup_outcome run_scenario( bool reference_path, const std::string &auto_assign )
+pickup_outcome run_scenario( bool reference_path, const std::string &auto_assign,
+                             bool sum_cache = true )
 {
     restore_on_out_of_scope restore_path( pickup_fastpath::reference_path );
     pickup_fastpath::reference_path = reference_path;
+    restore_on_out_of_scope restore_cache( pocket_sum_cache::enabled );
+    pocket_sum_cache::enabled = sum_cache;
     override_option opt( "AUTO_INV_ASSIGN", auto_assign );
     rng_set_engine_seed( 4242 );
 
@@ -244,6 +248,12 @@ TEST_CASE( "pickup_fastpath_matches_reference", "[items][pickup][invlet]" )
         CAPTURE( auto_assign );
         const pickup_outcome ref = run_scenario( true, auto_assign );
         const pickup_outcome fast = run_scenario( false, auto_assign );
+        const pickup_outcome no_cache = run_scenario( false, auto_assign, false );
+        CHECK( no_cache.inventory == fast.inventory );
+        CHECK( no_cache.search_caches == fast.search_caches );
+        CHECK( no_cache.assigned == fast.assigned );
+        CHECK( no_cache.ground == fast.ground );
+        CHECK( no_cache.messages == fast.messages );
         // the scenario must exercise what it is meant to
         CHECK( ref.inventory.size() > 100 );
         CHECK( ref.search_caches.size() > 100 );

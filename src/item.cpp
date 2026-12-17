@@ -74,6 +74,7 @@
 #include "overmapbuffer.h"
 #include "pickup_fastpath.h"
 #include "pimpl.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "point.h"
 #include "proficiency.h"
@@ -1559,6 +1560,7 @@ void item::handle_pickup_ownership( Character &c )
             }
             if( !witnesses.empty() ) {
                 set_old_owner( get_owner() );
+                pocket_sum_cache::suspend no_sums;
                 witnesses[0]->witness_thievery( this );
             }
             set_owner( c );
