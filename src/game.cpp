@@ -1660,6 +1660,9 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
     map &here = get_map();
     const field_type_id fd_fire_int = fd_fire.id();
     const tripoint_range<tripoint_bub_ms> range = here.points_in_radius( location, 6 );
+    const bool ter_memo = item_processing_fastpath::heat_ter_memo;
+    ter_id memo_ter = ter_str_id::NULL_ID().id();
+    int memo_heat = memo_ter->heat_radiation;
     const tripoint_bub_ms &mn = range.min();
     const tripoint_bub_ms &mx = range.max();
     for( int z = mn.z(); z <= mx.z(); ++z ) {
@@ -1681,6 +1684,15 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
                     const int ffire = fire == nullptr ? 0 : fire->get_field_intensity();
                     if( ffire > 0 ) {
                         heat_intensity = ffire;
+                    } else if( ter_memo ) {
+                        // Neighbouring tiles nearly always share a terrain; the
+                        // terrain data can't change during this call.
+                        const ter_id t = sm->get_ter( l );
+                        if( t != memo_ter ) {
+                            memo_ter = t;
+                            memo_heat = t->heat_radiation;
+                        }
+                        heat_intensity = memo_heat;
                     } else {
                         heat_intensity = sm->get_ter( l )->heat_radiation;
                     }

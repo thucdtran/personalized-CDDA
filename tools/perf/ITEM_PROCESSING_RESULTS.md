@@ -43,3 +43,29 @@ update (once per 10 minutes each), so the heat scan isn't on their path.
   ~1 us per appliance per turn; superlinear (k~1.3) from cache misses.
 * Carried items: every carried item is processed every turn (recursive);
   ~25-60 ns per item, k~1.3.
+
+## The user's case: items on a large burning area
+
+`perf_item_processing_burning_block` (env `CATA_PERF_FIRE_SIDE`,
+`CATA_PERF_FOOD_PER_TILE`, `CATA_PERF_FIRE_TURNS`) reproduces the profile from
+the user's save: 60x60 burning tiles with 10 items each and a van with food.
+process_items is ~2-3% of the turn, and almost all of it is
+`get_heat_radiation` -> `map::sees` (line of sight to each burning tile
+within 6), and inside that `map::build_scene_caches`: the first sees() after
+process_fields changed the fires rebuilds the transparency cache. The fast
+heat scan above does not measurably help here (the tile scan is a small part).
+
+* The scene rebuild is not extra work caused by item processing: if
+  process_items didn't trigger it, the next sees() caller would. But
+  build_map_cache() then calls build_scene_caches() again in the same turn and
+  that second build also does real transparency work (about as much as the
+  first), although gdb shows no set_transparency_cache_dirty() call between
+  process_items and build_map_cache. Worth a look by whoever owns the scene and
+  lighting caches (`do_vehicle_caching` sets `outside_rewritten` on every
+  build, and `build_transparency_cache` then compares and marks submaps).
+* Skipping sees()'s LRU (a direct Bresenham walk) would be cheaper, but it is
+  not exactly equivalent: the LRU key is direction-free, so sees(A,B) can return
+  a cached answer for B->A, and Bresenham lines are not symmetric. In a
+  burning block full of items those reverse pairs do occur. Not done.
+* A/B timing of process_items in this scene swings 94-680 us/turn either way,
+  depending on whether the scene rebuild lands inside it.

@@ -1225,6 +1225,18 @@ static void process_vehicle_items( vehicle &cur_veh, int part )
 
 // Set CATA_NO_ITEM_FASTPATH=1 to run the original code paths (A/B timing).
 bool item_processing_fastpath::enabled = std::getenv( "CATA_NO_ITEM_FASTPATH" ) == nullptr;
+bool item_processing_fastpath::heat_ter_memo = std::getenv( "CATA_NO_HEAT_TER_MEMO" ) == nullptr;
+bool item_processing_fastpath::lazy_watertight = std::getenv( "CATA_NO_LAZY_WATERTIGHT" ) == nullptr;
+
+// Whether item processing needs to know if `it` sits in a watertight
+// container. item::process() only reads that flag in process_temperature_rot(),
+// for items that decay in air, which also needs a transform; for any other
+// item the value passed makes no difference.
+static bool watertight_matters( const item &it )
+{
+    return !( item_processing_fastpath::enabled && item_processing_fastpath::lazy_watertight ) ||
+           it.type->transform_into.has_value();
+}
 
 void map::process_items()
 {
@@ -1312,7 +1324,8 @@ void map::process_items_in_submap( submap &current_submap, const tripoint_rel_sm
         process_map_items( *this, items, active_item_ref.item_ref, active_item_ref.parent, map_location,
                            map_cursor( this, map_location ), active_item_ref.insulation(), flag,
                            spoil_multiplier * active_item_ref.spoil_multiplier(), furniture_is_sealed ||
-                           active_item_ref.has_watertight_container() );
+                           ( watertight_matters( *active_item_ref.item_ref ) &&
+                             active_item_ref.has_watertight_container() ) );
     }
 }
 
@@ -1424,7 +1437,7 @@ void map::process_items_in_vehicle( vehicle &cur_veh, submap &current_submap )
         bool in_tank = pt.info().has_flag( VPFLAG_FLUIDTANK );
         if( !process_map_items( *this, items, active_item_ref.item_ref, active_item_ref.parent, item_loc,
                                 item_cur, it_insulation, flag, active_item_ref.spoil_multiplier(), in_tank ||
-                                active_item_ref.has_watertight_container() ) ) {
+                                ( watertight_matters( target ) && active_item_ref.has_watertight_container() ) ) ) {
             // If the item was NOT destroyed, we can skip the remainder,
             // which handles fallout from the vehicle being damaged.
             continue;
