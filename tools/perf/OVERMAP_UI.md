@@ -97,7 +97,7 @@ What can grow, and whether it is freed:
 - `overmap_ui::generated_omts` (editor preview) is cleared on close.
 - `known_non_existing` gains one entry per overmap coordinate looked at with no file:
   tens of bytes each.
-- The tile resolution cache below is bounded by the game data: one entry per
+- The tile graphic cache below is bounded by the game data: one entry per
   (overmap terrain or vision id, rotation) drawn. It's dropped when the tileset or
   season changes.
 
@@ -116,23 +116,45 @@ frame is inside SDL itself. `SDL_RenderTexture` validates its texture through
 tile. Most of the rest is the tile id resolution for the ASCII fallback described
 above.
 
-## Change: overmap tile resolution cache (exact)
+## Change: overmap tile graphic cache (exact, tileset-only)
 
 `cata_tiles::om_resolve_cache_` (cata_tiles.h / cata_tiles.cpp, used by `draw_om` in
-sdltiles.cpp). While `draw_om` draws, an overmap terrain or vision level id that was
-resolved once (category, id, rotation → the tile found, or the ASCII fallback id and
-rotation, or "nothing, use unknown") skips the lookups and fallback next time and
-lands where they would. The resolution depends only on the id, category, rotation,
-tileset and season. The cache is checked against the bound tileset (`weak_ptr`) and
-the season at the start of each `draw_om`, and cleared when either changed. Ids with
-an intensity level or variant, other categories, and the "_transparent" occlusion
-lookup take the old path.
+sdltiles.cpp). For an overmap terrain or vision-level id it remembers which tile
+graphic the id draws with: the tile `find_tile_looks_like` found, or the ASCII fallback
+id and rotation, or "nothing, use unknown". The next tile with the same key skips the
+lookups and fallback and lands where they would.
 
-- Kill switch: **`CATA_NO_OM_TILE_CACHE=1`**.
-- Test: `draw_om_tile_cache_draws_what_the_lookups_draw` (`[tiles][overmap]`). ASCIITiles
-  at zoom 4, a revealed area, 3 frames (one scrolled, one repeat). It compares every
-  sprite id, light policy and anchor, in order, cached cold, cached warm and uncached.
-  The cache stops growing once a view has been drawn.
+- **What it depends on:** only the loaded tileset. The key is (id, category, rotation,
+  season), and the answer is a function of the key and the tileset's tables. No game
+  state (map, overmap, player, turn) is remembered. Season is part of the key, so a
+  season change looks up a different entry; nothing is invalidated by game time.
+- **Reset:** `cata_tiles::load_tileset` empties it whenever it publishes a tileset
+  (startup, reload, switching the overmap tileset in options, renderer recovery).
+  `draw_om` also checks the bound tileset (`weak_ptr`) every frame and empties the
+  cache on any mismatch. Its size is bounded by the game data: one entry per
+  (overmap id, rotation, season) drawn.
+- Ids with an intensity level or variant, other categories, and the "_transparent"
+  occlusion lookup take the old path.
+- Batch: **D** (you confirmed via the main session: "Allow tileset cache in D").
+
+### Switches
+
+| switch | read | flipping it mid-game |
+|---|---|---|
+| `CATA_NO_OM_TILE_CACHE=1` (kill switch) | once, at the first `draw_om` (`om_resolve_switches()` in cata_tiles.cpp) | safe at any frame boundary: with it off, nothing reads the cache; turning it back on is safe because entries are tileset-only. A registry setter can call `cata_tiles::set_om_resolve_cache_enabled()`, which also empties it |
+| `CATA_OM_TILE_CACHE_VERIFY=1` (verify) | same place, same time | safe at any time: every hit is resolved the slow way too and compared; a difference is a `debugmsg` and counted (`om_resolve_verify_failures()`). Tests use `set_om_resolve_verify()` |
+
+### Tests
+
+- `draw_om_tile_cache_draws_what_the_lookups_draw` (`[tiles][overmap]`): ASCIITiles at
+  zoom 4, a revealed area, 3 frames (one scrolled, one repeat). Every sprite id, light
+  policy and anchor, in order, is compared across uncached, cached cold, cached warm
+  and verify mode. The cache stops growing once a view has been drawn, and verify
+  mode finds no difference.
+- `draw_om_tile_cache_follows_a_tileset_switch` (`[tiles][overmap]`): ASCIITiles →
+  Larwick Overmap → ASCIITiles on the same context, as the options menu does. After
+  each load the cache is empty, and each tileset draws exactly what its own uncached
+  lookups draw (Larwick's frames differ from ASCII's, so the switch took effect).
 - Bench digest (`CATA_PERF_OM_DIGEST=1`), cache on vs off: `a5b57ce74b5d8acb` both
   (default scene, 8 frames), `e88eb4aa073e96c9` both (explored scene, 5 frames).
 
@@ -147,7 +169,11 @@ Fully explored view (`REVEAL=480 STEP=2 FRAMES=20`), ms per frame:
 | 3 | 824 | 660 | 842 | 675 | 877 | 719 |
 | **median** | **824** | **660** | **842** | **695** | **877** | **719** |
 
-**−20% p50 (−164 ms/frame).** The ranges don't overlap (off 775–832, on 657–681).
+Repeated on the final code (season in the key, verify mode, reset on load), same scene:
+off p50 807 / 799 / 801, on 674 / 690 / 654 (median 801 → 674, **−16%**); p95 off
+824 / 814 / 807, on 685 / 699 / 687; max off 847 / 852 / 850, on 729 / 757 / 714.
+
+First run: **−20% p50 (−164 ms/frame).** The ranges don't overlap (off 775–832, on 657–681).
 The text overmap in the same runs, which this change doesn't touch, spread 65–93 ms;
 that's the container's run-to-run noise.
 

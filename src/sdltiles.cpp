@@ -2352,18 +2352,27 @@ std::unique_ptr<cata_tiles> renderer_recovery_test_support::make_loaded_tiles(
     const std::string &tileset_id, const int zoom )
 {
     std::unique_ptr<cata_tiles> tiles = std::make_unique<cata_tiles>( renderer, geometry, ts_cache );
-    try {
-        tiles->load_tileset( tileset_id, /*precheck=*/false, /*force=*/true,
-                             /*pump_events=*/false, /*terrain=*/true );
-    } catch( const std::exception &err ) {
-        fprintf( stderr, "make_loaded_tiles: %s\n", err.what() );
+    if( !reload_tiles( *tiles, tileset_id, zoom ) ) {
         return nullptr;
     }
-    if( !tiles->tileset_ptr ) {
-        return nullptr;
-    }
-    tiles->set_draw_scale( zoom );
     return tiles;
+}
+
+bool renderer_recovery_test_support::reload_tiles( cata_tiles &tiles,
+        const std::string &tileset_id, const int zoom )
+{
+    try {
+        tiles.load_tileset( tileset_id, /*precheck=*/false, /*force=*/true,
+                            /*pump_events=*/false, /*terrain=*/true );
+    } catch( const std::exception &err ) {
+        fprintf( stderr, "reload_tiles: %s\n", err.what() );
+        return false;
+    }
+    if( !tiles.tileset_ptr || tiles.tileset_ptr->get_tileset_id() != tileset_id ) {
+        return false;
+    }
+    tiles.set_draw_scale( zoom );
+    return true;
 }
 
 void renderer_recovery_test_support::draw_test_map( cata_tiles &tiles,

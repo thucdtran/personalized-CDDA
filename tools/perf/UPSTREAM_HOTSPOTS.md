@@ -131,7 +131,7 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 - **Done:** see [OVERMAP_UI.md](OVERMAP_UI.md). Bench `perf_overmap_zoomed_out` (text
   overmap in every build, tiles `draw_om` with ASCIITiles at zoom 4 in TILES builds). There is no
   per-frame memory growth in the fork, only a one-time high-water mark of 64–80 MB. An exact
-  tile resolution cache gives −20% per explored frame (`CATA_NO_OM_TILE_CACHE=1`). Half the frame
+  tileset-only tile graphic cache gives −20% per explored frame (`CATA_NO_OM_TILE_CACHE=1`). Half the frame
   is one SDL call per tile; reducing that would change the view, which is left for you to decide.
 
 ### 6. Aiming cursor (`get_limb_score`)
