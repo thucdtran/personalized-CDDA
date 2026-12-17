@@ -9,6 +9,7 @@
 #include "item.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <functional>
 #include <list>
@@ -42,6 +43,7 @@
 #include "iuse_actor.h"
 #include "pocket_type.h"
 #include "ret_val.h"
+#include "stacking_fastpath.h"
 #include "type_id.h"
 #include "units.h"
 #include "value_ptr.h"
@@ -986,20 +988,39 @@ bool item::contents_only_one_type() const
     } ) );
 }
 
+namespace stacking_fastpath
+{
+bool enabled = std::getenv( "CATA_NO_STACKING_FASTPATH" ) == nullptr;
+bool deferred = std::getenv( "CATA_NO_AGGREGATE_FASTPATH" ) == nullptr;
+} // namespace stacking_fastpath
+
 namespace
 {
+// The last header->stacks_with( *it, ... ) result, so the category group can
+// reuse the type group's comparison of the same two items (same arguments).
+struct last_stacking {
+    const item *header = nullptr;
+    const item *it = nullptr;
+    stacking_info info;
+};
+
 template <class C>
 void _aggregate( C &container, typename C::key_type const &key, item const *it,
                  item::aggregate_t *&running_max, item::aggregate_t *&max_type, int depth,
-                 int maxdepth )
+                 int maxdepth, last_stacking &last )
 {
     auto const [iter, emplaced] = container.emplace( key, it );
     if( emplaced && running_max == nullptr ) {
         running_max = &iter->second;
         max_type = running_max;
     } else if( !emplaced ) {
-        iter->second.info.bits &=
-            iter->second.header->stacks_with( *it, false, false, true, depth, maxdepth ).bits;
+        const item *const header = iter->second.header;
+        if( !stacking_fastpath::enabled || last.header != header || last.it != it ) {
+            last.info = header->stacks_with( *it, false, false, true, depth, maxdepth );
+            last.header = header;
+            last.it = it;
+        }
+        iter->second.info.bits &= last.info.bits;
         ++iter->second.count;
 
         if constexpr( std::is_same_v<itype_id, typename C::key_type> ) {
@@ -1013,8 +1034,161 @@ void _aggregate( C &container, typename C::key_type const &key, item const *it,
 }
 } // namespace
 
+namespace
+{
+// An item whose stacks_with() calls change nothing (see stacking_fastpath::deferred):
+// it holds no items in any pocket, so no comparison reaches a nested item or an
+// e-file's memory. (A container-category item's category cache is written by
+// the get_category_of_contents() call both loops make for every item, before
+// any comparison; stacks_with() then only reads it.)
+bool aggregate_inert( const item &it )
+{
+    return it.get_contents().get_pockets( []( const item_pocket & pk ) {
+        return !pk.empty();
+    } ).empty();
+}
+
+bool aggregate_pocket( const item_pocket &pkt )
+{
+    return pkt.is_type( pocket_type::CONTAINER ) || pkt.is_type( pocket_type::E_FILE_STORAGE );
+}
+
+struct aggregate_member {
+    const item *it;
+    item_category_id cat;
+    bool type_ok;
+};
+
+struct aggregate_group {
+    const item *header = nullptr;
+    unsigned int count = 0;
+    bool by_type = false;
+};
+
+// The groups _aggregate() builds, counts and headers only.
+struct aggregate_groups {
+    std::unordered_map<itype_id, aggregate_group> types;
+    std::unordered_map<item_category_id, aggregate_group> cats;
+    aggregate_group *running_max = nullptr;
+    aggregate_group *max_type = nullptr;
+
+    void add( aggregate_group &g, bool emplaced, bool by_type, const item *it ) {
+        if( emplaced ) {
+            g.header = it;
+            g.count = 1;
+            g.by_type = by_type;
+            if( running_max == nullptr ) {
+                running_max = &g;
+                max_type = running_max;
+            }
+            return;
+        }
+        ++g.count;
+        if( by_type ) {
+            max_type = max_type->count < g.count ? &g : max_type;
+        }
+        running_max = running_max->count < g.count ? &g : running_max;
+    }
+
+    // the loop of item::aggregated_contents() without the comparisons
+    void count( std::vector<aggregate_member> &members, int depth, int maxdepth ) {
+        for( aggregate_member &m : members ) {
+            m.cat = m.it->get_category_of_contents( depth, maxdepth ).get_id();
+            m.type_ok = m.it->type->category_force != item_category_container ||
+                        m.cat == item_category_container;
+            if( m.type_ok ) {
+                auto [iter, emplaced] = types.try_emplace( m.it->typeId() );
+                add( iter->second, emplaced, true, m.it );
+            }
+            auto [iter, emplaced] = cats.try_emplace( m.cat );
+            add( iter->second, emplaced, false, m.it );
+        }
+    }
+};
+
+// The aggregate of the chosen group: its header compared with each later member,
+// in order, as _aggregate() does (a category group drops TYPE at each merge).
+item::aggregate_t chosen_aggregate( const std::vector<aggregate_member> &members,
+                                    const aggregate_group &chosen, bool set_type, int depth, int maxdepth )
+{
+    item::aggregate_t ret( chosen.header );
+    ret.count = chosen.count;
+    const item *header = chosen.header;
+    const itype_id &key_type = header->typeId();
+    item_category_id key_cat;
+    for( const aggregate_member &m : members ) {
+        if( m.it == header ) {
+            key_cat = m.cat;
+            break;
+        }
+    }
+    for( const aggregate_member &m : members ) {
+        if( m.it == header ) {
+            continue;
+        }
+        const bool in_group = chosen.by_type ? m.type_ok && m.it->typeId() == key_type :
+                              m.cat == key_cat;
+        if( !in_group ) {
+            continue;
+        }
+        ret.info.bits &= header->stacks_with( *m.it, false, false, true, depth, maxdepth ).bits;
+        if( !chosen.by_type ) {
+            ret.info.bits.reset( tname::segments::TYPE );
+        }
+    }
+    if( set_type ) {
+        ret.info.bits.set( tname::segments::TYPE );
+    }
+    return ret;
+}
+} // namespace
+
 item::aggregate_t item::aggregated_contents( int depth, int maxdepth ) const
 {
+    // The same groups, counts, headers and choice of group as the original loop
+    // below (which reads only counts and headers to choose), then stacks_with()
+    // for the members of the chosen group alone, in the same order. When an item
+    // is not inert the original runs.
+    if( stacking_fastpath::deferred ) {
+        std::vector<aggregate_member> members;
+        bool inert = true;
+        for( item_pocket const *pk : contents.get_pockets( aggregate_pocket ) ) {
+            if( pk->is_type( pocket_type::E_FILE_STORAGE ) && ( is_broken() || !is_browsed() ) ) {
+                continue;
+            }
+            for( item const *pkit : pk->all_items_top() ) {
+                if( !aggregate_inert( *pkit ) ) {
+                    inert = false;
+                    break;
+                }
+                members.push_back( { pkit, item_category_id(), false } );
+            }
+            if( !inert ) {
+                break;
+            }
+        }
+        if( inert ) {
+            aggregate_groups groups;
+            groups.count( members, depth, maxdepth );
+            if( groups.running_max == nullptr ) {
+                return {};
+            }
+            const unsigned int total = members.size();
+            unsigned int const cutoff_check =
+                total < 3 ? total - 1 : static_cast<int>( std::floor( total * 0.5 ) );
+            const aggregate_group &max_type = *groups.max_type;
+            const aggregate_group &running_max = *groups.running_max;
+            if( max_type.count > cutoff_check &&
+                max_type.header->type->category_force != item_category_container &&
+                max_type.header->cached_category.id == running_max.header->cached_category.id ) {
+                return chosen_aggregate( members, max_type, true, depth, maxdepth );
+            }
+            if( running_max.count > cutoff_check ) {
+                return chosen_aggregate( members, running_max, false, depth, maxdepth );
+            }
+            return {};
+        }
+    }
     constexpr double cutoff = 0.5;
 
     std::unordered_map<itype_id, aggregate_t> types;
@@ -1027,6 +1201,7 @@ item::aggregate_t item::aggregated_contents( int depth, int maxdepth ) const
     };
 
 
+    last_stacking last;
     for( item_pocket const *pk : contents.get_pockets( cont_and_soft ) ) {
         if( pk->is_type( pocket_type::E_FILE_STORAGE ) && ( is_broken() || !is_browsed() ) ) {
             continue;
@@ -1037,9 +1212,9 @@ item::aggregate_t item::aggregated_contents( int depth, int maxdepth ) const
             bool const type_ok = pkit->type->category_force != item_category_container ||
                                  cat == item_category_container;
             if( type_ok ) {
-                _aggregate( types, pkit->typeId(), pkit, running_max, max_type, depth, maxdepth );
+                _aggregate( types, pkit->typeId(), pkit, running_max, max_type, depth, maxdepth, last );
             }
-            _aggregate( cats, cat, pkit, running_max, max_type, depth, maxdepth );
+            _aggregate( cats, cat, pkit, running_max, max_type, depth, maxdepth, last );
         }
     }
     if( running_max == nullptr ) {

@@ -12,6 +12,8 @@ void clear_fields( int zlevel );
 void clear_items( int zlevel );
 void clear_zones();
 void clear_reservations();
+// Cancel scheduled item wakeups whose items no longer exist (after a test wiped them).
+void drop_stale_wakeups();
 void clear_basecamps();
 void clear_map( int zmin = -2, int zmax = 0 );
 void clear_map_without_vision( int zmin = -2, int zmax = 0 );

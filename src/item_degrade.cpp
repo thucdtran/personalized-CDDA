@@ -1254,6 +1254,11 @@ void clear_burn_simulation_cache()
     ++item_fire_key_epoch;
 }
 
+bool burn_simulation_cache_is_enabled()
+{
+    return burn_simulation_cache_enabled;
+}
+
 void set_burn_simulation_cache_enabled( const bool enabled )
 {
     burn_simulation_cache_enabled = enabled;

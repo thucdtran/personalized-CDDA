@@ -78,6 +78,7 @@ class dimension_world
         static void finalize_all();
         static const std::vector<dimension_world> &get_all();
         static void load_dimensions( const JsonObject &jo, const std::string &src );
+        static void reset();
 };
 
 class dimension_region_layout_generator
@@ -194,4 +195,5 @@ class dimension_region_layout
 
         void load( const JsonObject &jo, const std::string_view &src );
         static void load_dimension_regions( const JsonObject &jo, const std::string &src );
+        static void reset();
 };

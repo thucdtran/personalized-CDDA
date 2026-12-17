@@ -89,6 +89,11 @@ static int &thread_override()
     return n;
 }
 
+int thread_setting()
+{
+    return thread_override();
+}
+
 int threads()
 {
     if( thread_override() > 0 ) {

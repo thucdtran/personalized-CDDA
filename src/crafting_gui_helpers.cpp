@@ -856,6 +856,43 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
     return filtered_recipes;
 }
 
+bool &crafting_session_caches::estimate_cache_enabled()
+{
+    static bool on = std::getenv( "CATA_NO_CRAFT_ESTIMATE_CACHE" ) == nullptr;
+    return on;
+}
+
+int64_t crafting_session_caches::expected_time_to_craft( const Character &crafter,
+        const recipe &r, int batch_size )
+{
+    if( !estimate_cache_enabled() ) {
+        return crafter.expected_time_to_craft( r, batch_size );
+    }
+    const auto key = std::make_tuple( &crafter, &r, batch_size );
+    const auto found = expected_moves.find( key );
+    if( found != expected_moves.end() ) {
+        return found->second;
+    }
+    const int64_t moves = crafter.expected_time_to_craft( r, batch_size );
+    expected_moves.emplace( key, moves );
+    return moves;
+}
+
+float crafting_session_caches::recipe_success_chance( const Character &crafter, const recipe &r )
+{
+    if( !estimate_cache_enabled() ) {
+        return crafter.recipe_success_chance( r );
+    }
+    const auto key = std::make_pair( &crafter, &r );
+    const auto found = success_chances.find( key );
+    if( found != success_chances.end() ) {
+        return found->second;
+    }
+    const float chance = crafter.recipe_success_chance( r );
+    success_chances.emplace( key, chance );
+    return chance;
+}
+
 bool &recipe_filter_memo::enabled()
 {
     static bool on = std::getenv( "CATA_NO_INCREMENTAL_RECIPE_FILTER" ) == nullptr;
@@ -1206,11 +1243,12 @@ std::vector<iteminfo> recipe_result_info( const recipe &rec, Character &crafter,
 // crafting inventory does not change while the menu is open.  It used to be rebuilt
 // for every list and every expanded nested group.  CATA_NO_SORT_CONTEXT_CACHE=1
 // rebuilds it every time, as before.
+bool sort_context_cache_enabled = std::getenv( "CATA_NO_SORT_CONTEXT_CACHE" ) == nullptr;
+
 static const crafting_cost_context &session_sort_context( const Character &crafter,
         crafting_session_caches &session )
 {
-    static const bool cached = std::getenv( "CATA_NO_SORT_CONTEXT_CACHE" ) == nullptr;
-    if( !cached ) {
+    if( !sort_context_cache_enabled ) {
         session.sort_contexts.erase( &crafter );
     }
     auto found = session.sort_contexts.find( &crafter );

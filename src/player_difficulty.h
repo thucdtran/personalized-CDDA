@@ -61,6 +61,10 @@ class player_difficulty
         static void npc_from_avatar( const avatar &u, npc &dummy );
 
         npc average;
+        // Set when the game data is unloaded: `average` refers to that data (its
+        // profession, body parts...) and is made again before the next use.
+        static bool average_is_stale;
+        void make_average();
 
         std::map<rating_category, OP_level> ratings;
 
@@ -72,7 +76,15 @@ class player_difficulty
 
         static player_difficulty &getInstance() {
             static player_difficulty instance;
+            if( average_is_stale ) {
+                instance.make_average();
+            }
             return instance;
+        }
+
+        /** The game data is being unloaded (DynamicDataLoader::unload_data). */
+        static void data_unloaded() {
+            average_is_stale = true;
         }
 
         std::map<rating_category, OP_level> get_ratings() const;

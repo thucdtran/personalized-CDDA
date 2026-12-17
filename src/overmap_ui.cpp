@@ -1321,6 +1321,11 @@ static void draw_ascii( const catacurses::window &w, overmap_draw_data_t &data )
 tiles_redraw_info redraw_info;
 #endif
 
+void draw_ascii_for_bench( const catacurses::window &w, overmap_draw_data_t &data )
+{
+    draw_ascii( w, data );
+}
+
 static void draw( overmap_draw_data_t &data )
 {
     cata_assert( static_cast<bool>( data.ui ) );

@@ -23,8 +23,7 @@ struct WORLD;
  * is not used, game::setup() loads normally (which first unloads it).
  *
  * One extra thread, alive only while the main menu is open.
- * Off by default for now (a race with the character creator); on with
- * CATA_BG_LOAD=1. Always off with CATA_NO_BG_LOAD=1, for --record/--replay, and in tests.
+ * Off with CATA_NO_BG_LOAD=1, for --record/--replay, and in tests.
  */
 namespace background_load
 {

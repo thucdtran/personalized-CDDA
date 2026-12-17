@@ -22,6 +22,11 @@ bool string_id<profession_group>::is_valid() const
     return profession_group_factory.is_valid( *this );
 }
 
+void profession_group::reset()
+{
+    profession_group_factory.reset();
+}
+
 void profession_group::load_profession_group( const JsonObject &jo, const std::string &src )
 {
     profession_group_factory.load( jo, src );

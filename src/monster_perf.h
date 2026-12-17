@@ -32,6 +32,8 @@ enum class fast : int {
     num
 };
 bool on( fast f );
+// the path's own switch, whatever reference_paths says
+bool path_enabled( fast f );
 void set( fast f, bool enabled );
 const char *name( fast f );
 
