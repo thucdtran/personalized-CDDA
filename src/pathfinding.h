@@ -210,4 +210,18 @@ std::vector<tripoint_bub_ms> route_with_grab(
     const pathfinding_target &target,
     const std::function<bool( const tripoint_bub_ms & )> &avoid = {} );
 
+// NPC routes: one avoid answer per tile per search (tools/perf/NPC_AI.md).
+// map::route() tests its avoid callback before it looks at the closed set, so
+// one search asks about the same tile once per neighbour that expands it, up
+// to 8 times. For an NPC the answer can't change during a search: route() is
+// const, nothing moves while it runs, and npc::path_avoids() only reads the
+// map, the NPC, the avatar's position and the creature tracker (door checks
+// run with check_only) and draws no random numbers.
+// |avoid| wrapped so each tile's answer is computed once for as long as the
+// returned function lives; |avoid| itself when npc_ai_perf::memo_avoid is
+// off. Use it only for the length of searches over an unchanging map, with a
+// pure avoid test.
+std::function<bool( const tripoint_bub_ms & )> memoized_avoid(
+    std::function<bool( const tripoint_bub_ms & )> avoid );
+
 #endif // CATA_SRC_PATHFINDING_H
