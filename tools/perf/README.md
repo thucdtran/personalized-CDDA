@@ -3,6 +3,7 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Cached pocket weights (exact, with invalidation), why and numbers: [ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md).
 Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
 macOS release builds use -O3, not upstream's -Os (10-23% faster turns on Apple silicon): [MAC_OPTLEVEL.md](MAC_OPTLEVEL.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).

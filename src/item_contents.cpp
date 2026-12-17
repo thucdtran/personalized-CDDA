@@ -617,10 +617,23 @@ bool pocket_favorite_callback::key( const input_context &ctxt, const input_event
 
 item_contents::item_contents( const std::vector<pocket_data> &pockets )
 {
-
+    // a new object: no weight epoch bump needed
     for( const pocket_data &data : pockets ) {
-        contents.emplace_back( &data );
+        contents.untracked().emplace_back( &data );
     }
+}
+
+void item_contents::reset_untracked( const std::vector<pocket_data> &pockets )
+{
+    // *this = item_contents( pockets ), for an item under construction
+    contents.untracked().clear();
+    for( const pocket_data &data : pockets ) {
+        contents.untracked().emplace_back( &data );
+    }
+    additional_pockets.untracked().clear();
+    additional_pockets_volume = 0_ml;
+    additional_pockets_effective_volume = 0_ml;
+    additional_pockets_space_used = 0;
 }
 
 bool item_contents::empty_with_no_mods() const

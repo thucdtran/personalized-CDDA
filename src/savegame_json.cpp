@@ -3274,8 +3274,9 @@ void item::io( Archive &archive )
     }
 
     // normalize legacy saves to always have charges >= 0
-    archive.io( "charges", charges, 0 );
-    charges = std::max( charges, 0 );
+    int charges_io = charges;
+    archive.io( "charges", charges_io, 0 );
+    charges = std::max( charges_io, 0 );
 
     archive.io( "energy", energy, 0_mJ );
 
@@ -3630,6 +3631,8 @@ void item::deserialize( const JsonObject &data )
         }
     }
     update_inherited_flags();
+    // everything item::weight() reads may have changed
+    item_weight_epoch::bump();
 }
 
 void item::serialize( JsonOut &json ) const

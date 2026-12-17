@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -784,10 +786,11 @@ int item_pocket::remaining_capacity_for_item( const item &it ) const
 {
     if( it.count_by_charges() ) {
         item it_copy = it;
-        it_copy.charges = 1;
+        // a scratch copy in no container: no epoch bump needed
+        it_copy.charges.set_untracked( 1 );
         if( can_contain( it_copy ).success() ) {
             return std::min( {
-                it.charges,
+                static_cast<int>( it.charges ),
                 charges_per_remaining_volume( it ),
                 charges_per_remaining_weight( it )
             } );
@@ -824,7 +827,84 @@ units::volume item_pocket::item_size_modifier() const
     return std::max( 0_ml, total_vol );
 }
 
+namespace item_weight_epoch
+{
+static bool &cache_enabled_flag()
+{
+    // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
+    static bool enabled = []() {
+        const char *env = std::getenv( "CATA_ITEM_WEIGHT_CACHE" );
+        return !( env != nullptr && std::string_view( env ) == "0" );
+    }
+    ();
+    return enabled;
+}
+
+bool cache_enabled()
+{
+    return cache_enabled_flag();
+}
+
+void set_cache_enabled( const bool enabled )
+{
+    cache_enabled_flag() = enabled;
+    bump();
+}
+
+static bool &cache_verify_flag()
+{
+    // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
+    static bool verify = []() {
+        const char *env = std::getenv( "CATA_ITEM_WEIGHT_CACHE_VERIFY" );
+        return env != nullptr && std::string_view( env ) == "1";
+    }
+    ();
+    return verify;
+}
+
+bool cache_verify()
+{
+    return cache_verify_flag();
+}
+
+void set_cache_verify( const bool verify )
+{
+    cache_verify_flag() = verify;
+}
+} // namespace item_weight_epoch
+
+// Cached while nothing item::weight() reads has changed anywhere since (see
+// src/item_weight_epoch.h). The sum is recomputed in the same order as the
+// uncached one: it accumulates float-valued terms, so it is order-dependent
+// and is never updated incrementally.
 units::mass item_pocket::item_weight_modifier() const
+{
+    if( !item_weight_epoch::cache_enabled() ) {
+        return item_weight_modifier_uncached();
+    }
+    const uint64_t epoch = item_weight_epoch::value;
+    if( cached_weight_modifier_stamp == epoch ) {
+        if( item_weight_epoch::cache_verify() ) {
+            const units::mass fresh = item_weight_modifier_uncached();
+            if( fresh != cached_weight_modifier ) {
+                debugmsg( "cached item_weight_modifier %d mg != %d mg recomputed",
+                          static_cast<int>( to_milligram( cached_weight_modifier ) ),
+                          static_cast<int>( to_milligram( fresh ) ) );
+            }
+        }
+        return cached_weight_modifier;
+    }
+    const units::mass ret = item_weight_modifier_uncached();
+    // only stamp if computing it changed nothing (it can't, but a const path
+    // reaching a non-const accessor would bump)
+    if( item_weight_epoch::value == epoch ) {
+        cached_weight_modifier = ret;
+        cached_weight_modifier_stamp = epoch;
+    }
+    return ret;
+}
+
+units::mass item_pocket::item_weight_modifier_uncached() const
 {
     units::mass total_mass = 0_gram;
     if( item_lookup_reference::use_reference ) {
@@ -1987,7 +2067,8 @@ bool item_pocket::remove_internal( const std::function<bool( item & )> &filter,
     contents_change sums_change;
     for( auto it = contents.begin(); it != contents.end(); ) {
         if( filter( *it ) ) {
-            res.splice( res.end(), contents, it++ );
+            item_weight_epoch::bump();
+            res.splice( res.end(), contents.untracked(), it++ );
             if( --count == 0 ) {
                 return true;
             }
@@ -2396,12 +2477,27 @@ const pocket_data *item_pocket::get_pocket_data() const
 
 void item_pocket::add( const item &it, item **ret )
 {
-    contents.push_back( it );
-    note_appended( std::prev( contents.end() ) );
+    // incremental cached-weight update as in insert_item()
+    const uint64_t epoch_before = item_weight_epoch::value;
+    const bool sum_current = item_weight_epoch::cache_enabled() &&
+                             cached_contains_weight_stamp == epoch_before;
+    item_weight_epoch::bump();
+    const uint64_t epoch_inserted = item_weight_epoch::value;
+    contents.untracked().push_back( it );
+    item *added = &contents.untracked().back();
+    note_appended( std::prev( contents.untracked().end() ) );
     if( ret == nullptr ) {
         restack();
     } else {
-        *ret = restack( &contents.back() );
+        *ret = restack( added );
+    }
+    // restack() bumps the epoch if it merged anything (then `added` is gone)
+    if( sum_current && item_weight_epoch::value == epoch_inserted ) {
+        const units::mass w = added->weight();
+        if( item_weight_epoch::value == epoch_inserted ) {
+            cached_contains_weight += w;
+            cached_contains_weight_stamp = epoch_inserted;
+        }
     }
     if( bulk_fill_volume ) {
         *bulk_fill_volume += it.volume();
@@ -2481,7 +2577,7 @@ int item_pocket::fill_with( const item &contained, Character &guy, int amount,
     return num_contained;
 }
 
-std::list<item> &item_pocket::edit_contents()
+weight_tracked<std::list<item>> &item_pocket::edit_contents()
 {
     contents_change sums_change;
     return contents;
@@ -2496,17 +2592,34 @@ ret_val<item *> item_pocket::insert_item( const item &it,
         return ret_val<item *>::make_failure( nullptr, containable.str() );
     }
 
+    // If the cached contents weight is current, the insertion is the only
+    // change to this pocket: add the new item's weight instead of re-weighing
+    // everything (filling a pocket item by item was O(n^2) in weight() calls).
+    // The sum is of int64 masses, so the order doesn't matter. Not done when
+    // restacking runs, which may merge the item into another stack.
+    const uint64_t epoch_before = item_weight_epoch::value;
+    const bool sum_current = item_weight_epoch::cache_enabled() &&
+                             cached_contains_weight_stamp == epoch_before;
+    item_weight_epoch::bump();
+    const uint64_t epoch_inserted = item_weight_epoch::value;
     item *inserted = nullptr;
     pocket_sum_cache::invalidate_all();
     if( !into_bottom ) {
-        contents.push_front( it );
-        inserted = &contents.front();
+        contents.untracked().push_front( it );
+        inserted = &contents.untracked().front();
     } else {
-        contents.push_back( it );
-        inserted = &contents.back();
+        contents.untracked().push_back( it );
+        inserted = &contents.untracked().back();
     }
     if( restack_charges && it.count_by_charges() ) {
         inserted = restack( inserted );
+    }
+    if( sum_current && item_weight_epoch::value == epoch_inserted ) {
+        const units::mass added = inserted->weight();
+        if( item_weight_epoch::value == epoch_inserted ) {
+            cached_contains_weight += added;
+            cached_contains_weight_stamp = epoch_inserted;
+        }
     }
     if( bulk_fill_volume ) {
         // restack conserves total volume/weight, so the inserted item's own
@@ -2636,6 +2749,31 @@ units::mass item_pocket::contains_weight() const
     if( const contents_sums *sums = cached_sums() ) {
         return sums->weight;
     }
+    if( !item_weight_epoch::cache_enabled() ) {
+        return contains_weight_uncached();
+    }
+    const uint64_t epoch = item_weight_epoch::value;
+    if( cached_contains_weight_stamp == epoch ) {
+        if( item_weight_epoch::cache_verify() ) {
+            const units::mass fresh = contains_weight_uncached();
+            if( fresh != cached_contains_weight ) {
+                debugmsg( "cached contains_weight %d mg != %d mg recomputed",
+                          static_cast<int>( to_milligram( cached_contains_weight ) ),
+                          static_cast<int>( to_milligram( fresh ) ) );
+            }
+        }
+        return cached_contains_weight;
+    }
+    const units::mass ret = contains_weight_uncached();
+    if( item_weight_epoch::value == epoch ) {
+        cached_contains_weight = ret;
+        cached_contains_weight_stamp = epoch;
+    }
+    return ret;
+}
+
+units::mass item_pocket::contains_weight_uncached() const
+{
     units::mass weight = 0_gram;
     for( const item &it : contents ) {
         weight += it.weight();

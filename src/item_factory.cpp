@@ -4842,6 +4842,8 @@ void Item_factory::reset()
 
 void Item_factory::clear()
 {
+    // cached pocket weights were computed from the old item types
+    item_weight_epoch::bump();
     clear_type_tname_cache();
     m_template_groups.clear();
     armor_containers.clear();

@@ -399,7 +399,7 @@ units::energy vehicle_part::consume_energy( const vehicle_cursor &cur, const ity
         }
         const units::energy energy_per_charge = fuel->fuel_energy();
         const int charges_wanted = static_cast<int>( wanted_energy / energy_per_charge );
-        const int charges_to_use = std::min( charges_wanted, fuel->charges );
+        const int charges_to_use = std::min( charges_wanted, static_cast<int>( fuel->charges ) );
         fuel->charges -= charges_to_use;
         if( fuel->charges == 0 ) {
             item_location( cur, &base ).remove_item( *fuel );
