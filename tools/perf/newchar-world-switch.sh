@@ -12,7 +12,8 @@
 # The user dir must have exactly two worlds, listed in this order in the world picker:
 # FIRST (no characters, e.g. DDA + Magiclysm) and SECOND (with a saved character,
 # different mods, e.g. DDA + Magiclysm + Mind over Matter + Xedra Evolved).
-# Extra environment for the game goes in GAME_ENV, e.g. GAME_ENV="CATA_BG_LOAD=1".
+# Extra environment for the game goes in GAME_ENV, e.g. GAME_ENV="CATA_NO_BG_LOAD=1"
+# to load without the background load (on by default).
 # REVERSE=1 picks SECOND first, then FIRST (more mods first, then fewer).
 # Prints PASS when the second character creator opens with no crash and no
 # "ERROR :" line in debug.log, FAIL otherwise.
