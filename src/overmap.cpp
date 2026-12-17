@@ -11,6 +11,7 @@
 #include <sstream>
 #include <system_error>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -35,6 +36,7 @@
 #include "map_extras.h"
 #include "map_iterator.h"
 #include "mapbuffer.h"
+#include "mapgen_perf.h"
 #include "mapgen_post_process.h"
 #include "math_defines.h"
 #include "messages.h"
@@ -2966,6 +2968,9 @@ bool overmap::contains_unique_special( const overmap_special_id &id ) const
     } ) != overmap_special_placements.end();
 }
 
+bool overmap_safe_scan_fast = std::getenv( "CATA_OVERMAP_SAFE_SCAN_FULL" ) == nullptr;
+bool overmap_safe_scan_skip_all_for_test = false;
+
 bool overmap::can_place_special( const overmap_special &special, const tripoint_om_omt &p,
                                  om_direction::type dir, const bool must_be_unexplored ) const
 {
@@ -2996,7 +3001,21 @@ bool overmap::can_place_special( const overmap_special &special, const tripoint_
         for( int x = p.x() - spawns.radius.max; x <= p.x() + spawns.radius.max; x++ ) {
             for( int y = p.y() - spawns.radius.max; y <= p.y() + spawns.radius.max; y++ ) {
                 const tripoint_abs_omt target = tripoint_abs_omt{ base, p.z() } + point_rel_omt{ x, y };
-                if( overmap_buffer.get_existing( coords::project_to<coords::om>( target.xy() ) ) ) {
+                if( const overmap *om = overmap_buffer.get_existing( coords::project_to<coords::om>( target.xy() ) ) ) {
+                    // every tile a SAFE_AT_WORLDGEN special was placed on is in
+                    // the overmap's safe_at_worldgen, which only grows; a tile
+                    // not in it can't hold one, so needn't be looked up
+                    if( overmap_safe_scan_fast ) {
+                        // the local tile overmapbuffer::get_om_global would give
+                        point_abs_om om_pos;
+                        point_om_omt local;
+                        std::tie( om_pos, local ) = coords::project_remain<coords::om>( target.xy() );
+                        if( overmap_safe_scan_skip_all_for_test ||
+                            om->safe_at_worldgen.find( tripoint_om_omt( local, target.z() ) ) ==
+                            om->safe_at_worldgen.end() ) {
+                            continue;
+                        }
+                    }
                     const std::optional<overmap_special_id> spec = overmap_buffer.overmap_special_at( target );
                     if( spec.has_value() &&
                         spec.value().obj().has_flag( "SAFE_AT_WORLDGEN" ) ) {
