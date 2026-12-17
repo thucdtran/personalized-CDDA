@@ -33,6 +33,22 @@ turn 8. Every turn's digest (fields, items and their weights, monsters, avatar,
 next random number) must match the unflipped run. Switches marked "changes
 results" are left out: they change the simulation on purpose.
 
+## Cost
+
+None measurable. `tools/perf/bench.sh --base d0e0caf6 --head 6be636d2 --reps 3`
+(both sides built as cached worktrees, interleaved, 4-vCPU cloud VM) flagged no
+regression on any scene mean. Scenes whose code paths the change doesn't touch
+moved by as much as the ones it does (AIM +11%, crafting filter -43%), all
+inside the run-to-run spread. The 8-hour wait's p99 was flagged once (+14%,
+±6%); 6 more reps of that scene gave +3% mean, p50 0.897 / 0.904 ms, p99
+inside the spread. Callgrind on a 1-hour wait (snmalloc off on both sides)
+counted 35,164,927,883 instructions in `game::do_turn` on base and
+35,165,092,789 on head: +0.0005%.
+
+(A first run with head built in place, every test file linked in, against a
+slim base worktree, showed head 10-70% slower everywhere, AIM included. That
+was the build, not the change: compare like with like, `--head <commit>`.)
+
 ## Inventory
 
 "Startup" means the variable is read during static initialisation (before
