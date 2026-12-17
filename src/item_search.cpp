@@ -217,6 +217,8 @@ std::function<bool( const item & )> basic_item_filter( std::string filter )
         // by name
         default:
             return [filter]( const item & a ) {
+                // the colour tags are stripped, so their colours needn't be worked out
+                tname_colors_stripped stripped;
                 return lcmatch( remove_color_tags( a.tname() ), filter );
             };
     }

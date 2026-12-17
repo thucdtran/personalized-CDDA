@@ -71,17 +71,19 @@ double ms_since( std::chrono::steady_clock::time_point start )
             start ).count();
 }
 
+// Fastest of repeated calls (at least 5, until min_ms has passed): the VM's timer noise only adds.
 double time_per_call( const std::function<void()> &fn, double min_ms = 60.0, int max_reps = 200 )
 {
     int reps = 0;
     const auto start = std::chrono::steady_clock::now();
-    double elapsed = 0;
+    double best = 1e30;
     do {
+        const auto t0 = std::chrono::steady_clock::now();
         fn();
+        best = std::min( best, ms_since( t0 ) );
         ++reps;
-        elapsed = ms_since( start );
-    } while( elapsed < min_ms && reps < max_reps );
-    return elapsed / reps;
+    } while( ( reps < 5 || ms_since( start ) < min_ms ) && reps < max_reps );
+    return best;
 }
 
 int corpus_size()
@@ -202,18 +204,18 @@ TEST_CASE( "perf_names_tname", "[.][perf][names]" )
     clear_map_without_vision();
     const int n = corpus_size();
     const std::vector<item> corpus = perf_names_corpus( n );
-    printf( "\ntname / display_name on a mixed corpus of %d items (ms per pass)\n", n );
+    printf( "\ntname / display_name on a mixed corpus of %d items (ms per pass, fastest of several)\n", n );
     size_t sink = 0;
     row( "tname()", time_per_call( [&]() {
         for( const item &it : corpus ) {
             sink += it.tname().size();
         }
-    } ) );
+    }, 400.0, 1000 ) );
     row( "display_name()", time_per_call( [&]() {
         for( const item &it : corpus ) {
             sink += it.display_name().size();
         }
-    } ) );
+    }, 400.0, 1000 ) );
     row( "tname(1, false) (unprefixed, sort key)", time_per_call( [&]() {
         for( const item &it : corpus ) {
             sink += it.tname( 1, false ).size();

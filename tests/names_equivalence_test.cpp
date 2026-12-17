@@ -20,6 +20,8 @@
 #include "itype.h"
 #include "map_helpers.h"
 #include "name_perf.h"
+#include "options_helpers.h"
+#include "pocket_type.h"
 #include "player_helpers.h"
 #include "recipe.h"
 #include "recipe_dictionary.h"
@@ -321,4 +323,107 @@ TEST_CASE( "crafting_list_sort_same_order", "[names][crafting]" )
         }
     }
     uistate.read_recipes.clear();
+}
+
+namespace
+{
+// Every item type made fresh, plus damaged, burnt, filled and modded variants and the perf corpus.
+std::vector<item> tname_corpus()
+{
+    std::vector<item> out = perf_names_corpus( 60 );
+    int i = 0;
+    for( const itype *t : item_controller->all() ) {
+        if( t->variants.empty() ) {
+            out.emplace_back( t );
+        } else {
+            item it( t );
+            it.set_itype_variant( t->variants.front().id );
+            out.push_back( it );
+        }
+        item &it = out.back();
+        switch( i++ % 6 ) {
+            case 0:
+                it.set_damage( it.max_damage() / 2 );
+                break;
+            case 1:
+                it.burnt = 1 + i % 40;
+                break;
+            case 2:
+                it.burnt = -1;
+                break;
+            case 3:
+                it.set_degradation( it.max_damage() / 4 + 1 );
+                break;
+            default:
+                break;
+        }
+    }
+    // containers holding things, and with only non-container pockets filled
+    for( const itype *t : item_controller->all() ) {
+        if( i++ % 9 != 0 ) {
+            continue;
+        }
+        item host( t );
+        const item rock( itype_id( i % 2 ? "rock" : "apple" ) );
+        if( host.is_container() && host.can_contain( rock ).success() &&
+            host.put_in( rock, pocket_type::CONTAINER ).success() ) {
+            if( host.can_contain( rock ).success() ) {
+                host.put_in( rock, pocket_type::CONTAINER );
+            }
+            out.push_back( host );
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> names_of( const std::vector<item> &corpus )
+{
+    std::vector<std::string> out;
+    for( const item &it : corpus ) {
+        out.push_back( it.tname() );
+        out.push_back( it.tname( 3 ) );
+        out.push_back( it.tname( 1, false ) );
+        out.push_back( it.display_name() );
+        out.push_back( it.display_name( 2, true ) );
+        {
+            tname_colors_stripped stripped;
+            out.push_back( remove_color_tags( it.tname() ) );
+            out.push_back( remove_color_tags( it.tname( 2 ) ) );
+        }
+        tname::segment_bitset no_full = tname::default_tname;
+        no_full.set( tname::segments::CONTENTS_FULL, false );
+        out.push_back( it.tname( 1, no_full ) );
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE( "tname_segment_fastpaths_same_names", "[names][item]" )
+{
+    clear_avatar();
+    clear_map_without_vision();
+    const std::vector<item> corpus = tname_corpus();
+    REQUIRE( corpus.size() > 5000 );
+    for( const char *health : {
+             "bars", "descriptions", "both"
+         } ) {
+        override_option opt( "ITEM_HEALTH", health );
+        std::vector<std::string> orig;
+        {
+            fastpath_switch off( false );
+            orig = names_of( corpus );
+        }
+        const std::vector<std::string> fast = names_of( corpus );
+        REQUIRE( orig.size() == fast.size() );
+        size_t diffs = 0;
+        for( size_t i = 0; i < orig.size(); ++i ) {
+            if( orig[i] != fast[i] ) {
+                if( diffs++ < 10 ) {
+                    CAPTURE( health, i, orig[i], fast[i] );
+                    FAIL_CHECK( "tname differs" );
+                }
+            }
+        }
+        CHECK( diffs == 0 );
+    }
 }
