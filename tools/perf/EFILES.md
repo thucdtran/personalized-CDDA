@@ -14,6 +14,19 @@ kill switch and an equivalence test that runs both ways.
 | `CATA_NO_EFILE_FASTPATH=1` | file menu stats cache and per-device memo, activity start memo, item-info recipe lists, e-file listing in menus |
 | `CATA_NO_AGGREGATE_FASTPATH=1` | deferred grouping in `item::aggregated_contents()` (container and device names) |
 
+Where each switch is read, and flipping it mid-game (for the perf-switch menu registry):
+
+| switch | read in one place | when | flip mid-game |
+|---|---|---|---|
+| `CATA_NO_EFILE_FASTPATH` | `efile_fastpath::enabled()` (`src/efile_fastpath.cpp`); tests override with `efile_fastpath::set_override()` | env read once at first use, then the cached value is checked per call | safe: no state outlives one call (the memo lives one `memo_scope`, the menu stats cache one open menu) |
+| `CATA_NO_AGGREGATE_FASTPATH` | `stacking_fastpath::deferred` (`src/item_container.cpp`) | env read at startup (static init), the bool checked per call | safe: keeps no state |
+
+Batch split (within-call vs across-turn): everything here is within-call. The memo
+lives one `memo_scope` (one header computation or one activity `start()`), the menu
+stats cache lives while one menu is open (no turn passes), and the deferred grouping
+keeps nothing. Nothing belongs on `claude/perf-efiles-e`. The across-turn idea
+(option 1b below: a stored device summary kept until its files change) was not built.
+
 Equivalence tests: `./tests/cata_test --rng-seed 1 "[efiles]"` (`tests/efile_equivalence_test.cpp`, 7 cases, ~14k assertions).
 
 Full suite (`./tests/cata_test --rng-seed 1`, 2410 cases, 36.5M assertions): 1 failure,
