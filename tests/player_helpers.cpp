@@ -20,6 +20,7 @@
 #include "game.h"
 #include "item.h"
 #include "item_location.h"
+#include "item_wakeup.h"
 #include "itype.h"
 #include "magic.h"
 #include "map_helpers.h"
@@ -86,6 +87,14 @@ void clear_character( Character &dummy, bool skip_nutrition )
 
     dummy.set_body();
     dummy.normalize(); // In particular this clears martial arts style
+
+    // everything carried is about to be destroyed: drop its scheduled wake-ups, which
+    // the game would otherwise find stale one by one
+    item_wakeup_manager &wakeups = get_item_wakeups();
+    dummy.visit_items( [&wakeups]( const item_location & node ) {
+        wakeups.cancel_all( node->uid().get_value() );
+        return VisitResponse::NEXT;
+    } );
 
     // delete all worn items.
     dummy.clear_worn();
