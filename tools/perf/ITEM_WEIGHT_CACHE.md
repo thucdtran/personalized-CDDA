@@ -166,43 +166,62 @@ needs an exact `int` (`std::min`/`std::max`, `sum_no_wrap`, `archive.io`,
 ## Measurements
 
 4-core shared container, `RELEASE=1`. Wall-clock between processes varies by
-±15–30% here, so the cleanest number is the in-process A/B.
+±15–30% here, so in-process A/B and profiler sample shares are the reliable
+numbers. "Before" is this branch with `CATA_ITEM_WEIGHT_CACHE=0`; the cache
+off computes exactly what main computes, and `perf record` shows no
+tracking overhead (burning city: 7,157 vs 7,123 samples under
+`map::process_fields`, main vs this branch).
 
-**Container fill** (`perf_item_weight_cache_fill`: `put_in` N non-stacking
-items into one container; cache off vs on in the same process, weights equal):
+### Stakes per scene, on main merged in (0f334a26)
+
+| scene | `item::weight` share, cache off | with cache | measured change |
+|---|---:|---:|---|
+| burning city (`perf_fields_city`) | 0% of samples | 0% | none; digests identical on/off |
+| pickup (`perf_pickup_scaling`) | covered by main's scoped `pocket_sum_cache` | same | none: `i_add` N=16000 is 15.3–15.7 s off, 15.4–16.4 s on (3 reps each) |
+| AIM (`perf_aim_scaling`) | timed probes: ~0 (weight was in container setup) | same | probes unchanged; setup-style fills 1.6–2.0× (below) |
+| zone sort (`perf_zone_sort_scaling`) | 2.4% of samples | 0.9% | ~1.5% of the scene's CPU (estimate from samples). Per-turn wall clock at N=20000 is 6.3–8.3 ms in both modes over 3 reps, too noisy to resolve that |
+
+So on current main the cache pays where items are put into containers
+outside a pickup scope: AIM moves, activities filling containers, crafting
+output, NPC hauling, and building bases.
+
+### Container fill (in-process A/B, weights identical)
+
+`perf_item_weight_cache_fill`, `put_in` N items into one container:
 
 | N | cache off | cache on | |
 |---:|---:|---:|---:|
-| 500 | 16.3 ms | 8.1 ms | 2.0× |
-| 1000 | 61.8 ms | 30.7 ms | 2.0× |
-| 2000 | 416 ms | 215 ms | 1.9× |
-| 4000 | 3,248 ms | 1,658 ms | 2.0× |
+| 500 | 21.8 ms | 13.4 ms | 1.6× |
+| 1000 | 97.0 ms | 51.9 ms | 1.9× |
+| 2000 | 576 ms | 286 ms | 2.0× |
+| 4000 | 2,710 ms | 1,525 ms | 1.8× |
 
-The fill is still ~N^2.5: the remaining per-insert walks are not weight (see
-below).
+(On the earlier base, f9ebf895: 2.0× at all four sizes.)
 
-**Pickup** (`perf_pickup_scaling`, N items carried; main's binary, and this
-branch with the cache off and on):
+### Per-insert latency and invalidation bursts
 
-| probe | main | cache off | cache on |
-|---|---:|---:|---:|
-| `i_add` N onto empty backpack, N=4000 | 1,018 ms | 1,065 ms | 798 ms |
-| same, N=16000 | 22,043 ms | 23,673 ms | 17,082 ms |
-| `i_add` one item, N=16000 carried | 3.10 ms | 3.14 ms | 2.42 ms |
-| pickup activity, 50 items, N=16000 carried | 875 ms | 905 ms | 895 ms |
+`perf_item_weight_cache_insert_latency`: 1000 `put_in`s into a container
+already holding 2000 items, 3 interleaved reps; the "invalidate /50" rows
+change an unrelated item's charges before every 50th insert, which invalidates
+every cache (the worst case: the next insert re-weighs the whole pocket).
 
-**Zone sorting** (`perf_zone_sort_scaling`, per-turn sorting, Z=20):
-N=20000: main 8.9 ms, cache off 8.7 ms, cache on 6.8 ms.
+| case | total ms (3 reps) | p50 µs | p95 µs | p99 µs | max µs |
+|---|---|---:|---:|---:|---:|
+| cache off | 1013 / 933 / 943 | 948–969 | 1184–1468 | 1311–1848 | 1830–2971 |
+| cache on | 531 / 546 / 512 | 512–530 | 649–716 | 738–833 | 1802–3385 |
+| cache off, invalidate /50 | 945 / 930 / 942 | 951–965 | 1174–1203 | 1279–1482 | 1803–2598 |
+| cache on, invalidate /50 | 523 / 517 / 526 | 478–534 | 679–715 | 886–935 | 2065–2687 |
 
-**AIM probes** (`perf_aim_scaling`): unchanged within noise. The weight time in
-that scene's profile was in setting up the containers (`put_in`), not in the
-timed probes.
+Medians and p95/p99 roughly halve. An invalidation costs one full re-weigh,
+which is what every insert costs with the cache off. It shows as a few
+slower inserts (p99 886–935 vs 738–833 µs), not as a spike above the uncached
+cost. The max is dominated by allocator/OS noise in both modes (same range).
 
-**Burning city** (`perf_fields_city`): weight isn't on this path. Digests are
-identical on main, cache on, cache off and verify mode. `perf record` puts the
-same work under `map::process_fields` on main and on this branch (7,157 vs
-7,123 samples, same functions in the same proportions); wall-clock per size
-varies ±25% between runs here.
+### Earlier, on main f9ebf895 (before main's scoped pocket sums)
+
+Pickup `i_add` N onto a backpack, N=16000: main 22.0 s, cache off 23.7 s, cache
+on 17.1 s; per-item `i_add` with 16000 carried 3.14 → 2.42 ms. Main's
+`pocket_sum_cache` now covers that path.
 
 ## What still makes filling a pocket O(N²)
 
