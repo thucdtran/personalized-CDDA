@@ -1352,6 +1352,22 @@ TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
                         best[k] = std::min( best[k], ms_since( t0 ) );
                     }
                 }
+                // what opening the menu costs before any list: the crafting inventory, then
+                // the recipe set built from it (books nearby, learned recipes, nested groups)
+                double inv_ms = 1e300;
+                double set_ms = 1e300;
+                for( int rep = 0; rep < 3; ++rep ) {
+                    temp_crafting_inventory::query_cache_scope scope;
+                    u.invalidate_crafting_inventory();
+                    auto t0 = std::chrono::steady_clock::now();
+                    ( void )u.crafting_inventory();
+                    inv_ms = std::min( inv_ms, ms_since( t0 ) );
+                    t0 = std::chrono::steady_clock::now();
+                    ( void )u.get_group_available_recipes();
+                    set_ms = std::min( set_ms, ms_since( t0 ) );
+                }
+                printf( "  open parts, %s, N=%d (ms): crafting_inventory=%.1f recipe_set=%.1f\n",
+                        l.name, n, inv_ms, set_ms );
                 printf( "  per keypress, %s, N=%d (ms):", l.name, n );
                 for( size_t k = 0; k < keys.size(); ++k ) {
                     printf( " %s=%.1f", keys[k].first.c_str(), best[k] );
