@@ -113,3 +113,87 @@ Both also happen on main `fa5dcc1f`. Neither is a game bug.
      (Merge claude/perf-names, batch A).
    - Fix: have `tname_corpus()` skip runtime/synthetic types, for example types
      with no materials or ids not loaded from JSON.
+
+## 2026-12-17 (11:21 UTC run): daily sync
+
+- Upstream: `45f787bc` (3 new commits since `d97ed1c0`).
+- Main: `dab15a7e` (84 new commits since `46da895e`: batch C candidate with
+  perf-flat-fields, perf-monster-turns, perf-scent, perf-mapgen, perf-lookups,
+  perf-zones, perf-startup-bg and perf-interactive, plus the fixes for both of
+  last sync's logged-error tests, 7e1fe92e and a8c58235/d016fcf6).
+- Merge commits: `fa4fd7bd` (upstream) and `888faac2` (main).
+
+### Upstream changes
+- `c86a0d3f`: special placement during overmap generation now looks up the
+  new camp with `om.find_camp` instead of `overmap_buffer.find_camp`, so
+  neighbouring camps are no longer renamed. `tests/test_main.cpp` deletes a
+  leftover test world before it creates one.
+- `45f787bc`: the IOTV throat guard (ballistic collar) now has encumbrance
+  (JSON only).
+- Perf areas: map shift, overmap and mapgen are touched only by the camp
+  lookup above. No changes to fields, items, vehicles, monsters, crafting or
+  sounds.
+
+### Conflicts (main merge)
+Both come from main's `item_charges` (92fbac16, exact pocket weight cache)
+meeting upstream's liquid_wrapper rewrite from the previous sync. Main had
+only added `static_cast<int>( liquid.charges )` in code that upstream
+rewrote.
+- `src/activity_handlers.cpp`: upstream removed `fill_liquid_do_turn` (moved
+  to `fill_liquid_activity_actor`). I took the removal. The new actor
+  compiles against `item_charges` with no change.
+- `src/handle_liquid.cpp`:
+  - `handle_npc_liquid`: kept upstream's `liquid_handled` tracking and
+    added main's cast.
+  - `get_liquid_target` and `handle_*_target`: upstream removed them, so I
+    took the removal.
+- No other casts were needed: the build is clean.
+
+### Fast paths and caches checked
+- Pocket weight cache (92fbac16): its counter goes up on every write to
+  `charges` or to pocket contents, so upstream's new liquid paths invalidate
+  it automatically. I ran the liquid_handler, item_pocket, unseal_and_spill,
+  npc_arbitration, player_activities, pickup_fastpath and pocket_sum_cache
+  test files with `CATA_ITEM_WEIGHT_CACHE_VERIFY=1`: 109/109 pass, with no
+  verify mismatch.
+- `item::on_pickup` (last sync's adjustment): unchanged.
+
+### Build and checks
+- Incremental build: clean.
+- clang `-Werror` on all 112 .cpp files that today's merges changed: clean.
+
+### Tests (`--rng-seed 1`, fresh test_user_dir)
+| tree | result | failures | logged errors |
+|---|---|---|---|
+| merged `888faac2` | 2396/2399 | memorials, reading_noise_kill_switches_match, available_reloadables | item_wakeup stale uids, overmap unique special |
+| main `dab15a7e` | 2395/2398 | the same three | the same two |
+| upstream `45f787bc` | 2276/2279 | memorials, available_reloadables, monster_speed_description | none |
+
+- **No new failures from the merge.** Main fails the same tests and logs the
+  same errors.
+- memorials and available_reloadables: upstream test-order failures (they
+  pass alone everywhere).
+- `reading_noise_kill_switches_match` (fork, ca27e2cd): failures are always
+  "control differs", never "SWITCH differs". This is the in-process replay
+  flakiness that `tools/perf/SOUNDS_HORDES.md` already documents. Busy
+  fire+monsters scenes sometimes replay differently, and whether they do
+  depends on memory layout.
+  - In the 20-file equivalence set it failed 2 of 3 times on main and 2 of 3
+    times on the merged branch. Alone it passes 3/3 on both.
+  - The cross-process A/B (`tools/perf/reading-noise-ab.sh`, 300 turns) on
+    the merged branch: CATA_RAIN_DECAY_SKIP and CATA_SOUND_FIRE_MEMO are both
+    identical.
+- Logged errors, both also on main and both fork tests:
+  - `item_wakeup_manager: 32 stale uids unresolved`, during
+    `flat_fields_are_equivalent` ("save and load mid-run"). Order dependent:
+    clean alone.
+  - `Globally unique overmap special placed more than once: evac_center`,
+    from `overmap_safe_scan_matches_full` (2200568b, merged in f067c34b).
+    The test force-places `evac_center` with `place_special_forced` into an
+    overmap whose generation may already have placed it. It reproduces alone.
+    Fix: place a non-unique SAFE_AT_WORLDGEN special, or capture the
+    debugmsg.
+- `[determinism]`: pass. Equivalence files (20): 70/72. The two failures are
+  `reading_noise_kill_switches_match` (above) and the hidden manual test
+  `reading_noise_digest_dump`, which a `[#file]` tag selection includes. It
+  needs `CATA_RN_DIGEST_OUT`, so it is not a real failure.
