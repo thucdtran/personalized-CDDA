@@ -151,7 +151,7 @@ TEST_CASE( "recipe_availability_would_use_rotten", "[crafting][gui]" )
     const recipe &rec = recipe_test_tallow.obj();
     availability avail( guy, &rec );
 
-    CHECK( avail.would_use_rotten );
+    CHECK( avail.would_use_rotten() );
     // has_all_skills is true, so rotten color is c_brown
     CHECK( avail.color() == c_brown );
 }
@@ -170,7 +170,7 @@ TEST_CASE( "recipe_availability_would_use_favorite", "[crafting][gui]" )
     availability avail( guy, &rec );
 
     CHECK( avail.can_craft_recipe );
-    CHECK( avail.would_use_favorite );
+    CHECK( avail.would_use_favorite() );
     CHECK( avail.color() == c_pink );
 }
 
@@ -695,7 +695,7 @@ TEST_CASE( "recipe_info_would_use_rotten", "[crafting][gui]" )
     const recipe &rec = recipe_test_tallow.obj();
     availability avail( guy, &rec );
     REQUIRE( avail.can_craft_recipe );
-    REQUIRE( avail.would_use_rotten );
+    REQUIRE( avail.would_use_rotten() );
 
     std::vector<Character *> group = { &guy };
     std::string output = join_lines(
@@ -717,7 +717,7 @@ TEST_CASE( "recipe_info_would_use_favorite", "[crafting][gui]" )
     const recipe &rec = recipe_cudgel_test_no_tools.obj();
     availability avail( guy, &rec );
     REQUIRE( avail.can_craft_recipe );
-    REQUIRE( avail.would_use_favorite );
+    REQUIRE( avail.would_use_favorite() );
 
     std::vector<Character *> group = { &guy };
     std::string output = join_lines(

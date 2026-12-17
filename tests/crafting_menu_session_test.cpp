@@ -9,6 +9,7 @@
 //   recipe_sort_keys        CATA_NO_RECIPE_SORT_KEYS
 //   recipe_filter_memo      CATA_NO_INCREMENTAL_RECIPE_FILTER
 //   recipe_subset index     CATA_NO_LAZY_RECIPE_INDEX
+//   availability (lazy)     CATA_NO_LAZY_AVAILABILITY
 
 #include <algorithm>
 #include <cstddef>
@@ -69,9 +70,11 @@ struct session_switches {
     bool keys;
     bool memo;
     bool index;
+    bool lazy;
     explicit session_switches( bool on ) : keys( recipe_sort_keys::enabled() ),
-        memo( recipe_filter_memo::enabled() ), index( recipe_subset::lazy_index_enabled() ) {
-        // CATA_TEST_SESSION_ONLY=keys|memo|index: switch on one cache alone (bisecting)
+        memo( recipe_filter_memo::enabled() ), index( recipe_subset::lazy_index_enabled() ),
+        lazy( availability::lazy_enabled() ) {
+        // CATA_TEST_SESSION_ONLY=keys|memo|index|lazy: switch on one cache alone (bisecting)
         const char *only = std::getenv( "CATA_TEST_SESSION_ONLY" );
         const auto pick = [&]( const char *name ) {
             return on && ( only == nullptr || std::string( only ) == name );
@@ -79,11 +82,13 @@ struct session_switches {
         recipe_sort_keys::enabled() = pick( "keys" );
         recipe_filter_memo::enabled() = pick( "memo" );
         recipe_subset::lazy_index_enabled() = pick( "index" );
+        availability::lazy_enabled() = pick( "lazy" );
     }
     ~session_switches() {
         recipe_sort_keys::enabled() = keys;
         recipe_filter_memo::enabled() = memo;
         recipe_subset::lazy_index_enabled() = index;
+        availability::lazy_enabled() = lazy;
     }
     session_switches( const session_switches & ) = delete;
     session_switches &operator=( const session_switches & ) = delete;
@@ -109,8 +114,8 @@ struct uistate_backup {
 
 std::vector<int> state_of( const availability &a )
 {
-    return { a.can_craft_recipe, a.crafter_has_primary_skill, a.would_use_rotten,
-             a.would_use_favorite, a.useless_practice, a.apparently_craftable, a.has_proficiencies,
+    return { a.can_craft_recipe, a.crafter_has_primary_skill, a.would_use_rotten(),
+             a.would_use_favorite(), a.useless_practice, a.apparently_craftable(), a.has_proficiencies,
              a.has_all_skills, a.is_nested_category, static_cast<int>( a.color() ),
              static_cast<int>( a.selected_color() )
            };

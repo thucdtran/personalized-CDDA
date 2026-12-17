@@ -1199,10 +1199,10 @@ void crafting_ui_impl::draw_recipe_info_panel()
         ImGui::Separator();
 
         // Warnings (right after stats)
-        if( avail.can_craft_recipe && avail.would_use_rotten ) {
+        if( avail.can_craft_recipe && avail.would_use_rotten() ) {
             cataimgui::TextColoredParagraphNewline( c_red, _( "Will use rotten ingredients" ) );
         }
-        if( avail.can_craft_recipe && avail.would_use_favorite ) {
+        if( avail.can_craft_recipe && avail.would_use_favorite() ) {
             cataimgui::TextColoredParagraphNewline( c_red, _( "Will use favorited ingredients" ) );
         }
         if( !avail.can_craft_recipe && !avail.has_proficiencies ) {
@@ -1236,7 +1236,7 @@ void crafting_ui_impl::draw_recipe_info_panel()
             const bool npc_cant = avail.crafter.is_npc()
                                   && !recp.npc_can_craft( npc_reason )
                                   && !avail.inv_override;
-            if( !avail.can_craft_recipe && avail.apparently_craftable
+            if( !avail.can_craft_recipe && avail.apparently_craftable()
                 && !npc_cant ) {
                 cataimgui::TextColoredParagraphNewline( c_red,
                                                         _( "Cannot be crafted because the same item is needed "

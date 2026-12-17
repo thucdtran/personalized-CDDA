@@ -42,18 +42,33 @@ struct availability {
         bool can_craft_recipe;
         // group can introduce recipe this crafter cannot craft because of low primary skill
         bool crafter_has_primary_skill;
-        bool would_use_rotten;
-        bool would_use_favorite;
+        // These three are only needed for rows that are shown (colour, info panel), not to
+        // sort or filter, so they are worked out on first use; the draws their requirement
+        // checks' temporary items make are made at construction, as before.
+        bool would_use_rotten() const;
+        bool would_use_favorite() const;
+        bool apparently_craftable() const;
         bool useless_practice;
-        bool apparently_craftable;
         bool has_proficiencies;
         bool has_all_skills;
         bool is_nested_category;
         // Used as an indicator to see if crafting is called via camp.
         // If not nullptr, we must be camp crafting.
         temp_crafting_inventory *inv_override;
+        // CATA_NO_LAZY_AVAILABILITY=1 works the three out at construction, as before
+        static bool &lazy_enabled();
     private:
         const recipe *rec;
+        int batch_size;
+        bool camp_crafting;
+        bool gate_npc_cannot_craft;
+        bool gate_base_requirements;
+        mutable bool secondary_known = false;
+        mutable bool would_use_rotten_ = false;
+        mutable bool would_use_favorite_ = false;
+        mutable bool apparently_craftable_ = false;
+        // the checks behind the three; `rng_neutral` leaves both RNG engines as they were
+        void compute_secondary( bool rng_neutral ) const;
         mutable float proficiency_time_maluses = -1.0f;
         mutable float max_proficiency_time_maluses = -1.0f;
         mutable float proficiency_skill_maluses = -1.0f;
