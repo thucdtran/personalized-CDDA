@@ -1,5 +1,14 @@
 # Zone jobs next to a big stockpile
 
+**At a glance.**
+
+| | |
+|---|---|
+| Equivalence tests (normal, `[zones]`) | `zone_queries_match_legacy`, `zone_sort_activity_matches_legacy` (tests/zone_sort_equivalence_test.cpp); `zone_job_requirement_check_matches_legacy`, `zone_job_construction_check_matches_legacy`, `zone_jobs_match_legacy` (tests/zone_jobs_equivalence_test.cpp) |
+| Perf scenes (hidden) | `perf_zone_sort_scaling` (tests/perf_zones_test.cpp), `perf_zone_jobs` (tests/perf_zone_jobs_test.cpp), `perf_autosort` (tests/perf_autosort_test.cpp) |
+| Kill switches (env, read by game and tests; `=1` runs the old path) | `CATA_ZONE_LEGACY` (round 1: zone queries, sort scans), `CATA_ZONE_LEGACY_REQ_INVENTORY`, `CATA_ZONE_LEGACY_CONSTRUCT_INVENTORY`, `CATA_ZONE_LEGACY_DEST_CAPACITY`, `CATA_ZONE_LEGACY_SCAN_ZONE_MEMO`, `CATA_ZONE_LEGACY_BATCH_ZONE_PREFILTER`, `CATA_ZONE_LEGACY_BATCH_ORDER` |
+| Old vs new in one run | `perf_zone_sort_scaling` honours `CATA_PERF_ZONE_LEGACY=1`; the others honour the switches above |
+
 Zone auto-activities (construction blueprints, farm plots, chop-tree zones,
 butchering corpses, and loot sorting) run by the player or by NPC followers,
 when the base holds a stockpile of tens of thousands of items. What is slow,
@@ -218,3 +227,119 @@ below).
   up (`item::volume`, ~20% of a fetch turn).
 - The per-site `route_adjacent` in construction can-do (pathfinding, ~8% of
   the scan).
+
+# Auto-sort ("sort out loot") in a large base
+
+## Scene and measurement
+
+`perf_autosort` (hidden, `tests/perf_autosort_test.cpp`) uses the loot-sorting
+base (`tests/zone_base_fixture.*`): a 7×7 unsorted pile of N items next to the
+sorter, and Z destination zones of 3×3 tiles. With `fill` set, every
+destination tile already holds that many items (an established base). The
+sorter is the avatar (walking is a teleport and is not timed) or an NPC
+follower ordered to sort (the whole NPC turn is timed). Every run is seeded and
+repeatable. The scene reports per-turn p50/p95/p99/max, total ms over 600
+turns, items moved, and ms per item moved.
+
+```bash
+./tests/cata_test "perf_autosort"
+```
+
+```bash
+CATA_PERF_SORT_ONLY=20000,20,300,0 CATA_PERF_SORT_REPS=3 ./tests/cata_test "perf_autosort"
+```
+
+The second runs one scene (N, Z, fill, NPC 0/1);
+`CATA_PERF_SORT_VERBOSE=1` prints every turn.
+
+## Where a sort pass spends its time
+
+A sort pass is one dispatch of `zone_sort_activity_actor::stage_do`. Median
+turns are cheap (0.05–0.2 ms). The cost is in one spike per delivery cycle:
+after picking something up, the sorter looks for more to carry along on the
+way (*batching*). That look runs through every item on every unsorted tile
+closer than the drop-off, until one would go to the same drop-off and fits. On
+a big pile with a full pack, nothing qualifies, so it looks at every item.
+
+Profile of the sorting time before this round (N = 20k, Z = 20, fill 300, avatar),
+split into the four costs you asked about:
+
+| cost | share | where |
+|---|---|---|
+| matching items to zones | ~24% | `get_near_zone_type_for_item`, mostly custom filters rendering item names |
+| does it fit in the pack | ~49% | `carry_gate_check` → `Character::can_add` → pocket search, for every item in the batching look |
+| is the destination full | ~18% | `dest_has_capacity` → `map::free_volume`, which sums the volume of every item on the tile, per item per destination tile |
+| route planning | <1% | `route_length` (already cached per start position) |
+| re-scanning the unsorted tiles | small | THINK's `has_items_to_sort` stops at the first sortable item; DO resumes from `num_processed` |
+
+## Changes (each behind its own switch)
+
+| switch (`CATA_ZONE_LEGACY_<NAME>=1` restores the old path) | change |
+|---|---|
+| `BATCH_ORDER` | The batching look tests an item's zone before whether it fits. The previous round had put the fit test first, which made a full pack pay a pocket search for every item. All of these tests are free of side effects, so the first item passing them all is the same in any order. |
+| `BATCH_ZONE_PREFILTER` | An item can share the drop-off only if its destination type is the type of a zone on a drop-off tile: at range 0, `get_near_zone_type_for_item` answers only types whose zone covers the tile. The types it can answer for an item are few and fixed by the item (filtered and default zones; wood for firewood; corpse and dissect for corpses; the category's priority and own zones; the food zones for food). An item that can go to none of the drop-off tiles' types is passed over before its destination (custom filters, item names) is worked out. |
+| `DEST_CAPACITY` | A destination tile's free volume is summed once per stretch in which no item changes. The memo is dropped after every delivery and pickup, and after `unload_item` whenever its unload/strip-corpses condition holds, which is the only case in which it moves items. The THINK scan, which changes nothing, shares one memo for all its checks. |
+| `SCAN_ZONE_MEMO` | Inside an unchanging stretch (`filter_memo_scope`), "is there a zone of this type near here?" is answered once per place and range. "Does a filtered zone in range take this item?" asks only the enabled zones covering a tile in range; this applies only while no vehicle waits to refresh its zones. Measured gain is within noise; kept because it is exact and cuts work on bases with many custom zones. |
+
+The memos also stopped zeroing every bucket of an empty or oversized hash map
+each time a scope closed (a `memset` that was 8% of sorting time after big
+scans). That is container housekeeping only and has no switch.
+
+## Equivalence
+
+`zone_sort_activity_matches_legacy` (normal test, `[zones][sorting]`) runs
+every switch old, then new, then new again, from the same seed and date. Each
+run sorts to completion or a turn cap. Compared: every dispatch's moves,
+position, activity and destination; the final layout of every item on every
+tile, in vehicle cargo and carried; messages; and the next random roll. New
+sections:
+
+- an established base (60 items on every destination tile);
+- a destination zone packed to under 3 L free, so it fills up mid-run and later
+  items must go elsewhere;
+- an NPC sorter with a filling destination;
+
+alongside the existing avatar, carts, nothing-sortable, cart-only and NPC
+sections. `zone_queries_match_legacy` and the zone-job tests also pass with the
+new switches. Avatar perf runs move the same items in every rep, old and new.
+
+## Numbers
+
+This round's four switches all old → all new. Median of 3 interleaved reps, 600 turns per run; per-turn ms; the spread is half the range of totals across reps. 'moved' is old / new (identical in every rep).
+
+Avatar:
+
+| who | fill | Z | N | p50 | p95 | p99 | max | total ms/600 turns (spread) | moved |
+|---|---|---|---|---|---|---|---|---|---|
+| avatar | 0 | 20 | 5000 | 0.04 → 0.04 | 0.21 → 0.21 | 6.6 → 0.9 | 89.8 → 42.2 | 400 → 160 (±20) | 338 / 338 |
+| avatar | 0 | 20 | 20000 | 0.05 → 0.05 | 0.26 → 0.24 | 0.7 → 0.5 | 457.2 → 177.2 | 1596 → 522 (±33) | 340 / 340 |
+| avatar | 0 | 50 | 5000 | 0.05 → 0.05 | 0.34 → 0.26 | 9.7 → 1.4 | 146.3 → 61.4 | 554 → 217 (±38) | 338 / 338 |
+| avatar | 0 | 50 | 20000 | 0.04 → 0.05 | 0.25 → 0.25 | 0.4 → 0.6 | 485.6 → 280.7 | 1675 → 772 (±54) | 340 / 340 |
+| avatar | 300 | 20 | 5000 | 0.16 → 0.15 | 1.67 → 1.04 | 6.9 → 2.2 | 94.8 → 40.5 | 685 → 337 (±9) | 338 / 338 |
+| avatar | 300 | 20 | 20000 | 0.16 → 0.16 | 1.63 → 1.17 | 3.1 → 2.4 | 449.4 → 169.6 | 1749 → 702 (±64) | 340 / 340 |
+| avatar | 300 | 50 | 5000 | 0.16 → 0.15 | 1.73 → 1.18 | 8.9 → 2.5 | 117.8 → 61.5 | 773 → 405 (±10) | 338 / 338 |
+| avatar | 300 | 50 | 20000 | 0.17 → 0.17 | 1.70 → 1.53 | 2.9 → 2.9 | 575.6 → 312.0 | 2105 → 1062 (±141) | 340 / 340 |
+
+NPC follower (whole NPC turn timed, walking included):
+
+| who | fill | Z | N | p50 | p95 | p99 | max | total ms/600 turns (spread) | moved |
+|---|---|---|---|---|---|---|---|---|---|
+| NPC | 0 | 20 | 5000 | 0.05 → 0.06 | 1.01 → 1.01 | 1.7 → 1.6 | 99.1 → 44.5 | 285 → 183 (±17) | 44 / 44 |
+| NPC | 0 | 20 | 20000 | 0.04 → 0.04 | 3.06 → 3.02 | 5.5 → 5.0 | 383.8 → 160.6 | 588 → 352 (±30) | 43 / 43 |
+| NPC | 0 | 50 | 5000 | 0.05 → 0.05 | 0.91 → 0.91 | 1.8 → 1.5 | 125.2 → 62.8 | 330 → 207 (±6) | 44 / 44 |
+| NPC | 0 | 50 | 20000 | 0.04 → 0.04 | 2.78 → 3.02 | 5.2 → 5.0 | 472.3 → 252.7 | 667 → 445 (±102) | 43 / 43 |
+| NPC | 300 | 20 | 5000 | 0.05 → 0.05 | 1.55 → 1.26 | 2.3 → 2.1 | 99.6 → 42.5 | 338 → 206 (±14) | 44 / 44 |
+| NPC | 300 | 20 | 20000 | 0.04 → 0.05 | 3.29 → 3.22 | 5.3 → 5.5 | 394.2 → 168.3 | 658 → 428 (±31) | 43 / 43 |
+| NPC | 300 | 50 | 5000 | 0.05 → 0.05 | 1.56 → 1.25 | 2.3 → 2.0 | 123.6 → 62.4 | 389 → 258 (±22) | 44 / 44 |
+| NPC | 300 | 50 | 20000 | 0.05 → 0.05 | 3.08 → 3.41 | 5.0 → 5.1 | 489.1 → 270.3 | 756 → 524 (±28) | 43 / 43 |
+
+Median turns are unchanged. The worst turn (one per delivery cycle, the
+batching look) drops 1.7–2.7×, and total sorting time drops 2–3× for the avatar
+and 30–40% for an NPC, whose turn also includes walking and NPC upkeep. p95 is
+lower or unchanged where destinations hold items (the capacity memo). No
+change raises a percentile beyond the run-to-run spread.
+
+What is left in the worst turn: the cycle whose drop-off is a custom-filter
+zone. There every item may go there, so each item's custom filter (which
+renders its name) runs once per cycle. Remembering those answers across turns
+would not be exact: names change with temperature and rot.

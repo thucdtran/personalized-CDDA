@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "achievement.h"
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "calendar.h"
@@ -27,8 +28,10 @@
 #include "player_activity.h"
 #include "point.h"
 #include "rng.h"
+#include "stats_tracker.h"
 #include "string_formatter.h"
 #include "type_id.h"
+#include "units.h"
 #include "vehicle.h"
 #include "visitable.h"
 #include "vpart_position.h"
@@ -42,10 +45,10 @@ namespace
 
 struct legacy_guard {
     explicit legacy_guard( bool on ) {
-        zone_perf::legacy = on;
+        zone_perf::set_all_old( on );
     }
     ~legacy_guard() {
-        zone_perf::legacy = false;
+        zone_perf::set_all_old( false );
     }
     legacy_guard( const legacy_guard & ) = delete;
     legacy_guard &operator=( const legacy_guard & ) = delete;
@@ -102,13 +105,33 @@ struct sort_trace {
     int moved = 0; // items that left the unsorted pile
 };
 
+// how full the destinations start
+struct dest_load {
+    int fill = 0;        // scrap on every destination tile
+    bool crowd = false;  // the first zone's tiles packed to under 3 L free
+};
+
 sort_trace run_traced( bool legacy, int zones, int items, bool sortable, bool carts,
-                       int max_turns, bool npc_sorter = false )
+                       int max_turns, bool npc_sorter = false, dest_load load = {} )
 {
     const legacy_guard guard( legacy );
+    // same day and no achievement tracking whatever ran before
+    calendar::turn = calendar::turn_zero;
+    get_stats().clear();
+    get_achievements().clear();
     // items roll variants when made
     rng_set_engine_seed( 4242 );
-    const zone_base_fixture::layout lay = zone_base_fixture::build( zones, items, sortable, carts );
+    const zone_base_fixture::layout lay = zone_base_fixture::build( zones, items, sortable, carts,
+                                          load.fill );
+    if( load.crowd ) {
+        map &m = get_map();
+        for( size_t i = 0; i < 9 && i < lay.zone_tiles.size(); ++i ) {
+            const tripoint_bub_ms &p = lay.zone_tiles[i];
+            while( m.free_volume( p ) >= 3_liter ) {
+                m.add_item( p, item( itype_id( "2x4" ), calendar::turn_zero ) );
+            }
+        }
+    }
     const int pile_before = zone_base_fixture::items_on( lay.unsorted_tiles );
     avatar &avatar_ch = get_avatar();
     map &here = get_map();
@@ -189,12 +212,15 @@ void check_same( const std::vector<std::string> &got, const std::vector<std::str
 }
 
 void compare_runs( int zones, int items, bool sortable, bool carts, int max_turns,
-                   bool npc_sorter, int min_moved )
+                   bool npc_sorter, int min_moved, dest_load load = {} )
 {
-    CAPTURE( zones, items, sortable, carts, npc_sorter );
-    const sort_trace old_run = run_traced( true, zones, items, sortable, carts, max_turns, npc_sorter );
+    CAPTURE( zones, items, sortable, carts, npc_sorter, load.fill, load.crowd );
+    const sort_trace old_run = run_traced( true, zones, items, sortable, carts, max_turns, npc_sorter,
+                                           load );
     const sort_trace new_run = run_traced( false, zones, items, sortable, carts, max_turns,
-                                           npc_sorter );
+                                           npc_sorter, load );
+    const sort_trace again = run_traced( false, zones, items, sortable, carts, max_turns,
+                                         npc_sorter, load );
     CHECK( old_run.finished );
     CHECK( new_run.finished == old_run.finished );
     CHECK( !old_run.steps.empty() );
@@ -204,6 +230,10 @@ void compare_runs( int zones, int items, bool sortable, bool carts, int max_turn
     check_same( new_run.world, old_run.world, "world" );
     check_same( new_run.messages, old_run.messages, "messages" );
     CHECK( new_run.next_roll == old_run.next_roll );
+    // the new path again on the same seed
+    check_same( again.steps, new_run.steps, "steps, repeat" );
+    check_same( again.world, new_run.world, "world, repeat" );
+    CHECK( again.next_roll == new_run.next_roll );
 }
 
 std::vector<tripoint_abs_ms> ordered( const std::unordered_set<tripoint_abs_ms> &s )
@@ -307,5 +337,14 @@ TEST_CASE( "zone_sort_activity_matches_legacy", "[zones][sorting][activities]" )
     }
     SECTION( "NPC sorter, avatar has a personal zone" ) {
         compare_runs( 20, 300, true, true, 4000, true, 200 );
+    }
+    SECTION( "established base: destinations already hold items" ) {
+        compare_runs( 20, 400, true, false, 4000, false, 300, dest_load{ 60, false } );
+    }
+    SECTION( "a destination zone fills up while sorting" ) {
+        compare_runs( 20, 400, true, false, 4000, false, 250, dest_load{ 0, true } );
+    }
+    SECTION( "NPC sorter, a destination fills up" ) {
+        compare_runs( 20, 300, true, false, 4000, true, 150, dest_load{ 30, true } );
     }
 }

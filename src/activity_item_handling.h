@@ -1,5 +1,6 @@
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "map.h"
 #include "requirements.h"
 #include "type_id.h"
+#include "units.h"
 
 class item_location;
 class player_activity;
@@ -113,8 +115,12 @@ bool has_items_to_sort( Character &you, const tripoint_abs_ms &src,
                         const std::vector<item_location> &other_activity_items,
                         const zone_sorting::zone_items &items, bool *pickup_failure,
                         bool *spillable_skipped = nullptr );
+// free volume of map tiles, remembered while nothing changes their items. Whoever
+// owns one must clear it after anything that may add, remove or change items
+using tile_volume_memo = std::unordered_map<tripoint_bub_ms, units::volume>;
 bool dest_has_capacity( const tripoint_abs_ms &dest, const zone_type_id &ztype,
-                        const item &sample, const faction_id &fac );
+                        const item &sample, const faction_id &fac,
+                        tile_volume_memo *free_volume_memo = nullptr );
 
 // why the carry gate turned an item down. the pickup path reports a knock-down
 // refusal to the player and stays quiet about the others
