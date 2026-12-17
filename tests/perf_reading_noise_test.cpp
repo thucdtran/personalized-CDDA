@@ -21,6 +21,7 @@
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "character_id.h"
 #include "cata_catch.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
@@ -33,6 +34,7 @@
 #include "map_helpers_tests.h"
 #include "messages.h"
 #include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
@@ -99,7 +101,9 @@ std::string scene_config::name() const
     return s.empty() ? "quiet" : s;
 }
 
-static std::vector<npc *> talking_npcs;
+// Ids, not pointers: the game unloads and reloads NPC objects (e.g. g->reload_npcs() from
+// overmap NPC movement), which leaves raw npc pointers dangling.
+static std::vector<character_id> talking_npcs;
 static item_location reader_book;
 
 void build( const scene_config &cfg, unsigned seed )
@@ -175,7 +179,7 @@ void build( const scene_config &cfg, unsigned seed )
             const tripoint_bub_ms p = c + point( -8 - 2 * ( i % 5 ), 10 + 2 * ( i / 5 ) );
             npc &guy = spawn_npc( p.xy(), "thug" );
             guy.set_attitude( NPCATT_NULL );
-            talking_npcs.push_back( &guy );
+            talking_npcs.push_back( guy.getID() );
         }
     }
     if( cfg.monsters > 0 ) {
@@ -239,8 +243,9 @@ void per_turn( const scene_config &cfg, int t )
     for( size_t i = 0; i < talking_npcs.size(); ++i ) {
         // Conversation: each NPC speaks every few turns. (Index, not character id: ids keep
         // counting up between scenes in one process.)
-        if( ( t + static_cast<int>( i ) ) % 4 == 0 ) {
-            sounds::sound( talking_npcs[i]->pos_bub(), 12, sounds::sound_t::speech, "\"So I told him...\"",
+        const npc *guy = g->find_npc( talking_npcs[i] );
+        if( guy != nullptr && ( t + static_cast<int>( i ) ) % 4 == 0 ) {
+            sounds::sound( guy->pos_bub(), 12, sounds::sound_t::speech, "\"So I told him...\"",
                            false, "speech", "male_01" );
         }
     }
@@ -385,4 +390,43 @@ TEST_CASE( "perf_reading_noise", "[.][perf][sounds][reading]" )
     rain_decay_skip_enabled = old_decay;
     sounds::fire_memo_enabled = old_memo;
     get_weather().weather_override = WEATHER_NULL;
+}
+
+// Probe for the intermittent garbage sound cluster (tools/perf/SOUNDS_HORDES.md): runs the
+// everything-at-once scene and reports the first turn any monster has an absurd wander urge or
+// target. CATA_PERF_RN_TURNS (default 150).
+TEST_CASE( "reading_noise_garbage_probe", "[.][reading]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int turns = env_or( "CATA_PERF_RN_TURNS", 150 );
+    reading_noise::scene_config cfg;
+    cfg.rain = true;
+    cfg.engine = true;
+    cfg.fire = true;
+    cfg.monsters = 60;
+    cfg.horde = true;
+    cfg.npcs = 6;
+    int bad_turn = -1;
+    for( int run = 0; run < 2 && bad_turn < 0; ++run ) {
+        reading_noise::build( cfg, 9001 );
+        for( int t = 0; t < turns && bad_turn < 0; ++t ) {
+            reading_noise::per_turn( cfg, t );
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            const tripoint_abs_ms u = get_avatar().pos_abs();
+            for( const monster &m : g->all_monsters() ) {
+                if( std::abs( m.wandf ) > 1000000 || std::abs( m.wander_pos.x() - u.x() ) > 100000 ||
+                    std::abs( m.wander_pos.y() - u.y() ) > 100000 ) {
+                    printf( "GARBAGE run %d turn %d: %s wander %s urge %d\n", run, t, m.type->id.c_str(),
+                            m.wander_pos.to_string().c_str(), m.wandf );
+                    bad_turn = t;
+                    break;
+                }
+            }
+        }
+    }
+    printf( "PROBE %s\n", bad_turn < 0 ? "clean" : "GARBAGE" );
+    CHECK( bad_turn < 0 );
 }

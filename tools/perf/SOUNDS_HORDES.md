@@ -201,22 +201,34 @@ comparable with `tools/perf/rng-trace-diff.sh`.
 The full combination (everything at once) is **not** compared in-process: it carries state
 between scenes that the harness can't reset. The hidden `reading_noise_determinism_by_source`
 shows which combinations replay. `tools/perf/reading-noise-ab.sh <SWITCH>` compares it across
-two processes instead, but that currently fails for a reason unrelated to these switches (next
-section).
+two processes instead. Both switches are identical over 300 turns (below).
 
-### Found, not fixed: monsters sometimes get a garbage wander target from a sound
+### Resolved: the "garbage wander target" was a bug in the test harness, not the game
 
-In the full combination, in some processes, at one turn (turn 60 in the case seen) every
-monster in earshot got the same absurd wander target, e.g. `(1599357824,1145128320,842412544)`,
-and an urge of ~82.8 million. They then try to walk there for millions of turns. The call chain
-(caught with a temporary abort in `monster::wander_to`) is `sounds::process_sounds` →
-`monster::hear_sound` → `wander_to`. So a sound cluster came out with an absurd volume and
-position. It depends on memory layout: it doesn't reproduce under gdb, it disappeared when probes
-were added to `sounds.cpp`, and later it didn't come back even on the exact build that had
-aborted twice. It happens with the fire memo on and off. Likely an uninitialised read on the
-path into `cluster_sounds` / `process_sounds`, or a corrupt sound event. An ASan build of the
-reading scene is the next step. Until it's fixed, cross-process replays of noisy scenes can
-diverge.
+In the full combination, sometimes every monster in earshot got the same absurd wander target,
+e.g. `(32589,1655479424,32589)` (pointer bits: 0x7F.. is the top half of a user-space address),
+and an urge near INT_MAX. A position check in `sounds::sound` caught the source: the scene's own
+per-turn hook made talking NPCs speak through raw `npc *` pointers kept from scene build. The
+game unloads and reloads NPC objects (e.g. `g->reload_npcs()` from overmap NPC movement), so
+those pointers dangled and the hook emitted a sound at a garbage position. Its distance to each
+monster overflowed negative, so `vol - dist` was huge and every monster "heard" it. The harness
+now keeps character ids and looks the NPCs up each turn (`g->find_npc`).
+
+- **Not in main, not in game code.** Only `tests/perf_reading_noise_test.cpp` held the pointers.
+- With the fix, the hidden `reading_noise_garbage_probe` (the everything scene, 2 × 300 turns,
+  checking every monster every turn) is clean in 5 of 5 processes. Before, it hit in 3 of 3,
+  between turns 77 and 139.
+- With the fix, `tools/perf/reading-noise-ab.sh` gives identical per-turn digests across
+  processes for 300 turns of the everything scene: `CATA_RAIN_DECAY_SKIP` 0 vs 1 and
+  `CATA_SOUND_FIRE_MEMO` 0 vs 1, 275,676 digest lines each.
+- The game does accept sounds at any position. A caller that passes garbage gets every monster
+  to wander for ~2^31 turns. A cheap guard (ignore sounds outside the map) would be a behaviour
+  change for out-of-bounds sounds, so it isn't added.
+
+In-process replays of fire + monsters + horde combinations can still diverge after a scene with
+different contents (`reading_noise_determinism_by_source`). That's state carried between
+scenes in one process. Separate processes replay identically, which is why the full combination
+is compared across processes.
 
 ### Also found
 
