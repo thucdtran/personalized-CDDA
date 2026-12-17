@@ -27,6 +27,7 @@
 #include "creature_tracker.h"
 #include "field.h"
 #include "game.h"
+#include "horde_map.h"
 #include "item.h"
 #include "item_location.h"
 #include "map.h"
@@ -37,6 +38,7 @@
 #include "mtype.h"
 #include "npc.h"
 #include "options_helpers.h"
+#include "overmap.h"
 #include "overmapbuffer.h"
 #include "perf.h"
 #include "player_activity.h"
@@ -124,12 +126,51 @@ void build( const scene_config &cfg, unsigned seed )
     sounds::reset_markers();
     get_scent().reset();
     overmap_buffer.clear_mongroups();
+    // clear_mongroups() empties the horde maps, but unordered_map::clear() keeps the bucket
+    // arrays, so iteration order (which move_hordes walks, deciding who moves first) depended
+    // on what earlier scenes had put there. Start from fresh maps instead.
+    {
+        const point_abs_om u_om = project_to<coords::om>( get_avatar().pos_abs_sm().xy() );
+        for( int dx = -2; dx <= 2; ++dx ) {
+            for( int dy = -2; dy <= 2; ++dy ) {
+                if( overmap *om = overmap_buffer.get_existing( u_om + point( dx, dy ) ) ) {
+                    const point_abs_om loc = om->hordes.get_location();
+                    om->hordes = horde_map();
+                    om->hordes.set_location( loc );
+                }
+            }
+        }
+    }
     Messages::clear_messages();
     talking_npcs.clear();
+    // The avatar outlives scenes, and so does its cached reachability zone. The tracker decides
+    // whether a zone is current from the sign of a tick that flips on every invalidation, so a
+    // zone left by an earlier scene (or test) can look current and skip the flood fill.
+    // Monsters' "who can I reach" walks (e.g. a dog's parrot_at_danger) then visit different
+    // creatures from run to run.
+    get_avatar().set_reachable_zone( 0 );
+    get_creature_tracker().invalidate_reachability_cache();
+    // Every cache on every level the scene touches is rebuilt from this scene's map, not
+    // carried over from the previous one: incremental rebuilds only redo what a writer marked
+    // dirty, and an identical rebuild doesn't bump the revisions some caches key on.
+    for( int z = -2; z <= 2; ++z ) {
+        map &here = get_map();
+        here.bump_geometry_revision( z );
+        here.set_transparency_cache_dirty( z );
+        here.set_outside_cache_dirty( z );
+        here.set_floor_cache_dirty( z );
+        here.set_seen_cache_dirty( z );
+        here.set_lightmap_cache_dirty( z );
+        here.set_pathfinding_cache_dirty( z );
+    }
     rng_set_engine_seed( seed );
     get_weather().weather_override = cfg.rain ? weather_thunder : weather_clear;
     get_weather().set_nextweather( calendar::turn );
     get_weather().update_weather();
+    // The natural light level is memoised until reset; without this, the caches built below
+    // light the scene with the previous scene's weather (clear daylight under a thunderstorm,
+    // or the reverse), and monsters see differently on the first turns.
+    g->reset_light_level();
 
     map &here = get_map();
     avatar &u = get_avatar();
@@ -211,7 +252,7 @@ void build( const scene_config &cfg, unsigned seed )
             overmap_buffer.spawn_monster( u_abs + d, kinds[i % kinds.size()] );
         }
     }
-    here.build_map_cache( 0, true );
+    here.build_map_cache( 0, false );
 
     u.set_skill_level( skill_id( "computer" ), 0 );
     reader_book = u.i_add( item( itype_SICP ) );
