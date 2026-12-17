@@ -994,7 +994,16 @@ void recipe_subset::include( const recipe *r, int custom_difficulty )
         }
         // insert the recipe
         recipes.insert( r );
-        idents.reset();
+        if( idents && !keep_ids_enabled() ) {
+            idents.reset();
+        } else if( idents ) {
+            // learn_recipe() includes one recipe at a time between knows_recipe() questions:
+            // keep the ids rather than rebuilding them for every question
+            if( idents.use_count() > 1 ) {
+                idents = std::make_shared<std::set<recipe_id>>( *idents );
+            }
+            idents->insert( r->ident() );
+        }
     }
 }
 
@@ -1002,6 +1011,12 @@ void recipe_subset::remove( const recipe *r )
 {
     recipes.erase( r );
     idents.reset();
+}
+
+bool &recipe_subset::keep_ids_enabled()
+{
+    static bool on = std::getenv( "CATA_NO_KEEP_RECIPE_IDS" ) == nullptr;
+    return on;
 }
 
 bool &recipe_subset::lazy_index_enabled()

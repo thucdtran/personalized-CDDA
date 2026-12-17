@@ -257,3 +257,28 @@ build.
 | `CATA_NO_LAZY_RECIPE_INDEX=1` | eager index, linear `contains()` |
 | `CATA_NO_LAZY_AVAILABILITY=1` | display fields computed in the constructor |
 | `CATA_NO_BUTCHER_STACK_INDEX=1` | butcher rows grouped by linear scan |
+| `CATA_NO_KEEP_RECIPE_IDS=1` | `recipe_subset::include()` drops the id set `contains()` uses |
+
+## Random NPC spawn: recipe ids kept across include()
+
+The hourly random-NPC spawn (`game::perhaps_add_random_npc` → `npc::randomize`) learns
+recipes one at a time and asks `knows_recipe()` about every recipe. `include()` used to
+drop the id set that `contains()` uses, so each question after a learn rebuilt it. Now
+`include()` adds the new id. When a copy shares the set, it copies the set first.
+`remove()` still drops it. Kill switch: `CATA_NO_KEEP_RECIPE_IDS=1`.
+
+`perf_npc_randomize` makes `npc::randomize()` calls, alternating blocks of 10 between the
+two variants (which one goes first alternates too), same seeds:
+
+| `npc::randomize()` | p50 | p95 | max |
+|---|---:|---:|---:|
+| ids dropped (before), 5 blocks | 40.5 | 148 | 185 |
+| ids kept, 5 blocks | 11.7 | 37.3 | 38.2 |
+| ids dropped (before), 10 blocks | 35.1 | 87.6 | 185 |
+| ids kept, 10 blocks | 11.4 | 36.0 | 38.0 |
+
+Equivalence: `recipe_subset_ids_kept_across_include` includes recipes one at a time.
+In between, it asks `contains()` with copies of recipe objects (same id, other address,
+so only the id set can answer them). It compares the answers with a scan of every recipe,
+for the growing subset and for an older copy that shares its set, with `remove()` mixed
+in. `recipe_subset_lazy_index_answers_as_eager` still passes.
