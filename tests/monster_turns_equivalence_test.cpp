@@ -466,7 +466,10 @@ TEST_CASE( "monster_turns_tile_flags_will_move_to_matches", "[monster][perf_equi
         if( !mtype_id( t ).is_valid() ) {
             continue;
         }
-        monster &m = spawn_test_monster( t, base + point( 2, 0 ) );
+        // not spawned: will_move_to needs only the monster and its position,
+        // and spawning would refuse types (fish) that can't stand on grass
+        monster m{ mtype_id( t ) };
+        m.spawn( base + point( 2, 0 ) );
         for( const tripoint_bub_ms &p : tiles ) {
             bool ref = false;
             {
@@ -491,7 +494,6 @@ TEST_CASE( "monster_turns_tile_flags_will_move_to_matches", "[monster][perf_equi
             ++compared;
             refused += ref ? 0 : 1;
         }
-        clear_creatures();
     }
     CHECK( compared > 500 );
     // some tiles must be refused and some accepted, or the test shows nothing

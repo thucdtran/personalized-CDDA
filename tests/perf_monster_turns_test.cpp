@@ -60,6 +60,9 @@
 
 // perf_fields_city_test.cpp
 void build_burning_city( int houses, int windspeed );
+// creature_tracker.cpp
+extern int reachability_floods;
+extern long long reachability_flood_ns;
 
 namespace
 {
@@ -230,6 +233,8 @@ run_result run_scene( const std::string &scene, int n, int turns, bool reference
         u.set_all_parts_hp_to_max();
         u.set_stamina( u.get_stamina_max() );
         const uint64_t mon_before = cata_timer::compute_time_us_path( { "Game Turn", "monmove" } );
+        reachability_floods = 0;
+        reachability_flood_ns = 0;
         const auto t0 = std::chrono::steady_clock::now();
         try {
             g->do_turn();
@@ -240,6 +245,11 @@ run_result run_scene( const std::string &scene, int n, int turns, bool reference
         r.turn_each.push_back( ms );
         r.mon_each.push_back( static_cast<double>( cata_timer::compute_time_us_path( { "Game Turn", "monmove" } ) -
                               mon_before ) / 1000.0 );
+        // CATA_PERF_MT_EACH=1: every turn, to find what makes the slow ones slow
+        if( std::getenv( "CATA_PERF_MT_EACH" ) ) {
+            printf( "    turn %2d: %7.3f ms, monmove %7.3f ms, reachability %d floods %6.3f ms\n", t, ms,
+                    r.mon_each.back(), reachability_floods, reachability_flood_ns / 1e6 );
+        }
     }
     r.turn_ms = total / turns;
     r.monmove_ms = static_cast<double>( cata_timer::compute_time_us_path( { "Game Turn", "monmove" } ) )
