@@ -205,9 +205,19 @@ void build_scene_inner( scene kind );
 void build_scene( scene kind )
 {
     build_scene_inner( kind );
+    // scent_map::reset() clears the scent but not the "has the player moved"
+    // tracking that decides whether scent updates at all (scent stops after
+    // 1000 turns without moving); it would carry over from whatever ran
+    // before. Give every run the same start: the player "was" elsewhere.
+    // Likewise the avatar's own scent strength, which drifts towards its
+    // norm by one per turn and survives clear_avatar().
+    map &h = get_map();
+    get_scent().update( get_avatar().pos_bub() + tripoint( 1, 0, 0 ), h );
+    get_scent().reset();
+    get_avatar().scent = 500;
     // caches start from scratch (rebuilt incrementally from here on, as in
     // the game), not from whatever the last scene left
-    map &here = get_map();
+    map &here = h;
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
         here.set_transparency_cache_dirty( z );
         here.set_outside_cache_dirty( z );

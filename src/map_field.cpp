@@ -737,7 +737,29 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
         }
         current_submap->ensure_nonuniform();
         invalidate_max_populated_zlev( dst.z() );
-        if( current_submap->get_field( l ).add_field( hot_air, 1, 0_turns, effect_source() ) ) {
+        // Flat fields: field::add_field( hot_air, 1, 0_turns, no source ) on an
+        // entry that exists, done on the slot's arrays without touching the
+        // field object (field.cpp has the same steps); anything else (a new
+        // entry, a causer to drop) through field::add_field()
+        field_block *const hblk = flat_fields_enabled() ? current_submap->get_field_block() : nullptr;
+        const int htile = l.x() * SEEY + l.y();
+        const int hslot = hblk ? hblk->find_slot( hot_air ) : -1;
+        bool added = false;
+        if( hblk != nullptr && hblk->has( hslot, htile ) && !hblk->plane( hslot ).has_causer[htile] ) {
+            field_plane_data &d = hblk->plane( hslot );
+            int prev_intensity = d.intensity[htile];
+            if( !( d.intensity[htile] > 0 && d.alive[htile] ) ) {
+                d.decay[htile] = 0;
+                d.age[htile] = 0;
+                prev_intensity = 0;
+            }
+            const int v = prev_intensity + 1;
+            d.alive[htile] = v > 0;
+            d.intensity[htile] = std::max( std::min( v, fd_type.get_max_intensity() ), 1 );
+        } else {
+            added = current_submap->get_field( l ).add_field( hot_air, 1, 0_turns, effect_source() );
+        }
+        if( added ) {
             if( !current_submap->field_count++ ) {
                 get_cache( dst.z() ).field_cache.set(
                     static_cast<size_t>( dst.x() / SEEX ) + ( ( dst.y() / SEEX ) * MAPSIZE ) );

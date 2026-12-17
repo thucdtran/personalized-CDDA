@@ -315,9 +315,63 @@ What was **not** done from the brief, and why:
 
 No game rule had to change; every comparison above is exact.
 
-Known test flake: once in ~10 runs of `./tests/cata_test "*field*"` (not
-seen with `[flat_fields]` alone, nor in later runs of either), a scent
-comparison in `flat_fields_are_equivalent` failed. The failing run's output
-wasn't kept, so it's unknown whether it was the original-storage replay
-check or the flat comparison; 12 later runs passed. If it recurs, the
-output names the scene and comparison (INFO lines).
+Test flake, found and fixed (test pollution, not a flat-fields
+difference): `flat_fields_are_equivalent` failed a scent comparison for
+some seeds (`--rng-seed 6` reproduced it every time, even run alone). In
+both cases the **first** original-storage run of the `do_turn` creature
+scene differed from the second original-storage run, so the harness wasn't
+replaying; the flat run matched the second. Two pieces of state survived
+between runs: `scent_map::reset()` clears the scent grid but not its
+"player last moved" tracking (which decides whether scent updates at all),
+and the avatar's own `scent` strength (it drifts by one per turn towards its
+norm; `clear_avatar()` leaves it). The scene build now gives both a fixed
+start. After the fix: `./tests/cata_test --rng-seed N "*field*"` (43 test
+cases, default order) passes for N = 1–14, including 5 and 6, which failed
+before.
+
+### After merging main (d53595c2+), hot-air adds on the arrays
+
+`map::create_hot_air()` now applies the common case (a puff onto an existing
+hot-air entry without a causer) straight to the slot's arrays, without the
+field object; anything else goes through `field::add_field()` as before.
+
+Same-process A/B, alternating blocks of 10 turns, CPU ms per turn,
+**unprofiled**, 3 runs (40 turns per side each):
+
+| scene | storage | p50 | p95 | p99 | max |
+|---|---|---:|---:|---:|---:|
+| 10×10 city, gas only, `process_fields()` | std::map | 4.54 / 4.66 / 4.30 | 5.67 / 9.05 / 5.81 | 10.4 / 13.7 / 9.3 | 10.4 / 13.7 / 9.3 |
+| | flat | **2.52 / 2.52 / 2.38** | 3.42 / 4.06 / 3.18 | 4.74 / 5.06 / 3.27 | 4.74 / 5.06 / 3.27 |
+| 10×10 city with fire, `process_fields()` | std::map | 26.2 / 27.7 / 27.6 | 28.8 / 34.5 / 30.7 | 28.9 / 34.9 / 30.9 | 28.9 / 34.9 / 30.9 |
+| | flat | **22.7 / 25.2 / 24.2** | 24.8 / 29.0 / 26.0 | 24.9 / 30.2 / 26.2 | 24.9 / 30.2 / 26.2 |
+| 10×10 city, whole `game::do_turn()` | std::map | 25.7 / 30.7 / 30.1 | 32.7 / 43.7 / 33.4 | 33.7 / 46.1 / 33.9 | 33.7 / 46.1 / 33.9 |
+| | flat | **24.2 / 28.0 / 27.9** | 26.1 / 34.2 / 32.2 | 26.3 / 34.3 / 33.5 | 26.3 / 34.3 / 33.5 |
+
+Ratios: gas 0.54–0.56; with fire 0.87–0.91 (−2.5 to −3.5 ms, larger than
+the run-to-run spread of the medians within each side); whole turn −1.5 to
+−2.7 ms. Tails drop with the medians; no added periodic spikes (the block
+storage has no deferred or periodic work; slots are allocated when a field
+type first appears in a submap). Digests: `[determinism]` identical with
+flat fields on and off; `perf_fields_city` 10×10 calm `cc069ec652c41074`
+and wind 30 `19969df9f4e14509`, the same as before step 2.
+
+### Budget: where the remaining time goes (flat fields on)
+
+Profile of whole `do_turn()`s in the 10-house burning city (2 kHz
+cpu-clock, scaled to the unprofiled 31.5 ms median), ms per turn:
+
+| bucket | ms | what moving it onto arrays would take | est. saving | exact? |
+|---|---:|---|---:|---|
+| fire: burning items (`burn_amount()`'s UNBREAKABLE flag and corpse checks on burnable items) | 7.7 | item-side, not field storage: memo per candidate in the fuel summary, with an epoch for item flag changes | 2–3 | yes |
+| fire: other logic (processor self 4.0, RNG 1.7) | 6.6 | tile flags from terrain facts; the draws stay | 1–1.5 | yes |
+| gas loop and kernel (hot air, smoke, dust; decay; newborn) | 4.1 | prototype-style pass over per-level arrays (no iterator or type lookups; dense planes) | 1.5–2 | yes |
+| hot-air creation (10 rolls + 5 adds per fire) | 2.9 | done above for existing entries | (in the table above) | yes |
+| gas spread continuation (≈10% of entries) | 1.8 | already array-based neighbour tests (0.7); `valid_move` up/down (0.3) needs a two-level terrain fact; the spread itself (0.4) on arrays | ~0.7 | yes |
+| fire neighbour lookups | 1.3 | neighbour index tables + mask reads | ~0.8 | yes |
+| transparency cache, field part (`get_intensity_level()` per entry) | 1.1 | from type masks and intensity planes | ~0.8 | yes |
+| `on_field_modified()` | 0.6 | per-level commit after the pass | ~0.3 | yes |
+
+Not started: the prototype-kernel port (per-level dense planes, one pass,
+commit-back). The continuation that the study's port would replace is
+already mostly on the arrays; what remains in the gas bucket is the
+per-entry loop and the per-submap layout.

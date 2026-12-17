@@ -400,6 +400,17 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             set_bubble_flat( true );
             printf( "  alternating blocks of 10 turns (cpu median): std::map storage %.3f ms, flat fields %.3f ms, flat/map %.3f\n",
                     median( ms_map ), median( ms_flat ), median( ms_flat ) / median( ms_map ) );
+            const auto pct = []( std::vector<double> v, double q ) {
+                std::sort( v.begin(), v.end() );
+                return v.empty() ? 0.0 : v[std::min( v.size() - 1, static_cast<size_t>( q * v.size() ) )];
+            };
+            for( const auto &e : {
+                     std::make_pair( "std::map", &ms_map ), std::make_pair( "flat", &ms_flat )
+                 } ) {
+                printf( "    %-8s p50 %.3f  p95 %.3f  p99 %.3f  max %.3f ms (%zu turns)\n", e.first,
+                        pct( *e.second, 0.5 ), pct( *e.second, 0.95 ), pct( *e.second, 0.99 ),
+                        *std::max_element( e.second->begin(), e.second->end() ), e.second->size() );
+            }
         }
         if( alternate ) {
             const double r = median( ms_ref );

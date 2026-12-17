@@ -117,6 +117,12 @@ TEST_CASE( "perf_city_game_turns", "[.][perf][fields]" )
         std::sort( cpu_flat.begin(), cpu_flat.end() );
         printf( "alternating blocks of 10 turns, cpu median: std::map storage %.2f ms, flat fields %.2f ms\n",
                 cpu_map[cpu_map.size() / 2], cpu_flat[cpu_flat.size() / 2] );
+        const auto pct = []( const std::vector<double> &v, double q ) {
+            return v[std::min( v.size() - 1, static_cast<size_t>( q * v.size() ) )];
+        };
+        printf( "  std::map p50 %.2f p95 %.2f p99 %.2f max %.2f | flat p50 %.2f p95 %.2f p99 %.2f max %.2f ms\n",
+                pct( cpu_map, 0.5 ), pct( cpu_map, 0.95 ), pct( cpu_map, 0.99 ), cpu_map.back(),
+                pct( cpu_flat, 0.5 ), pct( cpu_flat, 0.95 ), pct( cpu_flat, 0.99 ), cpu_flat.back() );
     }
     printf( "next roll %d\n", rng( 0, 1000000000 ) );
 }
