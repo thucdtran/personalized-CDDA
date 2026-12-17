@@ -63,6 +63,7 @@ namespace load_cache
 {
 extern bool verification_stamp_enabled;
 extern bool blueprint_cache_enabled;
+extern bool stamp_error_replay_enabled;
 } // namespace load_cache
 
 namespace perf_switches
@@ -420,6 +421,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BLUEPRINT_CACHE", "Load: mapgen blueprint cache",
                    "Reuse parsed mapgen blueprints from the load cache.  Applies the next time game data loads.",
                    load_cache::blueprint_cache_enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_STAMP_ERROR_REPLAY", "Load: stamp loads with errors",
+                   "Write the verification stamp even when the load reported errors, and report verification's errors again when the stamp skips it.  Off: no stamp after a load with errors.  Applies the next time game data loads.",
+                   load_cache::stamp_error_replay_enabled, 1, next_load ),
         // --- profiling ----------------------------------------------------------------------------
         flip( PERF_INT( "CATA_PERF_STALL_MS", "Stall logger threshold (ms)",
                             "Log every turn slower than this to <config>/perf/ (0: off).  Also under Profiling hooks.",

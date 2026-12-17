@@ -1,0 +1,55 @@
+#pragma once
+#ifndef CATA_SRC_DEBUG_ERROR_RECORD_H
+#define CATA_SRC_DEBUG_ERROR_RECORD_H
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+/**
+ * Recording the errors a piece of work reports, so they can be reported again later
+ * without doing the work (load_cache: the verification stamp).  Kept out of debug.h so
+ * that header stays unchanged.
+ */
+namespace debug_error_record
+{
+
+/** One debugmsg, as passed to realDebugmsg(). */
+struct debugmsg_entry {
+    std::string filename;
+    std::string line;
+    std::string funcname;
+    std::string text;
+
+    bool operator==( const debugmsg_entry &o ) const {
+        return filename == o.filename && line == o.line && funcname == o.funcname && text == o.text;
+    }
+};
+
+/**
+ * While alive, records every error reported on the thread that created it: each
+ * debugmsg (in order), and whether any other error was logged (a direct
+ * DebugLog( D_ERROR, ... ) line, whose text can't be recorded).  Not nestable.
+ */
+class recorder
+{
+    public:
+        recorder();
+        ~recorder();
+        recorder( const recorder & ) = delete;
+        recorder &operator=( const recorder & ) = delete;
+
+        std::vector<debugmsg_entry> debugmsgs;
+        /** An error was logged other than through debugmsg: it can't be replayed. */
+        bool unreplayable = false;
+};
+
+/** Report @p entries again, in order, exactly as realDebugmsg() did the first time. */
+void replay( const std::vector<debugmsg_entry> &entries );
+
+/** Errors (debugmsg or D_ERROR log lines) reported on this thread so far. */
+uint64_t thread_error_count();
+
+} // namespace debug_error_record
+
+#endif // CATA_SRC_DEBUG_ERROR_RECORD_H

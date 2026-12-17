@@ -83,9 +83,10 @@ data folder (core JSON, each mod in load order, the world's own mods folder,
 world option values, and the data, config and user directory paths. Change any
 of them and the key changes; nothing old is used. The 8 most recent keys are kept.
 
-* **Verification stamp.** After a load whose verification reported no error at
-  all, the key is recorded. A later load with the same key skips verification,
-  like `--noverify`, but only when nothing changed. Item types that
+* **Verification stamp.** After a load's verification ran, the key is recorded
+  together with the errors verification reported. A later load with the same key
+  skips verification, like `--noverify`, but only when nothing changed, and
+  reports those errors again (see *Loads with errors* below). Item types that
   verification creates (placeholders for camp buildings) are recreated, so the
   loaded data is the same. Not used with `--check-mods`, or while recording
   or replaying input (`--record`/`--replay`), because verification draws random
@@ -97,6 +98,51 @@ of them and the key changes; nothing old is used. The 8 most recent keys are kep
 
 Turn them off with `CATA_NO_VERIFY_STAMP=1` and `CATA_NO_BLUEPRINT_CACHE=1`.
 Deleting `<config dir>/load_cache` is always safe.
+
+### Loads with errors
+
+Third-party mods often report errors on every start (a text style complaint in a
+`modinfo.json` — every `modinfo.json` under `data/mods` is read at startup, even
+for inactive mods — a profession listed twice in a scenario, a tileset that is
+"not compatible"). At first the stamp was written only after a load that
+reported no error at all, so with such mods it was never written and every start
+paid for verification.
+
+Now the stamp is written after any load whose verification ran to the end:
+
+* While verification runs, every debugmsg it reports is recorded (file, line,
+  function, text; `debug_error_record.h`). They are stored in the stamp
+  (`verified.json`, `"errors"`). A load that uses the stamp reports them again
+  through the same `realDebugmsg()`, in the same order, at the point where
+  verification would have run: same text in `debug.log`, same popups (or the same
+  buffered popups shown when the screen exists), same "ignore this message" and
+  repetition handling.
+* Only verification's errors are stored. Errors from the rest of the load (mod
+  discovery, JSON loading, finalization, the tileset) are not skipped by the
+  stamp, so they are reported by every load anyway, once.
+* If verification logs an error other than a debugmsg (a plain
+  `DebugLog( D_ERROR, ... )` line, whose text can't be recorded), no stamp is
+  written. None of the checks does today. Warnings and info lines from a skipped
+  verification are not replayed.
+* Verification changes a little data when it finds errors: `Skill::check_consistency`
+  drops trait ids that don't exist, and `scenario::check` fills the permitted
+  professions cache of blacklist scenarios (whose computation reports its own
+  errors). A load that uses the stamp does both, silently
+  (`redo_check_side_effects()`), so the data is the same and nothing is reported
+  twice. A new check that changes data must do the same.
+* The key is unchanged. Stamps written before this have no `"errors"` (they
+  were only written after loads without errors).
+* Blueprint census entries are stored only for computations that reported no
+  error, and the census file is written after any load (before: only after loads
+  without errors).
+
+`CATA_NO_STAMP_ERROR_REPLAY=1` restores the old rule: no stamp (and no census
+file) after a load with any error, and a stamp that has errors is not used.
+Tested by `verification_stamp_replays_errors`
+(`tests/load_cache_error_replay_test.cpp`): four child test processes load a mod
+with a `modinfo.json` style error, a scenario with a duplicate profession and a
+skill requiring a missing trait, and must report the same errors and load the
+same data with and without the stamp, and with the switch.
 
 Measured (curses game, DDA + Magiclysm + MoM + Xedra Evolved, *New Game* to
 character creation, mean of 3 runs; this machine was slower than for the table
