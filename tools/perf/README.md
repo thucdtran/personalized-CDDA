@@ -1,6 +1,6 @@
 # Performance tooling (personal fork)
 
-Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
+Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md). Upstream hotspots not yet covered, ranked: [UPSTREAM_HOTSPOTS.md](UPSTREAM_HOTSPOTS.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
 Cached pocket weights (exact, with invalidation), why and numbers: [ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md).

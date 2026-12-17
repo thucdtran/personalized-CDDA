@@ -3,7 +3,8 @@
 //   ./tests/cata_test "bench_turns"   game turns: burning city, quiet town,
 //                                     8 hours of waiting, pulping 200 corpses,
 //                                     hungry NPCs at a 20k stockpile, city and
-//                                     fight turns
+//                                     fight turns, armed NPC followers
+//                                     fighting, auto-pickup past a stockpile
 //   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k
 //   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
 //   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
@@ -34,6 +35,7 @@
 #include "advanced_inv.h"
 #include "advanced_inv_area.h"
 #include "advanced_inv_pane.h"
+#include "auto_pickup.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_catch.h"
@@ -57,6 +59,7 @@
 #include "npc.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
+#include "pickup.h"
 #include "perf_bench_compat.h"
 #include "player_activity.h"
 #include "player_helpers.h"
@@ -734,6 +737,133 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         report( "npc_hungry_20k_turn", mean( ms ), "ms per turn",
                 "8 hungry NPCs crafting next to a 20k stockpile (mean)" );
         report_tail( "npc_hungry_20k_turn", ms, "8 hungry NPCs at 20k" );
+    }
+    if( wanted( "npc_fight_turn" ) ) {
+        // upstream #85552 (armed followers in combat), #77406 (npc::move ->
+        // regen_ai_cache): 6 armed followers, 40 zombies closing in
+        plain_scene();
+        map &here = get_map();
+        const tripoint_bub_ms c = get_avatar().pos_bub();
+        const point offs[] = { { 2, 0 }, { -2, 0 }, { 0, 2 }, { 0, -2 }, { 2, 2 }, { -2, -2 } };
+        for( const point &o : offs ) {
+            const tripoint_bub_ms spot = c + o;
+            npc &guy = spawn_npc( spot.xy(), "test_talker" );
+            clear_character( guy, true );
+            guy.setpos( here, spot );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.set_skill_level( skill_melee, 4 );
+            guy.worn.wear_item( guy, item( itype_backpack ), false, false );
+            guy.set_wielded_item( item( itype_crowbar ) );
+            guy.i_add( item( itype_knife_hunting ) );
+            guy.i_add( item( itype_hammer_sledge ) );
+        }
+        rng_set_engine_seed( 4242 );
+        int placed = 0;
+        for( int i = 0; placed < 40 && i < 4000; ++i ) {
+            const int dx = ( i * 37 ) % 61 - 30;
+            const int dy = ( i * 53 ) % 61 - 30;
+            if( std::max( std::abs( dx ), std::abs( dy ) ) < 8 ) {
+                continue;
+            }
+            const tripoint_bub_ms p = c + point( dx, dy );
+            if( !here.passable( p ) || get_creature_tracker().creature_at<Creature>( p, true ) ) {
+                continue;
+            }
+            spawn_test_monster( placed % 3 ? "mon_zombie" : "mon_zombie_fat", p );
+            ++placed;
+        }
+        here.build_map_cache( 0, true );
+        std::vector<double> ms;
+        // the melee is in full swing only after ~100 turns: time 300 at least
+        for( int t = 0; t < 3 + std::max( 300, turns ); ++t ) {
+            keep_avatar_alive();
+            // look them up every turn: one can still die within a turn
+            for( npc &guy : g->all_npcs() ) {
+                guy.set_all_parts_hp_to_max();
+                guy.set_stamina( guy.get_stamina_max() );
+            }
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            if( t >= 3 ) {
+                ms.push_back( ms_since( t0 ) );
+            }
+        }
+        int left = 0;
+        for( monster &m : g->all_monsters() ) {
+            left += m.is_dead() ? 0 : 1;
+        }
+        int alive = 0;
+        for( npc &guy : g->all_npcs() ) {
+            alive += guy.is_dead() ? 0 : 1;
+        }
+        report( "npc_fight_npcs_left", alive, "NPCs",
+                "armed followers fighting: followers alive at the end, of 6" );
+        report( "npc_fight_zombies_left", left, "monsters",
+                "armed followers fighting: zombies still alive after the timed turns" );
+        report( "npc_fight_turn", median( ms ), "ms per turn",
+                "6 armed follower NPCs, " + std::to_string( placed ) + " zombies closing in" );
+        report_tail( "npc_fight_turn", ms, "armed followers fighting" );
+    }
+    for( const bool bags : {
+             false, true
+         } ) {
+        if( !wanted( bags ? "autopickup_step_bags" : "autopickup_step" ) ) {
+            continue;
+        }
+        // upstream #38340, #84569, #78922: autopickup when walking past piles.
+        // A 20k mixed stockpile (about 118 items a tile), auto-pickup and
+        // adjacent pickup on, one rule that matches nothing in the pile, so
+        // every item is checked and nothing is picked up. Times
+        // Pickup::autopickup() as game::walk_move calls it after a step.
+        override_option ap( "AUTO_PICKUP", "true" );
+        override_option ap_adj( "AUTO_PICKUP_ADJACENT", "true" );
+        override_option ap_safe( "AUTO_PICKUP_SAFEMODE", "false" );
+        plain_scene();
+        avatar &u = get_avatar();
+        const tripoint_bub_ms c = u.pos_bub();
+        if( bags ) {
+            // the same 20k items, packed five to a backpack (4k backpacks):
+            // auto-pickup opens every non-empty container
+            const itype_id kinds[] = { itype_rock, itype_socks, itype_can_beans, itype_tshirt,
+                                       itype_scrap
+                                     };
+            for( int i = 0; i < 4000; ++i ) {
+                item bag( itype_backpack );
+                for( int k = 0; k < 5; ++k ) {
+                    bag.put_in( item( kinds[( i + k ) % 5] ), pocket_type::CONTAINER );
+                }
+                get_map().add_item( c + tripoint( i % 13 - 6, ( i / 13 ) % 13 - 6, 0 ), bag );
+            }
+        } else {
+            stockpile( c, 20000, 6 );
+        }
+        const item rule_item( itype_knife_hunting );
+        get_auto_pickup().clear_character_rules();
+        get_auto_pickup().add_rule( &rule_item, true );
+        get_map().build_map_cache( 0, true );
+        std::vector<double> ms;
+        // walk the avatar along the middle row of the pile, edge to edge
+        for( int rep = 0; rep < 4; ++rep ) {
+            for( int dx = -6; dx <= 6; ++dx ) {
+                u.setpos( get_map(), c + point( dx, 0 ) );
+                const bench_clock::time_point t0 = bench_clock::now();
+                Pickup::autopickup( u.pos_bub() );
+                ms.push_back( ms_since( t0 ) );
+                u.cancel_activity();
+            }
+        }
+        u.setpos( get_map(), c );
+        get_auto_pickup().clear_character_rules();
+        const char *id = bags ? "autopickup_step_bags" : "autopickup_step";
+        report( id, median( ms ), "ms per step", bags ?
+                "auto-pickup check per step, 20k items packed in 4k backpacks (3x3 tiles)" :
+                "auto-pickup check per step through a 20k mixed stockpile (3x3 tiles)" );
+        report_tail( id, ms, "auto-pickup per step" );
     }
 }
 
