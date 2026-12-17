@@ -429,7 +429,13 @@ bool game::load( const save_t &name )
                     validate_mounted_npcs();
                     validate_camps();
                     validate_linked_vehicles();
-                    update_map( u );
+                    {
+                        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+                        update_map( u );
+                        DebugLog( D_INFO, D_MAIN ) << "Load phase timings: update_map (submaps, overmaps) " <<
+                                                   std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                       std::chrono::steady_clock::now() - start ).count() << " ms";
+                    }
                     for( item *&e : u.inv_dump() ) {
                         e->set_owner( get_player_character() );
                     }
@@ -491,9 +497,17 @@ bool game::load( const save_t &name )
         }
     };
 
+    std::string save_timings;
+    on_out_of_scope log_save_timings( [&save_timings]() {
+        DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Save" << save_timings;
+    } );
     for( const named_entry &e : entries ) {
         loading_ui::show( _( "Loading the save…" ), e.first );
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         e.second();
+        save_timings += string_format( "\n    %lld ms  %s", static_cast<long long>(
+                                           std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   std::chrono::steady_clock::now() - start ).count() ), e.first );
         if( abort ) {
             loading_ui::done();
             return false;

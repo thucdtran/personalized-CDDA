@@ -47,6 +47,7 @@
 #include "iuse_actor.h"
 #include "mapdata.h"
 #include "material.h"
+#include "name_perf.h"
 #include "math_parser_diag_value.h"
 #include "options.h"
 #include "output.h"
@@ -4841,6 +4842,7 @@ void Item_factory::reset()
 
 void Item_factory::clear()
 {
+    clear_type_tname_cache();
     m_template_groups.clear();
     armor_containers.clear();
 

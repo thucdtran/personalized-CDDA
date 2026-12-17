@@ -366,6 +366,8 @@ if [ "${FAMILY}" = clang ]; then
     # tools/perf/pgo-noprofile.mk).
     if supported -mllvm -pgso=false; then
         USE_CXX="${USE_CXX} -mllvm -pgso=false"
+        # tests/Makefile links with CXXFLAGS; clang calls -mllvm unused there
+        supported -Wno-unused-command-line-argument && USE_CXX="${USE_CXX} -Wno-unused-command-line-argument"
         # ThinLTO codegen runs in the linker, so it needs the option too
         if links_ok "${LTO_CXX} ${LTO_LD} -Wl,-mllvm,-pgso=false"; then
             USE_LD="${USE_LD} -Wl,-mllvm,-pgso=false"

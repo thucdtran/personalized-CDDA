@@ -49,6 +49,7 @@
 #include "overmap.h"
 #include "overmapbuffer.h"
 #include "path_info.h"
+#include "pocket_sum_cache.h"
 #include "point.h"
 #include "rng.h"
 #include "type_id.h"
@@ -338,6 +339,9 @@ int main( int argc, const char *argv[] )
     _set_abort_behavior( 0, _CALL_REPORTFAULT | _WRITE_ABORT_MSG );
 #endif
     cata::init_allocator();
+    // Every cached pocket sum a test uses is checked against a fresh sum (debugmsg on mismatch).
+    // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
+    pocket_sum_cache::verify = std::getenv( "CATA_POCKET_SUM_CACHE_NO_VERIFY" ) == nullptr;
 #if defined(_MSC_VER)
     bool supports_color = _isatty( _fileno( stdout ) );
 #else

@@ -32,6 +32,18 @@ cata_default_random_engine::result_type rng_get_first_seed();
 cata_default_random_engine &rng_get_engine();
 unsigned int rng_bits();
 
+// Copies of the world and item-seed engines, taken without drawing from or tracing
+// them.  Comparing two snapshots tells whether any simulation randomness was drawn
+// in between (cosmetic randomness is not included).
+struct rng_state_snapshot {
+    cata_default_random_engine world;
+    cata_default_random_engine item_seed;
+    bool operator==( const rng_state_snapshot &o ) const {
+        return world == o.world && item_seed == o.item_seed;
+    }
+};
+rng_state_snapshot rng_snapshot_state();
+
 // Per-item random seed (item::seed: tile layering variety, weather noise in
 // temperature catch-up). Drawn from its own engine, re-seeded with the world
 // engine, so that constructing an item (including temporaries made by UI and
