@@ -393,3 +393,72 @@ interleaved variants. `CATA_PERF_AIM_NS=500,2000` changes the item counts,
 times the original code paths (the kill switches in `src/display_stack_key.h`
 and `item_tab_data::use_name_index` off) for before/after numbers from one
 binary. In the game, `CATA_NO_DISPLAY_STACK_KEY=1` turns the stacking key off.
+
+## 7. PGO + LTO build (`pgo-build.sh`)
+
+One command builds the game with profile-guided optimization (PGO) and
+link-time optimization (LTO). It makes an instrumented build, trains it,
+merges the profile, then does the optimized rebuild:
+
+```bash
+tools/perf/pgo-build.sh                 # macOS: tiles, Apple clang. Linux: curses, gcc
+tools/perf/pgo-build.sh --verify        # + check the simulation output is unchanged
+tools/perf/pgo-build.sh --train play    # train by playing instead of the perf tests
+tools/perf/pgo-build.sh --lto-only      # LTO without a profile
+tools/perf/pgo-build.sh --compiler clang++-18 --curses   # Linux with clang
+```
+
+The result is `./cataclysm-tiles-pgo` (or `./cataclysm-pgo`; `-lto` with
+`--lto-only`). Run it from the repo root like a normal build: it uses the same
+`data/`, `gfx/` and shaders, and keeps saves in `./save`. It never touches your
+normal build. Objects go to `pgo-<compiler>-gen-obj/` (instrumented),
+`pgo-<compiler>-obj/` and `lto-<compiler>-obj/`, with matching `tests/…`
+dirs, and ccache is off. Profiles go to `.pgo/` and are deleted at the end
+unless you pass `--keep-profile`. None of these outputs are committed
+(`.gitignore`).
+
+**How each compiler is handled:**
+
+- **clang** (Apple clang, or clang-18 on Linux):
+  - Instrumented build with `-fprofile-instr-generate`; training writes `LLVM_PROFILE_FILE=.pgo/clang/raw/%p-%m.profraw`.
+  - `llvm-profdata merge` combines the raw files. On macOS the script uses `xcrun llvm-profdata`; on Linux, the one next to the compiler.
+  - The optimized build uses `-fprofile-instr-use`, `-flto=thin` and `-mllvm -pgso=false`, plus the `-Wno-profile-instr-*` flags that `-Werror` needs.
+  - On Linux it also uses `ld.lld` and `llvm-ar`.
+  - The Makefile's `LTO=1` isn't used for clang: it means full LTO, which links very slowly, and the gold linker on Linux.
+- **gcc:**
+  - Instrumented build with `-fprofile-generate -fprofile-update=prefer-atomic`.
+  - Optimized build with `-fprofile-use -fprofile-partial-training -Wno-missing-profile` plus `LTO=1`.
+  - gcc names its `.gcda` profile files after the object path, so the script renames them from the gen dir to the optimized dir.
+
+**Training** (`--train tests`, the default): the instrumented `cata_test` runs
+these scenes:
+
+- the `[determinism]` burning block, through the real `game::do_turn`
+- `perf_fields_city` (burning city)
+- `perf_parallel_city_turn` and `perf_parallel_fight_turn`
+- `perf_crafting_menu_ops`
+- AIM and pickup up to 16k items
+- NPC craft-cache scans
+- zone sort
+- item processing (base and carried)
+- FOV with fields
+- monster scaling
+- `perf_curses_hit_frame`
+
+`cata_test` links the game's own object files (`cataclysm.a`), so the profile
+covers game code. On macOS those objects are built with `TILES`. The tests
+never draw a frame, so clang would treat all drawing code as cold and could
+make it slower. To avoid that, the optimized build compiles the drawing and
+UI-backend files without the profile; the list is in
+`tools/perf/pgo-noprofile.mk` (sdltiles, cata_tiles, shaders, SDL wrappers,
+fonts, tilesets, imgui). On top of that, `-pgso=false` stops clang from
+size-optimizing any other code the training didn't reach. `--train play`
+does train drawing: the instrumented game starts, you play for a few minutes
+and quit normally, and the full profile is then used everywhere.
+
+**Floating point:** no fast-math or other flag that changes floating-point
+results is used. `--verify` builds the optimized `cata_test` and runs the
+`[determinism]` scene with a fixed seed in both the reference build (the
+instrumented one, which has normal codegen) and the optimized build. It
+requires the per-turn digest files (`CATA_DET_OUT`) to be byte-identical,
+then runs `[perf_equivalence]`.
