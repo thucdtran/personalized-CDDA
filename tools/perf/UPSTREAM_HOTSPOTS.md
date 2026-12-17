@@ -29,7 +29,7 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 |---|---|---|---|---|---|---|
 | 1 | **NPC AI churn: catch-up moves when NPCs load, followers asleep, assisting or fighting** | #77406 (open, S2, profiled: `npc::move` → `regen_ai_cache` thousands of times), #78989 (open, S2), #67505 (open, S2), #85342, #88869, #85552 | 3 × 3 | open; #77406 "won't fix for 0.H, risky" | NPC crafting and zone jobs only | ✅ `npc_fight_turn` (6.7 ms, p95 15 ms); `npc_catchup_load` and `npc_sleep_turn` proposed |
 | 2 | **Time-compressed activities with switched-on UPS items / heavy crafts near piles** | #47264 (open, S2), #63586 (open, S2: 2 min 40 s against 13 s) | 2 × 3 | open | stockpile waiting and the crafting menu are covered; the craft *activity* with UPS or lifting help is not | proposed `craft_ups_20k_turn` |
-| 3 | **Electronic files: devices with many photos or e-books** | #86566 (open, S2), #89211 (open), #87780 | 2 × 3 | open | none | proposed |
+| 3 | **Electronic files: devices with many photos or e-books** | #86566 (open, S2), #89211 (open), #87780 | 2 × 3 | open | [EFILES.md](EFILES.md): file menu redraw 2.7–5.6 s → 0.5 ms, turn with a wielded 5k-e-book laptop 4.3 → 2.0 ms (exact) | ✅ `efile_*` scenes, `perf_efiles_menu` |
 | 4 | **EOC-heavy mods and EOC spam** | #78723 (open, S2: 3–4 s per tile), #75705, #72781, #74142, #76670 | 2 × 2 | open or stale | `STARTUP.md` covers mod *load*; no per-turn scene with mods | proposed (bench scenes with `--mods`) |
 | 5 | **Overmap zoomed out: memory leak, slow drawing** | #88328 (open, S2, 6 reactions), #70540, #77341 | 2 × 2 | open | none | proposed (tiles build) |
 | 6 | **Aiming cursor lag (`get_limb_score`, gcc)** | #64765 (open, S2) | 2 × 1 | open | none | proposed |

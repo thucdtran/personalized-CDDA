@@ -4,8 +4,10 @@
 //                                     8 hours of waiting, pulping 200 corpses,
 //                                     hungry NPCs at a 20k stockpile, city and
 //                                     fight turns, armed NPC followers
-//                                     fighting, auto-pickup past a stockpile
-//   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k
+//                                     fighting, auto-pickup past a stockpile,
+//                                     e-devices full of files
+//   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k,
+//                                     inventory and examine with e-devices
 //   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
 //   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
 // CATA_BENCH_ONLY=id1,id2 runs only those scenes (ids as printed).
@@ -49,6 +51,7 @@
 #include "game.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "item_factory.h"
 #include "item_location.h"
 #include "map.h"
 #include "map_helpers.h"
@@ -73,6 +76,7 @@
 #include "temp_crafting_inventory.h"
 #include "type_id.h"
 #include "weather.h"
+#include "widget.h"
 
 static const faction_id faction_your_followers( "your_followers" );
 
@@ -81,19 +85,25 @@ static const field_type_str_id field_fd_fire( "fd_fire" );
 
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_backpack( "backpack" );
+static const itype_id itype_battery( "battery" );
 static const itype_id itype_bottle_plastic( "bottle_plastic" );
 static const itype_id itype_can_beans( "can_beans" );
 static const itype_id itype_crowbar( "crowbar" );
 static const itype_id itype_debug_backpack( "debug_backpack" );
+static const itype_id itype_efile_junk( "efile_junk" );
+static const itype_id itype_efile_photos( "efile_photos" );
 static const itype_id itype_glass_shard( "glass_shard" );
 static const itype_id itype_hammer_sledge( "hammer_sledge" );
 static const itype_id itype_jeans( "jeans" );
 static const itype_id itype_knife_hunting( "knife_hunting" );
+static const itype_id itype_laptop( "laptop" );
 static const itype_id itype_rock( "rock" );
 static const itype_id itype_scrap( "scrap" );
 static const itype_id itype_seasoning_salt( "seasoning_salt" );
+static const itype_id itype_smart_phone( "smart_phone" );
 static const itype_id itype_socks( "socks" );
 static const itype_id itype_tshirt( "tshirt" );
+static const itype_id itype_usb_drive( "usb_drive" );
 static const itype_id itype_welding_rod_steel( "welding_rod_steel" );
 
 static const oter_str_id oter_field( "field" );
@@ -489,6 +499,74 @@ void init_panes( advanced_inventory &advinv, aim_location sloc, aim_location dlo
     advinv.recalc_pane( advanced_inventory::side::right );
 }
 
+// ---------------------------------------------------------------------------
+// e-devices with many files (upstream #86566, #89211, #87780)
+
+// A browsed e-device holding `books` e-books (every book type in turn, by id)
+// and, if photos > 0, one photo gallery of that many photos.
+item efile_device( const itype_id &dev, int books, int photos )
+{
+    static std::vector<const itype *> kinds;
+    if( kinds.empty() ) {
+        for( const itype *t : item_controller->all() ) {
+            if( t->book ) {
+                kinds.push_back( t );
+            }
+        }
+        std::sort( kinds.begin(), kinds.end(), []( const itype * a, const itype * b ) {
+            return a->get_id().str() < b->get_id().str();
+        } );
+    }
+    item d( dev, calendar::turn_zero );
+    d.set_var( "browsed", "true" );
+    int stored = 0;
+    for( int i = 0; i < books; ++i ) {
+        stored += d.put_in( item( kinds[i % kinds.size()], calendar::turn_zero ),
+                            pocket_type::E_FILE_STORAGE ).success() ? 1 : 0;
+    }
+    REQUIRE( stored == books );
+    if( photos > 0 ) {
+        item gallery( itype_efile_photos, calendar::turn_zero );
+        std::vector<item::extended_photo_def> v( photos );
+        for( int i = 0; i < photos; ++i ) {
+            v[i].quality = i % 5;
+            v[i].name = "photo #" + std::to_string( i );
+            v[i].description = "A blurry photo of a street corner, a zombie in the middle "
+                               "distance and a burnt-out car. Taken on day " + std::to_string( i % 90 ) + ".";
+        }
+        gallery.write_extended_photos( v, "CAMERA_EXTENDED_PHOTOS" );
+        REQUIRE( d.put_in( gallery, pocket_type::E_FILE_STORAGE ).success() );
+    }
+    return d;
+}
+
+// The avatar wields a laptop with `scale` x 5000 e-books and carries, in a
+// backpack, a phone (500 e-books, 20000 photos) and a USB drive (2000 e-books).
+// scale 0: the same devices, empty.
+void efile_scene( int scale )
+{
+    plain_scene();
+    avatar &u = get_avatar();
+    u.wear_item( item( itype_backpack ), false );
+    item laptop = efile_device( itype_laptop, 5000 * scale, 0 );
+    u.wield( laptop );
+    u.i_add( efile_device( itype_smart_phone, 500 * scale, 20000 * scale ) );
+    u.i_add( efile_device( itype_usb_drive, 2000 * scale, 0 ) );
+    get_map().build_map_cache( 0, true );
+}
+
+std::vector<item_location> efile_devices( avatar &u )
+{
+    std::vector<item_location> res;
+    u.visit_items( [&res]( const item_location & loc ) {
+        if( loc->is_estorage() ) {
+            res.push_back( loc );
+        }
+        return VisitResponse::NEXT;
+    } );
+    return res;
+}
+
 void learn_all_recipes( avatar &u )
 {
     for( const auto &entry : recipe_dict ) {
@@ -809,6 +887,87 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                 "6 armed follower NPCs, " + std::to_string( placed ) + " zombies closing in" );
         report_tail( "npc_fight_turn", ms, "armed followers fighting" );
     }
+    for( const int scale : {
+             1, 0
+         } ) {
+        const char *id = scale ? "efile_turn" : "efile_turn_empty";
+        if( !wanted( id ) ) {
+            continue;
+        }
+        // upstream #86566: devices full of e-books and photos make every turn
+        // slow; the sidebar rebuilds the wielded item's name each turn. One
+        // game turn plus the sidebar's "wielding" line, as a real turn draws it.
+        // efile_turn_empty: the same devices with no files.
+        efile_scene( scale );
+        avatar &u = get_avatar();
+        widget wielding = widget_id( "wielding_desc" ).obj();
+        std::vector<double> ms;
+        std::string line;
+        for( int t = 0; t < 3 + turns; ++t ) {
+            keep_avatar_alive();
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            line = wielding.layout( u, 60 );
+            if( t >= 3 ) {
+                ms.push_back( ms_since( t0 ) );
+            }
+        }
+        report( id, median( ms ), "ms per turn", scale ?
+                "turn + sidebar, laptop (5k e-books) wielded, phone (20k photos) and USB drive carried" :
+                "turn + sidebar, the same devices empty" );
+        report_tail( id, ms, scale ? "e-devices with files" : "empty e-devices" );
+    }
+    if( wanted( "efile_copy_turn" ) || wanted( "efile_copy_start" ) ) {
+        // upstream #87780, #89211: copying 5k e-books from the laptop to the
+        // USB drive. efile_copy_start: assigning and starting the activity
+        // (it sums every file's transfer time); efile_copy_turn: game turns
+        // while the copy runs.
+        efile_scene( 1 );
+        avatar &u = get_avatar();
+        item_location laptop = u.get_wielded_item();
+        item_location usb;
+        for( const item_location &d : efile_devices( u ) ) {
+            if( d->typeId() == itype_usb_drive ) {
+                usb = d;
+            }
+        }
+        REQUIRE( usb );
+        std::vector<item_location> files;
+        for( item *f : laptop->efiles() ) {
+            files.emplace_back( laptop, f );
+        }
+        laptop->ammo_set( itype_battery, 200 );
+        const bench_clock::time_point t0 = bench_clock::now();
+        u.assign_activity( efile_activity_actor( laptop, { usb }, files, EF_COPY_FROM_THIS,
+                           COMBO_NONE ) );
+        const double start_ms = ms_since( t0 );
+        if( wanted( "efile_copy_start" ) ) {
+            report( "efile_copy_start", start_ms, "ms", "start copying 5k e-books, laptop to USB drive" );
+        }
+        if( wanted( "efile_copy_turn" ) ) {
+            std::vector<double> ms;
+            for( int t = 0; t < 3 + turns * 4 && u.activity; ++t ) {
+                keep_avatar_alive();
+                laptop->ammo_set( itype_battery, 200 );
+                const bench_clock::time_point t1 = bench_clock::now();
+                try {
+                    g->do_turn();
+                } catch( const std::runtime_error & ) {
+                }
+                if( t >= 3 ) {
+                    ms.push_back( ms_since( t1 ) );
+                }
+            }
+            REQUIRE( ms.size() > 10 );
+            report( "efile_copy_turn", median( ms ), "ms per turn",
+                    "turn while copying 5k e-books, laptop to USB drive" );
+            report_tail( "efile_copy_turn", ms, "copying e-files" );
+        }
+        u.cancel_activity();
+    }
     for( const bool bags : {
              false, true
          } ) {
@@ -907,6 +1066,89 @@ TEST_CASE( "bench_menus", "[.][bench]" )
                 m.frame();
             }, 500.0, 12 ), "ms", "crafting menu filter, one keypress, 16k salt nearby" );
         }
+    }
+    if( wanted( "efile_inventory_open" ) || wanted( "efile_read_list" ) ||
+        wanted( "efile_examine" ) || wanted( "efile_names" ) || wanted( "efile_info" ) ||
+        wanted( "efile_info_known" ) || wanted( "efile_crafting_inv" ) ||
+        wanted( "efile_craft_menu_open" ) ) {
+        // upstream #86566, #89211: menus with e-devices holding many files
+        efile_scene( 1 );
+        avatar &u = get_avatar();
+        if( wanted( "efile_inventory_open" ) ) {
+            report( "efile_inventory_open", time_op( [&]() {
+                inventory_pick_selector inv_s( u, inventory_selector_preset() );
+                inv_s.add_character_items( u );
+                inv_s.add_nearby_items( 1 );
+            } ), "ms", "inventory list build, 3 e-devices with 7.5k e-books and 20k photos" );
+        }
+        if( wanted( "efile_read_list" ) ) {
+            report( "efile_read_list", time_op( [&]() {
+                inventory_pick_selector inv_s( u, inventory_selector_preset() );
+                inv_s.add_character_items( u, true );
+                inv_s.add_nearby_items( 1, true );
+            } ), "ms", "inventory list build with the e-files listed (read menu), 7.5k e-books" );
+        }
+        if( wanted( "efile_examine" ) ) {
+            item_location laptop = u.get_wielded_item();
+            report( "efile_examine", time_op( [&]() {
+                inventory_examiner ex( u, laptop );
+                ex.add_contained_items( laptop );
+            } ), "ms", "examine a laptop holding 5k e-books" );
+        }
+        if( wanted( "efile_info" ) || wanted( "efile_info_known" ) ) {
+            // the item info screen of the laptop (examine, inventory preview)
+            item_location laptop = u.get_wielded_item();
+            if( wanted( "efile_info" ) ) {
+                report( "efile_info", time_op( [&]() {
+                    std::vector<iteminfo> info;
+                    static_cast<void>( laptop->info( true, info ) );
+                }, 200.0, 20 ), "ms", "item info of a laptop holding 5k e-books, no recipes known" );
+            }
+            if( wanted( "efile_info_known" ) ) {
+                learn_all_recipes( u );
+                report( "efile_info_known", time_op( [&]() {
+                    std::vector<iteminfo> info;
+                    static_cast<void>( laptop->info( true, info ) );
+                }, 200.0, 20 ), "ms", "item info of a laptop holding 5k e-books, all recipes known" );
+            }
+        }
+        if( wanted( "efile_crafting_inv" ) ) {
+            // the crafting inventory copies each carried item that holds nothing
+            // in a container pocket, e-devices with all their files included
+            report( "efile_crafting_inv", time_op( [&]() {
+                u.invalidate_crafting_inventory();
+                static_cast<void>( u.crafting_inventory() );
+            } ), "ms", "crafting inventory rebuild, 3 e-devices with 7.5k e-books and 20k photos" );
+        }
+        if( wanted( "efile_craft_menu_open" ) ) {
+            report( "efile_craft_menu_open", time_op( [&]() {
+                u.invalidate_crafting_inventory();
+                crafting_menu_model m( u );
+                m.tab( "CC_FOOD" );
+                m.frame();
+            }, 500.0, 5 ), "ms", "crafting menu open (FOOD tab), 3 e-devices with 7.5k e-books" );
+        }
+        if( wanted( "efile_names" ) ) {
+            const std::vector<item_location> devs = efile_devices( u );
+            REQUIRE( devs.size() == 3 );
+            report( "efile_names", time_op( [&]() {
+                for( const item_location &d : devs ) {
+                    static_cast<void>( d->tname() );
+                    static_cast<void>( d->display_name() );
+                }
+            }, 200.0, 200 ), "ms", "tname + display_name of the 3 e-devices" );
+        }
+    }
+    if( wanted( "efile_name_mixed" ) ) {
+        // a laptop that collected files from many found devices: 2500 e-books and
+        // 2500 junk files, no kind in the majority
+        item laptop = efile_device( itype_laptop, 2500, 0 );
+        for( int i = 0; i < 2500; ++i ) {
+            REQUIRE( laptop.put_in( item( itype_efile_junk ), pocket_type::E_FILE_STORAGE ).success() );
+        }
+        report( "efile_name_mixed", time_op( [&]() {
+            static_cast<void>( laptop.tname() );
+        }, 200.0, 200 ), "ms", "tname of a laptop with 2.5k e-books and 2.5k junk files" );
     }
     if( wanted( "aim_tile_16k" ) || wanted( "aim_sort_16k" ) ) {
         plain_scene();

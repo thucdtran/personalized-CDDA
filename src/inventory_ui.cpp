@@ -19,6 +19,7 @@
 #include "cuboid_rectangle.h"
 #include "debug.h"
 #include "display_stack_key.h"
+#include "efile_fastpath.h"
 #include "enum_conversions.h"
 #include "enums.h"
 #include "flag.h"
@@ -2393,6 +2394,38 @@ void inventory_selector::add_contained_gunmods( Character &you, item &gun )
     }
 }
 
+// The loops of add_contained_ebooks() and add_contained_efiles() as
+// add_contained_items() runs its own: each file's location gets its pocket
+// from one map instead of a search of the whole device when the menu asks for
+// it, and the column's bulk index finds an entry's duplicates and stacks
+// instead of a comparison with every entry already listed (quadratic with
+// thousands of files). The same entries in the same order.
+bool inventory_selector::add_contained_efiles_fast( item_location &container,
+        const std::vector<item *> &files )
+{
+    std::unordered_map<const item *, item_pocket *> direct_pocket;
+    for( item_pocket *pocket : container->get_pockets( []( const item_pocket & pk ) {
+    return pk.is_type( pocket_type::E_FILE_STORAGE );
+    } ) ) {
+        for( item *top : pocket->all_items_top() ) {
+            direct_pocket.emplace( top, pocket );
+        }
+    }
+    bool ret = false;
+    // only add_entry() changes the column in this loop
+    own_inv_column.begin_bulk_add();
+    for( item *it : files ) {
+        const auto found = direct_pocket.find( it );
+        item_location child = found != direct_pocket.end()
+                              ? item_location( container, it, found->second )
+                              : item_location( container, it );
+        add_entry( own_inv_column, std::vector<item_location>( 1, child ) );
+        ret = true;
+    }
+    own_inv_column.end_bulk_add();
+    return ret;
+}
+
 bool inventory_selector::add_contained_ebooks( item_location &container )
 {
     bool ret = false;
@@ -2400,6 +2433,9 @@ bool inventory_selector::add_contained_ebooks( item_location &container )
         return ret;
     }
 
+    if( efile_fastpath::enabled() ) {
+        return add_contained_efiles_fast( container, container->get_contents().ebooks() );
+    }
     for( item *it : container->get_contents().ebooks() ) {
         item_location child( container, it );
         add_entry( own_inv_column, std::vector<item_location>( 1, child ) );
@@ -2415,6 +2451,9 @@ bool inventory_selector::add_contained_efiles( item_location &container )
         return ret;
     }
 
+    if( efile_fastpath::enabled() ) {
+        return add_contained_efiles_fast( container, container->efiles() );
+    }
     for( item *it : container->efiles() ) {
         item_location child( container, it );
         add_entry( own_inv_column, std::vector<item_location>( 1, child ) );
