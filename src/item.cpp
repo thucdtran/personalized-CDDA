@@ -3823,6 +3823,13 @@ std::set<recipe_id> item::get_saved_recipes() const
             return recipe_catalog->get_saved_recipes();
         }
     }
+    // Every item in reach is asked this whenever the crafting menu's recipe set is
+    // built; almost none carry saved recipes. Without the variable get_var() returns
+    // "", which yields no recipes. CATA_NO_SAVED_RECIPES_FASTPATH=1 parses it anyway.
+    static const bool fastpath = std::getenv( "CATA_NO_SAVED_RECIPES_FASTPATH" ) == nullptr;
+    if( fastpath && !has_var( "EIPC_RECIPES" ) ) {
+        return {};
+    }
     std::set<recipe_id> result;
     for( const std::string &rid_str : string_split( get_var( "EIPC_RECIPES" ), ',' ) ) {
         const recipe_id rid( rid_str );

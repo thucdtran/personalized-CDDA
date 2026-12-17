@@ -115,6 +115,12 @@ void build( const scene_config &cfg, unsigned seed )
     g->ensure_gamemode();
     clear_avatar();
     clear_map_without_vision( -2, 2 );
+    // Fields on every level, not just -2..2: hot air from the burning house rises past z 2,
+    // and earlier tests can leave fields anywhere. Those keep being processed every turn and
+    // differ from scene to scene.
+    for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+        clear_fields( z );
+    }
     clear_vehicles();
     set_time( calendar::turn_zero + 2_days + 10_hours );
     g->place_player( tripoint_bub_ms( 60, 60, 0 ) );

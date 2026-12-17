@@ -237,7 +237,7 @@ left.
 switch-off runs of fire+40 monsters differed at turn 52 in a z=1 hot-air field). Hunting
 with `reading_noise_determinism_by_source` (hidden; `CATA_RN_VERBOSE=1`,
 `CATA_RN_DIFF_DIR=<dir>` dumps the first differing turn's two digests, `CATA_RN_RNG_TRACE`
-traces draws), three leaks in the scene reset were found and fixed in
+traces draws), four leaks in the scene reset were found and fixed in
 `tests/perf_reading_noise_test.cpp`:
 
 - **Light level from the previous scene's weather.** `game::natural_light_level` is memoised
@@ -256,6 +256,15 @@ traces draws), three leaks in the scene reset were found and fixed in
   builds them with the lightmap. (In play, a creature whose zone wasn't touched for exactly two
   invalidations could be treated as in a stale zone. That's upstream behaviour, so it's only
   noted.)
+
+- **Fields on other levels.** The reset cleared fields only on z −2..2. Hot air from the
+  burning house rises past z 2, and earlier tests leave fields on any level, so leftovers kept
+  being processed and changed from run to run. In full-suite order this made the control of
+  fire+40 monsters differ at turn 52 (an extra z=1 hot-air field) on every attempt; in
+  isolation those levels start empty, so the test passed there. The reset now clears fields on
+  every level. Full suite (`--rng-seed 1`, main 79a665bf): this test passes. The suite's only
+  failures are `map_helpers_tests.cpp:52` and `reloadables_test.cpp:20`, which also fail
+  without this branch's changes.
 
 After these, every combination (all six sources, and all six with one removed) replays
 identically in-process, including the first run after a different scene, in most processes.

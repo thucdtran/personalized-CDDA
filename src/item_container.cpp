@@ -9,6 +9,7 @@
 #include "item.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <functional>
 #include <list>
@@ -42,6 +43,7 @@
 #include "iuse_actor.h"
 #include "pocket_type.h"
 #include "ret_val.h"
+#include "stacking_fastpath.h"
 #include "type_id.h"
 #include "units.h"
 #include "value_ptr.h"
@@ -986,20 +988,38 @@ bool item::contents_only_one_type() const
     } ) );
 }
 
+namespace stacking_fastpath
+{
+bool enabled = std::getenv( "CATA_NO_STACKING_FASTPATH" ) == nullptr;
+} // namespace stacking_fastpath
+
 namespace
 {
+// The last header->stacks_with( *it, ... ) result, so the category group can
+// reuse the type group's comparison of the same two items (same arguments).
+struct last_stacking {
+    const item *header = nullptr;
+    const item *it = nullptr;
+    stacking_info info;
+};
+
 template <class C>
 void _aggregate( C &container, typename C::key_type const &key, item const *it,
                  item::aggregate_t *&running_max, item::aggregate_t *&max_type, int depth,
-                 int maxdepth )
+                 int maxdepth, last_stacking &last )
 {
     auto const [iter, emplaced] = container.emplace( key, it );
     if( emplaced && running_max == nullptr ) {
         running_max = &iter->second;
         max_type = running_max;
     } else if( !emplaced ) {
-        iter->second.info.bits &=
-            iter->second.header->stacks_with( *it, false, false, true, depth, maxdepth ).bits;
+        const item *const header = iter->second.header;
+        if( !stacking_fastpath::enabled || last.header != header || last.it != it ) {
+            last.info = header->stacks_with( *it, false, false, true, depth, maxdepth );
+            last.header = header;
+            last.it = it;
+        }
+        iter->second.info.bits &= last.info.bits;
         ++iter->second.count;
 
         if constexpr( std::is_same_v<itype_id, typename C::key_type> ) {
@@ -1027,6 +1047,7 @@ item::aggregate_t item::aggregated_contents( int depth, int maxdepth ) const
     };
 
 
+    last_stacking last;
     for( item_pocket const *pk : contents.get_pockets( cont_and_soft ) ) {
         if( pk->is_type( pocket_type::E_FILE_STORAGE ) && ( is_broken() || !is_browsed() ) ) {
             continue;
@@ -1037,9 +1058,9 @@ item::aggregate_t item::aggregated_contents( int depth, int maxdepth ) const
             bool const type_ok = pkit->type->category_force != item_category_container ||
                                  cat == item_category_container;
             if( type_ok ) {
-                _aggregate( types, pkit->typeId(), pkit, running_max, max_type, depth, maxdepth );
+                _aggregate( types, pkit->typeId(), pkit, running_max, max_type, depth, maxdepth, last );
             }
-            _aggregate( cats, cat, pkit, running_max, max_type, depth, maxdepth );
+            _aggregate( cats, cat, pkit, running_max, max_type, depth, maxdepth, last );
         }
     }
     if( running_max == nullptr ) {

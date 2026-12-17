@@ -53,6 +53,7 @@
 #include "map_helpers_tests.h"
 #include "mapbuffer.h"
 #include "monster.h"
+#include "mtype.h"
 #include "npc.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
@@ -501,6 +502,9 @@ struct crafting_menu_model {
     avatar &u;
     temp_crafting_inventory::query_cache_scope scope;
     std::map<const recipe *, availability> cache;
+    // what crafting_ui_impl keeps for the session (filter answers, sort context, the
+    // info panel's estimates); every part has a CATA_NO_* switch
+    crafting_session_caches session;
     const recipe_subset *available = nullptr;
     recipe_list_data list;
 
@@ -510,23 +514,23 @@ struct crafting_menu_model {
     }
     void show( std::vector<const recipe *> picking ) {
         list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
-                                  cache, *available );
+                                  cache, *available, &session );
     }
     void tab( const char *category ) {
         show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
     }
     void filter( const std::string &qry ) {
-        const recipe_subset found = filter_recipes( *available, qry, u, {} );
+        const recipe_subset found = session.filter_memo.filter( *available, qry, u, {} );
         show( std::vector<const recipe *>( found.begin(), found.end() ) );
     }
-    void frame() const {
+    void frame() {
         if( list.entries.empty() ) {
             return;
         }
         const recipe &r = *list.entries.front();
         if( !r.is_nested() ) {
-            ( void )u.expected_time_to_craft( r, 1 );
-            ( void )u.recipe_success_chance( r );
+            ( void )session.expected_time_to_craft( u, r, 1 );
+            ( void )session.recipe_success_chance( u, r );
         }
     }
 };
@@ -871,4 +875,55 @@ TEST_CASE( "bench_load", "[.][bench]" )
         report( "world_load", median( ms ), "ms",
                 "reload the bubble's submaps from a saved world (town, 20k items)" );
     }
+}
+
+// A digest of the quiet-town wait after CATA_BENCH_DIGEST_HOURS (default 2) hours
+// with a fixed seed: every monster's type, position, hp and moves, the
+// avatar's needs, the turn and the next random number. Two builds that
+// simulate the world identically print the same digest (tools/perf/PERF_WAIT.md).
+TEST_CASE( "bench_wait_digest", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const char *h_env = std::getenv( "CATA_BENCH_DIGEST_HOURS" );
+    const int hours = h_env ? std::max( 1, std::atoi( h_env ) ) : 2;
+    build_town( 8, false );
+    rng_set_engine_seed( 4242 );
+    populate( 150 );
+    wall_in_avatar();
+    avatar &u = get_avatar();
+    const time_point end_turn = calendar::turn + time_duration::from_hours( hours );
+    u.assign_activity( wait_activity_actor( time_duration::from_hours( hours ) ) );
+    while( calendar::turn < end_turn ) {
+        u.set_all_parts_hp_to_max();
+        u.set_stored_kcal( u.get_healthy_kcal() );
+        u.set_thirst( 0 );
+        u.set_sleepiness( 0 );
+        if( !u.activity ) {
+            u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
+        }
+        try {
+            g->do_turn();
+        } catch( const std::runtime_error & ) {
+        }
+    }
+    uint64_t h = 1469598103934665603ULL;
+    const auto mix = [&h]( uint64_t v ) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    int monsters = 0;
+    for( const monster &m : g->all_monsters() ) {
+        ++monsters;
+        mix( std::hash<std::string>()( m.type->id.str() ) );
+        mix( static_cast<uint64_t>( m.pos_abs().x() ) * 1000003ULL + m.pos_abs().y() );
+        mix( static_cast<uint64_t>( m.get_hp() ) );
+        mix( static_cast<uint64_t>( m.get_moves() + 100000 ) );
+    }
+    mix( static_cast<uint64_t>( u.get_stamina() ) );
+    mix( static_cast<uint64_t>( u.get_hunger() + 1000 ) );
+    mix( static_cast<uint64_t>( to_turns<int>( calendar::turn - calendar::turn_zero ) ) );
+    mix( static_cast<uint64_t>( rng( 0, 1000000 ) ) );
+    printf( "BENCH|wait_digest_%dh|%d|monsters|digest %016llx after %d hours\n", hours, monsters,
+            static_cast<unsigned long long>( h ), hours );
+    fflush( stdout );
 }

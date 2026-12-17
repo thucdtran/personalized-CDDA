@@ -27,6 +27,7 @@ This file is for the most important map cache operations only.
 #include "game.h"
 #include "game_constants.h"
 #include "level_cache.h"
+#include "light_parallel.h"
 #include "lightmap.h"
 #include "map_scale_constants.h"
 #include "mdarray.h"
@@ -144,15 +145,50 @@ void map::update_visibility_cache( const int zlev )
         if( level_reads_as_blank( z, inputs.clairvoyance ) ) {
             visibility_cache.fill( lit_level::BLANK );
         } else {
-            tripoint_bub_ms p;
-            p.z() = z;
-            int &x = p.x();
-            int &y = p.y();
-            for( x = 0; x < MAPSIZE_X; x++ ) {
-                for( y = 0; y < MAPSIZE_Y; y++ ) {
-                    lit_level ll = apparent_light_at( p, visibility_variables_cache );
-                    visibility_cache[x][y] = ll;
-                    sm_squares_seen[ x / SEEX ][ y / SEEY ] += ( ll == lit_level::BRIGHT || ll == lit_level::LIT );
+            const int threads = light_parallel_threads();
+            if( threads > 0 ) {
+                // light_parallel.h: each tile is a pure function of caches
+                // nothing writes during the pass; stripes of columns, counts
+                // summed after. The aim cache is rebuilt lazily on first read,
+                // so read it here first.
+                if( common.aiming ) {
+                    static_cast<void>( u.cant_see( pos ) );
+                }
+                const int workers = std::clamp( threads, 1, 64 );
+                std::vector<cata::mdarray<int, point_bub_sm>> seen( workers );
+                light_parallel::run( workers, [&]( const int w ) {
+                    cata::mdarray<int, point_bub_sm> &counts = seen[w];
+                    counts = {};
+                    tripoint_bub_ms p;
+                    p.z() = z;
+                    const int x0 = MAPSIZE_X * w / workers;
+                    const int x1 = MAPSIZE_X * ( w + 1 ) / workers;
+                    for( p.x() = x0; p.x() < x1; p.x()++ ) {
+                        for( p.y() = 0; p.y() < MAPSIZE_Y; p.y()++ ) {
+                            const lit_level ll = apparent_light_at( p, visibility_variables_cache );
+                            visibility_cache[p.x()][p.y()] = ll;
+                            counts[p.x() / SEEX][p.y() / SEEY] += ( ll == lit_level::BRIGHT || ll == lit_level::LIT );
+                        }
+                    }
+                } );
+                for( const cata::mdarray<int, point_bub_sm> &counts : seen ) {
+                    for( int gx = 0; gx < MAPSIZE; ++gx ) {
+                        for( int gy = 0; gy < MAPSIZE; ++gy ) {
+                            sm_squares_seen[gx][gy] += counts[gx][gy];
+                        }
+                    }
+                }
+            } else {
+                tripoint_bub_ms p;
+                p.z() = z;
+                int &x = p.x();
+                int &y = p.y();
+                for( x = 0; x < MAPSIZE_X; x++ ) {
+                    for( y = 0; y < MAPSIZE_Y; y++ ) {
+                        lit_level ll = apparent_light_at( p, visibility_variables_cache );
+                        visibility_cache[x][y] = ll;
+                        sm_squares_seen[ x / SEEX ][ y / SEEY ] += ( ll == lit_level::BRIGHT || ll == lit_level::LIT );
+                    }
                 }
             }
         }

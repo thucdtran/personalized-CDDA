@@ -21,6 +21,7 @@
 #include "display_stack_key.h"
 #include "flag.h"
 #include "game.h"
+#include "inventory_listing_fastpath.h"
 #include "inventory_ui.h"
 #include "item.h"
 #include "item_category.h"
@@ -606,4 +607,105 @@ TEST_CASE( "inventory_menus_same_with_and_without_stack_keys", "[inventory][adva
         }, 20 );
     }
     display_stacking::use_keys = true;
+}
+
+namespace
+{
+// compare_menus(), toggling the childless-item skip (inventory_listing_fastpath.h)
+template<typename Build>
+void compare_menus_leaf_skip( const Build &build, size_t min_entries )
+{
+    inventory_listing::skip_childless = false;
+    const std::vector<std::vector<entry_sig>> before = build();
+    inventory_listing::skip_childless = true;
+    const std::vector<std::vector<entry_sig>> after = build();
+    size_t total = 0;
+    REQUIRE( before.size() == after.size() );
+    for( size_t c = 0; c < before.size(); ++c ) {
+        REQUIRE( before[c].size() == after[c].size() );
+        for( size_t i = 0; i < before[c].size(); ++i ) {
+            INFO( "column " << c << " entry " << i << ": " << before[c][i].name << " vs " <<
+                  after[c][i].name );
+            CHECK( before[c][i] == after[c][i] );
+        }
+        total += before[c].size();
+    }
+    CHECK( total >= min_entries );
+}
+} // namespace
+
+TEST_CASE( "inventory_menus_same_with_and_without_childless_skip", "[inventory][advanced_inv]" )
+{
+    const bool runs = GENERATE( false, true );
+    INFO( ( runs ? "runs" : "interleaved" ) );
+    const int n = 23 * 8;
+    SECTION( "examine a container" ) {
+        reset_world();
+        map &here = get_map();
+        const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
+        item &bag = here.add_item( p, item( itype_debug_backpack ) );
+        for( item &it : corpus( n, runs ) ) {
+            REQUIRE( bag.put_in( it, pocket_type::CONTAINER ).success() );
+        }
+        item_location loc( map_cursor( here.get_abs( p ) ), &bag );
+        compare_menus_leaf_skip( [&]() {
+            key_test_examiner ex( get_avatar(), loc );
+            ex.add_contained_items( loc );
+            return entries_of( ex );
+        }, 20 );
+    }
+    SECTION( "pickup menu, one tile and all around" ) {
+        reset_world();
+        map &here = get_map();
+        int i = 0;
+        for( item &it : corpus( n, runs ) ) {
+            here.add_item( get_avatar().pos_bub() + tripoint( i % 3 - 1, ( i / 3 ) % 3 - 1, 0 ), it );
+            ++i;
+        }
+        compare_menus_leaf_skip( [&]() {
+            key_test_pickup ps( get_avatar() );
+            ps.add_map_items( get_avatar().pos_bub() + tripoint::east );
+            return entries_of( ps );
+        }, 10 );
+        compare_menus_leaf_skip( [&]() {
+            key_test_selector sel( get_avatar() );
+            sel.add_nearby_items( 1 );
+            return entries_of( sel );
+        }, 40 );
+    }
+    SECTION( "carried items" ) {
+        reset_world();
+        avatar &u = get_avatar();
+        u.worn.wear_item( u, item( itype_debug_backpack ), false, false );
+        for( item &it : corpus( n, runs ) ) {
+            u.i_add( it );
+        }
+        compare_menus_leaf_skip( [&]() {
+            key_test_selector sel( u );
+            sel.add_character_items( u );
+            return entries_of( sel );
+        }, 20 );
+    }
+    SECTION( "identical items" ) {
+        reset_world();
+        map &here = get_map();
+        const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
+        item &bag = here.add_item( p, item( itype_debug_backpack ) );
+        for( int k = 0; k < 300; ++k ) {
+            REQUIRE( bag.put_in( item( itype_welding_rod_steel ), pocket_type::CONTAINER ).success() );
+            here.add_item( p, item( itype_welding_rod_steel ) );
+        }
+        item_location loc( map_cursor( here.get_abs( p ) ), &bag );
+        compare_menus_leaf_skip( [&]() {
+            key_test_examiner ex( get_avatar(), loc );
+            ex.add_contained_items( loc );
+            return entries_of( ex );
+        }, 1 );
+        compare_menus_leaf_skip( [&]() {
+            key_test_pickup ps( get_avatar() );
+            ps.add_map_items( p );
+            return entries_of( ps );
+        }, 2 );
+    }
+    inventory_listing::skip_childless = true;
 }

@@ -103,6 +103,7 @@
 #include "overmap_location.h"
 #include "overmap_map_data_cache.h"
 #include "overmap_worldgen.h"
+#include "player_difficulty.h"
 #include "profession.h"
 #include "profession_group.h"
 #include "proficiency.h"
@@ -655,6 +656,14 @@ void DynamicDataLoader::load_all_from_json( const JsonValue &jsin, const std::st
 void DynamicDataLoader::unload_data()
 {
     finalized = false;
+    player_difficulty::data_unloaded();
+    // Registries that were not reset before: loading a world with fewer mods kept
+    // the previous world's entries (and their references to its body parts etc.).
+    attack_vector::reset();
+    dimension_region_layout::reset();
+    dimension_world::reset();
+    end_screen::reset();
+    profession_group::reset();
     load_cache::reset();
 
     clear_burn_simulation_cache();
