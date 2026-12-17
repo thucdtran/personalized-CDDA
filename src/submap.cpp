@@ -8,6 +8,7 @@
 
 #include "basecamp.h"
 #include "debug.h"
+#include "fire_fuel.h"
 #include "mapdata.h"
 #include "tileray.h"
 #include "trap.h"
@@ -24,11 +25,35 @@ void maptile_soa::swap_soa_tile( const point_sm_ms &p1, const point_sm_ms &p2 )
     std::swap( frn[p1.x()][p1.y()], frn[p2.x()][p2.y()] );
     std::swap( lum[p1.x()][p1.y()], lum[p2.x()][p2.y()] );
     std::swap( itm[p1.x()][p1.y()], itm[p2.x()][p2.y()] );
+    itm_stamp[p1.x()][p1.y()] = ++submap_item_stamp_counter;
+    itm_stamp[p2.x()][p2.y()] = ++submap_item_stamp_counter;
     std::swap( fld[p1.x()][p1.y()], fld[p2.x()][p2.y()] );
     std::swap( trp[p1.x()][p1.y()], trp[p2.x()][p2.y()] );
     std::swap( rad[p1.x()][p1.y()], rad[p2.x()][p2.y()] );
 }
 
+std::uint64_t submap_item_stamp_counter = 0;
+
+void submap::renew_item_stamps()
+{
+    if( !is_uniform() ) {
+        for( int x = 0; x < SEEX; x++ ) {
+            for( int y = 0; y < SEEY; y++ ) {
+                m->itm_stamp[x][y] = ++submap_item_stamp_counter;
+            }
+        }
+    }
+}
+
+fire_fuel_store &submap::fire_fuel()
+{
+    if( !fire_fuel_ ) {
+        fire_fuel_ = std::make_unique<fire_fuel_store>();
+    }
+    return *fire_fuel_;
+}
+
+submap::submap() = default;
 submap::submap( submap && ) noexcept( map_is_noexcept ) = default;
 submap::~submap() = default;
 
@@ -347,6 +372,7 @@ void submap::revert_submap( submap &sr )
             }
         }
     }
+    renew_item_stamps();
     // copy cosmetics to new submap
     // since their positions are stored in point_sm_ms, cosmetics do not require location updates.
     cosmetics = sr.cosmetics;
@@ -411,6 +437,7 @@ void submap::merge_submaps( submap *copy_from, bool copy_from_is_overlay )
                 const auto iter = this->m->itm[x][y].emplace( itm );
                 this->active_items.add( *iter, point_sm_ms( x, y ) );
             }
+            this->m->itm_stamp[x][y] = ++submap_item_stamp_counter;
 
             for( std::map<field_type_id, field_entry>::iterator it = copy_from->m->fld[x][y].begin();
                  it != copy_from->m->fld[x][y].end(); it++ ) {
