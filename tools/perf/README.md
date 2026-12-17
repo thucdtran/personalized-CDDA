@@ -3,6 +3,7 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
 Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).

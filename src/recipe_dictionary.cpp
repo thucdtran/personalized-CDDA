@@ -33,6 +33,7 @@
 #include "item_location.h"
 #include "itype.h"
 #include "mapgen.h"
+#include "name_perf.h"
 #include "math_parser_type.h"
 #include "mod_tracker.h"
 #include "output.h"
@@ -908,6 +909,7 @@ void recipe_dictionary::check_consistency()
 
 void recipe_dictionary::reset()
 {
+    clear_recipe_name_cache();
     recipe_dict.blueprints.clear();
     recipe_dict.autolearn.clear();
     recipe_dict.nested.clear();

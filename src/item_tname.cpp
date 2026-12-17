@@ -33,6 +33,7 @@
 #include "item_uid.h"
 #include "itype.h"
 #include "mutation.h"
+#include "name_perf.h"
 #include "options.h"
 #include "overmapbuffer.h"
 #include "point.h"
@@ -56,6 +57,26 @@ static const itype_id itype_disassembly( "disassembly" );
 static const skill_id skill_survival( "survival" );
 
 using segment_bitset = tname::segment_bitset;
+
+namespace
+{
+thread_local int colors_stripped_depth = 0;
+} // namespace
+
+tname_colors_stripped::tname_colors_stripped()
+{
+    ++colors_stripped_depth;
+}
+
+tname_colors_stripped::~tname_colors_stripped()
+{
+    --colors_stripped_depth;
+}
+
+bool tname_colors_stripped::active()
+{
+    return colors_stripped_depth > 0;
+}
 
 namespace
 {
@@ -127,6 +148,22 @@ std::string pre_asterisk( item const &it, unsigned int /* quantity */,
 std::string durability( item const &it, unsigned int /* quantity */,
                         segment_bitset const &/* segments */ )
 {
+    if( name_fastpath::enabled ) {
+        // the same test, reading the option only when it can change the answer
+        if( it.is_null() ) {
+            return {};
+        }
+        if( it.damage() != 0 || ( it.degradation() > 0 && it.degradation() >= it.max_damage() / 5 ) ) {
+            return it.durability_indicator();
+        }
+        if( it.is_armor() ) {
+            const std::string item_health_option = get_option<std::string>( "ITEM_HEALTH" );
+            if( item_health_option == "both" || item_health_option == "bars" ) {
+                return it.durability_indicator();
+            }
+        }
+        return {};
+    }
     const std::string item_health_option = get_option<std::string>( "ITEM_HEALTH" );
     const bool show_bars = item_health_option == "both" || item_health_option == "bars";
     if( !it.is_null() &&
@@ -149,6 +186,10 @@ std::string wheel_diameter( item const &it, unsigned int /* quantity */,
 std::string burn( item const &it, unsigned int /* quantity */,
                   segment_bitset const &/* segments */ )
 {
+    if( name_fastpath::enabled && it.burnt <= 0 ) {
+        // neither test below can pass (volume() >= 1 L > 0 >= burnt * 125 ml)
+        return {};
+    }
     if( !it.made_of_from_type( phase_id::LIQUID ) ) {
         if( it.volume() >= 1_liter && it.burnt * 125_ml >= it.volume() ) {
             return pgettext( "burnt adjective", "badly burnt " );
@@ -257,6 +298,10 @@ std::string contents( item const &it, unsigned int /* quantity */,
                       segment_bitset const &segments )
 {
     item_contents const &contents = it.get_contents();
+    if( name_fastpath::enabled && contents.container_and_soft_pockets_empty() ) {
+        // aggregated_contents() finds nothing and empty_container() is true: no text
+        return {};
+    }
     if( item::aggregate_t aggi = it.aggregated_contents();
         segments[tname::segments::CONTENTS_FULL] && aggi ) {
 
@@ -277,7 +322,8 @@ std::string contents( item const &it, unsigned int /* quantity */,
         std::string const contents_tname = contents_item.tname( aggi_count, abrev );
         std::string const ctnc = abrev[tname::segments::CATEGORY]
                                  ? contents_tname
-                                 : colorize( contents_tname, contents_item.color_in_inventory() );
+                                 : colorize( contents_tname, name_fastpath::enabled && tname_colors_stripped::active()
+                                             ? c_light_gray : contents_item.color_in_inventory() );
 
         // Don't append an item count for single items, or items that are ammo-exclusive
         // (eg: quivers), as they format their own counts.
