@@ -27,7 +27,9 @@ struct layout {
 //   nowhere to go and every sort pass has to look at every item.
 // carts: also park shopping carts carrying vehicle-bound zones (a custom
 //   filter zone and a food zone) among the destination zones.
-layout build( int zones, int items, bool sortable, bool carts = false );
+// dest_fill: items already lying on every destination zone tile (an established
+//   base), so checks of how full a destination is have something to count
+layout build( int zones, int items, bool sortable, bool carts = false, int dest_fill = 0 );
 
 int items_on( const std::vector<tripoint_bub_ms> &tiles );
 

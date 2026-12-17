@@ -23,6 +23,20 @@ enum class change : int {
     // CONSTRUCT_INVENTORY: a construction site that cannot be built with what is in
     // reach is found out with only the reachable items that can count for it
     construction_inventory,
+    // DEST_CAPACITY: loot sorting sums a destination tile's free volume once per
+    // stretch in which no item changes, not once per item considered
+    dest_capacity,
+    // SCAN_ZONE_MEMO: inside an unchanging stretch (filter_memo_scope) "a zone of
+    // this type near here?" is answered once per place, and "does a filtered zone
+    // in range take this item?" asks only the zones covering tiles in range
+    scan_zone_memo,
+    // BATCH_ZONE_PREFILTER: loot sorting's look for more to carry along passes over
+    // items that cannot go to any zone type on the drop-off tiles before working
+    // out where they go
+    batch_zone_prefilter,
+    // BATCH_ORDER: that look tests an item's zone before whether it fits (the
+    // other order made a full carrier pay a pocket search for every item)
+    batch_order,
     num_changes
 };
 bool old_path( change c );
