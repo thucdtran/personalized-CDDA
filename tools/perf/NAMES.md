@@ -161,9 +161,11 @@ Most of the AIM gain is the auto-pickup early-out: a third `tname` per row is go
   objects (`std::set` / `std::map` inserts and the component index) in `reduce()`. The
   rest is the `t:` / `c:` matching over requirement lists. Making this cheaper means
   changing `recipe_subset`, which this branch does not do.
-- **Crafting menu, first open with everything known** (~8 s for 6431 recipes and 400
-  items nearby) is `availability` (can I craft this?), not names. Names are about 1%
-  of it now.
+- **Crafting menu, everything known**: the "~8 s" once reported here came from
+  `perf_names_crafting_search` running without the `query_cache_scope` the menu
+  always holds. With the scope, listing all 6432 recipes with 400 items nearby takes
+  ~60 ms, and a first open lists one tab in ~5 ms (see `INTERACTIVE.md`). What remains
+  is `availability` (can I craft this?), not names.
 - **V list**: about a third of `item_tab_data::init` is `Character::sees()` for every
   tile in range. It is not related to names.
 - **Translation** with a language loaded is not measured here (`LOCALIZE=0`). Caches
