@@ -6,7 +6,8 @@
 //
 // Prints ms per turn (wall clock, no profiler) and the cata_timer phase breakdown.
 // Env: CATA_PERF_SH_TURNS (fight/city turns), CATA_PERF_SH_HOURS (wait), CATA_PERF_SH_HORDES,
-//      CATA_PERF_SH_NPCS, CATA_PERF_SH_MONSTERS, CATA_PERF_MIN_PCT (breakdown cutoff).
+//      CATA_PERF_SH_NPCS, CATA_PERF_SH_MONSTERS, CATA_PERF_SH_SPREAD, CATA_PERF_SH_NOISE,
+//      CATA_PERF_MIN_PCT (breakdown cutoff).
 
 #include <algorithm>
 #include <chrono>
@@ -242,10 +243,13 @@ TEST_CASE( "perf_hordes_wait", "[.][perf][hordes]" )
     printf( "\nhordes: %d horde entities, %d horde groups, %d travelling NPCs, wait %d h\n",
             n_hordes, n_groups, n_npcs, hours );
     const int turns = to_turns<int>( time_duration::from_hours( hours ) );
-    const turn_stats r = run_turns( 3, turns, []( int t ) {
+    // CATA_PERF_SH_NOISE: volume of the half-hourly noise (150 reaches ~13 submaps; 2000 reaches
+    // the 180-submap cap, so far hordes walk across the overmap the whole time).
+    const int noise = env_or( "CATA_PERF_SH_NOISE", 150 );
+    const turn_stats r = run_turns( 3, turns, [noise]( int t ) {
         // A loud noise every half hour keeps hordes tracking.
         if( t % 300 == 0 ) {
-            sounds::sound( get_avatar().pos_bub(), 150, sounds::sound_t::combat, "BOOM", false, "explosion",
+            sounds::sound( get_avatar().pos_bub(), noise, sounds::sound_t::combat, "BOOM", false, "explosion",
                            "default" );
         }
     } );

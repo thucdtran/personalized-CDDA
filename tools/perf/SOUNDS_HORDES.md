@@ -12,6 +12,7 @@ Scenes: `tests/perf_sounds_hordes_test.cpp` (hidden `[perf]` tests). Timing is w
 
 Env: `CATA_PERF_SH_TURNS`, `CATA_PERF_SH_HOURS`, `CATA_PERF_SH_HORDES`, `CATA_PERF_SH_GROUPS`,
 `CATA_PERF_SH_NPCS`, `CATA_PERF_SH_MONSTERS`, `CATA_PERF_SH_SPREAD` (horde distance, tiles),
+`CATA_PERF_SH_NOISE` (volume of the half-hourly noise; 2000 reaches the 180-submap signal cap),
 `CATA_PERF_MIN_PCT` (breakdown cutoff).
 
 ## Where the time goes (before)
@@ -68,6 +69,36 @@ Whole-turn means move by less than run-to-run noise (monster turns dominate).
   must match), for 2 seeds.
 - Mutation check: a memo shared across clusters without the source check, and a memo that
   stores the negated answer, each fail both tests.
+
+## What dominates horde turns
+
+Two horde scenes, with the fire memo on:
+
+- Hordes within ~300 tiles, noise 150, 2 h (`CATA_PERF_SH_HOURS=2`): 2.05 ms/turn. Per
+  perf, 55% is `monmove`, which is almost all `monster::move`. Of that, 46% is
+  `melee_actor::call` and 19% `monster::melee_attack`: the hordes that arrive keep attacking the
+  test's invincible avatar. Then `Character::process_turn` 13%, `game::mon_info_update` 12%,
+  sound processing 0.6%. Horde movement, horde signalling and sound emission together are
+  under 0.2%.
+- 6000 entities within 2400 tiles, noise 2000 (`CATA_PERF_SH_SPREAD=2400 CATA_PERF_SH_NOISE=2000
+  CATA_PERF_SH_HORDES=6000 CATA_PERF_SH_HOURS=1`), so thousands walk across the overmap the whole
+  time: 12.0 ms/turn. `monmove` is 69%, `mon_info_update` 16%, `move hordes` 0.55 ms (4.6%),
+  `process_sounds` 0.23–0.25 ms (2%), `process_turn` 3%.
+
+So monster hearing, horde movement and sound together are under 7% even in the heavy scene.
+Horde turns are monster turns (claude/perf-monster-turns).
+
+Inside `move hordes` (heavy scene): 41% `overmapbuffer::passable` → `horde_map::entity_at`
+(up to four outer and inner `unordered_map` finds per candidate square), 16% loop itself, 10%
+building the `squares_closer_to` vector, 6% horde iteration, 5–6% insert/extract on moves.
+
+Tried and dropped: check passability only until the first passable candidate (only
+`front()` is used), keeping every `get_existing` call for its side effects. It was exact and
+passed an order-sensitive equivalence test, but it saved under 1% of `move hordes` (549 → 544
+µs). Horde streams converge on a line, so the square ahead is usually taken by the entity in
+front, and most candidates get checked anyway. A real gain would need a single position index
+for `entity_at`, maintained on every horde insert, erase and extract. That touches every
+`horde_map` mutation for at most ~0.2 ms/turn in an extreme scene, so it isn't done.
 
 ## Looked at and left alone
 
