@@ -30,6 +30,40 @@ std::array<bool, num> &switches()
 }
 } // namespace
 
+namespace
+{
+bool &verify_flag()
+{
+    static bool on = []() {
+        const char *v = std::getenv( "CATA_EOC_NEAR_OM_VERIFY" );
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+} // namespace
+
+bool near_om_verify()
+{
+    return verify_flag();
+}
+
+void set_near_om_verify( bool on )
+{
+    verify_flag() = on;
+}
+
+long &near_om_verify_count()
+{
+    static long n = 0;
+    return n;
+}
+
+long &near_om_mismatch_count()
+{
+    static long n = 0;
+    return n;
+}
+
 bool enabled( path p )
 {
     return switches()[static_cast<size_t>( p )];

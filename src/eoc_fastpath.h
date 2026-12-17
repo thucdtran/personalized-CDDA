@@ -24,6 +24,16 @@ enum class path : int {
     num_paths
 };
 
+// CATA_EOC_NEAR_OM_VERIFY=1 (read once, at first use; flipping it mid-game is
+// safe): every near_om answer taken from the memo or the snapshot is recomputed
+// the original way; mismatches are counted and the first one is reported with
+// debugmsg.
+bool near_om_verify();
+void set_near_om_verify( bool on );
+// verifications run and mismatches found since start (tests)
+long &near_om_verify_count();
+long &near_om_mismatch_count();
+
 bool enabled( path p );
 void set_enabled( path p, bool on );
 // all switches at once (tests)

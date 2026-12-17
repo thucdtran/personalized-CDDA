@@ -31,6 +31,7 @@
 #include "character.h"
 #include "condition.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "creature_tracker.h"
 #include "dialogue.h"
 #include "effect.h"
@@ -54,6 +55,7 @@
 #include "options_helpers.h"
 #include "overmap.h"
 #include "overmapbuffer.h"
+#include "overmap_terrain_epoch.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
@@ -485,6 +487,77 @@ TEST_CASE( "eoc_fastpaths_whole_run_matches_original", "[eoc][eoc_fastpath]" )
         std::ofstream( std::string( dump ) + ".off2" ) << original_again;
     }
     CHECK( original_again == original );
+    clear_avatar();
+    clear_map();
+    get_globals().clear_global_values();
+}
+
+// CATA_EOC_NEAR_OM_VERIFY: every answer taken from the memo or the snapshot is
+// recomputed the original way. Through runs where the terrain changes (a church
+// appears and goes, conditions at many places), it recomputes and finds nothing;
+// and when a terrain write is hidden from the epoch (a writer the epoch missed) it
+// reports the stale answer.
+TEST_CASE( "eoc_near_om_verify_mode", "[eoc][eoc_fastpath]" )
+{
+    fastpath_state restore;
+    override_option no_autosave( "AUTOSAVE", "false" );
+    scoped_weather_override clear_weather( WEATHER_CLEAR );
+    eoc_fastpath::set_near_om_verify( true );
+    const long verified0 = eoc_fastpath::near_om_verify_count();
+    const long mismatches0 = eoc_fastpath::near_om_mismatch_count();
+
+    // conditions at many places, terrain changing under them
+    clear_avatar();
+    std::vector<conditional_t> conds;
+    for( const std::string &js : near_om_condition_json() ) {
+        if( js.find( "global_val" ) == std::string::npos ) {
+            conds.push_back( make_condition( js ) );
+        }
+    }
+    standard_npc who( "eoc_fastpath_npc" );
+    const tripoint_abs_omt home = get_avatar().pos_abs_omt();
+    eoc_fastpath::set_all( true );
+    for( const tripoint &off : { tripoint( 0, 0, 0 ), tripoint( 4, 1, 0 ), tripoint( 0, 0, 0 ) } ) {
+        who.set_pos_abs_only( project_to<coords::ms>( home + off ) );
+        const tripoint_abs_omt church_at = home + off + tripoint( 2, 2, 0 );
+        const oter_id was = overmap_buffer.ter( church_at );
+        evaluate_all( conds, who );
+        evaluate_all( conds, who );
+        overmap_buffer.ter_set( church_at, oter_church_1_north.id() );
+        evaluate_all( conds, who );
+        evaluate_all( conds, who );
+        overmap_buffer.ter_set( church_at, was );
+        evaluate_all( conds, who );
+        evaluate_all( conds, who );
+    }
+    // a whole run (the avatar's recurring EOCs; with Xedra, the anathema EOC)
+    whole_run( true, 600 );
+    eoc_fastpath::set_near_om_verify( true );
+    CHECK( eoc_fastpath::near_om_verify_count() > verified0 );
+    CHECK( eoc_fastpath::near_om_mismatch_count() == mismatches0 );
+
+    // a terrain write the epoch does not see: the memo is stale, verify says so
+    // and returns the recomputed answer
+    eoc_fastpath::set_all( true );
+    who.set_pos_abs_only( project_to<coords::ms>( home ) );
+    const conditional_t near_church = make_condition( R"({ "u_near_om_location": "church_1", "range": 2 })" );
+    const tripoint_abs_omt hidden_at = home + tripoint( 1, 1, 0 );
+    const oter_id hidden_was = overmap_buffer.ter( hidden_at );
+    dialogue d( get_talker_for( who ), nullptr );
+    CHECK_FALSE( near_church( d ) );
+    CHECK_FALSE( near_church( d ) );
+    const uint64_t epoch = overmap_terrain_epoch::value;
+    overmap_buffer.ter_set( hidden_at, oter_church_1_north.id() );
+    overmap_terrain_epoch::value = epoch;
+    bool answer = false;
+    const std::string msg = capture_debugmsg_during( [&]() {
+        answer = near_church( d );
+    } );
+    CHECK( answer );
+    CHECK( eoc_fastpath::near_om_mismatch_count() == mismatches0 + 1 );
+    CHECK( msg.find( "near_om_location verify" ) != std::string::npos );
+    overmap_buffer.ter_set( hidden_at, hidden_was );
+    eoc_fastpath::set_near_om_verify( false );
     clear_avatar();
     clear_map();
     get_globals().clear_global_values();
