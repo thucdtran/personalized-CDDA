@@ -31,7 +31,7 @@ std::string consume_denial( const Character &you, const item_location &loc );
 
 /**
  * Calories and quench of everything on @p pos that @p you could eat or drink
- * right now, including visible container contents.  Calories are the ones the
+ * right now, including what is inside containers (see-through or not).  Calories are the ones the
  * Eat menu shows per item, multiplied by the item's count.
  */
 totals sum_at( const Character &you, map &here, const tripoint_bub_ms &pos );

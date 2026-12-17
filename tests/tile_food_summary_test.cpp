@@ -16,8 +16,10 @@
 
 static const itype_id itype_apple( "apple" );
 static const itype_id itype_bottle_plastic( "bottle_plastic" );
+static const itype_id itype_protein_bar_evac( "protein_bar_evac" );
 static const itype_id itype_rock( "rock" );
 static const itype_id itype_water_clean( "water_clean" );
+static const itype_id itype_wrapper_pr( "wrapper_pr" );
 
 TEST_CASE( "tile_food_summary_totals_what_you_could_eat", "[tile_food_summary]" )
 {
@@ -47,6 +49,20 @@ TEST_CASE( "tile_food_summary_totals_what_you_could_eat", "[tile_food_summary]" 
         CHECK( t.count == 3 );
         CHECK( t.kcal == 3 * apple_kcal );
         CHECK( t.quench == 3 * apple_quench );
+    }
+
+    SECTION( "food in an opaque wrapper counts" ) {
+        item bar( itype_protein_bar_evac );
+        const int bar_kcal = u.compute_effective_nutrients( bar ).kcal();
+        REQUIRE( bar_kcal > 0 );
+        item wrapper( itype_wrapper_pr );
+        for( int i = 0; i < 3; ++i ) {
+            REQUIRE( wrapper.put_in( item( itype_protein_bar_evac ), pocket_type::CONTAINER ).success() );
+        }
+        here.add_item( pos, wrapper );
+        const tile_food_summary::totals t = tile_food_summary::sum_at( u, here, pos );
+        CHECK( t.count == 3 );
+        CHECK( t.kcal == 3 * bar_kcal );
     }
 
     SECTION( "spilt water is not drinkable, bottled water is" ) {

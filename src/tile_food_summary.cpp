@@ -11,6 +11,7 @@
 #include "map_selector.h"
 #include "mapdata.h"
 #include "options.h"
+#include "pocket_type.h"
 #include "ret_val.h"
 #include "stomach.h"
 #include "translations.h"
@@ -54,7 +55,9 @@ static void add_recursive( const Character &you, item_location loc, totals &out 
         out.quench += it.get_comestible()->quench * n;
         out.count += n;
     }
-    for( item *content : it.all_known_contents() ) {
+    // Every container pocket, not only see-through ones: the tile's item list already names
+    // what is inside an opaque wrapper (e.g. "wrapper > protein ration [3]").
+    for( item *content : it.all_items_top( pocket_type::CONTAINER ) ) {
         add_recursive( you, item_location( loc, content ), out );
     }
 }
