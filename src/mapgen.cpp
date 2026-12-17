@@ -6479,7 +6479,6 @@ void map::temp_based_phase_change_at( const tripoint_bub_ms &p, const weather_ge
         const ter_id orig_id = get_original_terrain_at( p );
         ter_set( p, orig_id );
     }
-    const tripoint_abs_ms abs_p = get_abs( p );
     const ter_str_id cur_id = ter( p ).id();
     const ter_t &cur_ter = cur_id.obj();
     // Bail out early if neither this terrain nor a recorded original
@@ -6487,6 +6486,8 @@ void map::temp_based_phase_change_at( const tripoint_bub_ms &p, const weather_ge
     if( cur_ter.phase_method.empty() && !has_original_terrain_at( p ) ) {
         return;
     }
+    // after the bail-out: every tile of every level a shift loads gets here
+    const tripoint_abs_ms abs_p = get_abs( p );
     units::temperature standard = 0_K;
     // `phase_method` selects which phase behavior to apply.
     if( cur_ter.phase_method == "water_freeze" ) {

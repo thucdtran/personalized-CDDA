@@ -16,6 +16,7 @@
 #include "item_location.h"
 #include "item_uid.h"
 #include "json.h"
+#include "reconcile_walk.h"
 #include "type_id.h"
 #include "vehicle.h"
 #include "vehicle_selector.h"
@@ -203,6 +204,11 @@ void register_test_enumerate_handler( const itype_id &id, item_wakeup_test_enume
 void clear_test_enumerate_handlers()
 {
     test_enumerator_registry().clear();
+}
+
+bool item_wakeup_test_enumerators_registered()
+{
+    return !test_enumerator_registry().empty();
 }
 
 std::vector<desired_wakeup> enumerate_scheduled_dispatch( const item &it,

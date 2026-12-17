@@ -150,6 +150,7 @@
 #include "map.h"
 #include "map_iterator.h"
 #include "map_selector.h"
+#include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapdata.h"
 #include "mapsharing.h"
@@ -10445,7 +10446,7 @@ point_rel_sm game::update_map( int &x, int &y, bool z_level_changed )
 
     // Make sure map cache is consistent since it may have shifted.
     for( int zlev = -OVERMAP_DEPTH; zlev <= OVERMAP_HEIGHT; ++zlev ) {
-        here.invalidate_map_cache( zlev );
+        invalidate_map_cache_after_shift( here, zlev );
     }
     here.build_map_cache( here.get_abs_sub().z() );
 
