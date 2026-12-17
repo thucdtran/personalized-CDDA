@@ -17,7 +17,7 @@ run() {
 }
 run "$dir/new" env
 run "$dir/old" env CATA_NO_VEH_FLAG_BITS=1 CATA_NO_VEH_LAZY_CONTROLS=1 CATA_NO_VEH_RECHARGE_SKIP=1 \
-    CATA_NO_VEH_CACHING_POS_ONCE=1
+    CATA_NO_VEH_CACHING_POS_ONCE=1 CATA_NO_VEH_SCENT_WALK=1
 run "$dir/new2" env
 head -1 "$dir/old"
 head -1 "$dir/new"

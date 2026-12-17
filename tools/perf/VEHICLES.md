@@ -142,17 +142,80 @@ in-process with `vehicle_perf::set_all()` (`src/vehicle_perf.h`).
    address order usually comes out the same in two processes. Both are on in
    both arms of the equivalence checks.
 
+## Round 2 (after the batch A merge)
+
+6. **Part accessors inline in `vehicle.h`** (compile-level, so there's no
+   runtime switch). Inlined: `vehicle_part::info()`, `vehicle::part()`,
+   `part_count()`, `part_count_real_cached()`, `pos_abs()`, and the plain and
+   with-fakes part range filters (`matches()`). The bodies are the same code;
+   only the out-of-line calls go. The feature range filters stay in
+   `vehicle.cpp`, because `vehicle.h` doesn't include `veh_type.h`. Before this,
+   the iteration helpers were the largest self costs:
+   `vehicle_part_with_fakes_range::matches` 7.0% and `vehicle_part::info` 5.3%
+   of the turn at 150 parked vehicles.
+7. **`scent_blockers()` without `get_vehicles()`** (`CATA_NO_VEH_SCENT_WALK`).
+   It visits the same submaps in the same order with the same `sm_pos.z()`
+   fix-up, but builds no list and takes each part's position from its
+   vehicle's. The scent algorithm is unchanged.
+
+Measured. Two binaries: main at `fa5dcc1f` vs this branch. The parked scenes
+behave the same in both. For `drive` they don't, because the harness fix below
+changes how its crash plays out, so `drive` is compared only within one
+binary.
+
+| | main | this branch, scent walk off | this branch |
+|---|---|---|---|
+| parked 50, turn median (median of 8 runs) | 0.984 | 0.883 | 0.899 |
+| parked 150, turn median (median of 8 runs) | 2.919 | 2.486 | 2.599 |
+| parked 150, CPU samples in `do_turn` over 800 turns (`perf`, 4 kHz) | 11,804 | | 10,594 (−10%) |
+| `scent.update`, parked 50 / 150 (ms, 4 runs each) | | 0.11 / 0.28 | 0.10 / 0.26 |
+
+The sample count is the steadier figure. The turn medians move by ±10% between
+runs on this VM. The scent walk saves about 5% of the scent update: walking the
+submaps was cheap, and the per-part loop and the scent algorithm itself are the
+cost.
+
+### Harness fix: leftover sounds
+
+The car scenes didn't reproduce in-process, and one in a few cross-process
+checks failed. Both had one cause: sounds queued before the scene was built.
+They come from the previous scene, or from data verification at startup, which
+runs only when the verification stamp doesn't match (the first run after a
+build). Turn 1 then processed those sound markers, which drew extra random
+numbers. `game::setup()` clears sounds when a real game starts, so the game
+itself is unaffected. The scenes now reset sounds and scent as the game does.
+With that, all four scenes (`parked`, `drive_empty`, the crash pile-up in
+`drive`, `big_drive`) match fast paths off vs on in-process, over 100 turns.
+A process that ran verification (`CATA_NO_VERIFY_STAMP=1`) and one that
+didn't give identical digests.
+
+### Looked at, left alone
+
+- **`recalculate_enchantment_cache`** (3% at 150 vehicles): a loop over every
+  part's (nearly always empty) enchantment list. Skipping it needs a
+  per-vehicle index of enchanted parts kept up to date by `refresh()`. Between
+  a part change and the next `refresh()`, the index would be stale, so it isn't
+  provably exact.
+- **`check_falling_or_floating`** (in `gain_moves`, 4%): it checks terrain
+  support under each wheel every turn. Caching it needs invalidation on any
+  terrain or furniture change under or below the wheels.
+- **`slow_leak`**: the cost is real leaks (items added).
+- **The rest of `idle()`**: fuel, power and alternators are real work.
+- **`vehicle::lights()`**: already tests the cheapest condition first.
+
 ## Equivalence
 
 - **`vehicle_fastpaths_match_reference`** (`[vehicle][perf_equivalence]`, runs
-  in the normal suite). For `parked` and `big_drive`, 25 turns (also run at
-  120), it compares fast paths off vs on, plus a second run of each. Each
+  in the normal suite). For `parked`, `drive_empty`, `drive` and `big_drive`,
+  25 turns (also run at 100), it compares fast paths off vs on, plus a second
+  run of each. Each
   turn's digest covers:
   - every vehicle in position order: position, facing, turn direction,
     velocity, cruise velocity, `of_turn` and its carry, engine, skidding;
   - every part: type, mount, damage, charge, enabled, broken, and cargo items
     with charges;
-  - terrain, furniture and item counts under each vehicle and along the road;
+  - terrain, furniture and item counts under each vehicle and along the road,
+    and scent along the road;
   - the next RNG value.
 - **`tools/perf/vehicle-equivalence.sh [turns] [seed]`** runs
   `perf_vehicle_digests` in three processes with one `--rng-seed`: switches
@@ -165,11 +228,8 @@ in-process with `vehicle_perf::set_all()` (`src/vehicle_perf.h`).
 
 ### Harness notes
 
-- Rebuilding a scene with a moving car in the same process doesn't reproduce
-  it. Two runs with identical settings diverge from the first turn: the second
-  run's car moves where the first one's doesn't. Two separate processes do
-  reproduce it exactly. So the car scenes are compared across processes, and
-  `parked`/`big_drive` in-process. I haven't found what carries over.
+- Car scenes not reproducing in-process: leftover sounds, fixed in round 2
+  (above).
 - `set_time_to_day()` keeps the day it finds, so each rebuilt scene started
   later in the year (weather, solar charging). The scenes use a fixed date.
 - `place_player()` anywhere but the map centre recentres the map, so each
@@ -188,5 +248,4 @@ in-process with `vehicle_perf::set_all()` (`src/vehicle_perf.h`).
 - **FOV recast after a vehicle moves**: lightmap.cpp, out of scope here.
   `on_vehicle_moved()` marks whole levels dirty, but the cast itself, not the
   invalidation granularity, is the cost.
-- **`scent_blockers()` calls `get_vehicles()`**, which walks every submap
-  every turn (2% in `drive`). It belongs to the scent owner.
+- **`scent_blockers()` calls `get_vehicles()`**: done in round 2 (change 7).
