@@ -4,7 +4,9 @@
 //                                     8 hours of waiting, pulping 200 corpses,
 //                                     hungry NPCs at a 20k stockpile, city and
 //                                     fight turns, armed NPC followers
-//                                     fighting, auto-pickup past a stockpile,
+//                                     fighting, followers catching up on load,
+//                                     followers settling while the avatar
+//                                     sleeps, auto-pickup past a stockpile,
 //                                     e-devices full of files, a long craft
 //                                     next to a stockpile (plain, with UPS
 //                                     items on, with lifting help), waiting
@@ -45,6 +47,7 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "character.h"
+#include "clzones.h"
 #include "coordinates.h"
 #include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
@@ -67,6 +70,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npctalk.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
 #include "pickup.h"
@@ -91,23 +95,31 @@
 #define BENCH_HAS_EOC_PROFILE 1
 #endif
 
+static const efftype_id effect_lying_down( "lying_down" );
+static const efftype_id effect_sleep( "sleep" );
+
 static const faction_id faction_your_followers( "your_followers" );
 
 static const field_type_str_id field_fd_dust( "fd_dust" );
 static const field_type_str_id field_fd_fire( "fd_fire" );
 
+static const furn_str_id furn_f_bed( "f_bed" );
+
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_UPS_off( "UPS_off" );
 static const itype_id itype_angle_grinder( "angle_grinder" );
 static const itype_id itype_anvil_scavenged( "anvil_scavenged" );
+static const itype_id itype_ax( "ax" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_battery_ups( "battery_ups" );
+static const itype_id itype_blanket( "blanket" );
 static const itype_id itype_engine_block_large( "engine_block_large" );
 static const itype_id itype_flashlight_on( "flashlight_on" );
 static const itype_id itype_hammer( "hammer" );
 static const itype_id itype_heavy_battery_cell( "heavy_battery_cell" );
 static const itype_id itype_heavy_plus_battery_cell( "heavy_plus_battery_cell" );
 static const itype_id itype_jack( "jack" );
+static const itype_id itype_pillow( "pillow" );
 static const itype_id itype_wearable_light_on( "wearable_light_on" );
 static const itype_id itype_wrench( "wrench" );
 static const itype_id itype_backpack( "backpack" );
@@ -151,7 +163,10 @@ static const ter_str_id ter_t_door_o( "t_door_o" );
 static const ter_str_id ter_t_flat_roof( "t_flat_roof" );
 static const ter_str_id ter_t_floor( "t_floor" );
 static const ter_str_id ter_t_pavement( "t_pavement" );
+static const ter_str_id ter_t_tree( "t_tree" );
 static const ter_str_id ter_t_window_empty( "t_window_empty" );
+
+static const zone_type_id zone_type_CHOP_TREES( "CHOP_TREES" );
 
 namespace
 {
@@ -1038,6 +1053,157 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         report( "npc_fight_turn", median( ms ), "ms per turn",
                 "6 armed follower NPCs, " + std::to_string( placed ) + " zombies closing in" );
         report_tail( "npc_fight_turn", ms, "armed followers fighting" );
+    }
+    if( wanted( "npc_catchup_load" ) ) {
+        // upstream #77406 (npc::move -> regen_ai_cache thousands of times when
+        // NPCs load after a long absence), #67505, #88869: 6 followers told to
+        // chop 120 trees (a zone job, so on_load grants them the missed moves),
+        // unloaded, 12 hours pass, loaded back. Times the load and the first 20
+        // turns after it; the first turn spends the pile. (After 2 days or more
+        // they load exhausted and fall asleep at once: no pile is spent.)
+        plain_scene();
+        map &here = get_map();
+        avatar &u = get_avatar();
+        const tripoint_bub_ms c = u.pos_bub();
+        zone_manager &mgr = zone_manager::get_manager();
+        for( int i = 0; i < 120; ++i ) {
+            const tripoint_bub_ms p = c + point( 6 + 2 * ( i % 12 ), -15 + 3 * ( i / 12 ) );
+            here.ter_set( p, ter_t_tree );
+            mgr.add( "chop", zone_type_CHOP_TREES, faction_your_followers, false, true,
+                     here.get_abs( p ), here.get_abs( p ), nullptr, true );
+        }
+        mgr.cache_data();
+        std::vector<npc *> crew;
+        for( int i = 0; i < 6; ++i ) {
+            const tripoint_bub_ms spot = c + point( 3 + i, 1 );
+            npc &guy = spawn_npc( spot.xy(), "test_talker" );
+            clear_character( guy, true );
+            guy.setpos( here, spot );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.set_hunger( 0 );
+            guy.set_thirst( 0 );
+            guy.set_stored_kcal( guy.get_healthy_kcal() );
+            guy.worn.wear_item( guy, item( itype_backpack ), false, false );
+            guy.set_skill_level( skill_fabrication, 4 );
+            guy.i_add( item( itype_ax ) );
+            guy.i_add( item( itype_can_beans ) );
+            guy.i_add( item( itype_bottle_plastic ) );
+            crew.push_back( &guy );
+        }
+        here.build_map_cache( 0, true );
+        rng_set_engine_seed( 4242 );
+        for( npc *guy : crew ) {
+            talk_function::do_chop_trees( *guy );
+        }
+        // a few turns on the job, then everyone leaves the bubble for 12 hours
+        for( int t = 0; t < 5; ++t ) {
+            keep_avatar_alive();
+            g->do_turn();
+        }
+        bench_compat::unload_npcs();
+        calendar::turn += 12_hours;
+        keep_avatar_alive();
+        std::vector<double> ms;
+        const bench_clock::time_point t_load = bench_clock::now();
+        g->load_npcs();
+        const double load_ms = ms_since( t_load );
+        // rested and fed, as a camp crew back from a meal: they spend the pile
+        // on the job instead of going to sleep
+        for( npc &guy : g->all_npcs() ) {
+            guy.set_hunger( 0 );
+            guy.set_thirst( 0 );
+            guy.set_sleepiness( 0 );
+            guy.set_stored_kcal( guy.get_healthy_kcal() );
+        }
+        for( int t = 0; t < 20; ++t ) {
+            keep_avatar_alive();
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            ms.push_back( ms_since( t0 ) );
+        }
+        int chopped = 0;
+        for( int i = 0; i < 120; ++i ) {
+            const tripoint_bub_ms p = c + point( 6 + 2 * ( i % 12 ), -15 + 3 * ( i / 12 ) );
+            chopped += here.ter( p ) == ter_t_tree ? 0 : 1;
+        }
+        report( "npc_catchup_trees", chopped, "trees",
+                "catch-up: trees chopped (of 120) once the followers have caught up" );
+        report( "npc_catchup_onload", load_ms, "ms",
+                "catch-up: game::load_npcs() for 6 followers 12 hours later (on_load)" );
+        report( "npc_catchup_load", load_ms + std::accumulate( ms.begin(), ms.end(), 0.0 ), "ms",
+                "6 tree-chopping followers loaded 12 hours later: load + first 20 turns" );
+        ms.insert( ms.begin(), load_ms );
+        report_tail( "npc_catchup_load", ms, "catch-up load and first 20 turns" );
+        clear_npcs();
+        mgr.clear();
+    }
+    if( wanted( "npc_sleep_turn" ) ) {
+        // upstream #85342: sleeping near busy followers. 6 tired followers,
+        // allowed to sleep, a few beds and a 5k mixed stockpile in reach;
+        // the avatar falls asleep. 600 turns (10 minutes) timed.
+        plain_scene();
+        map &here = get_map();
+        avatar &u = get_avatar();
+        const tripoint_bub_ms c = u.pos_bub();
+        for( int i = 0; i < 3; ++i ) {
+            here.furn_set( c + point( -6 + 3 * i, 6 ), furn_f_bed );
+        }
+        stockpile( c + point( 8, -8 ), 5000, 4 );
+        here.add_item( c + point( 4, 6 ), item( itype_pillow ) );
+        here.add_item( c + point( 5, 6 ), item( itype_blanket ) );
+        for( int i = 0; i < 6; ++i ) {
+            const tripoint_bub_ms spot = c + point( -3 + i, 2 );
+            npc &guy = spawn_npc( spot.xy(), "test_talker" );
+            clear_character( guy, true );
+            guy.setpos( here, spot );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.rules.set_flag( ally_rule::allow_sleep );
+            guy.set_hunger( 0 );
+            guy.set_thirst( 0 );
+            guy.set_stored_kcal( guy.get_healthy_kcal() );
+            guy.set_sleepiness( 350 + 20 * i );
+            guy.worn.wear_item( guy, item( itype_backpack ), false, false );
+            guy.i_add( item( itype_can_beans ) );
+        }
+        here.build_map_cache( 0, true );
+        rng_set_engine_seed( 4242 );
+        std::vector<double> ms;
+        u.add_effect( effect_lying_down, 1_hours );
+        u.add_effect( effect_sleep, 1_hours );
+        for( int t = 0; t < 600; ++t ) {
+            u.set_all_parts_hp_to_max();
+            u.set_stored_kcal( u.get_healthy_kcal() );
+            u.set_thirst( 0 );
+            if( !u.has_effect( effect_sleep ) ) {
+                u.add_effect( effect_lying_down, 1_hours );
+                u.add_effect( effect_sleep, 1_hours );
+            }
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            ms.push_back( ms_since( t0 ) );
+        }
+        int asleep = 0;
+        for( npc &guy : g->all_npcs() ) {
+            asleep += guy.has_effect( effect_sleep ) ? 1 : 0;
+        }
+        u.remove_effect( effect_sleep );
+        u.remove_effect( effect_lying_down );
+        report( "npc_sleep_asleep", asleep, "NPCs",
+                "sleeping followers: followers asleep after 10 minutes, of 6" );
+        report( "npc_sleep_turn", median( ms ), "ms per turn",
+                "6 tired followers settling while the avatar sleeps; beds, 5k stockpile" );
+        report_tail( "npc_sleep_turn", ms, "sleeping followers" );
+        clear_npcs();
     }
     for( const int scale : {
              1, 0

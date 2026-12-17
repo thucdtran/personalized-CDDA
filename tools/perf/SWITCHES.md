@@ -106,6 +106,8 @@ with the variable unset. Code-only knobs have no variable; tests set them.
 | switch | default | what it does | read where / when | in-game change |
 |---|---|---|---|---|
 | `CATA_NO_NPC_CRAFT_CACHE=1` | on | NPC stockpile scans: filter before LOS, rate once, memoise flags | `npcmove.cpp` `npc_craft_cache::enabled`, startup; per scan (memo scopes live for one scan) | now |
+| `CATA_NO_NPC_ROUTE_MEMO=1` | on | NPC routes remember each tile's avoid answer for one search ([NPC_AI.md](NPC_AI.md)) | `pathfinding.cpp` `npc_ai_perf::memo_avoid`, startup; read per route call (the memo lives for that call / one `route_trip` loop) | now |
+| `CATA_NO_DARK_PRUNE_HOIST=1` | on | Zone jobs: blindness/effects/own light worked out once per location pruning ([NPC_AI.md](NPC_AI.md)) | `activity_item_handling.cpp` `npc_ai_perf::dark_prune_hoist`, startup; read per pruning call (nothing kept after it) | now |
 | `CATA_ZONE_LEGACY=1` | off | On: original loot-sorting and zone-query paths ([ZONE_ACTIVITIES.md](ZONE_ACTIVITIES.md)) | `clzones.cpp` `zone_perf::legacy`, startup (`read_env`); per use | now (memo scopes live for one scan) |
 | `CATA_ZONE_LEGACY_REQ_INVENTORY=1` | off | On: zone job materials check sees every stockpile item | `zone_perf::old_path(...)`, startup; per use | now |
 | `CATA_ZONE_LEGACY_CONSTRUCT_INVENTORY=1` | off | On: construction sites checked against every item | same | now |

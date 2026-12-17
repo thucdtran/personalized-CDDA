@@ -3703,6 +3703,10 @@ class Character : public Creature, public visitable
          * takes pos as a parameter so that remote spots can be judged
          * if they will potentially have enough light when player gets there */
         float fine_detail_vision_mod( const tripoint_bub_ms &p = tripoint_bub_ms::invalid ) const;
+        // fine_detail_vision_mod( p ) for many tiles: what doesn't depend on the
+        // tile (blindness, effects, own light) is worked out once, here. Only
+        // for as long as nothing about this character changes.
+        std::function<float( const tripoint_bub_ms & )> fine_detail_vision_mod_for_tiles() const;
 
         // ---- CRAFTING ----
         void make_craft_with_command( const recipe_id &id_to_make, int batch_size, bool is_long,

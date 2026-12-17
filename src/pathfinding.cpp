@@ -28,6 +28,7 @@
 #include "map_scale_constants.h"
 #include "mapdata.h"
 #include "messages.h"
+#include "npc_ai_perf.h"
 #include "maptile_fwd.h"
 #include "point.h"
 #include "submap.h"
@@ -503,7 +504,51 @@ int map::extra_cost( const tripoint_bub_ms &cur, const tripoint_bub_ms &p,
 std::vector<tripoint_bub_ms> map::route( const Creature &who,
         const pathfinding_target &target ) const
 {
+    if( who.is_npc() ) {
+        return route( who.pos_bub(), target, who.get_pathfinding_settings(),
+                      memoized_avoid( who.get_path_avoid() ) );
+    }
     return route( who.pos_bub(), target, who.get_pathfinding_settings(), who.get_path_avoid() );
+}
+
+bool npc_ai_perf::memo_avoid = std::getenv( "CATA_NO_NPC_ROUTE_MEMO" ) == nullptr;
+
+std::function<bool( const tripoint_bub_ms & )> memoized_avoid(
+    std::function<bool( const tripoint_bub_ms & )> avoid )
+{
+    if( !npc_ai_perf::memo_avoid || !avoid ) {
+        return avoid;
+    }
+    // bubble-sized tables stamped with a generation number, so nothing is
+    // cleared between searches. Each wrapper takes its own generation: a stamp
+    // matches only an answer this wrapper wrote, so wrappers alive at the same
+    // time only cost each other recomputations.
+    constexpr int layer = MAPSIZE_X * MAPSIZE_Y;
+    constexpr size_t cells = static_cast<size_t>( layer ) * OVERMAP_LAYERS;
+    thread_local std::vector<uint32_t> stamp( cells, 0 );
+    thread_local std::vector<uint8_t> answer( cells, 0 );
+    thread_local uint32_t generation = 0;
+    if( ++generation == 0 ) {
+        std::fill( stamp.begin(), stamp.end(), 0 );
+        generation = 1;
+    }
+    const uint32_t gen = generation;
+    // the tables of the thread that made the wrapper, wherever it is called
+    uint32_t *const stamps = stamp.data();
+    uint8_t *const answers = answer.data();
+    return [avoid = std::move( avoid ), gen, stamps, answers]( const tripoint_bub_ms & p ) {
+        if( p.x() < 0 || p.x() >= MAPSIZE_X || p.y() < 0 || p.y() >= MAPSIZE_Y ||
+            p.z() < -OVERMAP_DEPTH || p.z() > OVERMAP_HEIGHT ) {
+            return avoid( p );
+        }
+        const size_t i = static_cast<size_t>( p.z() + OVERMAP_DEPTH ) * layer +
+                         static_cast<size_t>( p.y() ) * MAPSIZE_X + p.x();
+        if( stamps[i] != gen ) {
+            stamps[i] = gen;
+            answers[i] = avoid( p ) ? 1 : 0;
+        }
+        return answers[i] != 0;
+    };
 }
 
 std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
