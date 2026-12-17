@@ -30,6 +30,7 @@
 #include "game_constants.h"
 #include "generic_factory.h"
 #include "item.h"
+#include "load_cache.h"
 #include "item_components.h"
 #include "item_contents.h"
 #include "item_group.h"
@@ -48,6 +49,7 @@
 #include "proficiency.h"
 #include "recipe_dictionary.h"
 #include "requirements.h"
+#include "rng.h"
 #include "skill.h"
 #include "string_formatter.h"
 #include "string_id_utils.h"
@@ -832,10 +834,18 @@ static cata::value_ptr<parameterized_build_reqs> calculate_all_blueprint_reqs(
 
     for( const std::vector<std::pair<std::string, cata_variant>> &chosen_params :
          cata::cartesian_product( option_lists ) ) {
-        result->reqs_by_parameters.emplace(
-            chosen_params,
-            get_build_reqs_for_furn_ter_ids(
-                get_changed_ids_from_update( id, mapgen_arguments{ chosen_params } ) ) );
+        const mapgen_arguments args{ chosen_params };
+        std::optional<load_cache::ter_furn_census> census = load_cache::find_census( id, args );
+        if( !census ) {
+            // Only results that drew no random numbers are cached: they depend on the
+            // data alone, and skipping them later leaves the random streams as they were.
+            const rng_state_snapshot rng_before = rng_snapshot_state();
+            census = get_changed_ids_from_update( id, args );
+            if( rng_snapshot_state() == rng_before ) {
+                load_cache::store_census( id, args, *census );
+            }
+        }
+        result->reqs_by_parameters.emplace( chosen_params, get_build_reqs_for_furn_ter_ids( *census ) );
     }
 
     return result;
