@@ -10,6 +10,9 @@
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
+#include "efile_fastpath.h"
+#include "eoc_fastpath.h"
+#include "eoc_profile.h"
 #include "field.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
@@ -148,6 +151,16 @@ void set_monster_path( monster_perf::fast f, bool on )
     monster_perf::set( f, on );
 }
 
+void set_eoc_path( eoc_fastpath::path p, bool on )
+{
+    eoc_fastpath::set_enabled( p, on );
+}
+
+void set_efile_fastpath( bool on )
+{
+    efile_fastpath::set_override( on ? 1 : 0 );
+}
+
 void set_zone_change( zone_perf::change c, bool old )
 {
     zone_perf::set_old_path( c, old );
@@ -157,6 +170,7 @@ std::vector<entry> build()
 {
     using zc = zone_perf::change;
     using mf = monster_perf::fast;
+    using ep = eoc_fastpath::path;
     std::vector<entry> v = {
         // --- fields, fire, light, scent, sound -----------------------------------------
         PERF_BOOL_FN( "CATA_NO_FLAT_FIELDS", "Flat field storage",
@@ -267,6 +281,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_STACKING_FASTPATH", "Container name stacking",
                    "aggregated_contents() makes one stacks_with() call where both groups ask the same.",
                    stacking_fastpath::enabled, 1, now ),
+        PERF_BOOL( "CATA_NO_AGGREGATE_FASTPATH", "Container name deferred grouping",
+                   "aggregated_contents() counts groups first and compares items only for the group it returns, when no item in the container holds items (tools/perf/EFILES.md).",
+                   stacking_fastpath::deferred, 1, now ),
+        PERF_BOOL_FN( "CATA_NO_EFILE_FASTPATH", "E-file fast paths",
+                      "E-devices with many files: skip-copy and transfer answers from per-device lists built once per scope (tools/perf/EFILES.md).  No state outlives one call.",
+                      efile_fastpath::enabled(), set_efile_fastpath, 1, now ),
         PERF_BOOL( "CATA_NO_DISPLAY_STACK_KEY", "Display stack key",
                    "Item lists compare a stacking hash before the full comparison.  Applies to menus opened after the change.",
                    display_stacking::use_keys, 1, now ),
@@ -295,6 +315,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_DARK_PRUNE_HOIST", "Zone job light test hoist",
                    "Zone jobs work out the worker's blindness and own light once per location pruning, not once per tile.",
                    npc_ai_perf::dark_prune_hoist, 1, now ),
+        PERF_BOOL( "CATA_NO_NUTRIENT_MEMO", "NPC food nutrient memo",
+                   "While an NPC scans for food, default nutrients are remembered per (character, type, flags) (tools/perf/ACTIVITIES_UPS.md).  A scope lives one scan.",
+                   npc_craft_cache::nutrient_memo_enabled, 1, now ),
         PERF_BOOL( "CATA_ZONE_LEGACY", "Zone legacy paths (all)",
                    "On: the original loot-sorting and zone-query code paths.",
                    zone_perf::legacy, 0, now ),
@@ -322,6 +345,25 @@ std::vector<entry> build()
                       "On: that look tests whether an item fits before its zone.",
                       zone_perf::old_path( zc::batch_order ),
                       []( bool old ) { set_zone_change( zc::batch_order, old ); }, 0, now ),
+        // --- effects on condition ------------------------------------------------------------
+        PERF_BOOL_FN( "CATA_NO_EOC_NEAR_OM", "EOC: near overmap terrain memo",
+                      "u_near_om_location / npc_near_om_location answers remembered while overmap terrain is unchanged (epoch-checked) (tools/perf/EOC.md).",
+                      eoc_fastpath::enabled( ep::near_om ), []( bool on ) { set_eoc_path( ep::near_om, on ); }, 1, now ),
+        PERF_BOOL_FN( "CATA_NO_EOC_CONST_IDS", "EOC: constant trait ids",
+                      "u_has_trait / u_has_any_trait with constant names use ids resolved at load.",
+                      eoc_fastpath::enabled( ep::const_ids ), []( bool on ) { set_eoc_path( ep::const_ids, on ); }, 1, now ),
+        PERF_BOOL_FN( "CATA_NO_EOC_EVENT_CTX", "EOC: event context once",
+                      "Event EOCs build the event's context once per event, not once per EOC.",
+                      eoc_fastpath::enabled( ep::event_ctx ), []( bool on ) { set_eoc_path( ep::event_ctx, on ); }, 1, now ),
+        PERF_BOOL_FN( "CATA_NO_EOC_MATH_ARGS", "EOC: math arguments by reference",
+                      "Math functions read their arguments by reference instead of copying them on every evaluation.",
+                      eoc_fastpath::enabled( ep::math_args ), []( bool on ) { set_eoc_path( ep::math_args, on ); }, 1, now ),
+        PERF_BOOL_FN( "CATA_EOC_NEAR_OM_VERIFY", "Verify EOC near-overmap memo",
+                      "Check: every near_om answer from the memo or the snapshot is recomputed the original way (debugmsg on a difference).",
+                      eoc_fastpath::near_om_verify(), eoc_fastpath::set_near_om_verify, 0, now ),
+        PERF_BOOL( "CATA_EOC_PROFILE", "Time EOCs",
+                   "Debug: time every EOC activation by id (report from the EOC profile).",
+                   effect_on_conditions::profile_flag(), 0, now ),
         PERF_BOOL( "CATA_NO_LAZY_AVAILABILITY", "Crafting: lazy availability",
                    "The crafting menu works out a recipe's secondary availability only when shown.  Menus opened after the change.",
                    availability::lazy_enabled(), 1, now ),
@@ -416,6 +458,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_DISABLE_TINT_OVERLAY", "Disable colored-light tint overlay",
                    "Debug: draw without the colored-light tint overlay.",
                    tint_overlay_off, 0, now ),
+        PERF_BOOL( "CATA_NO_OM_TILE_CACHE", "Disable overmap tile graphic cache",
+                   "Tiles: the overmap resolves every tile graphic the slow way (tools/perf/OVERMAP_UI.md).  Entries depend on the tileset only.",
+                   om_tile_cache_disabled(), 0, now ),
+        PERF_BOOL( "CATA_OM_TILE_CACHE_VERIFY", "Verify overmap tile graphic cache",
+                   "Check: every overmap tile cache hit is resolved the slow way too (debugmsg on a difference).",
+                   om_tile_cache_verify(), 0, now ),
 #endif
     };
     return v;
