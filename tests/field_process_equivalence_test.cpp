@@ -131,6 +131,14 @@ TEST_CASE( "field_process_burning_city_matches_recorded_digest", "[field][fire]"
             printf( "houses %d wind %d turns %d digest 0x%llxULL\n", v.houses, v.wind, v.turns,
                     static_cast<unsigned long long>( digest ) );
         }
+#if defined(__GLIBCXX__)
         CHECK( digest == v.expected );
+#else
+        // The digests were recorded with libstdc++; other standard libraries
+        // (libc++ on macOS) implement the random distributions differently,
+        // so the same seed gives different, equally valid, games. The
+        // in-process comparison in the test above still runs everywhere.
+        WARN( "recorded digest skipped: not libstdc++ (digest " << digest << ")" );
+#endif
     }
 }
