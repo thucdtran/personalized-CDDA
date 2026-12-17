@@ -3,10 +3,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <cstdlib>
 #include <bitset>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -281,6 +282,11 @@ bool map::build_transparency_cache( const int zlev )
                           zlev );
                 continue;
             }
+            // flat fields (field.h): read entries from the block's arrays
+            // (own kill switch for A/B: CATA_NO_FLAT_TRANSPARENCY=1)
+            static const bool flat_transparency = std::getenv( "CATA_NO_FLAT_TRANSPARENCY" ) == nullptr;
+            const field_block *const fblk = flat_transparency ? cur_submap->get_field_block() : nullptr;
+            std::array<const field_type *, field_block::max_slots> slot_types{};
             for( int sx = 0; sx < SEEX; ++sx ) {
                 for( int sy = 0; sy < SEEY; ++sy ) {
                     const point_sm_ms sp( sx, sy );
@@ -305,13 +311,32 @@ bool map::build_transparency_cache( const int zlev )
                         value *= sight_penalty;
                     }
                     const float value_wo_fields = value;
-                    for( const auto &fld : cur_submap->get_field( sp ) ) {
-                        const field_intensity_level &i_level = fld.second.get_intensity_level();
-                        if( i_level.transparent ) {
-                            continue;
+                    if( fblk != nullptr ) {
+                        // Flat fields: the same entries in the same (type) order,
+                        // read from the block's mask and intensity arrays
+                        const int tile = sx * SEEY + sy;
+                        for( uint64_t m = fblk->mask[tile]; m != 0; m &= m - 1 ) {
+                            const int slot = __builtin_ctzll( m );
+                            const field_type *&ft = slot_types[slot];
+                            if( ft == nullptr ) {
+                                ft = &field_type_id( fblk->slot_type( slot ) ).obj();
+                            }
+                            const field_intensity_level &i_level =
+                                ft->get_intensity_level( fblk->plane( slot ).intensity[tile] - 1 );
+                            if( i_level.transparent ) {
+                                continue;
+                            }
+                            value = value * i_level.translucency;
                         }
-                        // Fields are either transparent or not, however we want some to be translucent
-                        value = value * i_level.translucency;
+                    } else {
+                        for( const auto &fld : cur_submap->get_field( sp ) ) {
+                            const field_intensity_level &i_level = fld.second.get_intensity_level();
+                            if( i_level.transparent ) {
+                                continue;
+                            }
+                            // Fields are either transparent or not, however we want some to be translucent
+                            value = value * i_level.translucency;
+                        }
                     }
                     // TODO: [lightmap] Have glass reduce light as well.
                     const bool sight_blocked = blocks_sight( ter, furn );

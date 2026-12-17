@@ -375,3 +375,19 @@ Not started: the prototype-kernel port (per-level dense planes, one pass,
 commit-back). The continuation that the study's port would replace is
 already mostly on the arrays; what remains in the gas bucket is the
 per-entry loop and the per-submap layout.
+
+### Step 2 (d'): transparency cache from the arrays
+
+`map::build_transparency_cache()` reads a block-backed submap's fields from
+the tile's mask bits and the slots' intensity arrays (same entries, same
+type order, so the same float products) instead of walking `field` objects
+and touching every entry. Own switch: `CATA_NO_FLAT_TRANSPARENCY=1`
+(also off whenever flat fields are). Checked by `[flat_fields]` (compares
+the transparency cache every 5 turns in every scene), `[vision]`, `[light]`,
+`[shadowcasting]`; `[determinism]` digest identical with the switch on and
+off. Profile share of the transparency build in whole turns (profiled,
+2 runs): 6.0% → 5.4% and 8.2% → 6.8%, about −0.5 to −0.7 ms per turn.
+
+A/B recipe for this step (separate processes, the switch is read once):
+`CATA_NO_FLAT_TRANSPARENCY=1 ./tests/cata_test --rng-seed 11 "perf_city_game_turns"`
+vs the same without the variable.
