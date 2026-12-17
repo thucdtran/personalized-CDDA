@@ -175,6 +175,37 @@ runs on this VM. The scent walk saves about 5% of the scent update: walking the
 submaps was cheap, and the per-part loop and the scent algorithm itself are the
 cost.
 
+#### Variance (p50/p95/p99/max)
+
+Interleaved runs: main at `fa5dcc1f` built with this branch's test file, then
+this branch, alternating, 4 processes each. 300 turns per scene. Values are ms
+per turn: the median over the 4 runs, with the min–max across runs in
+brackets.
+
+| scene | | main | this branch |
+|---|---|---|---|
+| parked 50 | p50 | 0.961 [0.784–1.032] | 0.869 [0.767–0.894] |
+| | p99 | 1.578 [1.004–2.508] | 1.244 [0.956–1.294] |
+| | max | 2.005 [1.014–3.569] | 1.396 [0.968–3.907] |
+| parked 150 | p50 | 2.604 [2.363–3.019] | 2.555 [2.181–3.066] |
+| | p95 | 5.597 [5.154–6.613] | 5.378 [4.949–8.563] |
+| | p99 | 6.034 [5.360–8.461] | 6.828 [5.167–9.318] |
+| | max | 6.236 [5.408–8.741] | 8.172 [5.212–9.826] |
+| drive (crash) | p50 | 1.488 [1.127–1.570] | 1.245 [1.125–1.302] |
+| | p95 | 2.063 [1.436–3.068] | 1.599 [1.380–1.873] |
+| | p99 | 5.076 [4.461–5.996] | 4.736 [4.419–4.922] |
+| big_drive | p50 | 0.205 [0.166–0.251] | 0.161 [0.145–0.179] |
+| | p99 | 4.486 [3.401–4.989] | 4.061 [3.302–4.859] |
+
+By the standard that a gain must exceed the run-to-run spread, none of these
+wall-clock differences counts: in every scene the ranges overlap. The
+fixed-frequency CPU sample count (−10% at 150 vehicles) is the steadier
+evidence. The parked 150 p99/max read higher on this branch (+13%/+31% on the
+medians), but within a spread of 5.2–9.3 ms in both builds, so they show no
+regression either way. Both builds have the same periodic spikes: at 150
+vehicles, p95 is about twice p50. The scent walk's 0.01–0.02 ms is below the
+spread and doesn't count on its own.
+
 ### Harness fix: leftover sounds
 
 The car scenes didn't reproduce in-process, and one in a few cross-process

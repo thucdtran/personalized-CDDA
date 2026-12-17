@@ -441,18 +441,25 @@ scene_result run_vehicle_scene( const std::string &name, int turns, unsigned int
     return r;
 }
 
-double median( std::vector<double> v )
+// nearest-rank percentile, q in [0, 1]
+double percentile( std::vector<double> v, double q )
 {
     if( v.empty() ) {
         return 0;
     }
     std::sort( v.begin(), v.end() );
-    return v[v.size() / 2];
+    const size_t i = std::min( v.size() - 1, static_cast<size_t>( q * v.size() ) );
+    return v[i];
+}
+
+double median( const std::vector<double> &v )
+{
+    return percentile( v, 0.5 );
 }
 
 void print_header()
 {
-    printf( "%-12s %8s %8s", "scene", "turn med", "turn avg" );
+    printf( "%-12s %8s %8s %8s %8s %8s", "scene", "turn med", "turn avg", "p95", "p99", "max" );
     for( const std::vector<std::string> &path : phase_paths ) {
         printf( " %9.9s", path.back().c_str() );
     }
@@ -465,7 +472,8 @@ void print_row( const std::string &label, const scene_result &r )
     if( !r.turn_ms.empty() ) {
         avg = std::accumulate( r.turn_ms.begin(), r.turn_ms.end(), 0.0 ) / r.turn_ms.size();
     }
-    printf( "%-12s %8.3f %8.3f", label.c_str(), median( r.turn_ms ), avg );
+    printf( "%-12s %8.3f %8.3f %8.3f %8.3f %8.3f", label.c_str(), median( r.turn_ms ), avg,
+            percentile( r.turn_ms, 0.95 ), percentile( r.turn_ms, 0.99 ), percentile( r.turn_ms, 1.0 ) );
     for( const std::vector<std::string> &path : phase_paths ) {
         printf( " %9.3f", r.phase_ms.at( path.back() ) );
     }
