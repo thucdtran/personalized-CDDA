@@ -197,7 +197,8 @@ class recipe_subset
 
         void clear() {
             index.reset();
-            unindexed.clear();
+            unindexed_category.clear();
+            unindexed_component.clear();
             idents.reset();
             recipes.clear();
         }
@@ -228,8 +229,12 @@ class recipe_subset
             std::map<itype_id, std::set<const recipe *>> component;
         };
         mutable std::shared_ptr<index_data> index;
-        mutable std::vector<const recipe *> unindexed;
-        const index_data &indexed() const;
+        // recipes not yet in index->category / index->component (each built on its own use)
+        mutable std::vector<const recipe *> unindexed_category;
+        mutable std::vector<const recipe *> unindexed_component;
+        index_data &writable_index() const;
+        const std::map<crafting_category_id, std::set<const recipe *>> &category_index() const;
+        const std::map<itype_id, std::set<const recipe *>> &component_index() const;
         // the ids of `recipes`, for contains() of a recipe object not in `recipes` itself;
         // built on first such query, dropped on any change
         mutable std::shared_ptr<const std::set<recipe_id>> idents;

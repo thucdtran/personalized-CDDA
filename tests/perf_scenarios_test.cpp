@@ -1201,8 +1201,7 @@ struct crafting_menu_model {
     avatar &u;
     temp_crafting_inventory::query_cache_scope scope;
     std::map<const recipe *, availability> cache;
-    recipe_sort_keys sort_keys;
-    recipe_filter_memo filter_memo;
+    crafting_session_caches session;
     const recipe_subset *available = nullptr;
     recipe_list_data list;
 
@@ -1212,13 +1211,13 @@ struct crafting_menu_model {
     }
     void show( std::vector<const recipe *> picking ) {
         list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
-                                  cache, *available, &sort_keys );
+                                  cache, *available, &session );
     }
     void tab( const char *category ) {
         show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
     }
     void filter( const std::string &qry ) {
-        const recipe_subset found = filter_memo.filter( *available, qry, u, {}, sort_keys );
+        const recipe_subset found = session.filter_memo.filter( *available, qry, u, {}, session.sort_keys );
         show( std::vector<const recipe *>( found.begin(), found.end() ) );
     }
     // what draw_recipe_info_panel asks the game for on every frame

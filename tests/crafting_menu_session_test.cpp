@@ -184,8 +184,7 @@ struct menu_script_runner {
         avatar &u;
         temp_crafting_inventory::query_cache_scope scope;
         std::map<const recipe *, availability> cache;
-        recipe_sort_keys keys;
-        recipe_filter_memo memo;
+        crafting_session_caches caches;
         const recipe_subset *available;
         explicit session( avatar &who ) : u( who ) {
             u.invalidate_crafting_inventory();
@@ -205,11 +204,11 @@ struct menu_script_runner {
                 skip_sort = sub == "CSC_*_RECENT";
             } else {
                 const std::string qry = trim( op );
-                const recipe_subset found = memo.filter( *available, qry, u, {}, keys );
+                const recipe_subset found = caches.filter_memo.filter( *available, qry, u, {}, caches.sort_keys );
                 picking.assign( found.begin(), found.end() );
             }
             return build_recipe_list( std::move( picking ), skip_hidden, skip_sort, u, false, nullptr,
-                                      unread, unread, cache, *available, &keys );
+                                      unread, unread, cache, *available, &caches );
         }
     };
 };
@@ -515,4 +514,5 @@ TEST_CASE( "recipe_subset_lazy_index_answers_as_eager", "[crafting][recipe]" )
         CHECK( eager[i] == lazy[i] );
     }
 }
+
 

@@ -9,12 +9,14 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
 #include "color.h"
 #include "item.h"
 #include "proficiency.h"
+#include "recipe.h"
 #include "rng_snapshot.h"
 #include "translation.h"
 
@@ -135,7 +137,7 @@ class recipe_sort_keys
 bool recipe_sort_compare_keyed(
     const recipe *a, const recipe *b,
     const availability &avail_a, const availability &avail_b,
-    const Character &crafter, const crafting_cost_context &ctx,
+    const Character &crafter, const std::function<const crafting_cost_context &()> &ctx,
     bool a_read, bool b_read,
     bool unread_first, recipe_sort_keys &keys );
 
@@ -180,6 +182,14 @@ class recipe_filter_memo
         uint64_t source_fingerprint = 0;
         // matches of each plain name term, in recipe_subset order
         std::map<std::string, std::vector<const recipe *>, std::less<>> by_term;
+};
+
+// The caches one crafting-menu session keeps across keypresses (see each class).
+struct crafting_session_caches {
+    recipe_sort_keys sort_keys;
+    recipe_filter_memo filter_memo;
+    // the sort's craft-time context per crafter (books nearby do not change in a session)
+    std::map<const Character *, crafting_cost_context> sort_contexts;
 };
 
 // Data for search prefix help display.
@@ -229,7 +239,7 @@ recipe_list_data build_recipe_list(
     bool unread_first,
     std::map<const recipe *, availability> &availability_cache,
     const recipe_subset &available_recipes,
-    recipe_sort_keys *sort_keys = nullptr );
+    crafting_session_caches *session = nullptr );
 
 // Generates a colored hierarchical text description of nested recipe contents.
 // Used by the item info panel when a nested category is selected.
