@@ -15,6 +15,7 @@
 #include "cata_catch.h"
 #include "coordinates.h"
 #include "flag.h"
+#include "game.h"
 #include "item.h"
 #include "item_factory.h"
 #include "itype.h"
@@ -28,9 +29,12 @@
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "scent_map.h"
+#include "sounds.h"
 #include "stomach.h"
 #include "string_formatter.h"
 #include "type_id.h"
+#include "weather.h"
 
 static const itype_id itype_apple( "apple" );
 static const itype_id itype_bread( "bread" );
@@ -211,8 +215,16 @@ run_trace run_scene( const npc_craft_fixture::options &opt, int food, int turns,
 {
     npc_craft_cache::enabled = true;
     npc_craft_cache::nutrient_memo_enabled = memo;
+    // the harness of determinism_test.cpp: seed, reset what outlives a scene, seed again
     rng_set_engine_seed( 4711 );
     npc_craft_fixture::scene s = npc_craft_fixture::build( opt );
+    g->new_game = false;
+    sounds::reset_sounds();
+    sounds::reset_markers();
+    get_scent().reset();
+    rng_set_engine_seed( 4711 );
+    get_weather().set_nextweather( calendar::turn );
+    get_weather().update_weather();
     map &here = get_map();
     const tripoint_bub_ms c = get_avatar().pos_bub();
     for( int i = 0; i < food; ++i ) {
@@ -263,8 +275,15 @@ TEST_CASE( "nutrient_memo_npc_craft_runs_match_original", "[npc][crafting][nutri
         food = 60;
     }
     const int turns = 150;
+    // warm-up: state a test process carries between scenes that no harness resets (timed
+    // events at absolute turns, lazily built caches); afterwards both runs start alike.
+    // Without it the two runs can differ even with the memo off in both (seen in a sharded
+    // suite: CATA_NUTRIENT_MEMO_DET=1 below failed the same way)
+    run_scene( opt, food, turns, false );
     const run_trace reference = run_scene( opt, food, turns, false );
-    const run_trace fast = run_scene( opt, food, turns, true );
+    // CATA_NUTRIENT_MEMO_DET=1: both runs without the memo (tells setup leaks from the memo)
+    const bool det = std::getenv( "CATA_NUTRIENT_MEMO_DET" ) != nullptr;
+    const run_trace fast = run_scene( opt, food, turns, !det );
     CHECK( fast.state == reference.state );
     CHECK( fast.next_roll == reference.next_roll );
 }
