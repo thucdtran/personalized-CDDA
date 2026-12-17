@@ -1,0 +1,78 @@
+#pragma once
+#ifndef CATA_SRC_LOAD_CACHE_H
+#define CATA_SRC_LOAD_CACHE_H
+
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "type_id.h"
+
+class cata_path;
+struct mapgen_arguments;
+
+/**
+ * Results derived purely from the loaded game data, kept between runs in
+ * <config>/load_cache/<key>/, never in a save.  The key is a hash of everything the
+ * load depends on (see compute_key()); when anything changes the key changes and
+ * nothing old is used.
+ *
+ *  - Verification stamp: after a load whose verification step reported no error at
+ *    all, the key is recorded.  A later load with the same key skips verification.
+ *    Off with CATA_NO_VERIFY_STAMP=1, for --check-mods, and while recording or
+ *    replaying input.
+ *  - Blueprint census: the terrain/furniture counts behind faction camp blueprint
+ *    requirements, for computations that drew no random numbers.  Off with
+ *    CATA_NO_BLUEPRINT_CACHE=1.
+ */
+namespace load_cache
+{
+
+using ter_furn_census = std::pair<std::map<ter_id, int>, std::map<furn_id, int>>;
+
+/** A data file or directory was loaded, in load order. */
+void note_data_path( const std::string &src, const cata_path &path );
+/** Data was unloaded; forget the paths and the current key. */
+void reset();
+
+/** Never skip verification this session (e.g. --check-mods). */
+void disable_verification_stamp();
+
+/** Start of finalization: work out the key if any cache is enabled. */
+void begin_finalize();
+/** End of finalization: write new cache entries if the load reported no error. */
+void end_finalize();
+
+/** The key for the current load, if one could be computed. */
+std::optional<std::string> current_key();
+
+/**
+ * Whether verification can be skipped: a stamp exists for the current key.
+ * @param runtime_itypes set to the runtime item types that verification created
+ * when the stamp was recorded, so they can be recreated.
+ */
+bool verification_stamp_matches( std::vector<std::string> &runtime_itypes );
+/** Verification just ran without any error; record the stamp. */
+void record_verification( const std::vector<std::string> &runtime_itypes );
+
+std::optional<ter_furn_census> find_census( const update_mapgen_id &id,
+        const mapgen_arguments &args );
+void store_census( const update_mapgen_id &id, const mapgen_arguments &args,
+                   const ter_furn_census &census );
+
+// For tests.
+/** Compute the key from the current inputs now, without storing it. */
+std::optional<std::string> compute_key_now();
+/** Undo the last note_data_path(). */
+void pop_data_path_for_testing();
+/** The census entries for the current key, as read from disk (none if absent). */
+std::map<std::string, ter_furn_census> read_census_file();
+std::string census_key( const update_mapgen_id &id, const mapgen_arguments &args );
+/** Drop the in-memory census so the next lookup reads the file again. */
+void forget_loaded_census();
+
+} // namespace load_cache
+
+#endif // CATA_SRC_LOAD_CACHE_H
