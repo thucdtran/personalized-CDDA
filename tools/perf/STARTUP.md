@@ -137,6 +137,11 @@ running; it does what the main thread would do later. On a 4-core machine (or
 Apple Silicon) it uses one core for the length of the load (about 7 s warm,
 14 s cold here) while the main thread sleeps waiting for input.
 
+**Currently off by default.** Opening the character creator while the worker
+was still verifying the data crashed (`Item_factory::find_template` from
+`player_difficulty`, macOS tiles). Until every main-menu path waits for the
+worker, it only runs with `CATA_BG_LOAD=1`.
+
 **Turning it off:** set the environment variable `CATA_NO_BG_LOAD=1` when starting
 the game, e.g. `CATA_NO_BG_LOAD=1 ./cataclysm-tiles` (macOS app:
 `open --env CATA_NO_BG_LOAD=1 -a Cataclysm` (macOS 13+), or `export CATA_NO_BG_LOAD=1` in the launcher

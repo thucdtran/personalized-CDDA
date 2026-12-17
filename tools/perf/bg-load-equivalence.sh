@@ -53,7 +53,7 @@ run() {
 # same cache state (verification skipped, blueprint censuses cached).
 run warmup CATA_NO_BG_LOAD=1
 run serial CATA_NO_BG_LOAD=1
-run background
+run background CATA_BG_LOAD=1
 
 echo "background run: $(grep -o 'Background data load [a-z ]*[:;][^\\n]*' "$OUT/background.log" | head -1)"
 cmp -s <(tail -n +2 "$OUT/serial.rng.save" | cut -d" " -f1,2) <(tail -n +2 "$OUT/background.rng.save" | cut -d" " -f1,2) &&

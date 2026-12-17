@@ -529,7 +529,7 @@ void computer_session::action_sample()
                 if( capa <= 0 ) {
                     continue;
                 }
-                sewage.charges = std::min( sewage.charges, capa );
+                sewage.charges = std::min( static_cast<int>( sewage.charges ), capa );
                 if( elem.can_contain( sewage ).success() ) {
                     elem.put_in( sewage, pocket_type::CONTAINER );
                 }

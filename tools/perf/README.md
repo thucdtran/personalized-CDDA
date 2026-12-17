@@ -3,11 +3,13 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Cached pocket weights (exact, with invalidation), why and numbers: [ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md).
 Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
+macOS release builds use -O3, not upstream's -Os (10-23% faster turns on Apple silicon): [MAC_OPTLEVEL.md](MAC_OPTLEVEL.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
 Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).
-Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (`CATA_NO_FIRE_FUEL_SUMMARY=1`).
+Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (kill switches `CATA_NO_FIRE_FUEL_SUMMARY=1`, `CATA_NO_FLAT_FIELDS=1`; checks `CATA_FIRE_FUEL_VERIFY=1`, `CATA_FLAT_FIELDS_VERIFY=1`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how

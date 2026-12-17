@@ -5298,7 +5298,7 @@ bool pickup_selector::wield( int &count )
     if( count == 0 ) {
         count = INT_MAX;
     }
-    int charges = std::min( it->charges, count );
+    int charges = std::min( static_cast<int>( it->charges ), count );
 
     if( u.can_wield( *it ).success() ) {
         remove_from_to_use( it );

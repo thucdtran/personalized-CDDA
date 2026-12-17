@@ -1649,7 +1649,7 @@ bool advanced_inventory::action_move_item( advanced_inv_listitem *sitem,
     }
     item it_copy = *sitem->items.front();
     if( it_copy.count_by_charges() ) {
-        it_copy.charges = std::min( amount_to_move, sitem->items.front()->charges );
+        it_copy.charges = std::min( amount_to_move, static_cast<int>( sitem->items.front()->charges ) );
     }
     if( spane.get_area() == AIM_CONTAINER &&
         spane.container.get_item()->has_flag( json_flag_NO_UNLOAD ) ) {
@@ -1730,7 +1730,7 @@ bool advanced_inventory::action_move_item( advanced_inv_listitem *sitem,
                             break;
                         }
                         const int move_amount = itm->count_by_charges() ?
-                                                std::min( remaining_amount, itm->charges ) : 1;
+                                                std::min( remaining_amount, static_cast<int>( itm->charges ) ) : 1;
                         to_drop.emplace_back( itm, move_amount );
                         remaining_amount -= move_amount;
                     }
