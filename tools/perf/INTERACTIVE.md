@@ -14,6 +14,52 @@ keypress, taken from one modelled menu session.
   open 69 vs 75, tab 29 vs 28, 4-key filter 214 vs 217.
 - This VM is noisy (±15%). The ranges below cover two alternating runs.
 
+## Every recipe known: the "~8 s first open"
+
+The parent session asked for this. It is not reproducible in the real menu path. The 8 s
+figure came from `perf_names_crafting_search`'s "cold" line, which runs availability and
+the sort over all 6432 recipes **without** a `temp_crafting_inventory::query_cache_scope`.
+Without that scope, every inventory question walks every item. The real menu
+(`select_crafter_and_crafting_recipe`) always holds one.
+
+`perf_crafting_all_known_cold_list` lists every known recipe: all known, skills 10, 400
+rods and 2x4s nearby, the same scene as that probe.
+
+| | ms |
+|---|---:|
+| without a scope (what the probe measured) | 6330 |
+| inside a scope (what the menu does) | 42 |
+
+`perf_crafting_all_known` runs the menu itself with every recipe known. The scene:
+- `CATA_PERF_KIT_SKILL=10` sets every skill to 10;
+- a realistic kit nearby: the 80 tools recipes name most, plus one item for each
+  required quality at its highest level asked (127 tool items in all), charged where
+  integral;
+- 750 component items: the 150 component types recipes use most, 5 each.
+
+| action | ms | rows |
+|---|---:|---:|
+| first open after acting (WEAPON tab) | 4.9 | 396 |
+| reopen, nothing changed | 4.3 | 396 |
+| tab switch (first visit) | 0.5–24 (ARMOR 24, FOOD 11) | 87–976 |
+| filter, first key `s` | 31 | 4570 |
+| `a` | 1.6 | 208 |
+| `c:s` | 12.5 | 4573 |
+| info panels of the selected row, first call in the process | 15 (`recipe_result_info`; 3.4 after) | |
+
+Of the remaining time, 72% is availability, almost all of it component amount checks
+(`has_comps<item_comp>`) against the indexed inventory. What I considered:
+- **Shared requirement memo:** rejected. The checks take a per-recipe component filter
+  (a closure, not comparable), and they set display state as they go
+  (`quality_requirement::available`). An exact memo would need changes to shared crafting
+  code, and craft start uses the same code.
+- **Early skip on cheap checks:** already there. `gate_recipe` checks skills,
+  proficiencies and character requirements before any inventory query.
+- **Per-turn type→count index:** already there. It is the query-cache type index inside
+  the scope.
+- **Availability only for drawn rows:** the sort needs craftability for every row. The
+  display-only fields are already lazy (see below).
+
 ## After merging main (with perf-names), commit 6653726c
 
 `claude/perf-names` (now in main) caches `recipe::result_name()`. After the first call
