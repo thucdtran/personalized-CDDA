@@ -2,12 +2,14 @@
 // filter answer.  Each check builds the same results with
 // name_fastpath::enabled off (the original code) and on, and compares them.
 
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "auto_pickup.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_catch.h"
@@ -426,4 +428,35 @@ TEST_CASE( "tname_segment_fastpaths_same_names", "[names][item]" )
         }
         CHECK( diffs == 0 );
     }
+}
+
+TEST_CASE( "autopickup_has_rule_same_answers", "[names][advanced_inv]" )
+{
+    clear_avatar();
+    clear_map_without_vision();
+    override_option ap( "AUTO_PICKUP", "true" );
+    const std::vector<item> corpus = perf_names_corpus( 60 );
+    auto_pickup::player_settings &settings = get_auto_pickup();
+    settings.clear_character_rules();
+    const auto answers = [&]() {
+        std::vector<bool> out;
+        for( const item &it : corpus ) {
+            out.push_back( settings.has_rule( &it ) );
+        }
+        return out;
+    };
+    for( int rules = 0; rules < 3; ++rules ) {
+        if( rules > 0 ) {
+            settings.add_rule( &corpus[rules * 7], true );
+        }
+        std::vector<bool> orig;
+        {
+            fastpath_switch off( false );
+            orig = answers();
+        }
+        CAPTURE( rules );
+        CHECK( answers() == orig );
+        CHECK( ( std::count( orig.begin(), orig.end(), true ) > 0 ) == ( rules > 0 ) );
+    }
+    settings.clear_character_rules();
 }
