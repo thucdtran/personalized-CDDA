@@ -65,6 +65,7 @@
 #include "mondefense.h"
 #include "monfaction.h"
 #include "mongroup.h"
+#include "monster_perf.h"
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
@@ -79,6 +80,7 @@
 #include "ret_val.h"
 #include "rng.h"
 #include "shearing.h"
+#include "sound_fire_memo.h"
 #include "sounds.h"
 #include "speed_description.h"
 #include "string_formatter.h"
@@ -4192,14 +4194,24 @@ void monster::hear_sound( const tripoint_bub_ms &source, const int vol, const in
     // Kind of nasty, but this prevents zombies from being attracted to collapsing on-fire buildings.
     // The rationale for this is simple: Without it, one burning building would wipe out every zed in several blocks. So how did any of them survive the riots?
     bool probably_a_fire = false;
-    map &here = get_map();
-    for( const tripoint_bub_ms &pt : here.points_in_radius( source, 1, 1 ) ) {
-        const field_entry *fire_fld = here.get_field( pt, fd_fire );
-        // Only large, uncontained fires cause sounds to be ignored.
-        if( fire_fld && fire_fld->get_field_intensity() > 1 &&
-            !here.has_flag_ter_or_furn( ter_furn_flag::TFLAG_FIRE_CONTAINER, pt ) ) {
-            probably_a_fire = true;
-            break;
+    sounds::fire_memo *const memo = sounds::active_fire_memo;
+    if( memo != nullptr && memo->known && memo->source == source ) {
+        probably_a_fire = memo->probably_a_fire;
+    } else {
+        map &here = get_map();
+        for( const tripoint_bub_ms &pt : here.points_in_radius( source, 1, 1 ) ) {
+            const field_entry *fire_fld = here.get_field( pt, fd_fire );
+            // Only large, uncontained fires cause sounds to be ignored.
+            if( fire_fld && fire_fld->get_field_intensity() > 1 &&
+                !here.has_flag_ter_or_furn( ter_furn_flag::TFLAG_FIRE_CONTAINER, pt ) ) {
+                probably_a_fire = true;
+                break;
+            }
+        }
+        if( memo != nullptr ) {
+            memo->source = source;
+            memo->known = true;
+            memo->probably_a_fire = probably_a_fire;
         }
     }
 
@@ -4434,7 +4446,9 @@ std::function<bool( const tripoint_bub_ms & )> monster::get_path_avoid() const
     return [this]( const tripoint_bub_ms & p ) {
         map &here = get_map();
         // If we can't move there and can't bash it, don't path through it.
-        if( !can_move_to( p ) && ( !bash_skill().empty() || !here.is_bashable( p ) ) ) {
+        // type->bash_skill is what bash_skill() returns, without copying the map
+        if( !can_move_to( p ) && ( !( monster_perf::reference_paths ? bash_skill().empty() :
+                                      type->bash_skill.empty() ) || !here.is_bashable( p ) ) ) {
             return true;
         }
 

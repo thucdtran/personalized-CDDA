@@ -36,6 +36,7 @@
 #include "field_type.h"
 #include "fire_burn.h"
 #include "fire.h"
+#include "fire_fuel.h"
 #include "fungal_effects.h"
 #include "game.h"
 #include "item.h"
@@ -1211,6 +1212,57 @@ static void field_processor_fd_fungicidal_gas( const tripoint_bub_ms &p, field_e
     }
 }
 
+// Fire fuel summaries (fire_fuel.h)
+static bool fire_fuel_summary_usable( const field_entry &fire )
+{
+    // item_fire_inert() checks intensities 1-3
+    return fire_fuel_summary::enabled && fire_fast_paths::enabled && fire.get_max_field_intensity() <= 3;
+}
+
+static void build_fire_fuel( fire_fuel_tile &ft, cata::colony<item> &items )
+{
+    ft.candidates.clear();
+    ft.explosive = false;
+    for( auto it = items.begin(); it != items.end(); ++it ) {
+        if( it->will_explode_in_fire() ) {
+            ft.explosive = true;
+            ft.candidates.clear();
+            return;
+        }
+        if( !item_fire_inert( *it ) ) {
+            ft.candidates.push_back( it );
+        }
+    }
+}
+
+// The tile's summary, rebuilt if its items changed since it was built.
+static const fire_fuel_tile &fire_fuel_for( submap &sm, const point_sm_ms &lp )
+{
+    fire_fuel_tile &ft = sm.fire_fuel().at( lp.x(), lp.y() );
+    const std::uint64_t stamp = sm.item_stamp( lp );
+    cata::colony<item> &items = sm.get_items_unstamped( lp );
+    if( ft.valid && ft.stamp == stamp && ft.epoch == item_fire_key_epoch ) {
+        ++fire_fuel_summary::stats.reused;
+        if( fire_fuel_summary::verify ) {
+            fire_fuel_tile fresh;
+            build_fire_fuel( fresh, items );
+            if( fresh.explosive != ft.explosive || fresh.candidates != ft.candidates ) {
+                ++fire_fuel_summary::stats.mismatches;
+                debugmsg( "fire fuel summary out of date at %s", lp.to_string() );
+                ft.candidates = fresh.candidates;
+                ft.explosive = fresh.explosive;
+            }
+        }
+        return ft;
+    }
+    ++fire_fuel_summary::stats.rebuilt;
+    build_fire_fuel( ft, items );
+    ft.stamp = stamp;
+    ft.epoch = item_fire_key_epoch;
+    ft.valid = true;
+    return ft;
+}
+
 void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_proc_data &pd )
 {
     const field_type_id fd_fire = ::fd_fire;
@@ -1246,56 +1298,124 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
     // The huge indent below should probably be somehow moved away from here
     // without forcing the function to use i_at( p ) for fires without items
     if( !is_sealed && map_tile.get_item_count() > 0 ) {
-        map_stack items_here = here.i_at( p );
         std::vector<item> new_content;
-        for( auto it = items_here.begin(); it != items_here.end(); ) {
-            if( it->will_explode_in_fire() ) {
-                // We need to make a copy because the iterator validity is not predictable
-                item copy = *it;
-                it = items_here.erase( it );
-                if( copy.detonate( p, new_content ) ) {
-                    // Need to restart, iterators may not be valid
-                    it = items_here.begin();
-                }
-            } else {
-                ++it;
-            }
-        }
-
         fire_data frd( cur.get_field_intensity(), !can_spread );
         // The highest # of items this fire can remove in one turn
         int max_consume = cur.get_field_intensity() * 2;
-
-        for( auto fuel = items_here.begin(); fuel != items_here.end() && consumed < max_consume; ) {
-            // burn_item_in_fire() skips weighing items that take no burn (they
-            // are left exactly as they are) and items whose weight can't change
-            // until they are destroyed. Most items on a long-burning tile take
-            // no burn (metal, glass, stone), and they were re-weighed every turn.
-            const fire_item_burn burn = burn_item_in_fire( *fuel, frd );
-            if( !burn.took_burn ) {
-                ++fuel;
-                continue;
+        // The tile's fuel summary (fire_fuel.h): the items that are not inert,
+        // in colony order. Null: walk every item, as the original code does.
+        const fire_fuel_tile *fuel_sum = nullptr;
+        if( fire_fuel_summary_usable( cur ) ) {
+            fuel_sum = &fire_fuel_for( *map_tile.wrapped_submap(), map_tile.pos() );
+            if( fuel_sum->explosive ) {
+                ++fire_fuel_summary::stats.explosive;
+                fuel_sum = nullptr;
             }
-            const bool destroyed = burn.destroyed;
-            if( burn.burned_mass != 0_gram ) {
-                here.create_burnproducts( p, *fuel, burn.burned_mass );
+        }
+        if( fuel_sum == nullptr ) {
+            map_stack items_here = here.i_at( p );
+            for( auto it = items_here.begin(); it != items_here.end(); ) {
+                if( it->will_explode_in_fire() ) {
+                    // We need to make a copy because the iterator validity is not predictable
+                    item copy = *it;
+                    it = items_here.erase( it );
+                    if( copy.detonate( p, new_content ) ) {
+                        // Need to restart, iterators may not be valid
+                        it = items_here.begin();
+                    }
+                } else {
+                    ++it;
+                }
             }
 
-            if( destroyed ) {
-                // If we decided the item was destroyed by fire, remove it.
-                // But remember its contents, except for irremovable stuff, if any
-                if( !fuel->has_flag( json_flag_NO_UNLOAD ) ) {
-                    const std::list<item *> content_list = fuel->all_items_top();
-                    for( item *it : content_list ) {
-                        if( !it->is_irremovable() ) {
-                            new_content.emplace_back( *it );
+            for( auto fuel = items_here.begin(); fuel != items_here.end() && consumed < max_consume; ) {
+                // burn_item_in_fire() skips weighing items that take no burn (they
+                // are left exactly as they are) and items whose weight can't change
+                // until they are destroyed. Most items on a long-burning tile take
+                // no burn (metal, glass, stone), and they were re-weighed every turn.
+                const fire_item_burn burn = burn_item_in_fire( *fuel, frd );
+                if( !burn.took_burn ) {
+                    ++fuel;
+                    continue;
+                }
+                const bool destroyed = burn.destroyed;
+                if( burn.burned_mass != 0_gram ) {
+                    here.create_burnproducts( p, *fuel, burn.burned_mass );
+                }
+
+                if( destroyed ) {
+                    // If we decided the item was destroyed by fire, remove it.
+                    // But remember its contents, except for irremovable stuff, if any
+                    if( !fuel->has_flag( json_flag_NO_UNLOAD ) ) {
+                        const std::list<item *> content_list = fuel->all_items_top();
+                        for( item *it : content_list ) {
+                            if( !it->is_irremovable() ) {
+                                new_content.emplace_back( *it );
+                            }
                         }
                     }
+                    fuel = items_here.erase( fuel );
+                    consumed++;
+                } else {
+                    ++fuel;
                 }
-                fuel = items_here.erase( fuel );
-                consumed++;
-            } else {
-                ++fuel;
+            }
+        } else {
+            // The same walk over the summary's items only. Nothing explodes
+            // (the summary says so), so the explosion pass above would do
+            // nothing. Inert items would be skipped by the walk above without
+            // any effect, so jumping from candidate to candidate visits the
+            // others in the same order. Erasing a candidate leaves the other
+            // candidates' iterators valid. Burn products are inserted into
+            // the colony and may land after the cursor, where the walk above
+            // would meet them: from then on, walk the colony itself from the
+            // cursor, exactly as above. (Building items_here from the colony
+            // directly, not with i_at(), keeps the tile's item stamp: only
+            // real inserts and erases renew it.)
+            map_stack items_here( &map_tile.wrapped_submap()->get_items_unstamped( map_tile.pos() ), p,
+                                  &here );
+            const std::vector<map_stack::iterator> &candidates = fuel_sum->candidates;
+            fire_fuel_summary::stats.items_skipped += items_here.size() - candidates.size();
+            size_t next_candidate = 0;
+            bool walk_colony = false;
+            map_stack::iterator fuel;
+            while( consumed < max_consume ) {
+                if( !walk_colony ) {
+                    if( next_candidate == candidates.size() ) {
+                        break;
+                    }
+                    fuel = candidates[next_candidate++];
+                } else if( fuel == items_here.end() ) {
+                    break;
+                }
+                const fire_item_burn burn = burn_item_in_fire( *fuel, frd );
+                if( !burn.took_burn ) {
+                    ++fuel;
+                    continue;
+                }
+                const bool destroyed = burn.destroyed;
+                if( burn.burned_mass != 0_gram ) {
+                    here.create_burnproducts( p, *fuel, burn.burned_mass );
+                    if( !walk_colony ) {
+                        walk_colony = true;
+                        ++fire_fuel_summary::stats.full_walks;
+                    }
+                }
+
+                if( destroyed ) {
+                    if( !fuel->has_flag( json_flag_NO_UNLOAD ) ) {
+                        const std::list<item *> content_list = fuel->all_items_top();
+                        for( item *it : content_list ) {
+                            if( !it->is_irremovable() ) {
+                                new_content.emplace_back( *it );
+                            }
+                        }
+                    }
+                    fuel = items_here.erase( fuel );
+                    consumed++;
+                } else {
+                    ++fuel;
+                }
             }
         }
 

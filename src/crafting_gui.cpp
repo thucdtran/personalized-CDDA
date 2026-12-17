@@ -2402,8 +2402,7 @@ void crafting_ui_impl::recalculate_recipes()
         if( !filterstring.empty() ) {
             std::string qry = trim( filterstring );
             recipe_subset filtered_recipes =
-                session_caches.filter_memo.filter( *available_recipes, qry, *crafter, progress_callback,
-                                                    session_caches.sort_keys );
+                session_caches.filter_memo.filter( *available_recipes, qry, *crafter, progress_callback );
             picking.insert( picking.end(), filtered_recipes.begin(), filtered_recipes.end() );
         } else {
             const std::pair<std::vector<const recipe *>, bool> result = recipes_from_cat(

@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include "iteminfo_query.h"
 #include "itype.h"
 #include "localized_comparator.h"
+#include "name_perf.h"
 #include "output.h"
 #include "recipe.h"
 #include "recipe_dictionary.h"
@@ -378,6 +380,35 @@ craft_confirm_result can_start_craft(
     return craft_confirm_result::ok;
 }
 
+// recipe_sort_compare() with the result names supplied by the caller.  get_name( r ) must return
+// r->result_name().
+template<typename NameFn>
+static bool recipe_sort_compare_impl(
+    const recipe *a, const recipe *b,
+    const availability &avail_a, const availability &avail_b,
+    const Character &crafter, const crafting_cost_context &ctx,
+    bool a_read, bool b_read,
+    bool unread_first, const NameFn &get_name )
+{
+    if( unread_first ) {
+        if( a_read != b_read ) {
+            return !a_read;
+        }
+    }
+    if( avail_a.can_craft_recipe != avail_b.can_craft_recipe ) {
+        return avail_a.can_craft_recipe;
+    }
+    if( b->difficulty != a->difficulty ) {
+        return b->difficulty < a->difficulty;
+    }
+    const std::string &a_name = get_name( a );
+    const std::string &b_name = get_name( b );
+    if( a_name != b_name ) {
+        return localized_compare( a_name, b_name );
+    }
+    return b->time_to_craft( crafter, ctx ) < a->time_to_craft( crafter, ctx );
+}
+
 bool recipe_sort_compare(
     const recipe *a, const recipe *b,
     const availability &avail_a, const availability &avail_b,
@@ -385,95 +416,15 @@ bool recipe_sort_compare(
     bool a_read, bool b_read,
     bool unread_first )
 {
-    if( unread_first ) {
-        if( a_read != b_read ) {
-            return !a_read;
-        }
-    }
-    if( avail_a.can_craft_recipe != avail_b.can_craft_recipe ) {
-        return avail_a.can_craft_recipe;
-    }
-    if( b->difficulty != a->difficulty ) {
-        return b->difficulty < a->difficulty;
-    }
-    const std::string a_name = a->result_name();
-    const std::string b_name = b->result_name();
-    if( a_name != b_name ) {
-        return localized_compare( a_name, b_name );
-    }
-    return b->time_to_craft( crafter, ctx ) < a->time_to_craft( crafter, ctx );
-}
-
-bool &recipe_sort_keys::enabled()
-{
-    static bool on = std::getenv( "CATA_NO_RECIPE_SORT_KEYS" ) == nullptr;
-    return on;
-}
-
-const recipe_sort_keys::entry &recipe_sort_keys::get( const recipe &r )
-{
-    const auto found = by_recipe.find( &r );
-    if( found != by_recipe.end() ) {
-        return found->second;
-    }
-    entry e;
-    const rng_engines_snapshot before = rng_snapshot_engines();
-    rng_record_draws( &e.draws );
-    e.name = r.result_name();
-    rng_record_draws( nullptr );
-    const rng_engines_snapshot after = rng_snapshot_engines();
-    // Only item-seed draws are replayed: their number is fixed by the item types built.
-    // World draws can depend on each other (a variant picked decides which snippet
-    // category is drawn from next), so a recipe making any is called for real.
-    if( e.draws.complete() && e.draws.draws.empty() ) {
-        // check the log makes the very same draws
-        rng_restore_engines( before );
-        rng_replay_draws( e.draws );
-        const rng_engines_snapshot replayed = rng_snapshot_engines();
-        e.replayable = replayed.world == after.world && replayed.item_seed == after.item_seed;
-    }
-    rng_restore_engines( before );
-    return by_recipe.emplace( &r, std::move( e ) ).first->second;
-}
-
-void recipe_sort_keys::replay_result_name( const recipe &r )
-{
-    const entry &e = get( r );
-    if( !e.replayable ) {
-        // draws we could not log: make them the original way
-        ( void )r.result_name();
-        return;
-    }
-    rng_replay_draws( e.draws );
-}
-
-bool recipe_sort_compare_keyed(
-    const recipe *a, const recipe *b,
-    const availability &avail_a, const availability &avail_b,
-    const Character &crafter, const std::function<const crafting_cost_context &()> &ctx,
-    bool a_read, bool b_read,
-    bool unread_first, recipe_sort_keys &keys )
-{
-    if( unread_first ) {
-        if( a_read != b_read ) {
-            return !a_read;
-        }
-    }
-    if( avail_a.can_craft_recipe != avail_b.can_craft_recipe ) {
-        return avail_a.can_craft_recipe;
-    }
-    if( b->difficulty != a->difficulty ) {
-        return b->difficulty < a->difficulty;
-    }
-    // recipe_sort_compare() calls a->result_name() then b->result_name() here
-    keys.replay_result_name( *a );
-    keys.replay_result_name( *b );
-    const std::string &a_name = keys.get( *a ).name;
-    const std::string &b_name = keys.get( *b ).name;
-    if( a_name != b_name ) {
-        return localized_compare( a_name, b_name );
-    }
-    return b->time_to_craft( crafter, ctx() ) < a->time_to_craft( crafter, ctx() );
+    // built on demand, a's first, as before
+    std::string names[2];
+    int asked = 0;
+    return recipe_sort_compare_impl( a, b, avail_a, avail_b, crafter, ctx, a_read, b_read,
+    unread_first, [&]( const recipe * r ) -> const std::string & {
+        std::string &slot = names[std::min( asked++, 1 )];
+        slot = r->result_name();
+        return slot;
+    } );
 }
 
 static std::string craft_success_chance_string( const recipe &recp, const Character &guy )
@@ -752,7 +703,21 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
 {
     size_t qry_begin = 0;
     size_t qry_end = 0;
-    recipe_subset filtered_recipes = available_recipes;
+    // The subset filtered so far.  Until the first filter applies it is available_recipes
+    // itself, which is not copied (a copy of every known recipe on each keystroke).
+    recipe_subset filtered_recipes;
+    bool filtered = false;
+    if( !name_fastpath::enabled ) {
+        filtered_recipes = available_recipes;
+        filtered = true;
+    }
+    const auto src = [&]() -> const recipe_subset & {
+        return filtered ? filtered_recipes : available_recipes;
+    };
+    const auto set = [&]( recipe_subset && r ) {
+        filtered_recipes = std::move( r );
+        filtered = true;
+    };
     do {
         // Find next ','
         qry_end = qry.find_first_of( ',', qry_begin );
@@ -762,63 +727,63 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
         if( qry_filter_str.size() > 2 && qry_filter_str[1] == ':' ) {
             switch( qry_filter_str[0] ) {
                 case 't':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::tool, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::tool, progress_callback ) );
                     break;
 
                 case 'c':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::component, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::component, progress_callback ) );
                     break;
 
                 case 's':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::skill, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::skill, progress_callback ) );
                     break;
 
                 case 'p':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::primary_skill, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::primary_skill, progress_callback ) );
                     break;
 
                 case 'Q':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::quality, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::quality, progress_callback ) );
                     break;
 
                 case 'q':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::quality_result, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::quality_result, progress_callback ) );
                     break;
 
                 case 'L':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::length, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::length, progress_callback ) );
                     break;
 
                 case 'V':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::volume, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::volume, progress_callback ) );
                     break;
 
                 case 'M':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::mass, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::mass, progress_callback ) );
                     break;
 
                 case 'v':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::covers, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::covers, progress_callback ) );
                     break;
 
                 case 'e':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::layer, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::layer, progress_callback ) );
                     break;
 
                 case 'd':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::description_result, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::description_result, progress_callback ) );
                     break;
 
                 case 'm': {
@@ -832,23 +797,23 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
                         temp_subset = available_recipes.difference( learned )
                                       .difference( recipe_dict.all_nested() );
                     }
-                    filtered_recipes = filtered_recipes.intersection( temp_subset );
+                    set( src().intersection( temp_subset ) );
                     break;
                 }
 
                 case 'P':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::proficiency, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::proficiency, progress_callback ) );
                     break;
 
                 case 'b':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ), crafter,
-                                       recipe_subset::search_type::book, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ), crafter,
+                                       recipe_subset::search_type::book, progress_callback ) );
                     break;
 
                 case 'l':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::difficulty, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::difficulty, progress_callback ) );
                     break;
 
                 case 'r': {
@@ -862,29 +827,32 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
                                                            available_recipes.recipes_that_produce( e->get_id() ) ) );
                         }
                     }
-                    filtered_recipes = result;
+                    set( std::move( result ) );
 
                     break;
                 }
 
                 case 'a':
-                    filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 2 ),
-                                       recipe_subset::search_type::activity_level, progress_callback );
+                    set( src().reduce( qry_filter_str.substr( 2 ),
+                                       recipe_subset::search_type::activity_level, progress_callback ) );
                     break;
                 default:
                     break;
             }
         } else if( qry_filter_str.size() > 1 && qry_filter_str[0] == '-' ) {
-            filtered_recipes = filtered_recipes.reduce( qry_filter_str.substr( 1 ),
-                               recipe_subset::search_type::exclude_name, progress_callback );
+            set( src().reduce( qry_filter_str.substr( 1 ),
+                               recipe_subset::search_type::exclude_name, progress_callback ) );
         } else {
-            filtered_recipes = filtered_recipes.reduce( qry_filter_str,
+            set( src().reduce( qry_filter_str,
                                recipe_subset::search_type::name,
-                               std::function<void( size_t, size_t )> {} );
+                               std::function<void( size_t, size_t )> {} ) );
         }
 
         qry_begin = qry_end + 1;
     } while( qry_end != std::string::npos );
+    if( !filtered ) {
+        return available_recipes;
+    }
     return filtered_recipes;
 }
 
@@ -916,7 +884,7 @@ static std::optional<std::string> plain_name_term( std::string_view qry )
 
 recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes,
         std::string_view qry, const Character &crafter,
-        const std::function<void( size_t, size_t )> &progress_callback, recipe_sort_keys &keys )
+        const std::function<void( size_t, size_t )> &progress_callback )
 {
     const std::optional<std::string> term = enabled() ? plain_name_term( qry ) : std::nullopt;
     if( !term ) {
@@ -959,8 +927,8 @@ recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes
         if( !*r || r->obsolete ) {
             continue;
         }
-        // the result_name() call of the name search
-        keys.replay_result_name( *r );
+        // the result_name() call of the name search, made for every recipe as there
+        const std::string name = r->result_name();
         bool candidate = true;
         if( base ) {
             while( base_it != base->end() && std::less<const recipe *>()( *base_it, r ) ) {
@@ -968,7 +936,7 @@ recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes
             }
             candidate = base_it != base->end() && *base_it == r;
         }
-        if( candidate && lcmatch( keys.get( *r ).name, *term ) ) {
+        if( candidate && lcmatch( name, *term ) ) {
             found.push_back( r );
         }
     }
@@ -1234,36 +1202,24 @@ std::vector<iteminfo> recipe_result_info( const recipe &rec, Character &crafter,
 // --- Recipe list pipeline ---
 
 // The sort's crafting_cost_context (book bonuses nearby: a walk of the crafting
-// inventory, drawing nothing), built when a comparison first needs it (only ties on
-// craftability, difficulty and name compare craft times) and kept for the session:
-// the crafting inventory does not change while the menu is open.
-// CATA_NO_RECIPE_SORT_KEYS=1 builds it up front for every list, as before.
-namespace
+// inventory, drawing nothing), built once per crafter for the whole session: the
+// crafting inventory does not change while the menu is open.  It used to be rebuilt
+// for every list and every expanded nested group.  CATA_NO_SORT_CONTEXT_CACHE=1
+// rebuilds it every time, as before.
+static const crafting_cost_context &session_sort_context( const Character &crafter,
+        crafting_session_caches &session )
 {
-struct sort_context_once {
-    std::optional<crafting_cost_context> own;
-    std::function<const crafting_cost_context &()> getter;
-    sort_context_once( const Character &crafter, crafting_session_caches &session ) {
-        if( !recipe_sort_keys::enabled() ) {
-            own.emplace( crafting_cost_context{ crafter.book_bonuses_nearby(), {} } );
-            getter = [this]() -> const crafting_cost_context & {
-                return *own;
-            };
-            return;
-        }
-        getter = [&crafter, &session]() -> const crafting_cost_context & {
-            auto found = session.sort_contexts.find( &crafter );
-            if( found == session.sort_contexts.end() ) {
-                found = session.sort_contexts.emplace( &crafter,
-                                                       crafting_cost_context{ crafter.book_bonuses_nearby(), {} } ).first;
-            }
-            return found->second;
-        };
+    static const bool cached = std::getenv( "CATA_NO_SORT_CONTEXT_CACHE" ) == nullptr;
+    if( !cached ) {
+        session.sort_contexts.erase( &crafter );
     }
-    sort_context_once( const sort_context_once & ) = delete;
-    sort_context_once &operator=( const sort_context_once & ) = delete;
-};
-} // namespace
+    auto found = session.sort_contexts.find( &crafter );
+    if( found == session.sort_contexts.end() ) {
+        found = session.sort_contexts.emplace( &crafter,
+                                               crafting_cost_context{ crafter.book_bonuses_nearby(), {} } ).first;
+    }
+    return found->second;
+}
 
 static void recursively_expand_recipes( std::vector<const recipe *> &current,
                                         std::vector<int> &indent,
@@ -1287,22 +1243,15 @@ static void recursively_expand_recipes( std::vector<const recipe *> &current,
     }
 
     const bool want_unread = highlight_unread_recipes && unread_recipes_first;
-    sort_context_once sort_ctx( crafter, session );
-    const bool keyed = recipe_sort_keys::enabled();
+    const crafting_cost_context &sort_ctx = session_sort_context( crafter, session );
     std::stable_sort( tmp.begin(), tmp.end(), [
-                       &crafter, &availability_cache, want_unread, &sort_ctx, keyed, &session
+                       &crafter, &availability_cache, want_unread, &sort_ctx
     ]( const recipe * const a, const recipe * const b ) {
         const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
         const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
-        if( keyed ) {
-            return recipe_sort_compare_keyed( a, b,
-                                              availability_cache.at( a ), availability_cache.at( b ),
-                                              crafter, sort_ctx.getter, a_read, b_read, want_unread,
-                                              session.sort_keys );
-        }
         return recipe_sort_compare( a, b,
                                     availability_cache.at( a ), availability_cache.at( b ),
-                                    crafter, sort_ctx.getter(), a_read, b_read, want_unread );
+                                    crafter, sort_ctx, a_read, b_read, want_unread );
     } );
 
     current.insert( current.begin() + i + 1, tmp.begin(), tmp.end() );
@@ -1367,11 +1316,26 @@ recipe_list_data build_recipe_list(
         local_caches = std::make_unique<crafting_session_caches>();
     }
     crafting_session_caches &session = session_caches ? *session_caches : *local_caches;
-    recipe_sort_keys &keys = session.sort_keys;
 
     if( skip_hidden_filter ) {
         result.entries = std::move( picking );
     } else {
+        // available_recipes.contains() compares idents with every recipe in turn; the same
+        // question answered from a set of the idents, built on first use.
+        std::unordered_set<recipe_id> available_idents;
+        bool have_idents = false;
+        const auto available_contains = [&]( const recipe * r ) {
+            if( !name_fastpath::enabled ) {
+                return available_recipes.contains( r );
+            }
+            if( !have_idents ) {
+                for( const recipe *e : available_recipes ) {
+                    available_idents.insert( e->ident() );
+                }
+                have_idents = true;
+            }
+            return available_idents.count( r->ident() ) > 0;
+        };
         for( const recipe *r : picking ) {
             if( uistate.hidden_recipes.find( r->ident() ) != uistate.hidden_recipes.end() ) {
                 continue;
@@ -1380,7 +1344,7 @@ recipe_list_data build_recipe_list(
             if( r->is_nested() ) {
                 bool has_child = false;
                 for( const recipe_id &child : r->nested_category_data ) {
-                    if( available_recipes.contains( &child.obj() ) ) {
+                    if( available_contains( &child.obj() ) ) {
                         has_child = true;
                         break;
                     }
@@ -1401,22 +1365,46 @@ recipe_list_data build_recipe_list(
 
     if( !skip_sort ) {
         const bool want_unread = highlight_unread && unread_first;
-        sort_context_once sort_ctx( crafter, session );
-        const bool keyed = recipe_sort_keys::enabled();
-        std::stable_sort( result.entries.begin(), result.entries.end(), [
-                       &crafter, &availability_cache, want_unread, &sort_ctx, keyed, &keys
-        ]( const recipe * const a, const recipe * const b ) {
-            const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
-            const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
-            if( keyed ) {
-                return recipe_sort_compare_keyed( a, b,
-                                                  availability_cache.at( a ), availability_cache.at( b ),
-                                                  crafter, sort_ctx.getter, a_read, b_read, want_unread, keys );
+        const crafting_cost_context &sort_ctx = session_sort_context( crafter, session );
+        if( name_fastpath::enabled ) {
+            // The same comparison, with each recipe's availability, read state and name looked
+            // up once instead of on every comparison.
+            struct sort_entry {
+                const recipe *r;
+                const availability *avail;
+                bool read;
+                std::string name;
+            };
+            std::vector<sort_entry> keyed;
+            keyed.reserve( result.entries.size() );
+            for( const recipe *r : result.entries ) {
+                keyed.push_back( { r, &availability_cache.at( r ),
+                                   !want_unread || uistate.read_recipes.count( r->ident() ) > 0,
+                                   r->result_name() } );
             }
-            return recipe_sort_compare( a, b,
-                                        availability_cache.at( a ), availability_cache.at( b ),
-                                        crafter, sort_ctx.getter(), a_read, b_read, want_unread );
-        } );
+            std::stable_sort( keyed.begin(), keyed.end(), [&crafter, want_unread, &sort_ctx](
+            const sort_entry & a, const sort_entry & b ) {
+                return recipe_sort_compare_impl( a.r, b.r, *a.avail, *b.avail, crafter, sort_ctx,
+                                                 a.read, b.read, want_unread,
+                [&a, &b]( const recipe * r ) -> const std::string & {
+                    // only ever asked about a.r or b.r (equal names if they are the same)
+                    return r == a.r ? a.name : b.name;
+                } );
+            } );
+            for( size_t i = 0; i < keyed.size(); ++i ) {
+                result.entries[i] = keyed[i].r;
+            }
+        } else {
+            std::stable_sort( result.entries.begin(), result.entries.end(), [
+                           &crafter, &availability_cache, want_unread, &sort_ctx
+            ]( const recipe * const a, const recipe * const b ) {
+                const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
+                const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
+                return recipe_sort_compare( a, b,
+                                            availability_cache.at( a ), availability_cache.at( b ),
+                                            crafter, sort_ctx, a_read, b_read, want_unread );
+            } );
+        }
     }
 
     // Set up indents and expand nested categories (must happen after sort)

@@ -203,7 +203,24 @@ struct stacking_info {
     }
 };
 
-class item
+/**
+ * Empty base of item. Its assignment operators run first in item's (defaulted)
+ * assignment, while both items still hold their old values, and report to the
+ * fire fuel summaries (fire_fuel.h) when the assignment changes what those
+ * depend on: the item's type, corpse, craft data or liquid phase.
+ */
+class item_assign_hook
+{
+    public:
+        item_assign_hook() = default;
+        item_assign_hook( const item_assign_hook & ) = default;
+        item_assign_hook( item_assign_hook && ) noexcept = default;
+        ~item_assign_hook() = default;
+        item_assign_hook &operator=( const item_assign_hook &rhs ) noexcept;
+        item_assign_hook &operator=( item_assign_hook &&rhs ) noexcept;
+};
+
+class item : public item_assign_hook
 {
     public:
         using FlagsSetType = cata::flat_set<flag_id>;

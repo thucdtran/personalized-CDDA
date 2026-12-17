@@ -291,6 +291,11 @@ static cata_default_random_engine &rng_item_seed_engine()
     return eng;
 }
 
+rng_state_snapshot rng_snapshot_state()
+{
+    return { rng_world_engine(), rng_item_seed_engine() };
+}
+
 int rng_item_seed()
 {
     if( rng_recording ) {

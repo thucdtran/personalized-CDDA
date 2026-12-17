@@ -29,7 +29,8 @@ Each change has an equivalence test comparing it with the original code.
 | Monsters | Skip turn work that can't change the result |
 | Items | Faster item weight and effect lookups; pickup no longer re-searches the inventory per item; spawning/dropping remembers tile volume |
 | Item lists (AIM, pickup, V list) | Stacking key skips comparisons that can't match; V-list name set |
-| Crafting menu | Tool qualities indexed per query |
+| Crafting menu | Tool qualities indexed per query; search per keystroke 5–9× faster (`NAMES.md`) |
+| Item names and filters | Name filters 1.8–10× faster; AIM rows with distinct names 1.4–1.9× |
 | Zone sorting | Cheaper zone queries and sort scans |
 | Item processing | Cheaper heat-radiation scan |
 | Scent | Diffuse only around non-zero scent |
@@ -65,6 +66,7 @@ can also be switched off in the new build, one at a time:
 | `CATA_NO_ITEM_FASTPATH=1` | Item processing fast paths |
 | `CATA_NO_DISPLAY_STACK_KEY=1` | Item-list stacking key |
 | `CATA_NO_ADD_ITEMS_BATCH=1` | Tile-volume memo when spawning or dropping |
+| `CATA_NO_NAME_FASTPATH=1` | Name fast paths: filters, recipe names, crafting search (`NAMES.md`) |
 
 ## 4. Measuring
 

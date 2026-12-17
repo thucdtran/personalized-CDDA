@@ -6,7 +6,7 @@
 // engines (world and item seed) after every keypress.
 //
 // Caches covered (kill switches):
-//   recipe_sort_keys        CATA_NO_RECIPE_SORT_KEYS
+//   session sort context    CATA_NO_SORT_CONTEXT_CACHE (read once at startup: not switched here)
 //   recipe_filter_memo      CATA_NO_INCREMENTAL_RECIPE_FILTER
 //   recipe_subset index     CATA_NO_LAZY_RECIPE_INDEX
 //   availability (lazy)     CATA_NO_LAZY_AVAILABILITY
@@ -37,6 +37,7 @@
 #include "itype.h"
 #include "map.h"
 #include "map_helpers.h"
+#include "name_perf.h"
 #include "output.h"
 #include "player_helpers.h"
 #include "point.h"
@@ -67,25 +68,21 @@ namespace
 {
 
 struct session_switches {
-    bool keys;
     bool memo;
     bool index;
     bool lazy;
-    explicit session_switches( bool on ) : keys( recipe_sort_keys::enabled() ),
-        memo( recipe_filter_memo::enabled() ), index( recipe_subset::lazy_index_enabled() ),
+    explicit session_switches( bool on ) : memo( recipe_filter_memo::enabled() ), index( recipe_subset::lazy_index_enabled() ),
         lazy( availability::lazy_enabled() ) {
-        // CATA_TEST_SESSION_ONLY=keys|memo|index|lazy: switch on one cache alone (bisecting)
+        // CATA_TEST_SESSION_ONLY=memo|index|lazy: switch on one cache alone (bisecting)
         const char *only = std::getenv( "CATA_TEST_SESSION_ONLY" );
         const auto pick = [&]( const char *name ) {
             return on && ( only == nullptr || std::string( only ) == name );
         };
-        recipe_sort_keys::enabled() = pick( "keys" );
         recipe_filter_memo::enabled() = pick( "memo" );
         recipe_subset::lazy_index_enabled() = pick( "index" );
         availability::lazy_enabled() = pick( "lazy" );
     }
     ~session_switches() {
-        recipe_sort_keys::enabled() = keys;
         recipe_filter_memo::enabled() = memo;
         recipe_subset::lazy_index_enabled() = index;
         availability::lazy_enabled() = lazy;
@@ -155,6 +152,10 @@ struct menu_script_runner {
     bool unread = false;
 
     std::vector<shown_view> run( const std::vector<std::string> &ops, unsigned seed ) {
+        // both runs start with no remembered names: a remembered name is built without
+        // a temporary item, so it draws nothing
+        clear_recipe_name_cache();
+        clear_type_tname_cache();
         rng_set_engine_seed( seed );
         std::vector<shown_view> out;
         std::unique_ptr<session> s = std::make_unique<session>( u );
@@ -209,7 +210,7 @@ struct menu_script_runner {
                 skip_sort = sub == "CSC_*_RECENT";
             } else {
                 const std::string qry = trim( op );
-                const recipe_subset found = caches.filter_memo.filter( *available, qry, u, {}, caches.sort_keys );
+                const recipe_subset found = caches.filter_memo.filter( *available, qry, u, {} );
                 picking.assign( found.begin(), found.end() );
             }
             return build_recipe_list( std::move( picking ), skip_hidden, skip_sort, u, false, nullptr,
@@ -402,37 +403,6 @@ TEST_CASE( "crafting_menu_session_caches_keep_every_view", "[crafting][recipe][g
     CHECK( rows > 2000 );
     CHECK( craftable > 50 );
     CHECK( craftable < rows - 50 );
-}
-
-TEST_CASE( "recipe_sort_keys_replay_the_draws_of_result_name", "[crafting][recipe]" )
-{
-    recipe_sort_keys keys;
-    int with_draws = 0;
-    int replayed = 0;
-    for( const unsigned seed : { 11u, 99991u } ) {
-        rng_set_engine_seed( seed );
-        for( const auto &[id, rec] : recipe_dict ) {
-            CAPTURE( id.str() );
-            const rng_engines_snapshot before = rng_snapshot_engines();
-            ( void )rec.result_name();
-            const rng_engines_snapshot real = rng_snapshot_engines();
-            rng_restore_engines( before );
-            ( void )keys.get( rec );
-            // computing the key leaves the engines alone
-            CHECK( same_rng( before, rng_snapshot_engines() ) );
-            keys.replay_result_name( rec );
-            CHECK( same_rng( real, rng_snapshot_engines() ) );
-            CHECK( keys.get( rec ).name == rec.result_name() );
-            rng_restore_engines( real );
-            with_draws += same_rng( before, real ) ? 0 : 1;
-            replayed += keys.get( rec ).replayable ? 1 : 0;
-        }
-    }
-    printf( "result_name(): %d of %d calls replayed\n", replayed,
-            static_cast<int>( recipe_dict.size() ) * 2 );
-    // result_name() does draw (a temporary item), and most draws are replayed, not re-made
-    CHECK( with_draws > 100 );
-    CHECK( replayed > static_cast<int>( recipe_dict.size() ) );
 }
 
 TEST_CASE( "recipe_subset_lazy_index_answers_as_eager", "[crafting][recipe]" )

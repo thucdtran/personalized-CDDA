@@ -241,6 +241,11 @@ bool replaying()
     return mode == mode_t::replay && active;
 }
 
+bool enabled()
+{
+    return mode != mode_t::off;
+}
+
 int event_index()
 {
     return mode == mode_t::replay ? static_cast<int>( replay_pos ) : next_index;

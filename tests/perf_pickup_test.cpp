@@ -15,6 +15,7 @@
 #include "activity_actor_definitions.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_scope_helpers.h"
 #include "cata_catch.h"
 #include "game.h"
 #include "item.h"
@@ -24,6 +25,7 @@
 #include "map_helpers_tests.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "pocket_sum_cache.h"
 #include "type_id.h"
 
 static const itype_id itype_debug_backpack( "debug_backpack" );
@@ -91,6 +93,9 @@ void setup_pickup_world()
 TEST_CASE( "perf_pickup_scaling", "[.][perf][items][pickup]" )
 {
     printf( "\nPickup / i_add with N items carried (k = fitted exponent)\n" );
+    // time the cache itself, not its test-only verification
+    restore_on_out_of_scope restore_verify( pocket_sum_cache::verify );
+    pocket_sum_cache::verify = false;
     pickup_probe setup{ "carry N: i_add N onto empty backpack (total)", {} };
     pickup_probe add_one{ "i_add one item, N carried (per item)", {} };
     pickup_probe pickup{ "pickup activity 50 from ground, N carried (total)", {} };
@@ -153,4 +158,37 @@ TEST_CASE( "perf_pickup_scaling", "[.][perf][items][pickup]" )
          } ) {
         print_pickup_probe( *p );
     }
+}
+
+// Picking up K items from the ground into an empty bag: the bag holds 0..K-1
+// items while they come in, so any per-item walk of the bag makes this O(K^2).
+TEST_CASE( "perf_pickup_into_empty_bag", "[.][perf][items][pickup]" )
+{
+    printf( "\nPickup activity: K items from the ground into an empty bag\n" );
+    restore_on_out_of_scope restore_verify( pocket_sum_cache::verify );
+    pocket_sum_cache::verify = false;
+    pickup_probe into_bag{ "pickup activity K from ground, empty bag (total)", {} };
+    for( int k : {
+             100, 500, 2000
+         } ) {
+        setup_pickup_world();
+        avatar &u = get_avatar();
+        u.worn.wear_item( u, item( itype_debug_backpack ), false, false );
+        map &here = get_map();
+        std::vector<item_location> targets;
+        for( int i = 0; i < k; ++i ) {
+            item &it = here.add_item( u.pos_bub(), item( itype_seasoning_salt ) );
+            targets.emplace_back( map_cursor( u.pos_abs() ), &it );
+        }
+        const std::vector<int> quantities( targets.size(), 0 );
+        u.assign_activity( pickup_activity_actor( targets, quantities, u.pos_bub(), false ) );
+        const auto start = std::chrono::steady_clock::now();
+        for( int turn = 0; turn < 100000 && u.activity; ++turn ) {
+            u.set_moves( 100 );
+            u.activity.do_turn( u );
+        }
+        into_bag.points.emplace_back( k, ms_since( start ) );
+        CHECK( here.i_at( u.pos_bub() ).empty() );
+    }
+    print_pickup_probe( into_bag );
 }

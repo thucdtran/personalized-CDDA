@@ -22,6 +22,7 @@
 #include "mapdata.h"
 #include "material.h"
 #include "monster.h"
+#include "name_perf.h"
 #include "math_parser_type.h"
 #include "requirements.h"
 #include "ret_val.h"
@@ -94,6 +95,14 @@ std::function<bool( const item & )> basic_item_filter( std::string filter )
             };
         // both
         case 'b':
+            if( name_fastpath::enabled ) {
+                // compiled once here instead of twice per item tested
+                const std::pair<std::string, std::string> pair = get_both( filter );
+                return [first = item_filter_from_string( pair.first ),
+                                second = item_filter_from_string( pair.second )]( const item & i ) {
+                    return first( i ) && second( i );
+                };
+            }
             return [filter]( const item & i ) {
                 auto pair = get_both( filter );
                 return item_filter_from_string( pair.first )( i )
@@ -208,6 +217,8 @@ std::function<bool( const item & )> basic_item_filter( std::string filter )
         // by name
         default:
             return [filter]( const item & a ) {
+                // the colour tags are stripped, so their colours needn't be worked out
+                tname_colors_stripped stripped;
                 return lcmatch( remove_color_tags( a.tname() ), filter );
             };
     }
