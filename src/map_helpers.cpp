@@ -12,6 +12,8 @@
 #include "craft_reservation.h"
 #include "field.h"
 #include "game.h"
+#include "item_location.h"
+#include "item_wakeup.h"
 #include "mapbuffer.h"
 #include "map.h"
 #include "map_scale_constants.h"
@@ -117,6 +119,21 @@ void clear_reservations()
     get_craft_reservations().clear();
 }
 
+void drop_stale_wakeups()
+{
+    // Like the reservations: a scheduled wakeup outlives an item that a test
+    // wipes (clear_items, clear_character), since no game path runs to cancel
+    // it. Left behind, the entries accumulate across tests until some later
+    // test's do_turn finds 32 of them and item_wakeup_manager logs "stale uids
+    // unresolved" as an error. Entries whose items still exist are kept.
+    item_wakeup_manager &wakeups = get_item_wakeups();
+    for( const scheduled_wakeup_info &w : wakeups.dump() ) {
+        if( !find_item_by_uid( w.uid, w.hint ) ) {
+            wakeups.cancel( w.uid, w.kind );
+        }
+    }
+}
+
 void clear_items( const int zlevel )
 {
     map &here = get_map();
@@ -174,6 +191,7 @@ void clear_map_with_vision( int zmin, int zmax, bool with_vision )
         clear_items( z );
     }
     here.process_items();
+    drop_stale_wakeups();
     clear_basecamps();
     get_weather().snow_depth_map.clear();
     // Set a chunk of overmap passability cache to all passable.

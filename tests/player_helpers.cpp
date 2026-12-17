@@ -236,6 +236,7 @@ void clear_avatar()
     avatar.reset_all_missions();
     // Records outlive the items they claim.
     clear_reservations();
+    drop_stale_wakeups();
 }
 
 void equip_shooter( npc &shooter, const std::vector<itype_id> &apparel )
