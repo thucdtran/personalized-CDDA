@@ -2287,8 +2287,8 @@ int game::inventory_item_menu( item_location locThisItem,
                           "favorite" ),
                           hint_rating::good );
                 addentry( 'K', toolkit::has_toolkit( oThisItem ) ?
-                          string_format( pgettext( "action", "remove from toolkit %s" ), toolkit::toolkit_of( oThisItem ) ) :
-                          pgettext( "action", "add to toolkit" ), hint_rating::good );
+                          string_format( pgettext( "action", "toolkit: %s…" ), toolkit::toolkit_of( oThisItem ) ) :
+                          pgettext( "action", "add to toolkit…" ), hint_rating::good );
                 addentry( 'V', pgettext( "action", "view recipe" ), rate_action_view_recipe( u, oThisItem ) );
                 addentry( '>', pgettext( "action", "hide contents" ), rate_action_collapse( oThisItem ) );
                 addentry( '<', pgettext( "action", "show contents" ), rate_action_expand( oThisItem ) );
@@ -2478,7 +2478,7 @@ int game::inventory_item_menu( item_location locThisItem,
                     break;
                 case 'K':
                     ui_impl.reset();
-                    toolkit::toggle( { &oThisItem }, u );
+                    toolkit::choose( { &oThisItem }, u );
                     break;
                 case 'v':
                     if( oThisItem.is_container() ) {
@@ -2814,6 +2814,7 @@ input_context get_default_mode_input_context()
         ctxt.register_action( "toggle_thief_mode" );
         ctxt.register_action( "toggle_prevent_occlusion" );
         ctxt.register_action( "diary" );
+        ctxt.register_action( "toolkits" );
         ctxt.register_action( "action_menu" );
         ctxt.register_action( "main_menu" );
         ctxt.register_action( "item_action_menu" );

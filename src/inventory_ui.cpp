@@ -1373,7 +1373,7 @@ void inventory_column::on_input( const inventory_input &input )
                 for( item_location &loc : selected.locations ) {
                     stack.push_back( loc.get_item() );
                 }
-                toolkit::toggle( stack, get_player_character() );
+                toolkit::choose( stack, get_player_character() );
             }
         } else if( input.action == "SHOW_HIDE_CONTENTS" ) {
             inventory_entry &selected = get_highlighted();
@@ -3680,7 +3680,7 @@ inventory_selector::inventory_selector( Character &u, const inventory_selector_p
     ctxt.register_action( "QUIT", to_translation( "Cancel" ) );
     ctxt.register_action( "CATEGORY_SELECTION", to_translation( "Switch category selection mode" ) );
     ctxt.register_action( "TOGGLE_FAVORITE", to_translation( "Toggle favorite" ) );
-    ctxt.register_action( "TOGGLE_TOOLKIT", to_translation( "Add to / remove from toolkit" ) );
+    ctxt.register_action( "TOGGLE_TOOLKIT", to_translation( "Toolkit: add, move or remove" ) );
     ctxt.register_action( "HOME", to_translation( "Home" ) );
     ctxt.register_action( "END", to_translation( "End" ) );
     ctxt.register_action( "CLICK_AND_DRAG" );

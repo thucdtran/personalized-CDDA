@@ -3920,14 +3920,14 @@
     "type": "keybinding",
     "id": "TOGGLE_TOOLKIT",
     "category": "INVENTORY",
-    "name": "Add to / remove from toolkit",
+    "name": "Add to, move between or remove from toolkits",
     "bindings": [ { "input_method": "keyboard_char", "key": "|" } ]
   },
   {
     "type": "keybinding",
     "id": "TOGGLE_TOOLKIT",
     "category": "ADVANCED_INVENTORY",
-    "name": "Add to / remove from toolkit",
+    "name": "Add to, move between or remove from toolkits",
     "bindings": [ { "input_method": "keyboard_char", "key": "|" } ]
   },
   {
