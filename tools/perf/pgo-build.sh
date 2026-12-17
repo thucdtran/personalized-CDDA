@@ -385,9 +385,12 @@ else
     done < <(find "${PGO_DIR}/gcda" -name '*.gcda')
     [ "${n}" -gt 0 ] || die "no .gcda profile files were written; training produced no profile"
     echo "${n} .gcda files mapped to ${USE}obj"
-    USE_CXX="-fprofile-use=${PGO_DIR}/gcda -fprofile-partial-training -Wno-missing-profile -Wno-error=coverage-mismatch"
+    USE_CXX="-fprofile-use=${PGO_DIR}/gcda -fprofile-partial-training -Wno-missing-profile"
     USE_LD="${USE_CXX}"
-    USE_MAKE=(LTO=1)
+    # gcc's profile-use step warns "Missing counts for called function" for
+    # many template instances, with no -Wno- switch. Keep warnings visible but
+    # not fatal: RELEASE_FLAGS lands after the Makefile's -Werror.
+    USE_MAKE=(LTO=1 RELEASE_FLAGS=-Wno-error)
 fi
 
 step "4/4 Optimized build (profile + LTO)"
