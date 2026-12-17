@@ -391,3 +391,37 @@ off. Profile share of the transparency build in whole turns (profiled,
 A/B recipe for this step (separate processes, the switch is read once):
 `CATA_NO_FLAT_TRANSPARENCY=1 ./tests/cata_test --rng-seed 11 "perf_city_game_turns"`
 vs the same without the variable.
+
+## Batch C
+
+### C1: UNBREAKABLE as a hot flag (fire: burning items)
+
+`item::burn_amount()` asked `has_flag( UNBREAKABLE )` (the type's flags,
+then the inherited-flag cache, then the item's own flags: three set
+lookups) for every burnable item on every burning tile every turn.
+UNBREAKABLE is now a hot flag (`hot_flag_bit::UNBREAKABLE`), so the item's
+combined hot bits (type bits | own bits | inherited bits) answer it.
+Those bits are kept by every writer of item flags (`set_flag`,
+`unset_flag`, `unset_flags`, `heat_up`, deserialize, the inherited-flag
+rebuild, the type's finalize), the same mirror `is_corpse()` already relies
+on. Switch: `fire_fast_paths::hot_unbreakable` (`CATA_NO_HOT_UNBREAKABLE=1`
+at startup).
+
+Checks: `hot_flag_bits_unbreakable_agrees_with_has_flag` (type flag, set,
+copy, unset, unset_flags, save/load); `[fire]`, `[fire_fuel]`, `[field]`,
+`[flat_fields]`, `[item]`, `[flag]` pass; `[determinism]` digest identical
+with the switch on and off; `perf_fields_city` 10×10 digest
+`cc069ec652c41074` unchanged.
+
+A/B, same process, blocks of 10 turns switch off / on, `process_fields()`
+in the 10×10 burning city, CPU ms, **unprofiled**, 3 reps (40 turns per
+side each):
+
+| | p50 | p95 | p99 / max |
+|---|---:|---:|---:|
+| off | 21.76 / 22.00 / 21.55 | 26.9 / 24.8 / 22.7 | 31.2 / 24.9 / 23.2 |
+| on | **19.47 / 19.56 / 19.51** | 22.6 / 23.2 / 20.5 | 22.9 / 24.9 / 20.6 |
+
+−2.0 to −2.4 ms at p50 (0.89–0.905), outside the spread between reps.
+
+`CATA_PERF_SWITCH_ALTERNATE=hot_unbreakable CATA_PERF_CITY_SIZES=10 CATA_PERF_CITY_TURNS=80 ./tests/cata_test "perf_fields_city"`
