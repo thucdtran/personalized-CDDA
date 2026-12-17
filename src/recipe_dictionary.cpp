@@ -614,6 +614,34 @@ std::vector<const recipe *> recipe_subset::in_category( const crafting_category_
 
 const std::set<const recipe *> &recipe_subset::of_component( const itype_id &id ) const
 {
+    if( lazy_index_enabled() && !unindexed_component.empty() ) {
+        // what component_index() would hold for `id`: the indexed part plus a scan of
+        // the recipes not indexed yet
+        const auto known = component_answers.find( id );
+        if( known != component_answers.end() ) {
+            return known->second;
+        }
+        std::set<const recipe *> answer;
+        if( index ) {
+            const auto iter = index->component.find( id );
+            if( iter != index->component.end() ) {
+                answer = iter->second;
+            }
+        }
+        for( const recipe *r : unindexed_component ) {
+            for( const auto &opts : r->simple_requirements().get_components() ) {
+                for( const item_comp &comp : opts ) {
+                    if( comp.type == id ) {
+                        answer.insert( r );
+                    }
+                }
+            }
+        }
+        if( answer.empty() ) {
+            return null_match;
+        }
+        return component_answers.emplace( id, std::move( answer ) ).first->second;
+    }
     const auto &component = component_index();
     auto iter = component.find( id );
     return iter != component.end() ? iter->second : null_match;
@@ -953,6 +981,7 @@ void recipe_subset::include( const recipe *r, int custom_difficulty )
         // add recipe to category and component caches (on first query)
         unindexed_category.push_back( r );
         unindexed_component.push_back( r );
+        component_answers.clear();
         if( !lazy_index_enabled() ) {
             ( void )category_index();
             ( void )component_index();

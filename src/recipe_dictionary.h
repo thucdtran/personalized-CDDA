@@ -199,6 +199,7 @@ class recipe_subset
             index.reset();
             unindexed_category.clear();
             unindexed_component.clear();
+            component_answers.clear();
             idents.reset();
             recipes.clear();
         }
@@ -232,6 +233,9 @@ class recipe_subset
         // recipes not yet in index->category / index->component (each built on its own use)
         mutable std::vector<const recipe *> unindexed_category;
         mutable std::vector<const recipe *> unindexed_component;
+        // of_component() answers worked out without building the whole component index
+        // (one item's info asks for one component); dropped when a recipe is included
+        mutable std::map<itype_id, std::set<const recipe *>> component_answers;
         index_data &writable_index() const;
         const std::map<crafting_category_id, std::set<const recipe *>> &category_index() const;
         const std::map<itype_id, std::set<const recipe *>> &component_index() const;
