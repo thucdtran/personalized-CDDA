@@ -59,6 +59,7 @@
 #include "overmapbuffer.h"
 #include "pathfinding.h"
 #include "point.h"
+#include "reconcile_walk.h"
 #include "relic.h"
 #include "rng.h"
 #include "safe_reference.h"
@@ -72,6 +73,7 @@
 #include "value_ptr.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle_perf.h"
 #include "vehicle_selector.h"
 #include "visitable.h"
 #include "vpart_position.h"
@@ -908,7 +910,9 @@ static bool process_map_items( map &here, item_stack &items, safe_reference<item
     return false;
 }
 
-static void process_vehicle_items( vehicle &cur_veh, int part )
+// may_recharge false: no part of the vehicle has RECHARGE, so the recharger
+// lookup below can't find one
+static void process_vehicle_items( vehicle &cur_veh, int part, bool may_recharge )
 {
     map &here = get_map();
 
@@ -1141,7 +1145,10 @@ static void process_vehicle_items( vehicle &cur_veh, int part )
         }
     }
 
-    const int recharge_part_idx = cur_veh.part_with_feature( part, VPFLAG_RECHARGE, true );
+    int recharge_part_idx = -1;
+    if( may_recharge ) {
+        recharge_part_idx = cur_veh.part_with_feature( part, VPFLAG_RECHARGE, true );
+    }
     if( recharge_part_idx >= 0 ) {
 
         vehicle_part &recharge_part = cur_veh.part( recharge_part_idx );
@@ -1225,6 +1232,18 @@ static void process_vehicle_items( vehicle &cur_veh, int part )
 
 // Set CATA_NO_ITEM_FASTPATH=1 to run the original code paths (A/B timing).
 bool item_processing_fastpath::enabled = std::getenv( "CATA_NO_ITEM_FASTPATH" ) == nullptr;
+bool item_processing_fastpath::heat_ter_memo = std::getenv( "CATA_NO_HEAT_TER_MEMO" ) == nullptr;
+bool item_processing_fastpath::lazy_watertight = std::getenv( "CATA_NO_LAZY_WATERTIGHT" ) == nullptr;
+
+// Whether item processing needs to know if `it` sits in a watertight
+// container. item::process() only reads that flag in process_temperature_rot(),
+// for items that decay in air, which also needs a transform; for any other
+// item the value passed makes no difference.
+static bool watertight_matters( const item &it )
+{
+    return !( item_processing_fastpath::enabled && item_processing_fastpath::lazy_watertight ) ||
+           it.type->transform_into.has_value();
+}
 
 void map::process_items()
 {
@@ -1312,7 +1331,8 @@ void map::process_items_in_submap( submap &current_submap, const tripoint_rel_sm
         process_map_items( *this, items, active_item_ref.item_ref, active_item_ref.parent, map_location,
                            map_cursor( this, map_location ), active_item_ref.insulation(), flag,
                            spoil_multiplier * active_item_ref.spoil_multiplier(), furniture_is_sealed ||
-                           active_item_ref.has_watertight_container() );
+                           ( watertight_matters( *active_item_ref.item_ref ) &&
+                             active_item_ref.has_watertight_container() ) );
     }
 }
 
@@ -1374,9 +1394,22 @@ void map::process_items_in_vehicle( vehicle &cur_veh, submap &current_submap )
         vp.part().process_contents( *this, vp.pos_bub( *this ), engine_heater_is_on );
     }
 
+    // part_with_feature( part, VPFLAG_RECHARGE ) finds a part of this vehicle
+    // with that flag or nothing: one scan of every part (removed and fake ones
+    // included) tells whether it can find anything
+    bool may_recharge = true;
+    if( vehicle_perf::recharge_skip ) {
+        may_recharge = false;
+        for( int i = 0; i < cur_veh.part_count(); ++i ) {
+            if( cur_veh.part( i ).info().has_flag( VPFLAG_RECHARGE ) ) {
+                may_recharge = true;
+                break;
+            }
+        }
+    }
     auto cargo_parts = cur_veh.get_parts_including_carried( VPFLAG_CARGO );
     for( const vpart_reference &vp : cargo_parts ) {
-        process_vehicle_items( cur_veh, vp.part_index() );
+        process_vehicle_items( cur_veh, vp.part_index(), may_recharge );
     }
 
     for( item_reference &active_item_ref : cur_veh.active_items.get_for_processing() ) {
@@ -1424,7 +1457,7 @@ void map::process_items_in_vehicle( vehicle &cur_veh, submap &current_submap )
         bool in_tank = pt.info().has_flag( VPFLAG_FLUIDTANK );
         if( !process_map_items( *this, items, active_item_ref.item_ref, active_item_ref.parent, item_loc,
                                 item_cur, it_insulation, flag, active_item_ref.spoil_multiplier(), in_tank ||
-                                active_item_ref.has_watertight_container() ) ) {
+                                ( watertight_matters( target ) && active_item_ref.has_watertight_container() ) ) ) {
             // If the item was NOT destroyed, we can skip the remainder,
             // which handles fallout from the vehicle being damaged.
             continue;
@@ -1853,6 +1886,71 @@ void map::for_each_visible_item( const tripoint_bub_ms &center, int radius,
     }
 }
 
+bool reconcile_fast_walk = std::getenv( "CATA_RECONCILE_FULL_WALK" ) == nullptr;
+
+namespace
+{
+
+// The walk item_location::visit_items does from a map tile (the item, then the
+// contents of its CONTAINER pockets, depth first), calling visit only for the
+// items that can have reconcile work, each with the location visit_items would
+// have given it. Every other item is a no-op for the visitor: not a craft, no
+// wakeup producer (none registered when this runs), no wakeup entry to drop,
+// and the wakeup queue's top is already live after any of its operations. So
+// skipping their location (two allocations each) and the call leaves the same
+// state, and the crafts are visited in the same order.
+void visit_reconcile_candidates( const map_cursor &cur, item &top,
+                                 const std::function<VisitResponse( const item_location & )> &visit )
+{
+    const item_wakeup_manager &wakeups = get_item_wakeups();
+    const auto has_work = [&wakeups]( const item & it ) {
+        if( it.is_craft() ) {
+            return true;
+        }
+        // asked per item: a craft visited earlier may have queued entries
+        if( wakeups.get_stats().total_pending == 0 ) {
+            return false;
+        }
+        const int64_t uid = it.uid().get_value();
+        for( int k = 0; k < static_cast<int>( item_wakeup_kind::last ); ++k ) {
+            if( wakeups.is_scheduled( uid, static_cast<item_wakeup_kind>( k ) ) ) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // the path from the tile's item down to the item being visited; locations
+    // built only once something on the path needs one
+    struct frame {
+        item *it;
+        std::optional<item_location> loc;
+    };
+    std::vector<frame> path;
+    top.visit_items( [&]( item * node, item * parent ) {
+        while( !path.empty() && path.back().it != parent ) {
+            path.pop_back();
+        }
+        path.push_back( { node, std::nullopt } );
+        if( !has_work( *node ) ) {
+            return VisitResponse::NEXT;
+        }
+        for( size_t i = 0; i < path.size(); ++i ) {
+            if( !path[i].loc ) {
+                path[i].loc = i == 0 ? item_location( cur, path[i].it ) :
+                              item_location( *path[i - 1].loc, path[i].it );
+            }
+        }
+        const item_location &loc = *path.back().loc;
+        // as visit_items: an invalid location is neither visited nor entered
+        if( !loc.valid() ) {
+            return VisitResponse::SKIP;
+        }
+        return visit( loc );
+    } );
+}
+
+} // namespace
+
 void map::reconcile_loaded_items( const reconcile_scope scope )
 {
     item_wakeup_manager &wakeups = get_item_wakeups();
@@ -1891,6 +1989,8 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
         return VisitResponse::NEXT;
     };
 
+    // a registered test producer may want wakeups for any item
+    const bool fast_walk = reconcile_fast_walk && !item_wakeup_test_enumerators_registered();
     // Submaps rather than tiles, and the z range guarded by zlevels: get_nonant drops the z
     // index on a map that does not support z levels, so every level would alias the one the
     // map holds and the walk would repeat itself once per level.
@@ -1908,12 +2008,20 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
                     for( int sy = 0; sy < SEEY; ++sy ) {
                         const tripoint_bub_ms p( sx + gridx * SEEX,
                                                  sy + gridy * SEEY, gridz );
+                        // the cursor costs a coordinate conversion; most tiles hold nothing
+                        if( fast_walk && sm->get_items( { sx, sy } ).empty() ) {
+                            continue;
+                        }
                         const map_cursor cur( this, p );
                         // rather than visiting the map_cursor, we need to pull the items out
                         // otherwise we get an infinite loop with reconcile since map_cursor::visit
                         // loads a tinymap off-bubble, and that load reconciles again
                         for( item &it : sm->get_items( { sx, sy } ) ) {
-                            item_location( cur, &it ).visit_items( reconcile_recursive );
+                            if( fast_walk ) {
+                                visit_reconcile_candidates( cur, it, reconcile_recursive );
+                            } else {
+                                item_location( cur, &it ).visit_items( reconcile_recursive );
+                            }
                         }
                     }
                 }

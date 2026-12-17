@@ -1201,22 +1201,27 @@ struct crafting_menu_model {
     avatar &u;
     temp_crafting_inventory::query_cache_scope scope;
     std::map<const recipe *, availability> cache;
+    crafting_session_caches session;
     const recipe_subset *available = nullptr;
     recipe_list_data list;
 
-    explicit crafting_menu_model( avatar &who ) : u( who ) {
-        u.invalidate_crafting_inventory();
+    // invalidate: the player acted since the last open (the game rebuilds the crafting
+    // inventory when the turn or moves change); without it, a reopen in the same turn
+    explicit crafting_menu_model( avatar &who, bool invalidate = true ) : u( who ) {
+        if( invalidate ) {
+            u.invalidate_crafting_inventory();
+        }
         available = &u.get_group_available_recipes();
     }
     void show( std::vector<const recipe *> picking ) {
         list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
-                                  cache, *available );
+                                  cache, *available, &session );
     }
     void tab( const char *category ) {
         show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
     }
     void filter( const std::string &qry ) {
-        const recipe_subset found = filter_recipes( *available, qry, u, {} );
+        const recipe_subset found = session.filter_memo.filter( *available, qry, u, {} );
         show( std::vector<const recipe *>( found.begin(), found.end() ) );
     }
     // what draw_recipe_info_panel asks the game for on every frame
@@ -1322,6 +1327,85 @@ TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
                 }
                 return ms_since( t0 );
             } ) );
+            // one menu session, every keystroke timed on its own (best of 3 sessions)
+            if( n == ns.back() ) {
+                const std::vector<std::pair<std::string, std::function<void( crafting_menu_model & )>>>
+                keys = {
+                    { "open FOOD", []( crafting_menu_model & m ) { m.tab( "CC_FOOD" ); } },
+                    { "tab ARMOR", []( crafting_menu_model & m ) { m.tab( "CC_ARMOR" ); } },
+                    { "tab FOOD", []( crafting_menu_model & m ) { m.tab( "CC_FOOD" ); } },
+                    { "key 's'", []( crafting_menu_model & m ) { m.filter( "s" ); } },
+                    { "key 'a'", []( crafting_menu_model & m ) { m.filter( "sa" ); } },
+                    { "key 'l'", []( crafting_menu_model & m ) { m.filter( "sal" ); } },
+                    { "key 't'", []( crafting_menu_model & m ) { m.filter( "salt" ); } },
+                    { "backspace", []( crafting_menu_model & m ) { m.filter( "sal" ); } },
+                    { "clear", []( crafting_menu_model & m ) { m.tab( "CC_FOOD" ); } },
+                    { "key 'c:'", []( crafting_menu_model & m ) { m.filter( "c:" ); } },
+                    { "key 'c:s'", []( crafting_menu_model & m ) { m.filter( "c:s" ); } },
+                    { "key 'c:sa'", []( crafting_menu_model & m ) { m.filter( "c:sa" ); } },
+                    { "tab TOOLS", []( crafting_menu_model & m ) { m.tab( "CC_TOOLS" ); } },
+                };
+                std::vector<double> best( keys.size(), 1e300 );
+                for( int rep = 0; rep < 3; ++rep ) {
+                    const auto t_open = std::chrono::steady_clock::now();
+                    crafting_menu_model m( u );
+                    for( size_t k = 0; k < keys.size(); ++k ) {
+                        const auto t0 = k == 0 ? t_open : std::chrono::steady_clock::now();
+                        keys[k].second( m );
+                        m.frame( 0 );
+                        best[k] = std::min( best[k], ms_since( t0 ) );
+                    }
+                }
+                // what opening the menu costs before any list: the crafting inventory, then
+                // the recipe set built from it (books nearby, learned recipes, nested groups)
+                double inv_ms = 1e300;
+                double set_ms = 1e300;
+                for( int rep = 0; rep < 3; ++rep ) {
+                    temp_crafting_inventory::query_cache_scope scope;
+                    u.invalidate_crafting_inventory();
+                    auto t0 = std::chrono::steady_clock::now();
+                    ( void )u.crafting_inventory();
+                    inv_ms = std::min( inv_ms, ms_since( t0 ) );
+                    t0 = std::chrono::steady_clock::now();
+                    ( void )u.get_group_available_recipes();
+                    set_ms = std::min( set_ms, ms_since( t0 ) );
+                }
+                printf( "  open parts, %s, N=%d (ms): crafting_inventory=%.1f recipe_set=%.1f\n",
+                        l.name, n, inv_ms, set_ms );
+                // reopen with nothing changed (same turn: the crafting inventory is reused;
+                // the recipe set is rebuilt here because test mode skips its per-turn cache),
+                // and the first open after an item was added
+                double reopen_ms = 1e300;
+                double changed_ms = 1e300;
+                for( int rep = 0; rep < 3; ++rep ) {
+                    {
+                        crafting_menu_model warm( u );
+                        warm.tab( "CC_FOOD" );
+                    }
+                    auto t0 = std::chrono::steady_clock::now();
+                    {
+                        crafting_menu_model m( u, false );
+                        m.tab( "CC_FOOD" );
+                        m.frame( 0 );
+                    }
+                    reopen_ms = std::min( reopen_ms, ms_since( t0 ) );
+                    u.i_add( item( itype_seasoning_salt ) );
+                    t0 = std::chrono::steady_clock::now();
+                    {
+                        crafting_menu_model m( u );
+                        m.tab( "CC_FOOD" );
+                        m.frame( 0 );
+                    }
+                    changed_ms = std::min( changed_ms, ms_since( t0 ) );
+                }
+                printf( "  reopen, %s, N=%d (ms): nothing changed=%.1f after adding an item=%.1f\n",
+                        l.name, n, reopen_ms, changed_ms );
+                printf( "  per keypress, %s, N=%d (ms):", l.name, n );
+                for( size_t k = 0; k < keys.size(); ++k ) {
+                    printf( " %s=%.1f", keys[k].first.c_str(), best[k] );
+                }
+                printf( "\n" );
+            }
         }
         for( const probe *p : {
                  &open, &tab, &frame, &search

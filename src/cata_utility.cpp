@@ -23,6 +23,7 @@
 #include "flexbuffer_json.h"
 #include "json.h"
 #include "json_loader.h"
+#include "name_perf.h"
 #include "ofstream_wrapper.h"
 #include "options.h"
 #include "output.h"
@@ -86,6 +87,46 @@ bool isBetween( int test, int down, int up )
     return test > down && test < up;
 }
 
+bool name_fastpath::enabled = std::getenv( "CATA_NO_NAME_FASTPATH" ) == nullptr;
+
+static bool is_ascii( std::string_view s )
+{
+    for( const char c : s ) {
+        if( static_cast<unsigned char>( c ) >= 0x80 ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static char ascii_lower( char c )
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>( c + ( 'a' - 'A' ) ) : c;
+}
+
+// Case-insensitive (A-Z only) substring search.  qry is not empty.
+static bool ascii_lcfind( std::string_view str, std::string_view qry )
+{
+    if( qry.size() > str.size() ) {
+        return false;
+    }
+    const char first = ascii_lower( qry[0] );
+    const size_t last_start = str.size() - qry.size();
+    for( size_t i = 0; i <= last_start; ++i ) {
+        if( ascii_lower( str[i] ) != first ) {
+            continue;
+        }
+        size_t j = 1;
+        while( j < qry.size() && ascii_lower( str[i + j] ) == ascii_lower( qry[j] ) ) {
+            ++j;
+        }
+        if( j == qry.size() ) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool lcmatch( std::string_view str, std::string_view qry )
 {
     // It will be quite common for the query string to be empty.  Anything will
@@ -93,6 +134,13 @@ bool lcmatch( std::string_view str, std::string_view qry )
     // conversions.
     if( qry.empty() ) {
         return true;
+    }
+
+    if( name_fastpath::enabled && is_ascii( qry ) && is_ascii( str ) ) {
+        // On ASCII the UTF-32 path below reduces to this: lowercasing maps
+        // only A-Z, no ASCII character has an accent to remove, and pinyin
+        // leaves characters without a pinyin reading unchanged.
+        return ascii_lcfind( str, qry );
     }
 
     std::u32string u32_str = utf8_to_utf32( str );

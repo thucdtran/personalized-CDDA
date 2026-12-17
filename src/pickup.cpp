@@ -40,6 +40,7 @@
 #include "options.h"
 #include "pimpl.h"
 #include "player_activity.h"
+#include "pocket_sum_cache.h"
 #include "point.h"
 #include "popup.h"
 #include "ret_val.h"
@@ -235,6 +236,8 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
         newit.erase_var( "activity_var" );
     }
     if( !newit.is_owned_by( player_character, true ) ) {
+        // asking may run arbitrary UI
+        pocket_sum_cache::suspend no_sums;
         const std::string thief_mode = player_character.get_value( "THIEF_MODE" ).str();
         if( thief_mode == "THIEF_HONEST" ) {
             return true;
@@ -276,6 +279,7 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
         if( newit.has_flag( json_flag_SHREDDED ) ) {
             option = STASH;
         } else {
+            pocket_sum_cache::suspend no_sums;
             crushed = player_character.crush_frozen_liquid( newloc );
             if( crushed ) {
                 option = STASH;
@@ -292,6 +296,7 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
         if( !autopickup ) {
             const std::string &explain = string_format( _( "Can't stash %s while it's not empty" ),
                                          newit.display_name() );
+            pocket_sum_cache::suspend no_sums;
             option = handle_problematic_pickup( newit, explain );
             did_prompt = true;
         } else {
@@ -312,10 +317,13 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
         case CANCEL:
             picked_up = false;
             break;
-        case WIELD:
+        case WIELD: {
+            pocket_sum_cache::suspend no_sums;
             picked_up = player_character.wield( newit );
             break;
-        case SPILL:
+        }
+        case SPILL: {
+            pocket_sum_cache::suspend no_sums;
             if( newit.is_container_empty() ) {
                 debugmsg( "Tried to spill contents from an empty container" );
                 break;
@@ -329,7 +337,8 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
                 newit = it;
                 newit.invlet = invlet;
             }
-            [[fallthrough]];
+        }
+        [[fallthrough]];
         case STASH: {
             int last_charges = newit.charges;
             ret_val<item_location> ret = player_character.i_add_or_fill( newit, true, nullptr, &it,
@@ -349,6 +358,7 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
                     }
                 } else if( &*added_it == &it ) {
                     // merged to the original stack, restore original charges
+                    pocket_sum_cache::invalidate_all();
                     it.charges = last_charges;
                 } else {
                     // successfully added
@@ -388,10 +398,15 @@ static bool pick_one_up( item_location &loc, int quantity, bool &got_water, bool
         // Subtract moved charges instead of assigning leftover charges,
         // since the total charges of the original item may have changed
         // due to merging.
+        // a source inside a container changes that pocket's sums
+        const bool source_in_container = loc.has_parent();
         if( orig_it.charges > newit.charges ) {
             orig_it.charges -= newit.charges;
         } else {
             loc.remove_item();
+        }
+        if( source_in_container ) {
+            pocket_sum_cache::invalidate_all();
         }
         player_character.flag_encumbrance();
         player_character.invalidate_weight_carried_cache();
@@ -421,6 +436,8 @@ bool Pickup::do_pickup( std::vector<item_location> &targets, std::vector<int> &q
     PickupMap mapPickup;
 
     bool problem = false;
+    // Pocket sums of what is carried are kept between the items picked up this turn.
+    pocket_sum_cache::scope sums_scope;
     while( !problem && player_character.get_moves() >= 0 && !targets.empty() ) {
         item_location target = std::move( targets.back() );
         int quantity = quantities.back();
