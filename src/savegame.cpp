@@ -40,6 +40,7 @@
 #include "omdata.h"
 #include "options.h"
 #include "overmap.h"
+#include "overmap_terrain_epoch.h"
 #include "overmapbuffer.h"
 #include "overmap_types.h"
 #include "overmap_map_data_cache.h"
@@ -458,6 +459,7 @@ void overmap::unserialize( std::istream &fin )
 
 void overmap::unserialize( const JsonObject &jsobj )
 {
+    const overmap_terrain_epoch::scope terrain_changes;
     // These must be read in this order.
     if( jsobj.has_member( "mapgen_arg_storage" ) ) {
         jsobj.read( "mapgen_arg_storage", mapgen_arg_storage, true );
@@ -822,6 +824,7 @@ void overmap::unserialize( const JsonObject &jsobj )
 // MA mod's pregenerated overmaps that are shimmed in by overmap::generate.
 void overmap::unserialize_omap( const JsonValue &jsin, const cata_path &json_path )
 {
+    const overmap_terrain_epoch::scope terrain_changes;
     const region_settings_lake &settings_lake = settings->get_settings_lake();
     const region_settings_ocean &settings_ocean = settings->get_settings_ocean();
     const int lake_depth = settings_lake.lake_depth;
