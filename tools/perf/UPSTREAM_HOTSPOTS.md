@@ -31,7 +31,7 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 | 3 | **Electronic files: devices with many photos or e-books** | #86566 (open, S2), #89211 (open), #87780 | 2 × 3 | open | [EFILES.md](EFILES.md): file menu redraw 2.7–5.6 s → 0.5 ms, turn with a wielded 5k-e-book laptop 4.3 → 2.0 ms (exact) | ✅ `efile_*` scenes, `perf_efiles_menu` |
 | 2 | **Time-compressed activities with switched-on UPS items / heavy crafts near piles** | #47264 (open, S2), #63586 (open, S2: 2 min 40 s against 13 s) | 2 × 3 | open | stockpile waiting and the crafting menu are covered; the craft *activity* with UPS or lifting help is not | ✅ `craft_ups_20k_turn`, `craft_lift_20k_turn`, `wait_ups_20k_turn`: craft and UPS cheap here (4 s per 4 h craft); the cost is hungry assisting NPCs rescanning the pile, see [ACTIVITIES_UPS.md](ACTIVITIES_UPS.md) |
 | 4 | **EOC-heavy mods and EOC spam** | #78723 (open, S2: 3–4 s per tile), #75705, #72781, #74142, #76670 | 2 × 2 | open or stale | `STARTUP.md` covers mod *load*; no per-turn scene with mods | proposed (bench scenes with `--mods`) |
-| 5 | **Overmap zoomed out: memory leak, slow drawing** | #88328 (open, S2, 6 reactions), #70540, #77341 | 2 × 2 | open | none | proposed (tiles build) |
+| 5 | **Overmap zoomed out: memory leak, slow drawing** | #88328 (open, S2, 6 reactions), #70540, #77341 | 2 × 2 | open | partly: −20% explored frames ([OVERMAP_UI.md](OVERMAP_UI.md)) | `perf_overmap_zoomed_out` |
 | 6 | **Aiming cursor lag (`get_limb_score`, gcc)** | #64765 (open, S2) | 2 × 1 | open | none | proposed |
 | 7 | **Nested containers in bulk (MREs, packaged food) in the bubble** | #50932 (open: 5–10 s on entry, minutes for half a day of crafting) | 1 × 3 | open | stockpile scenes have sealed jars, but no deep nesting | proposed |
 | 8 | **Achievement tracker on save load** | #46782 (open: 40% of load), #62591, #63903 | 1 × 2 | open | `bench_load` times the reload as a whole | proposed |
@@ -128,8 +128,11 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   happens with ASCII overmap tiles, not with an overmap tileset, so it's in the SDL tiles path.
 - **#70540**: reading a map makes the overmap view slow. **#77341**: placing an OMT
   with the overmap editor lags.
-- **Bench, proposed:** needs a `TILES=1` build. Draw the overmap at maximum zoom N times and
-  check RSS before and after. In curses, only `overmap_ui` data gathering could be timed.
+- **Done:** see [OVERMAP_UI.md](OVERMAP_UI.md). Bench `perf_overmap_zoomed_out` (text
+  overmap in every build, tiles `draw_om` with ASCIITiles at zoom 4 in TILES builds). There is no
+  per-frame memory growth in the fork, only a one-time high-water mark of 64–80 MB. An exact
+  tileset-only tile graphic cache gives −20% per explored frame (`CATA_NO_OM_TILE_CACHE=1`). Half the frame
+  is one SDL call per tile; reducing that would change the view, which is left for you to decide.
 
 ### 6. Aiming cursor (`get_limb_score`)
 

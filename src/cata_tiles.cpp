@@ -498,6 +498,9 @@ void cata_tiles::load_tileset( const std::string &tileset_id, const bool prechec
         }
         if( interrupt == atlas_upload_interrupt::none ) {
             tileset_ptr = loaded;
+            // remembered tile graphics belong to the old tileset
+            om_resolve_cache_.clear();
+            om_resolve_tileset_.reset();
             published = true;
             break;
         }
@@ -2810,6 +2813,62 @@ std::unordered_set<std::string> cata_tiles::get_all_portrait_tile_ids( bool male
     return tileset_ptr->get_all_portrait_tile_ids( male );
 }
 
+namespace
+{
+struct om_resolve_switch_values {
+    bool disabled = false;
+    bool verify = false;
+};
+// the overmap tile cache's env switches, read once at the first draw_om:
+// startup-only (tools/perf/OVERMAP_UI.md)
+const om_resolve_switch_values &om_resolve_switches()
+{
+    static const om_resolve_switch_values values = []() {
+        const auto is_one = []( const char *name ) {
+            const char *v = std::getenv( name );
+            return v != nullptr && std::string( v ) == "1";
+        };
+        return om_resolve_switch_values{ is_one( "CATA_NO_OM_TILE_CACHE" ),
+                                         is_one( "CATA_OM_TILE_CACHE_VERIFY" ) };
+    }();
+    return values;
+}
+} // namespace
+
+bool cata_tiles::om_resolve_begin_frame()
+{
+    if( om_resolve_switches().disabled || !om_resolve_enabled_ || !tileset_ptr ) {
+        return false;
+    }
+    // load_tileset empties the cache; this also catches a tileset bound any
+    // other way (an expired or different tileset never matches)
+    if( om_resolve_tileset_.lock() != tileset_ptr ) {
+        om_resolve_cache_.clear();
+        om_resolve_tileset_ = tileset_ptr;
+    }
+    om_resolve_season_ = season_of_year( calendar::turn );
+    return true;
+}
+
+void cata_tiles::om_resolve_verify( const om_resolve_entry &cached, const om_resolve_entry &slow,
+                                    const std::string &id ) const
+{
+    bool same = cached.what == slow.what && cached.rota_out == slow.rota_out;
+    if( same && cached.what == om_resolve_entry::kind::found ) {
+        om_resolve_entry c = cached;
+        om_resolve_entry l = slow;
+        same = &c.res->tile() == &l.res->tile() && &c.res->id() == &l.res->id();
+    }
+    if( same && cached.what == om_resolve_entry::kind::ascii ) {
+        same = cached.generic_id == slow.generic_id;
+    }
+    if( !same ) {
+        ++om_resolve_verify_failures_;
+        debugmsg( "overmap tile cache: '%s' (rotation %d) remembered differently from its lookup",
+                  id, cached.rota_in );
+    }
+}
+
 bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEGORY category,
         const std::string &subcategory, const tripoint_bub_ms &pos,
         int subtile, int rota, lit_level ll, int retract,
@@ -2876,18 +2935,70 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
             tt = &res -> tile();
         }
     }
+    // overmap tile resolution cache (om_resolve_entry in cata_tiles.h): a
+    // remembered id skips the lookups and fallback below and lands where
+    // they would
+    om_resolve_entry *om_new = nullptr;
+    // verify mode: a hit is resolved again into om_slow and compared
+    const om_resolve_entry *om_verify = nullptr;
+    std::optional<om_resolve_entry> om_slow;
+    bool om_skip_fallback = false;
+    if( !res && om_resolve_active_ && intensity_level <= 0 && variant.empty() &&
+        ( category == TILE_CATEGORY::OVERMAP_TERRAIN ||
+          category == TILE_CATEGORY::OVERMAP_VISION_LEVEL ) ) {
+        std::vector<om_resolve_entry> &entries = om_resolve_cache_[id];
+        const om_resolve_entry *hit = nullptr;
+        for( const om_resolve_entry &e : entries ) {
+            if( e.category == category && e.rota_in == rota && e.season == om_resolve_season_ ) {
+                hit = &e;
+                break;
+            }
+        }
+        if( hit == nullptr ) {
+            entries.emplace_back();
+            om_new = &entries.back();
+        } else if( om_resolve_switches().verify || om_resolve_verify_forced_ ) {
+            om_verify = hit;
+            om_new = &om_slow.emplace();
+        } else if( hit->what == om_resolve_entry::kind::found ) {
+            res = hit->res;
+            tt = &res->tile();
+        } else if( hit->what == om_resolve_entry::kind::ascii ) {
+            return draw_from_id_string_internal( hit->generic_id, pos, subtile, hit->rota_out,
+                                                 ll, retract, nv_color_active, height_3d );
+        } else {
+            rota = hit->rota_out;
+            om_skip_fallback = true;
+        }
+        if( om_new ) {
+            om_new->category = category;
+            om_new->rota_in = rota;
+            om_new->season = om_resolve_season_;
+        }
+    }
+    const auto om_recorded = [&]() {
+        if( om_verify ) {
+            om_resolve_verify( *om_verify, *om_slow, id );
+        }
+    };
+
     // if a tile with intensity hasn't already been found then fall back to a base tile
     if( !res ) {
         res = find_tile_looks_like( id, category, variant );
         if( res ) {
             tt = &res -> tile();
+            if( om_new ) {
+                om_new->what = om_resolve_entry::kind::found;
+                om_new->res = res;
+                om_recorded();
+            }
         }
     }
 
     map &here = get_map();
     const std::string &found_id = res ? res->id() : id;
 
-    if( !tt ) {
+    if( !tt && !om_skip_fallback ) {
         // Use fog overlay as fallback for transparent terrain
         if( category == TILE_CATEGORY::TERRAIN && !here.dont_draw_lower_floor( tripoint_bub_ms( pos ) ) ) {
             draw_zlevel_overlay( tripoint_bub_ms( pos ), ll, height_3d );
@@ -3067,15 +3178,32 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
                 rota = 0;
             }
             if( tileset_ptr->find_tile_type( generic_id ) ) {
+                if( om_new ) {
+                    om_new->what = om_resolve_entry::kind::ascii;
+                    om_new->generic_id = generic_id;
+                    om_new->rota_out = rota;
+                    om_recorded();
+                }
                 return draw_from_id_string_internal( generic_id, pos, subtile, rota,
                                                      ll, retract, nv_color_active, height_3d );
             }
             // Try again without color this time (using default color).
             generic_id = get_ascii_tile_id( sym, -1, -1 );
             if( tileset_ptr->find_tile_type( generic_id ) ) {
+                if( om_new ) {
+                    om_new->what = om_resolve_entry::kind::ascii;
+                    om_new->generic_id = generic_id;
+                    om_new->rota_out = rota;
+                    om_recorded();
+                }
                 return draw_from_id_string_internal( generic_id, pos, subtile, rota,
                                                      ll, retract, nv_color_active, height_3d );
             }
+        }
+        if( om_new ) {
+            om_new->what = om_resolve_entry::kind::none;
+            om_new->rota_out = rota;
+            om_recorded();
         }
     }
 
