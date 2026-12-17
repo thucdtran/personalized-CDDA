@@ -501,6 +501,9 @@ struct crafting_menu_model {
     avatar &u;
     temp_crafting_inventory::query_cache_scope scope;
     std::map<const recipe *, availability> cache;
+    // what crafting_ui_impl keeps for the session (filter answers, sort context, the
+    // info panel's estimates); every part has a CATA_NO_* switch
+    crafting_session_caches session;
     const recipe_subset *available = nullptr;
     recipe_list_data list;
 
@@ -510,23 +513,23 @@ struct crafting_menu_model {
     }
     void show( std::vector<const recipe *> picking ) {
         list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
-                                  cache, *available );
+                                  cache, *available, &session );
     }
     void tab( const char *category ) {
         show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
     }
     void filter( const std::string &qry ) {
-        const recipe_subset found = filter_recipes( *available, qry, u, {} );
+        const recipe_subset found = session.filter_memo.filter( *available, qry, u, {} );
         show( std::vector<const recipe *>( found.begin(), found.end() ) );
     }
-    void frame() const {
+    void frame() {
         if( list.entries.empty() ) {
             return;
         }
         const recipe &r = *list.entries.front();
         if( !r.is_nested() ) {
-            ( void )u.expected_time_to_craft( r, 1 );
-            ( void )u.recipe_success_chance( r );
+            ( void )session.expected_time_to_craft( u, r, 1 );
+            ( void )session.recipe_success_chance( u, r );
         }
     }
 };

@@ -10,6 +10,7 @@
 //   recipe_filter_memo      CATA_NO_INCREMENTAL_RECIPE_FILTER
 //   recipe_subset index     CATA_NO_LAZY_RECIPE_INDEX
 //   availability (lazy)     CATA_NO_LAZY_AVAILABILITY
+//   info panel estimates    CATA_NO_CRAFT_ESTIMATE_CACHE
 
 #include <algorithm>
 #include <cstddef>
@@ -71,9 +72,11 @@ struct session_switches {
     bool memo;
     bool index;
     bool lazy;
+    bool estimates;
     explicit session_switches( bool on ) : memo( recipe_filter_memo::enabled() ), index( recipe_subset::lazy_index_enabled() ),
-        lazy( availability::lazy_enabled() ) {
-        // CATA_TEST_SESSION_ONLY=memo|index|lazy: switch on one cache alone (bisecting)
+        lazy( availability::lazy_enabled() ),
+        estimates( crafting_session_caches::estimate_cache_enabled() ) {
+        // CATA_TEST_SESSION_ONLY=memo|index|lazy|estimates: switch on one cache alone (bisecting)
         const char *only = std::getenv( "CATA_TEST_SESSION_ONLY" );
         const auto pick = [&]( const char *name ) {
             return on && ( only == nullptr || std::string( only ) == name );
@@ -81,11 +84,13 @@ struct session_switches {
         recipe_filter_memo::enabled() = pick( "memo" );
         recipe_subset::lazy_index_enabled() = pick( "index" );
         availability::lazy_enabled() = pick( "lazy" );
+        crafting_session_caches::estimate_cache_enabled() = pick( "estimates" );
     }
     ~session_switches() {
         recipe_filter_memo::enabled() = memo;
         recipe_subset::lazy_index_enabled() = index;
         availability::lazy_enabled() = lazy;
+        crafting_session_caches::estimate_cache_enabled() = estimates;
     }
     session_switches( const session_switches & ) = delete;
     session_switches &operator=( const session_switches & ) = delete;
@@ -132,6 +137,8 @@ struct shown_view {
     std::string op;
     std::vector<shown_row> rows;
     size_t num_hidden = 0;
+    // the info panel's time and success chance for the first two rows, drawn twice
+    std::vector<double> estimates;
     rng_engines_snapshot rng_after;
     rng_engines_snapshot rng_after_names;
 };
@@ -178,6 +185,16 @@ struct menu_script_runner {
                                         r.result_name( true ) } );
                 }
                 v.num_hidden = list.num_hidden;
+                for( int frame = 0; frame < 2; ++frame ) {
+                    for( size_t i = 0; i < 2 && i < list.entries.size(); ++i ) {
+                        const recipe &r = *list.entries[i];
+                        if( !r.is_nested() ) {
+                            v.estimates.push_back( static_cast<double>(
+                                                       s->caches.expected_time_to_craft( u, r, 1 + frame ) ) );
+                            v.estimates.push_back( s->caches.recipe_success_chance( u, r ) );
+                        }
+                    }
+                }
             }
             v.rng_after_names = rng_snapshot_engines();
             out.push_back( std::move( v ) );
@@ -227,6 +244,7 @@ void compare_runs( const std::vector<shown_view> &old_way, const std::vector<sho
         CAPTURE( v, old_way[v].op );
         REQUIRE( old_way[v].rows.size() == new_way[v].rows.size() );
         CHECK( old_way[v].num_hidden == new_way[v].num_hidden );
+        CHECK( old_way[v].estimates == new_way[v].estimates );
         for( size_t i = 0; i < old_way[v].rows.size(); ++i ) {
             CAPTURE( i, old_way[v].rows[i].id, new_way[v].rows[i].id );
             CHECK( old_way[v].rows[i] == new_way[v].rows[i] );
