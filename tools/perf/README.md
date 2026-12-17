@@ -352,7 +352,51 @@ its own equivalence tests):
   Sharing them across NPCs or turns needs a map-wide item generation counter. Items change in
   place through references (charges, contents, rot) without any map call, so a counter that
   catches every change is an audit of its own.
-- Fetch planning (`fetch_required_activity_actor`, see the benchmark branch): not looked at here.
+- Fetch planning: see below.
+
+**Fetch planning** (`fetch_required_activity_actor::requirements_map`, an NPC planning to fetch
+a missing tool from a loot zone; `perf_npc_craft_probes` and `perf_npc_craft_fetch` in
+`tests/perf_npc_crafting_test.cpp` on branch `claude/perf-benchmark`).
+
+The benchmark had it 5.3 → 7.2 ms per plan at 20k items between the fork base (`6d6f18f3`) and
+the perf branch. Rebuilt the base with the benchmark's test adaptations and measured both on one
+machine, alternating, nothing else running: no regression.
+
+| build | plan, 5k items | plan, 20k items | 8 NPCs fetching, 20k, ms per turn (mean / max) |
+|---|---|---|---|
+| fork base `6d6f18f3` | 1.74 ms | 6.51 ms | 6.01 / 77 |
+| this branch, switch off | 1.75 ms | 6.35 ms | 6.20 / 80 |
+| this branch, switch on | 1.06 ms | 3.92 ms | 4.17 / 53 |
+
+(4 runs for the plan, 3 for the per-turn scene. Nothing on this path changed between the base
+and this branch before this change: `requirements_map`, `fetchable_items_at` and
+`fill_requirement_inventory` are as upstream. The run-to-run spread of the plan is ±10% here, so
+5.3 → 7.2 looks like noise between runs.)
+
+Change, same switch: the plan tallies, per loot tile, how much of each wanted type the tile
+holds, in a `std::map` summed over the tile's items, so only which items are counted matters, not
+their order. It now walks the same items `fetchable_items_at` returns (top-level items not holding
+a reserved provider, then the non-liquid items in their CONTAINER pockets) directly, without an
+`item_location` (a heap allocation) for each, and skips `item::has_quality` where it is provably
+false: every pocket empty (`empty_with_no_mods`; every item has MOD, CORPSE and MIGRATION pockets,
+so "no pockets" is never true) and the type lists the quality neither plain nor charged.
+
+Equivalence (`[npc_craft_cache]`): `fetch_plan_matches_original` compares the plan and
+`last_plan` for seven requirement sets (the cudgel's tools, CUT + HAMMER, three CUT, a saw nobody
+has, components, a charged tool, a mix) over a loot zone with tools inside backpacks and bottles
+of water, and a hammer next to the work spot; `npc_fetch_and_craft_matches_original` runs two NPCs
+fetching a knife and crafting for 100 game turns, switch off and on, with the
+`determinism_test` harness (warm-up run, sounds, scent and weather reset, reseeded after the
+scene is built): same NPC states every 20 turns, pile, messages and next random number. Without
+that harness two runs with the switch off already differ (state carried between scenes).
+
+What is left of a plan at 20k: `are_requirements_nearby` (a crafting inventory over the work spot
+and the whole loot zone, then `can_make_with_inventory`, about 40%), the per-item tally (about
+30%, most of it `has_quality` walks of items that hold something), and the work-spot inventory.
+Filtering items that cannot meet any line out of those inventories would need a proof that
+`can_make_with_inventory` cannot use them (charges, UPS power, pseudo tools); not done.
+`requirements_map` runs twice per dispatch (`multi_activity_locations`, then `fetch_activity`);
+reusing the first plan needs a proof that nothing between the two changes what it reads.
 
 ### Zone sorting in a large base (`tests/perf_zones_test.cpp`)
 
