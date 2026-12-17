@@ -290,6 +290,16 @@ else
     GEN_LD="${GEN_CXX}"
 fi
 
+if ! links_ok "${GEN_CXX} ${GEN_LD}"; then
+    if [ "${FAMILY}" = clang ] && echo "${PROBE_LOG}" | grep -q "clang_rt.profile"; then
+        die "clang's profiling runtime is not installed (libclang_rt.profile).
+Debian/Ubuntu: sudo apt install libclang-rt-${VER:-18}-dev
+${PROBE_LOG}"
+    fi
+    die "a trivial instrumented link (${GEN_CXX} ${GEN_LD}) fails:
+${PROBE_LOG}"
+fi
+
 step "1/4 Instrumented build"
 T0=$(now)
 build "${GEN}" "${GEN_CXX}" "${GEN_LD}" "${NEED_GEN_TESTS}"
