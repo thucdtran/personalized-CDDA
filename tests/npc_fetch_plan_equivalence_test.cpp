@@ -27,6 +27,7 @@
 #include "messages.h"
 #include "npc.h"
 #include "npc_craft_cache.h"
+#include "npc_craft_fixture.h"
 #include "options_helpers.h"
 #include "player_activity.h"
 #include "player_helpers.h"
@@ -157,6 +158,7 @@ TEST_CASE( "fetch_plan_matches_original", "[npc][activities][npc_craft_cache]" )
 {
     switch_guard guard;
     override_option no_autosave( "AUTOSAVE", "false" );
+    npc_craft_fixture::stable_conditions conditions;
     setup_scene();
     stock_loot_zone( 900 );
     map &here = get_map();
@@ -294,6 +296,7 @@ TEST_CASE( "npc_fetch_and_craft_matches_original", "[npc][activities][npc_craft_
 {
     switch_guard guard;
     override_option no_autosave( "AUTOSAVE", "false" );
+    npc_craft_fixture::stable_conditions conditions;
     const bool det = std::getenv( "CATA_FETCH_DET" ) != nullptr;
     // warm-up: state a test process carries between scenes that no harness resets (timed
     // events at absolute turns, lazily built caches); afterwards both runs start alike

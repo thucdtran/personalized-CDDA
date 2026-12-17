@@ -5,15 +5,33 @@
 // Shared set-up for the NPC-crafting perf probes and equivalence tests:
 // K follower NPCs crafting next to a stockpile of N discrete items.
 
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "options_helpers.h"
 #include "type_id.h"
+#include "units.h"
 
 class npc;
 
 namespace npc_craft_fixture
 {
+
+// While alive: clear weather and a forced 20 C, so items made for a scene are neither frozen
+// nor hot whatever an earlier test left behind (a forced temperature, the weather); the previous
+// forced temperature comes back at the end.
+class stable_conditions
+{
+    public:
+        stable_conditions();
+        ~stable_conditions();
+        stable_conditions( const stable_conditions & ) = delete;
+        stable_conditions &operator=( const stable_conditions & ) = delete;
+    private:
+        scoped_weather_override weather;
+        std::optional<units::temperature> saved_forced_temperature;
+};
 
 struct options {
     int items = 1000;          // items in the pile (spread over 7x7 tiles around the centre)
