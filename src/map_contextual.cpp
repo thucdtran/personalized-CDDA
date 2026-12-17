@@ -71,6 +71,7 @@
 #include "viewer.h"
 #include "vpart_position.h"
 #include "weather.h"
+#include "weather_decay_switch.h"
 
 class computer;
 
@@ -390,6 +391,14 @@ bool map::is_flammable( const tripoint_bub_ms &p )
     return false;
 }
 
+static bool rain_decay_skip_from_env()
+{
+    const char *v = std::getenv( "CATA_RAIN_DECAY_SKIP" );
+    return v == nullptr || v[0] != '0';
+}
+
+bool rain_decay_skip_enabled = rain_decay_skip_from_env();
+
 void map::decay_fields_and_scent( const time_duration &amount )
 {
     // TODO: Make this happen on all z-levels
@@ -436,6 +445,11 @@ void map::decay_fields_and_scent( const time_duration &amount )
                         continue;
                     }
 
+                    if( rain_decay_skip_enabled ) {
+                        // The loop below only changes a copy; see weather_decay_switch.h.
+                        to_proc -= fields.field_count();
+                        continue;
+                    }
                     for( const auto &fp : fields ) {
                         to_proc--;
                         field_entry cur = fp.second;

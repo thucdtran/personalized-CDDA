@@ -219,8 +219,9 @@ std::vector<std::string> run_sequence( unsigned seed, int steps, bool use_cache 
                 }
             }
             if( !containers.empty() ) {
+                // quiet: a full container is an expected outcome here, not an error.
                 item_location &c = containers[gen() % containers.size()];
-                if( c->put_in( make_item( gen ), pocket_type::CONTAINER ).success() ) {
+                if( c->put_in( make_item( gen ), pocket_type::CONTAINER, false, nullptr, true ).success() ) {
                     c.on_contents_changed();
                 }
             }

@@ -4,6 +4,7 @@
 #include <array>
 #include <memory>
 
+#include "background_load.h"
 #include "cached_options.h"
 #include "cata_imgui.h"
 #include "catacharset.h"
@@ -280,6 +281,10 @@ void query_popup::invalidate_ui() const
 
 query_popup::result query_popup::query_once()
 {
+    if( background_load::on_worker() ) {
+        background_load::mark_unusable( "a popup" );
+        return { false, "ERROR", {} };
+    }
 
     if( !anykey && !cancel && options.empty() ) {
         return { false, "ERROR", {} };
@@ -398,6 +403,10 @@ std::shared_ptr<query_popup_impl> query_popup::create_or_get_impl()
 }
 query_popup::result query_popup::query()
 {
+    if( background_load::on_worker() ) {
+        background_load::mark_unusable( "a popup" );
+        return { false, "ERROR", {} };
+    }
     std::shared_ptr<query_popup_impl> ui = create_or_get_impl();
 
     result res;

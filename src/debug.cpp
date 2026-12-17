@@ -6,6 +6,7 @@
 // IWYU pragma: no_include <sys/unistd.h>
 #include <clocale>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -26,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "background_load.h"
 #include "cached_options.h"
 #include "cata_assert.h"
 #include "cata_scope_helpers.h"
@@ -102,7 +104,8 @@ static int debugClass = D_MAIN;
 #endif
 
 /** Set to true when any error is logged. */
-static bool error_observed = false;
+// Atomic: the background data load (background_load.h) reports errors from its thread.
+static std::atomic<bool> error_observed{ false };
 
 /** If true, debug messages will be captured,
  * used to test debugmsg calls in the unit tests
@@ -541,6 +544,13 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
     cata_assert( filename != nullptr );
     cata_assert( line != nullptr );
     cata_assert( funcname != nullptr );
+
+    if( background_load::on_worker() ) {
+        // Shown on the main thread if the background load is used.
+        error_observed = true;
+        background_load::hold_debugmsg( filename, line, funcname, text );
+        return;
+    }
 
     if( capturing ) {
         captured += text;
@@ -1544,9 +1554,12 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
     // Error are always logged, they are important,
     // Messages from D_MAIN come from debugmsg and are equally important.
     if( ( lev & debugLevel && cl & debugClass ) || lev & D_ERROR || cl & D_MAIN ) {
-        std::ostream &out = DebugFile::instance().get_file();
+        const bool worker = background_load::on_worker();
+        std::ostream &out = worker ? background_load::held_log() : DebugFile::instance().get_file();
 
-        output_repetitions( out );
+        if( !worker ) {
+            output_repetitions( out );
+        }
 
         out << std::endl;
         out << get_time() << " ";
@@ -1561,7 +1574,7 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
         // Push the first retrieved value back by a second so it won't match.
         static time_t next_backtrace = time( nullptr ) - 1;
         time_t now = time( nullptr );
-        if( lev == D_ERROR && now >= next_backtrace ) {
+        if( !worker && lev == D_ERROR && now >= next_backtrace ) {
             out << "(error message will follow backtrace)";
             debug_write_backtrace( out );
             time_t after = time( nullptr );

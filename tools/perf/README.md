@@ -560,10 +560,14 @@ tools/perf/bench.sh --base 825a9cf7 --head f9ebf895 --reps 3 --set turns,menus,l
   as the new one. To keep the bench file compiling on old commits, use only long-standing game
   APIs in it, and add a shim to the compat header when one is missing.
 - Other `*_test.cpp` files are left out of the cached worktrees to shorten builds.
-- Each rep runs base and head alternately and prints a markdown table: scene, base, head,
-  change, spread. The spread is the larger half-range of the two sides. A row is marked
+- Runs interleave base, head, base, head (3 reps by default), then a markdown table is printed:
+  scene, base, head, change, spread. The spread is the larger half-range of the two sides. A row is marked
   REGRESSION when head is slower by more than twice the spread and by more than 3%. `--json`
   writes one dataset per scene (id, label, unit, base, head, plus the runs).
+- Per-turn scenes also report their turn-time tail: p50, p95, p99, max, and the number of turns
+  slower than twice the median. These appear in a second table. A scene is marked TAIL
+  REGRESSION when head's p99 or max is worse than base's by more than twice that metric's spread
+  and by more than 5%.
 - `--set` picks scene groups, and `--only id1,id2` picks single scenes.
   - **turns:** burning city; city with 200 monsters; fight; quiet town; 8 hours of waiting
     (wall time and ms per turn); pulping 200 corpses (wall time and turns); hungry NPCs at a

@@ -964,6 +964,10 @@ int main( int argc, const char *argv[] )
 
     set_language_from_options();
     rng_set_engine_seed( cli.seed );
+    if( std::getenv( "CATA_LOAD_RNG_TRACE" ) != nullptr ) {
+        // Written by background_load::write_load_digest() (tools/perf/rng-trace-diff.sh).
+        rng_trace_enable( true );
+    }
     game_ui::init_ui();
 
     g = std::make_unique<game>();

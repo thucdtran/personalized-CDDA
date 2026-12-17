@@ -346,6 +346,12 @@ std::vector<item> tname_corpus()
     std::vector<item> out = perf_names_corpus( 60 );
     int i = 0;
     for( const itype *t : item_controller->all() ) {
+        // Other tests add runtime item types with no materials and leave them
+        // registered (e.g. multimag_matrix_capacity_mods_scale_integral_pockets);
+        // naming those logs "invalid material id" errors. No real item lacks materials.
+        if( t->materials.empty() ) {
+            continue;
+        }
         if( t->variants.empty() ) {
             out.emplace_back( t );
         } else {
