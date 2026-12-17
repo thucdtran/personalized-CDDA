@@ -115,6 +115,7 @@ static const flag_id json_flag_CUT_HARVEST( "CUT_HARVEST" );
 static const flag_id json_flag_MOP( "MOP" );
 static const flag_id json_flag_NO_AUTO_CONSUME( "NO_AUTO_CONSUME" );
 
+static const itype_id itype_UPS( "UPS" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_disassembly( "disassembly" );
 static const itype_id itype_log( "log" );
@@ -1938,6 +1939,12 @@ bool already_done( construction const &build, tripoint_bub_ms const &loc )
 
 } // namespace
 
+namespace multi_activity_actor
+{
+static bool cannot_build_with_reachable( Character &you, const tripoint_bub_ms &inv_from_loc,
+        const construction &build );
+} // namespace multi_activity_actor
+
 static activity_reason_info find_base_construction(
     Character &you,
     const tripoint_bub_ms &inv_from_loc,
@@ -1987,6 +1994,9 @@ static activity_reason_info find_base_construction(
     if( !cc ) {
         return activity_reason_info::build( do_activity_reason::BLOCKING_TILE, false, idx );
     }
+    if( multi_activity_actor::cannot_build_with_reachable( you, inv_from_loc, build ) ) {
+        return activity_reason_info::build( do_activity_reason::NO_COMPONENTS, false, build.id );
+    }
     const temp_crafting_inventory &inv = you.crafting_inventory( inv_from_loc, PICKUP_RANGE );
     if( !player_can_build( you, inv, build, true ) ) {
         //can't build with current inventory, do not look for pre-req
@@ -1998,34 +2008,107 @@ static activity_reason_info find_base_construction(
 namespace multi_activity_actor
 {
 
-void fill_requirement_inventory( temp_crafting_inventory &temp_inv,
-                                 const std::vector<tripoint_bub_ms> &loot_spots, Character &you,
-                                 const activity_id &activity_to_restore, const bool in_loot_zones,
-                                 const tripoint_bub_ms &src_loc )
+namespace
 {
-    zone_manager &mgr = zone_manager::get_manager();
-    units::volume volume_allowed;
-    units::mass weight_allowed;
-    static const auto check_weight_if = []( const activity_id & id ) {
-        return id == ACT_MULTIPLE_FARM ||
-               id == ACT_MULTIPLE_CHOP_PLANKS ||
-               id == ACT_MULTIPLE_BUTCHER ||
-               id == ACT_MULTIPLE_DISSECT ||
-               id == ACT_VEHICLE_DECONSTRUCTION ||
-               id == ACT_VEHICLE_REPAIR ||
-               id == ACT_MULTIPLE_CHOP_TREES ||
-               id == ACT_MULTIPLE_FISH ||
-               id == ACT_MULTIPLE_MINE ||
-               id == ACT_MULTIPLE_MOP;
-    };
-    const bool check_weight = check_weight_if( activity_to_restore ) || ( !you.backlog.empty() &&
-                              check_weight_if( you.backlog.front().id() ) );
+bool weight_checked_activity( const activity_id &id )
+{
+    return id == ACT_MULTIPLE_FARM ||
+           id == ACT_MULTIPLE_CHOP_PLANKS ||
+           id == ACT_MULTIPLE_BUTCHER ||
+           id == ACT_MULTIPLE_DISSECT ||
+           id == ACT_VEHICLE_DECONSTRUCTION ||
+           id == ACT_VEHICLE_REPAIR ||
+           id == ACT_MULTIPLE_CHOP_TREES ||
+           id == ACT_MULTIPLE_FISH ||
+           id == ACT_MULTIPLE_MINE ||
+           id == ACT_MULTIPLE_MOP;
+}
 
-    if( check_weight ) {
-        volume_allowed = you.free_space();
-        weight_allowed = you.weight_capacity() - you.weight_carried();
+// what a requirement check would see of the items on and in one tile
+struct spot_rules {
+    bool in_loot_zones = false;
+    bool check_weight = false;
+    units::volume volume_allowed = 0_ml;
+    units::mass weight_allowed = 0_gram;
+};
+
+spot_rules spot_rules_for( Character &you, const activity_id &activity_to_restore,
+                           const bool in_loot_zones )
+{
+    spot_rules rules;
+    rules.in_loot_zones = in_loot_zones;
+    rules.check_weight = weight_checked_activity( activity_to_restore ) ||
+                         ( !you.backlog.empty() && weight_checked_activity( you.backlog.front().id() ) );
+    if( rules.check_weight ) {
+        rules.volume_allowed = you.free_space();
+        rules.weight_allowed = you.weight_capacity() - you.weight_carried();
+    }
+    return rules;
+}
+
+// keep( item ) is asked first; the rest of the tests have no effects, so asking it
+// first changes nothing but how often they run
+template<typename Keep, typename Add>
+void for_each_spot_item( map &here, const zone_manager &mgr, Character &you,
+                         const tripoint_bub_ms &elem, const spot_rules &rules, const Keep &keep,
+                         const Add &add )
+{
+    // if we are searching for things to fetch, we can skip certain things.
+    // if, however they are already near the work spot, then the crafting / inventory functions will have their own method to use or discount them.
+    if( rules.in_loot_zones ) {
+        // skip tiles in IGNORE zone and tiles on fire
+        // (to prevent taking out wood off the lit brazier)
+        // and inaccessible furniture, like filled charcoal kiln
+        if( mgr.has( zone_type_LOOT_IGNORE, here.get_abs( elem ), _fac_id( you ) ) ||
+            here.dangerous_field_at( elem ) ||
+            !here.can_put_items_ter_furn( elem ) ) {
+            return;
+        }
+    }
+    for( item &elem2 : here.i_at( elem ) ) {
+        if( !keep( elem2 ) ) {
+            continue;
+        }
+        if( rules.in_loot_zones ) {
+            if( elem2.made_of_from_type( phase_id::LIQUID ) ) {
+                continue;
+            }
+
+            if( rules.check_weight ) {
+                // this fetch task will need to pick up an item. so check for its weight/volume before setting off.
+                if( elem2.volume() > rules.volume_allowed ||
+                    elem2.weight() > rules.weight_allowed ) {
+                    continue;
+                }
+            }
+        }
+        if( craft_reservation::contains_reserved( elem2 ) ) {
+            continue;
+        }
+        add( elem2, [&]() {
+            return item_location( map_cursor( elem ), &elem2 );
+        } );
     }
 
+    if( !rules.in_loot_zones ) {
+        if( const std::optional<vpart_reference> ovp = here.veh_at( elem ).cargo() ) {
+            for( item &it : ovp->items() ) {
+                if( !keep( it ) || craft_reservation::contains_reserved( it ) ) {
+                    continue;
+                }
+                add( it, [&]() {
+                    return item_location( vehicle_cursor( ovp->vehicle(), ovp->part_index() ), &it );
+                } );
+            }
+        }
+    }
+}
+
+// carried items first, then every spot's items, then a nearby vehicle welder
+template<typename AddSpot>
+void fill_requirement_inventory_with( temp_crafting_inventory &temp_inv, Character &you,
+                                      const tripoint_bub_ms &src_loc, const AddSpot &add_spot )
+{
     bool found_welder = false;
     for( item *elem : you.inv_dump() ) {
         // temp_crafting_inventory holds references, so visit_items would still reach a
@@ -2039,50 +2122,7 @@ void fill_requirement_inventory( temp_crafting_inventory &temp_inv,
         temp_inv.add_item_loc( item_location( you, &*elem ) );
     }
     map &here = get_map();
-    for( const tripoint_bub_ms &elem : loot_spots ) {
-        // if we are searching for things to fetch, we can skip certain things.
-        // if, however they are already near the work spot, then the crafting / inventory functions will have their own method to use or discount them.
-        if( in_loot_zones ) {
-            // skip tiles in IGNORE zone and tiles on fire
-            // (to prevent taking out wood off the lit brazier)
-            // and inaccessible furniture, like filled charcoal kiln
-            if( mgr.has( zone_type_LOOT_IGNORE, here.get_abs( elem ), _fac_id( you ) ) ||
-                here.dangerous_field_at( elem ) ||
-                !here.can_put_items_ter_furn( elem ) ) {
-                continue;
-            }
-        }
-        for( item &elem2 : here.i_at( elem ) ) {
-            if( in_loot_zones ) {
-                if( elem2.made_of_from_type( phase_id::LIQUID ) ) {
-                    continue;
-                }
-
-                if( check_weight ) {
-                    // this fetch task will need to pick up an item. so check for its weight/volume before setting off.
-                    if( elem2.volume() > volume_allowed ||
-                        elem2.weight() > weight_allowed ) {
-                        continue;
-                    }
-                }
-            }
-            if( craft_reservation::contains_reserved( elem2 ) ) {
-                continue;
-            }
-            temp_inv.add_item_loc( item_location( map_cursor( elem ), &elem2 ) );
-        }
-
-        if( !in_loot_zones ) {
-            if( const std::optional<vpart_reference> ovp = here.veh_at( elem ).cargo() ) {
-                for( item &it : ovp->items() ) {
-                    if( craft_reservation::contains_reserved( it ) ) {
-                        continue;
-                    }
-                    temp_inv.add_item_loc( item_location( vehicle_cursor( ovp->vehicle(), ovp->part_index() ), &it ) );
-                }
-            }
-        }
-    }
+    add_spot( here );
     // use nearby welding rig without needing to drag it or position yourself on the right side of the vehicle.
     if( !found_welder ) {
         for( const tripoint_bub_ms &elem : here.points_in_radius( src_loc, PICKUP_RANGE - 1,
@@ -2106,12 +2146,214 @@ void fill_requirement_inventory( temp_crafting_inventory &temp_inv,
     }
 }
 
+// Which items can change what can_make_with_inventory answers for one requirement,
+// or the availability it records on it. A component line counts only items of its
+// own type (item_comp::has: has_components / has_charges by type), a quality line
+// only providers whose level reaches the line's (quality_requirement::has:
+// has_provider_quality), and check_enough_materials only re-counts component
+// types. An item's quality comes only from its own type's qualities and charged
+// qualities (quality_for_crafter, get_quality_nonrecursive) or from items inside it
+// (provider_quality_level, get_quality), so an item none of whose nodes has a type
+// that is a component type or lists a required quality adds nothing to any count,
+// and leaving it out changes no answer. Tools are not filtered: their charges can
+// come from other items (UPS, linked power), so a requirement with tool lines, or
+// with a component a tool could stand in for, takes every item, as before.
+struct requirement_relevance {
+    bool filterable = false;
+    std::vector<itype_id> types;
+    std::vector<quality_id> qualities;
+    std::unordered_map<const itype *, bool> type_memo;
+};
+
+requirement_relevance relevance_of( const requirement_data &req )
+{
+    requirement_relevance rel;
+    for( const std::vector<tool_comp> &line : req.get_tools() ) {
+        if( !line.empty() ) {
+            return rel;
+        }
+    }
+    for( const std::vector<item_comp> &line : req.get_components() ) {
+        for( const item_comp &comp : line ) {
+            const itype *type = item::find_type( comp.type );
+            if( type->tool || type->has_flag( flag_USE_UPS ) || comp.type == itype_UPS ) {
+                return rel;
+            }
+            rel.types.push_back( comp.type );
+        }
+    }
+    for( const std::vector<quality_requirement> &line : req.get_qualities() ) {
+        for( const quality_requirement &qual : line ) {
+            if( qual.level < 1 ) {
+                return rel;
+            }
+            rel.qualities.push_back( qual.type );
+        }
+    }
+    rel.filterable = true;
+    return rel;
+}
+
+bool type_matters( const itype *type, requirement_relevance &rel )
+{
+    const auto known = rel.type_memo.find( type );
+    if( known != rel.type_memo.end() ) {
+        return known->second;
+    }
+    bool matters = std::find( rel.types.begin(), rel.types.end(), type->get_id() ) != rel.types.end();
+    for( const quality_id &q : rel.qualities ) {
+        matters = matters || type->qualities.count( q ) > 0 || type->charged_qualities.count( q ) > 0;
+    }
+    rel.type_memo.emplace( type, matters );
+    return matters;
+}
+
+bool item_matters( const item &top, requirement_relevance &rel )
+{
+    if( type_matters( top.type, rel ) ) {
+        return true;
+    }
+    // every pocket in its default state holds nothing, mods included
+    if( top.get_contents().empty_with_no_mods() ) {
+        return false;
+    }
+    // all pockets, mods included: more than any walk a requirement check makes
+    for( const item *node : top.all_items_ptr() ) {
+        if( type_matters( node->type, rel ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Per scan of one multi-activity (zone_perf::requirement_scan_scope): each tile's
+// filtered items, by requirement and spot rules. Valid while no item, zone or
+// carried load changes, which the scope's owner guarantees.
+struct scan_tile_key {
+    requirement_id req;
+    const Character *who;
+    bool in_loot_zones;
+    bool check_weight;
+    int volume_allowed_ml;
+    int64_t weight_allowed_mg;
+    bool operator==( const scan_tile_key &o ) const {
+        return req == o.req && who == o.who && in_loot_zones == o.in_loot_zones &&
+               check_weight == o.check_weight && volume_allowed_ml == o.volume_allowed_ml &&
+               weight_allowed_mg == o.weight_allowed_mg;
+    }
+};
+struct scan_tile_key_hash {
+    size_t operator()( const scan_tile_key &k ) const {
+        return std::hash<requirement_id>()( k.req ) ^ ( std::hash<const void *>()( k.who ) << 1 ) ^
+               ( static_cast<size_t>( k.in_loot_zones ) << 2 ) ^ ( static_cast<size_t>( k.check_weight ) << 3 );
+    }
+};
+struct scan_tiles {
+    requirement_relevance rel;
+    std::unordered_map<tripoint_bub_ms, std::vector<item_location>> tiles;
+};
+int requirement_scan_depth = 0;
+std::unordered_map<scan_tile_key, scan_tiles, scan_tile_key_hash> requirement_scan_tiles;
+} // namespace
+
+
+void fill_requirement_inventory( temp_crafting_inventory &temp_inv,
+                                 const std::vector<tripoint_bub_ms> &loot_spots, Character &you,
+                                 const activity_id &activity_to_restore, const bool in_loot_zones,
+                                 const tripoint_bub_ms &src_loc )
+{
+    const zone_manager &mgr = zone_manager::get_manager();
+    const spot_rules rules = spot_rules_for( you, activity_to_restore, in_loot_zones );
+    fill_requirement_inventory_with( temp_inv, you, src_loc, [&]( map & here ) {
+        for( const tripoint_bub_ms &elem : loot_spots ) {
+            for_each_spot_item( here, mgr, you, elem, rules, []( const item & ) {
+                return true;
+            }, [&temp_inv]( item &, const auto & loc ) {
+                temp_inv.add_item_loc( loc() );
+            } );
+        }
+    } );
+}
+
+// Inside a scan of work sites (requirement_scan_scope) the worker's cached crafting
+// inventory was dropped just before the site check, so building it can be put
+// off: if the reachable items that can count for the construction (see
+// relevance_of) cannot build it, neither can all of them, and the requirement is
+// left marked the same. Then the site check answers without the full inventory;
+// the cache stays dropped, as it was, and the next reader builds it from the same
+// unchanged map. Only a site that can be built goes on to build the full one.
+static bool cannot_build_with_reachable( Character &you, const tripoint_bub_ms &inv_from_loc,
+        const construction &build )
+{
+    if( requirement_scan_depth == 0 ||
+        zone_perf::old_path( zone_perf::change::construction_inventory ) ) {
+        return false;
+    }
+    requirement_relevance rel = relevance_of( build.requirements.obj() );
+    if( !rel.filterable ) {
+        return false;
+    }
+    temp_crafting_inventory relevant;
+    you.form_crafting_inventory( relevant, &get_map(), inv_from_loc, PICKUP_RANGE, true,
+    [&rel]( const item & it ) {
+        return item_matters( it, rel );
+    } );
+    return !player_can_build( you, relevant, build, true );
+}
+
 bool are_requirements_nearby(
     const std::vector<tripoint_bub_ms> &loot_spots, const requirement_id &needed_things,
     Character &you, const activity_id &activity_to_restore, const bool in_loot_zones,
     const tripoint_bub_ms &src_loc )
 {
     temp_crafting_inventory temp_inv;
+    if( !zone_perf::old_path( zone_perf::change::requirement_inventory ) ) {
+        // only the items that can matter; inside a scan each tile is sorted out once
+        const zone_manager &mgr = zone_manager::get_manager();
+        const spot_rules rules = spot_rules_for( you, activity_to_restore, in_loot_zones );
+        scan_tiles single;
+        scan_tiles *cache = &single;
+        if( requirement_scan_depth > 0 ) {
+            const scan_tile_key key{ needed_things, &you, in_loot_zones, rules.check_weight,
+                                     units::to_milliliter( rules.volume_allowed ),
+                                     units::to_milligram( rules.weight_allowed ) };
+            auto found = requirement_scan_tiles.find( key );
+            if( found == requirement_scan_tiles.end() ) {
+                found = requirement_scan_tiles.emplace( key, scan_tiles{ relevance_of( needed_things.obj() ), {} } ).first;
+            }
+            cache = &found->second;
+        } else {
+            single.rel = relevance_of( needed_things.obj() );
+        }
+        if( cache->rel.filterable ) {
+            const bool keep = requirement_scan_depth > 0;
+            fill_requirement_inventory_with( temp_inv, you, src_loc, [&]( map & here ) {
+                for( const tripoint_bub_ms &elem : loot_spots ) {
+                    const auto tile = keep ? cache->tiles.find( elem ) : cache->tiles.end();
+                    if( tile != cache->tiles.end() ) {
+                        for( const item_location &loc : tile->second ) {
+                            temp_inv.add_item_loc( loc );
+                        }
+                        continue;
+                    }
+                    std::vector<item_location> kept;
+                    for_each_spot_item( here, mgr, you, elem, rules, [&]( const item & it ) {
+                        return item_matters( it, cache->rel );
+                    }, [&]( item &, const auto & loc ) {
+                        kept.push_back( loc() );
+                    } );
+                    for( const item_location &loc : kept ) {
+                        temp_inv.add_item_loc( loc );
+                    }
+                    if( keep ) {
+                        cache->tiles.emplace( elem, std::move( kept ) );
+                    }
+                }
+            } );
+            return needed_things.obj().can_make_with_inventory( &you, temp_inv, is_crafting_component, 1,
+                    craft_flags::ignore_hammerspace );
+        }
+    }
     fill_requirement_inventory( temp_inv, loot_spots, you, activity_to_restore, in_loot_zones,
                                 src_loc );
     return needed_things.obj().can_make_with_inventory( &you, temp_inv, is_crafting_component, 1,
@@ -2119,6 +2361,23 @@ bool are_requirements_nearby(
 }
 
 } //namespace multi_activity_actor
+
+zone_perf::requirement_scan_scope::requirement_scan_scope()
+{
+    ++multi_activity_actor::requirement_scan_depth;
+}
+
+zone_perf::requirement_scan_scope::~requirement_scan_scope()
+{
+    if( --multi_activity_actor::requirement_scan_depth == 0 ) {
+        multi_activity_actor::requirement_scan_tiles.clear();
+    }
+}
+
+void zone_perf::requirement_scan_scope::invalidate()
+{
+    multi_activity_actor::requirement_scan_tiles.clear();
+}
 
 //common function for deconstruction/repair
 static activity_reason_info vehicle_work_can_do( const activity_id &, Character &you,
