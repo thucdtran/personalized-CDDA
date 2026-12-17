@@ -3886,7 +3886,7 @@ bool Character::pour_into( item_location &container, item &liquid, bool ignore_s
 
     // get_remaining_capacity_for_liquid doesn't consider the current amount of liquid
     if( liquid.count_by_charges() ) {
-        amount = std::min( amount, liquid.charges );
+        amount = std::min( amount, static_cast<int>( liquid.charges ) );
     }
 
     if( !silent ) {

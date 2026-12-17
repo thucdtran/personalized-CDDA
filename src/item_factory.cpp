@@ -47,6 +47,7 @@
 #include "iuse_actor.h"
 #include "mapdata.h"
 #include "material.h"
+#include "name_perf.h"
 #include "math_parser_diag_value.h"
 #include "options.h"
 #include "output.h"
@@ -4841,6 +4842,9 @@ void Item_factory::reset()
 
 void Item_factory::clear()
 {
+    // cached pocket weights were computed from the old item types
+    item_weight_epoch::bump();
+    clear_type_tname_cache();
     m_template_groups.clear();
     armor_containers.clear();
 

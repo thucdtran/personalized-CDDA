@@ -2,15 +2,20 @@
 #include "monster.h" // IWYU pragma: associated
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "behavior.h"
 #include "bionics.h"
@@ -32,6 +37,7 @@
 #include "map_iterator.h"
 #include "map_scale_constants.h"
 #include "mapdata.h"
+#include "maptile_fwd.h"
 #include "mattack_common.h"
 #include "messages.h"
 #include "monfaction.h"
@@ -48,6 +54,7 @@
 #include "scent_map.h"
 #include "sounds.h"
 #include "string_formatter.h"
+#include "submap.h" // IWYU pragma: keep
 #include "tileray.h"
 #include "translations.h"
 #include "trap.h"
@@ -110,7 +117,96 @@ static const ter_str_id ter_t_pit( "t_pit" );
 static const ter_str_id ter_t_pit_glass( "t_pit_glass" );
 static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
 
-bool monster_perf::reference_paths = false;
+// Kill switch for A/B runs: CATA_NO_FAST_MONSTER_TURNS=1 takes the original
+// code paths everywhere monster_perf::reference_paths is checked.
+bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" ) != nullptr;
+
+namespace
+{
+constexpr int fast_count = static_cast<int>( monster_perf::fast::num );
+const std::array<const char *, fast_count> fast_names = { "tile_flags" };
+
+std::array<bool, fast_count> fast_disabled_from_env()
+{
+    std::array<bool, fast_count> off{};
+    const char *env = std::getenv( "CATA_NO_FAST_MONSTER" );
+    if( env == nullptr ) {
+        return off;
+    }
+    const std::string list = std::string( "," ) + env + ",";
+    for( int i = 0; i < fast_count; ++i ) {
+        off[i] = list.find( std::string( "," ) + fast_names[i] + "," ) != std::string::npos ||
+                 list == ",all,";
+    }
+    return off;
+}
+
+std::array<bool, fast_count> &fast_disabled()
+{
+    static std::array<bool, fast_count> off = fast_disabled_from_env();
+    return off;
+}
+} // namespace
+
+bool monster_perf::on( fast f )
+{
+    return !reference_paths && !fast_disabled()[static_cast<int>( f )];
+}
+
+void monster_perf::set( fast f, bool enabled )
+{
+    fast_disabled()[static_cast<int>( f )] = !enabled;
+}
+
+const char *monster_perf::name( fast f )
+{
+    return fast_names[static_cast<int>( f )];
+}
+
+// One map::route search asks get_path_avoid() about the same tile once per
+// neighbour that expands it (route() tests avoid before it looks at the
+// closed set), up to 8 times. The answer can't change during a search: the
+// map, the monster and the creatures don't move while route() runs, and the
+// avoid test (can_move_to, bashing, nearby creatures) reads only those and
+// draws no random numbers. So remember it per tile for the length of one
+// search. Stamped with a generation number, so nothing is cleared between
+// searches.
+static std::vector<tripoint_bub_ms> monster_route( const map &here, const monster &mon,
+        const pathfinding_target &target )
+{
+    if( monster_perf::reference_paths ) {
+        return here.route( mon, target );
+    }
+    constexpr int layer = MAPSIZE_X * MAPSIZE_Y;
+    static std::vector<uint32_t> stamp( static_cast<size_t>( layer ) * OVERMAP_LAYERS, 0 );
+    static std::vector<uint8_t> answer( static_cast<size_t>( layer ) * OVERMAP_LAYERS, 0 );
+    static uint32_t generation = 0;
+    if( ++generation == 0 ) {
+        std::fill( stamp.begin(), stamp.end(), 0 );
+        generation = 1;
+    }
+    const std::function<bool( const tripoint_bub_ms & )> avoid = mon.get_path_avoid();
+    const uint32_t gen = generation;
+    return here.route( mon.pos_bub(), target, mon.get_pathfinding_settings(),
+    [&avoid, gen]( const tripoint_bub_ms & p ) {
+        if( p.x() < 0 || p.x() >= MAPSIZE_X || p.y() < 0 || p.y() >= MAPSIZE_Y ||
+            p.z() < -OVERMAP_DEPTH || p.z() > OVERMAP_HEIGHT ) {
+            return avoid( p );
+        }
+        const size_t i = static_cast<size_t>( p.z() + OVERMAP_DEPTH ) * layer + p.y() * MAPSIZE_X + p.x();
+        if( stamp[i] != gen ) {
+            stamp[i] = gen;
+            answer[i] = avoid( p ) ? 1 : 0;
+        }
+        return answer[i] != 0;
+    } );
+}
+
+std::vector<tripoint_bub_ms> monster_perf::route_to( const monster &mon,
+        const tripoint_bub_ms &dest )
+{
+    return monster_route( get_map(), mon, pathfinding_target::point( dest ) );
+}
 
 bool monster::is_immune_field( const field_type_id &fid ) const
 {
@@ -160,51 +256,88 @@ static bool z_is_valid( int z )
 
 bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
 {
-    const std::vector<field_type_id> impassable_field_ids =
-        here->get_impassable_field_type_ids_at( p );
-
-    for( const std::pair<const int_id<field_type>, field_entry> &pair :
-         here->field_at( p ) ) {
-        const field_type_id &fid = pair.first;
-        const field_type &ft = fid.obj();
-        if( ft.block_mtypes.count( type->id ) > 0 ) {
-            return false;
+    std::vector<field_type_id> impassable_field_ids;
+    if( monster_perf::reference_paths ) {
+        impassable_field_ids = here->get_impassable_field_type_ids_at( p );
+        for( const std::pair<const int_id<field_type>, field_entry> &pair :
+             here->field_at( p ) ) {
+            const field_type_id &fid = pair.first;
+            const field_type &ft = fid.obj();
+            if( ft.block_mtypes.count( type->id ) > 0 ) {
+                return false;
+            }
+        }
+    } else {
+        // One pass over the fields instead of two, and the list of impassable
+        // fields (which allocates) only when there is one. Same answers: both
+        // loops only read, and the list is used only below.
+        bool any_impassable = false;
+        for( const std::pair<const int_id<field_type>, field_entry> &pair :
+             here->field_at( p ) ) {
+            const field_type &ft = pair.first.obj();
+            if( !ft.block_mtypes.empty() && ft.block_mtypes.count( type->id ) > 0 ) {
+                return false;
+            }
+            any_impassable = any_impassable || pair.second.get_intensity_level().move_cost < 0;
+        }
+        if( any_impassable ) {
+            impassable_field_ids = here->get_impassable_field_type_ids_at( p );
         }
     }
 
-    if( here->has_flag( ter_furn_flag::TFLAG_MON_AVOID_STRICT, p ) ) {
+    // Terrain and furniture flags of p. With the tile_flags fast path the
+    // tile's terrain and furniture are fetched once for all the tests below;
+    // map::has_flag( f, p ) is exactly "terrain has f or furniture has f",
+    // after the same bounds and submap checks.
+    const bool fetch_once = monster_perf::on( monster_perf::fast::tile_flags ) && here->inbounds( p );
+    const ter_t *tile_ter = nullptr;
+    const furn_t *tile_furn = nullptr;
+    if( fetch_once ) {
+        const const_maptile tile = std::as_const( *here ).maptile_at( p );
+        tile_ter = &tile.get_ter_t();
+        tile_furn = &tile.get_furn_t();
+    }
+    const auto tile_has = [&]( const ter_furn_flag flag ) {
+        return fetch_once ? tile_ter->has_flag( flag ) || tile_furn->has_flag( flag ) :
+               here->has_flag( flag, p );
+    };
+    const auto ter_has = [&]( const ter_furn_flag flag ) {
+        return fetch_once ? tile_ter->has_flag( flag ) : here->has_flag_ter( flag, p );
+    };
+
+    if( tile_has( ter_furn_flag::TFLAG_MON_AVOID_STRICT ) ) {
         return false;
     }
 
     if( !here->passable_skip_fields( p ) ||
-        here->has_flag( ter_furn_flag::TFLAG_CLIMBABLE, p ) ||
+        tile_has( ter_furn_flag::TFLAG_CLIMBABLE ) ||
         ( !impassable_field_ids.empty() &&
           !is_immune_fields( impassable_field_ids ) ) ) {
         if( digging() ) {
-            if( !here->has_flag( ter_furn_flag::TFLAG_BURROWABLE, p ) ) {
+            if( !tile_has( ter_furn_flag::TFLAG_BURROWABLE ) ) {
                 return false;
             }
         } else if( !( can_climb() &&
-                      here->has_flag( ter_furn_flag::TFLAG_CLIMBABLE, p ) ) ) {
+                      tile_has( ter_furn_flag::TFLAG_CLIMBABLE ) ) ) {
             return false;
         }
     }
 
     if( !here->has_vehicle_floor( p ) ) {
         if( !can_submerge() && !flies() &&
-            here->has_flag( ter_furn_flag::TFLAG_DEEP_WATER, p ) ) {
+            tile_has( ter_furn_flag::TFLAG_DEEP_WATER ) ) {
             return false;
         }
     }
 
     // digging monster can ONLY move underground?
-    if( digs() && !here->has_flag( ter_furn_flag::TFLAG_DIGGABLE, p ) &&
-        !here->has_flag( ter_furn_flag::TFLAG_BURROWABLE, p ) ) {
+    if( digs() && !tile_has( ter_furn_flag::TFLAG_DIGGABLE ) &&
+        !tile_has( ter_furn_flag::TFLAG_BURROWABLE ) ) {
         return false;
     }
     // one dimensional creatures can ONLY move in their home dimension
     if( has_flag( mon_flag_ONE_DIMENSIONAL_X ) &&
-        ( !here->has_flag( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_X, p ) ||
+        ( !tile_has( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_X ) ||
           // In the off chance a multidimensional vehicle enters a one dimensional
           // tile
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
@@ -212,14 +345,14 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
     }
 
     if( has_flag( mon_flag_ONE_DIMENSIONAL_Y ) &&
-        ( !here->has_flag( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Y, p ) ||
+        ( !tile_has( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Y ) ||
           // In the off chance a multidimensional vehicle enters a one dimensional
           // tile
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
         return false;
     }
     if( has_flag( mon_flag_ONE_DIMENSIONAL_Z ) &&
-        ( !here->has_flag( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Z, p ) ||
+        ( !tile_has( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Z ) ||
           // In the off chance a multidimensional vehicle enters a one dimensional
           // tile
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
@@ -227,8 +360,8 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
     }
 
     if( has_flag( mon_flag_AQUATIC ) &&
-        ( !( here->has_flag( ter_furn_flag::TFLAG_SWIMMABLE, p ) ||
-             here->has_flag( ter_furn_flag::TFLAG_SWIM_UNDER, p ) ) ||
+        ( !( tile_has( ter_furn_flag::TFLAG_SWIMMABLE ) ||
+             tile_has( ter_furn_flag::TFLAG_SWIM_UNDER ) ) ||
           // AQUATIC (confined to water) monster avoid vehicles, unless they are
           // already underneath one
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
@@ -240,7 +373,7 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
     }
 
     if( get_size() > creature_size::medium &&
-        here->has_flag_ter( ter_furn_flag::TFLAG_SMALL_PASSAGE, p ) ) {
+        ter_has( ter_furn_flag::TFLAG_SMALL_PASSAGE ) ) {
         return false; // if a large critter, can't move through tight passages
     }
 
@@ -1221,7 +1354,7 @@ void monster::move()
                   path.back() != local_dest ) ) {
                 // We need a new path
                 if( can_pathfind() ) {
-                    path = here.route( *this, pathfinding_target::point( local_dest ) );
+                    path = monster_route( here, *this, pathfinding_target::point( local_dest ) );
                     if( path.empty() ) {
                         increment_pathfinding_cd();
                     }
@@ -2848,7 +2981,7 @@ bool monster::will_reach( const point_bub_ms &p )
     }
 
     const std::vector<tripoint_bub_ms> path =
-        here.route( *this, pathfinding_target::point( t ) );
+        monster_route( here, *this, pathfinding_target::point( t ) );
     if( path.empty() ) {
         return false;
     }
@@ -2877,7 +3010,7 @@ int monster::turns_to_reach( const point_bub_ms &p )
     const tripoint_bub_ms t = {p, posz()};
     // HACK: This function is a(n old) temporary hack that should soon be removed
     const std::vector<tripoint_bub_ms> path =
-        here.route( *this, pathfinding_target::point( t ) );
+        monster_route( here, *this, pathfinding_target::point( t ) );
     if( path.empty() ) {
         return 999;
     }

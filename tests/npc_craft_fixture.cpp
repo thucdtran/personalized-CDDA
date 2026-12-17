@@ -24,6 +24,7 @@
 #include "point.h"
 #include "string_formatter.h"
 #include "visitable.h"
+#include "weather.h"
 
 static const faction_id faction_your_followers( "your_followers" );
 
@@ -33,6 +34,17 @@ static const itype_id itype_knife_small( "knife_small" );
 
 namespace npc_craft_fixture
 {
+
+stable_conditions::stable_conditions() : weather( weather_type_id( "clear" ) ),
+    saved_forced_temperature( get_weather().forced_temperature )
+{
+    get_weather().forced_temperature = units::from_celsius( 20 );
+}
+
+stable_conditions::~stable_conditions()
+{
+    get_weather().forced_temperature = saved_forced_temperature;
+}
 
 namespace
 {

@@ -72,31 +72,121 @@ Per phase (test binary, same data, mean of 3 runs; the machine was noisy, ±20 %
 * **Recipe removal for migrated items** scanned all recipes once per item
   migration. It now scans once.
 
+## Cached between runs (load cache)
+
+The second and later loads of the same data are faster: results that depend only
+on the game data are kept in `<config dir>/load_cache/<key>/` (never in a save).
+The key is a hash of everything the load reads: the game version, the
+executable's path, size and modification time, every file under every loaded
+data folder (core JSON, each mod in load order, the world's own mods folder,
+`data/core`, `data/raw`), the translation files' sizes and times, all global and
+world option values, and the data, config and user directory paths. Change any
+of them and the key changes; nothing old is used. The 8 most recent keys are kept.
+
+* **Verification stamp.** After a load whose verification reported no error at
+  all, the key is recorded. A later load with the same key skips verification,
+  like `--noverify`, but only when nothing changed. Item types that
+  verification creates (placeholders for camp buildings) are recreated, so the
+  loaded data is the same. Not used with `--check-mods`, or while recording
+  or replaying input (`--record`/`--replay`), because verification draws random
+  numbers and a replay must load the same way it was recorded.
+* **Camp blueprint census.** The terrain/furniture counts behind faction camp
+  blueprint requirements (about 1800 small map generations). Only results that
+  drew no random number are cached (about 1700 of 1840 with the in-repo mods);
+  the rest are random by design and recomputed every load.
+
+Turn them off with `CATA_NO_VERIFY_STAMP=1` and `CATA_NO_BLUEPRINT_CACHE=1`.
+Deleting `<config dir>/load_cache` is always safe.
+
+Measured (curses game, DDA + Magiclysm + MoM + Xedra Evolved, *New Game* to
+character creation, mean of 3 runs; this machine was slower than for the table
+above):
+
+| | before | first load (cold) | later loads (warm) |
+|---|---|---|---|
+| normal | 14.3 s | 14.2 s | 6.7 s |
+| `--noverify` | 9.6 s | 9.5 s | 6.7 s |
+
+The key costs about 0.1 s per load.
+
+## Loading in the background at the main menu
+
+While the main menu waits for input, the game data for the last-played world (the
+one the Load tab opens on) is loaded on a second thread. Load that world and the
+data is already there; pick another world, change options or mods
+first, or anything else that could change the data, and it loads as before.
+
+What the player sees and the random numbers are the same as loading in order:
+
+* The worker runs exactly the code `game::setup()` runs, from the same random state.
+  The menu draws no random numbers; if anything on the main thread draws one while
+  the result is pending, the result is thrown away. The worker still makes the
+  loading screen's random choices (title art, tip, image), and the next loading
+  screen reuses them, as the foreground load's screen would still be open.
+* The menu waits for the worker before acting on anything but cursor movement
+  (Enter, hotkeys, Escape, ...), showing "Please wait while the world data loads".
+* Nothing UI-related runs on the worker. Loading screens and input pumping are
+  skipped; any other UI (a popup or redraw) marks the result unusable. Error
+  messages and log lines are held and shown or written when the result is used.
+  The tileset (tiles builds) is loaded on the main thread then.
+* Not used for `--record`/`--replay` (the recording seeds the RNG just before
+  the load) or with `--world` (no menu).
+
+**Threads:** one extra thread, alive only while the menu is open and a load is
+running; it does what the main thread would do later. On a 4-core machine (or
+Apple Silicon) it uses one core for the length of the load (about 7 s warm,
+14 s cold here) while the main thread sleeps waiting for input.
+
+**Turning it off:** set the environment variable `CATA_NO_BG_LOAD=1` when starting
+the game, e.g. `CATA_NO_BG_LOAD=1 ./cataclysm-tiles` (macOS app:
+`open --env CATA_NO_BG_LOAD=1 -a Cataclysm` (macOS 13+), or `export CATA_NO_BG_LOAD=1` in the launcher
+script). The data is then loaded after you pick the world, exactly as before.
+`debug.log` says "Background data load used" or "... not used: <reason>" for each load.
+
+Measured (curses game, DDA + Magiclysm + MoM + Xedra, small save; *Enter to in
+game* is from pressing Enter on the Load tab until the game screen):
+
+| time on the menu before Enter | in order | background |
+|---|---|---|
+| 10 s (warm load cache) | 7.4 s | 0.8 s |
+| 3 s (warm) | 7.4 s | 4.3 s |
+| 0 s (warm) | 7.4 s | 7.3 s |
+| 20 s (no load cache) | 15.3 s | 0.8 s |
+| 5 s (no load cache) | 15.2 s | 10.0 s |
+
+Equivalence check (reproducible): `tools/perf/bg-load-equivalence.sh <binary>
+<userdir>` loads a save in order and in the background with the same `--seed`
+and compares a digest of the loaded item types, recipes, requirements, monsters,
+terrain and furniture, the random engines after the data and after the save, the
+avatar, and the full sequence of random draws. Identical with the load cache
+(496 draws) and without it (verification on the worker, 2,073,910 draws).
+
 ## `--noverify`: what it skips, and is it safe?
 
 `--noverify` (or Options → Debug → *Skip verification step during loading*)
 skips only the Verifying phase. That phase reports broken JSON as error
 pop-ups. It does not change the loaded game data, with two narrow exceptions,
-both only with broken or unusual mod data:
+both only with broken or unusual data:
 
 * A skill whose JSON names a trait that doesn't exist: verification removes the
-  bad trait from the skill's trait requirements. Without it, that skill can
-  become unusable.
-* Scenarios with `blacklist_professions: true` cache their allowed professions
-  the first time they're asked. Verification asks first (as the player). Without
-  it, the first request might come from NPC generation. In-repo, this only
-  matters for `package_bionic_professions` combined with XedraWood professions.
+  bad trait (and reports an error). Without it, that skill can become unusable.
+* Camp-building placeholder item types are created by verification; without
+  it they appear the first time something asks for them.
+
+(A third, scenario profession lists depending on whether the player or an NPC
+asked first, is fixed: the player and NPC lists are now cached separately.)
 
 Verdict: **safe for a player with a mod list that already loads without
-errors.** Run once without it after adding or updating mods, so errors still
-get reported, then use it for day-to-day loading. It saves about 4.6 s here
-(~30 % of world-load time after these fixes); more on slower machines.
+errors.** With the load cache you rarely need it: a warm load already skips
+verification, and only when nothing changed.
 
 Command line: `cataclysm-tiles --noverify` (macOS app: add the argument in a
 launcher script, or set the debug option above, which persists).
 
 ## Options that speed up loading
 
+* **Nothing to do for the load cache**: the second load of the same world and
+  mods is the fast one.
 * **Skip verification** (above).
 * **Tiles**: every tileset in use is loaded, and so is its mod-tileset data:
   main (`TILES`), distant (`USE_DISTANT_TILES` + `DISTANT_TILES`), portrait

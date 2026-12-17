@@ -5,6 +5,7 @@
 #include <optional>
 #include <vector>
 
+#include "background_load.h"
 #include "cached_options.h"
 #include "cata_assert.h"
 #include "cata_imgui.h"
@@ -39,6 +40,9 @@ ui_adaptor::ui_adaptor() : is_imgui( false ), disabling_uis_below( false ),
     is_debug_message_ui( false ),
     invalidated( false ), deferred_resize( false )
 {
+    if( background_load::on_worker() ) {
+        background_load::mark_unusable( "creating a UI" );
+    }
     ui_stack.emplace_back( *this );
 }
 
@@ -46,6 +50,9 @@ ui_adaptor::ui_adaptor( ui_adaptor::disable_uis_below ) : is_imgui( false ),
     disabling_uis_below( true ),
     is_debug_message_ui( false ), invalidated( false ), deferred_resize( false )
 {
+    if( background_load::on_worker() ) {
+        background_load::mark_unusable( "creating a UI" );
+    }
     ui_stack.emplace_back( *this );
 }
 
@@ -588,11 +595,19 @@ void invalidate( const rectangle<point> &rect, const bool reenable_uis_below )
 
 void redraw()
 {
+    if( background_load::on_worker() ) {
+        background_load::mark_unusable( "a UI redraw" );
+        return;
+    }
     ui_adaptor::redraw();
 }
 
 void redraw_invalidated()
 {
+    if( background_load::on_worker() ) {
+        background_load::mark_unusable( "a UI redraw" );
+        return;
+    }
     ui_adaptor::redraw_invalidated();
 }
 

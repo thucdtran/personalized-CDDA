@@ -1,4 +1,5 @@
 #include "rng.h"
+#include "rng_snapshot.h"
 
 #include <algorithm>
 #include <chrono>
@@ -10,14 +11,20 @@
 #include <execinfo.h>
 #endif
 
+#include "background_load.h"
 #include "calendar.h"
 #include "cata_assert.h"
 #include "cata_utility.h"
 #include "debug.h"
 #include "units.h"
 
+static rng_draw_log *rng_recording = nullptr;
+
 unsigned int rng_bits()
 {
+    if( rng_recording ) {
+        rng_recording->draws.push_back( { true, 0, 0 } );
+    }
     // Whole uint range.
     static std::uniform_int_distribution<unsigned int> rng_uint_dist;
     return rng_uint_dist( rng_get_engine() );
@@ -25,6 +32,9 @@ unsigned int rng_bits()
 
 int rng( int lo, int hi )
 {
+    if( rng_recording ) {
+        rng_recording->draws.push_back( { false, lo, hi } );
+    }
     static std::uniform_int_distribution<int> rng_int_dist;
     if( lo > hi ) {
         std::swap( lo, hi );
@@ -256,10 +266,29 @@ static void rng_trace_record( const cata_default_random_engine &eng )
     rng_trace().push_back( e );
 }
 
-cata_default_random_engine &rng_get_engine()
+static cata_default_random_engine &rng_world_engine()
 {
     // NOLINTNEXTLINE(cata-determinism)
     static cata_default_random_engine eng( rng_get_first_seed() );
+    return eng;
+}
+
+// While a background data load's result is pending, a draw on the main thread would
+// give the load different numbers than loading in order; the result is then not used.
+static void watch_background_load_draw()
+{
+    if( background_load::watching_rng() && !background_load::on_worker() ) {
+        background_load::note_main_thread_rng_draw();
+    }
+}
+
+cata_default_random_engine &rng_get_engine()
+{
+    watch_background_load_draw();
+    cata_default_random_engine &eng = rng_world_engine();
+    if( rng_recording ) {
+        ++rng_recording->engine_accesses;
+    }
     if( rng_tracing ) {
         rng_trace_record( eng );
     }
@@ -273,10 +302,49 @@ static cata_default_random_engine &rng_item_seed_engine()
     return eng;
 }
 
+rng_state_snapshot rng_snapshot_state()
+{
+    return { rng_world_engine(), rng_item_seed_engine() };
+}
+
 int rng_item_seed()
 {
+    watch_background_load_draw();
+    if( rng_recording ) {
+        ++rng_recording->item_seeds;
+    }
     static std::uniform_int_distribution<int> dist( 0, INT_MAX );
     return dist( rng_item_seed_engine() );
+}
+
+rng_engines_snapshot rng_snapshot_engines()
+{
+    return { rng_world_engine(), rng_item_seed_engine() };
+}
+
+void rng_restore_engines( const rng_engines_snapshot &s )
+{
+    rng_world_engine() = s.world;
+    rng_item_seed_engine() = s.item_seed;
+}
+
+void rng_record_draws( rng_draw_log *log )
+{
+    rng_recording = log;
+}
+
+void rng_replay_draws( const rng_draw_log &log )
+{
+    for( int i = 0; i < log.item_seeds; ++i ) {
+        ( void )rng_item_seed();
+    }
+    for( const rng_draw_log::draw &d : log.draws ) {
+        if( d.bits ) {
+            ( void )rng_bits();
+        } else {
+            ( void )rng( d.lo, d.hi );
+        }
+    }
 }
 
 static cata_default_random_engine &rng_cosmetic_engine()

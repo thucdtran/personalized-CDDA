@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -38,6 +39,7 @@
 #include "fault.h"
 #include "field_type.h"
 #include "fire_burn.h"
+#include "fire_fuel.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
@@ -64,6 +66,7 @@
 #include "martialarts.h"
 #include "math_parser_diag_value.h"
 #include "material.h"
+#include "name_perf.h"
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"
@@ -74,6 +77,7 @@
 #include "overmapbuffer.h"
 #include "pickup_fastpath.h"
 #include "pimpl.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "point.h"
 #include "proficiency.h"
@@ -90,6 +94,7 @@
 #include "text_snippets.h"
 #include "trait_group.h"
 #include "translation.h"
+#include "translation_cache.h"
 #include "translations.h"
 #include "trap.h"
 #include "units.h"
@@ -176,15 +181,17 @@ const int item::INFINITE_CHARGES = INT_MAX;
 item::item() : bday( calendar::start_of_cataclysm )
 {
     type = nullitem();
-    charges = 0;
-    contents = item_contents( type->pockets );
+    // a new item is in no container: initialising it needs no weight epoch bump
+    charges.set_untracked( 0 );
+    contents.reset_untracked( type->pockets );
     select_itype_variant();
 }
 
 item::item( const itype *type, time_point turn, int qty ) : type( type ), bday( turn ),
     uid_( generate_next_item_uid() )
 {
-    contents = item_contents( type->pockets );
+    // a new item is in no container: initialising it needs no weight epoch bump
+    contents.reset_untracked( type->pockets );
     if( type->countdown_interval > 0_seconds ) {
         countdown_point = calendar::turn + type->countdown_interval;
     }
@@ -201,12 +208,12 @@ item::item( const itype *type, time_point turn, int qty ) : type( type ), bday( 
 
     if( qty >= 0 ) {
         if( type->can_have_charges() ) {
-            charges = qty;
+            charges.set_untracked( qty );
         } else if( qty > 1 ) {
             debugmsg( "Tried to set charges for item %s that could not have them!", tname() );
         }
     } else {
-        charges = type->charges_default();
+        charges.set_untracked( type->charges_default() );
     }
 
     if( has_flag( flag_SPAWN_ACTIVE ) ) {
@@ -397,6 +404,37 @@ item::~item() = default;
 item &item::operator=( const item & ) = default;
 item &item::operator=( item && ) noexcept = default;
 
+std::uint64_t item_fire_key_epoch = 1;
+
+namespace
+{
+// What fire_fuel.h's inertness depends on, apart from the type's cached burn
+// results.
+bool same_fire_key( const item &a, const item &b )
+{
+    return a.type == b.type && ( a.get_corpse_mon() == nullptr ) == ( b.get_corpse_mon() == nullptr ) &&
+           a.is_craft() == b.is_craft() && a.made_of( phase_id::LIQUID ) == b.made_of( phase_id::LIQUID );
+}
+} // namespace
+
+item_assign_hook &item_assign_hook::operator=( const item_assign_hook &rhs ) noexcept
+{
+    // runs before item's members are assigned: *this still has its old values
+    if( !same_fire_key( static_cast<const item &>( *this ), static_cast<const item &>( rhs ) ) ) {
+        ++item_fire_key_epoch;
+    }
+    return *this;
+}
+
+item_assign_hook &item_assign_hook::operator=( item_assign_hook &&rhs ) noexcept
+{
+    // runs before item's members are moved: rhs still has its values
+    if( !same_fire_key( static_cast<const item &>( *this ), static_cast<const item &>( rhs ) ) ) {
+        ++item_fire_key_epoch;
+    }
+    return *this;
+}
+
 item item::make_corpse( const mtype_id &mt, time_point turn, const std::string &name,
                         const int upgrade_time )
 {
@@ -431,7 +469,10 @@ item &item::convert( const itype_id &new_type, Character *carrier )
 {
     // Carry over relative rot similar to crafting
     const double rel_rot = get_relative_rot();
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
     type = find_type( new_type );
+    item_weight_epoch::bump();
     set_relative_rot( rel_rot );
     requires_tags_processing = true; // new type may have "active" flags
     item temp( *this );
@@ -1106,9 +1147,39 @@ bool item::merge_charges( const item &rhs )
     return true;
 }
 
+namespace
+{
+// The item vars item::weight() reads.
+bool weight_var( const std::string &key )
+{
+    return key == "weight" || key == "integral_weight";
+}
+
+// The hot flag bits item::weight() reads.
+constexpr uint64_t weight_hot_bits =
+    static_cast<uint64_t>( hot_flag_bit::NO_DROP ) |
+    static_cast<uint64_t>( hot_flag_bit::REDUCED_WEIGHT ) |
+    static_cast<uint64_t>( hot_flag_bit::CORPSE ) |
+    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS ) |
+    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS_FAILED ) |
+    static_cast<uint64_t>( hot_flag_bit::GIBBED ) |
+    static_cast<uint64_t>( hot_flag_bit::SKINNED ) |
+    static_cast<uint64_t>( hot_flag_bit::QUARTERED );
+
+void bump_if_weight_bits_changed( uint64_t before, uint64_t after )
+{
+    if( ( before ^ after ) & weight_hot_bits ) {
+        item_weight_epoch::bump();
+    }
+}
+} // namespace
+
 void item::set_var( const std::string &key, diag_value value )
 {
     item_vars[ key ] = std::move( value );
+    if( weight_var( key ) ) {
+        item_weight_epoch::bump();
+    }
 }
 
 double item::get_var( std::string_view key, double default_value ) const
@@ -1150,6 +1221,9 @@ tripoint_abs_ms item::get_var( std::string_view key, tripoint_abs_ms default_val
 void item::remove_var( const std::string &key )
 {
     item_vars.erase( key );
+    if( weight_var( key ) ) {
+        item_weight_epoch::bump();
+    }
 }
 
 diag_value const &item::get_value( std::string_view name ) const
@@ -1178,11 +1252,15 @@ bool item::has_var( std::string_view name ) const
 void item::erase_var( const std::string &name )
 {
     item_vars.erase( name );
+    if( weight_var( name ) ) {
+        item_weight_epoch::bump();
+    }
 }
 
 void item::clear_vars()
 {
     item_vars.clear();
+    item_weight_epoch::bump();
 }
 
 bool item::is_owned_by( const Character &c, bool available_to_take ) const
@@ -1559,6 +1637,7 @@ void item::handle_pickup_ownership( Character &c )
             }
             if( !witnesses.empty() ) {
                 set_old_owner( get_owner() );
+                pocket_sum_cache::suspend no_sums;
                 witnesses[0]->witness_thievery( this );
             }
             set_owner( c );
@@ -1629,11 +1708,13 @@ void item::update_inherited_flags()
         }
     }
 
+    const uint64_t inherited_before = hot_flags_inherited;
     hot_flags_inherited = 0;
     const FlagsSetType &inherited = inherited_tags_cache;
     for( const flag_id &f : inherited ) {
         hot_flags_inherited |= hot_bit_for( f );
     }
+    bump_if_weight_bits_changed( inherited_before, hot_flags_inherited );
 
     update_prefix_suffix_flags();
 }
@@ -2146,7 +2227,8 @@ units::mass linkage_weight( const itype_id &link, int charges )
     if( !proto ) {
         proto = std::make_unique<item>( link );
     }
-    proto->charges = charges;
+    // the prototype is in no container and nothing caches it: no epoch bump
+    proto->charges.set_untracked( charges );
     return proto->weight();
 }
 } // namespace
@@ -2538,6 +2620,7 @@ int item::lift_strength() const
 void item::unset_flags()
 {
     item_tags.clear();
+    bump_if_weight_bits_changed( hot_flags_own, 0 );
     hot_flags_own = 0;
     requires_tags_processing = true;
 }
@@ -2573,7 +2656,9 @@ item &item::set_flag( const flag_id &flag )
 {
     if( flag.is_valid() ) {
         item_tags.insert( flag );
+        const uint64_t before = hot_flags_own;
         hot_flags_own |= hot_bit_for( flag );
+        bump_if_weight_bits_changed( before, hot_flags_own );
         update_prefix_suffix_flags( flag );
         requires_tags_processing = true;
     } else {
@@ -2603,7 +2688,9 @@ bool item::has_vitamin( const vitamin_id &v ) const
 item &item::unset_flag( const flag_id &flag )
 {
     item_tags.erase( flag );
+    const uint64_t before = hot_flags_own;
     hot_flags_own &= ~hot_bit_for( flag );
+    bump_if_weight_bits_changed( before, hot_flags_own );
     update_prefix_suffix_flags();
     requires_tags_processing = true;
     return *this;
@@ -3468,6 +3555,9 @@ void item::set_mtype( const mtype *const m )
         return;
     }
     corpse = m;
+    item_weight_epoch::bump();
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
 }
 
 bool item::is_book() const
@@ -4684,7 +4774,9 @@ void item::heat_up()
                  flag_COLD, flag_FROZEN, flag_SHREDDED
              } ) {
             item_tags.erase( f );
+            const uint64_t before = hot_flags_own;
             hot_flags_own &= ~hot_bit_for( f );
+            bump_if_weight_bits_changed( before, hot_flags_own );
         }
         update_prefix_suffix_flags();
         requires_tags_processing = true;
@@ -5406,9 +5498,70 @@ std::string item::nname( const itype_id &id, unsigned int quantity )
     return t->nname( quantity );
 }
 
+namespace
+{
+// item::tname( id, quantity, segments ) for segments within base_item_name,
+// remembered per type, quantity and segments.  Those segments of a freshly
+// made item print only its type's name, flag prefixes / suffixes and static
+// variables, so the name depends on nothing but the type definitions and the
+// language (tests/names_equivalence_test.cpp checks every type).  Cleared when
+// the language changes and when item types are reloaded.
+struct type_tname_key {
+    itype_id id;
+    unsigned int quantity;
+    int segs;
+    bool operator==( const type_tname_key &o ) const {
+        return id == o.id && quantity == o.quantity && segs == o.segs;
+    }
+};
+struct type_tname_key_hash {
+    size_t operator()( const type_tname_key &k ) const {
+        return std::hash<itype_id>()( k.id ) ^ ( static_cast<size_t>( k.quantity ) << 3 ) ^
+               static_cast<size_t>( k.segs );
+    }
+};
+std::mutex type_tname_mutex;
+int type_tname_language = INVALID_LANGUAGE_VERSION;
+std::unordered_map<type_tname_key, std::string, type_tname_key_hash> type_tname_cache;
+} // namespace
+
+void clear_type_tname_cache()
+{
+    std::lock_guard<std::mutex> lock( type_tname_mutex );
+    type_tname_cache.clear();
+}
+
 std::string item::tname( const itype_id &id, unsigned int quantity,
                          const tname::segment_bitset &segments )
 {
+    if( name_fastpath::enabled && ( segments | tname::base_item_name ) == tname::base_item_name ) {
+        const type_tname_key key{ id, quantity,
+                                  ( segments[tname::segments::CUSTOM_ITEM_PREFIX] ? 1 : 0 ) |
+                                  ( segments[tname::segments::TYPE] ? 2 : 0 ) |
+                                  ( segments[tname::segments::CUSTOM_ITEM_SUFFIX] ? 4 : 0 ) };
+        const int lang = detail::get_current_language_version();
+        {
+            std::lock_guard<std::mutex> lock( type_tname_mutex );
+            if( type_tname_language != lang ) {
+                type_tname_cache.clear();
+                type_tname_language = lang;
+            }
+            const auto it = type_tname_cache.find( key );
+            if( it != type_tname_cache.end() ) {
+                return it->second;
+            }
+        }
+        item item_temp( id );
+        std::string name = item_temp.tname( quantity, segments );
+        std::lock_guard<std::mutex> lock( type_tname_mutex );
+        if( type_tname_language == lang ) {
+            if( type_tname_cache.size() > 100000 ) {
+                type_tname_cache.clear();
+            }
+            type_tname_cache.emplace( key, name );
+        }
+        return name;
+    }
     item item_temp( id );
     return item_temp.tname( quantity, segments );
 }

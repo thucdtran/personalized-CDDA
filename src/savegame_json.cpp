@@ -69,6 +69,7 @@
 #include "faction.h"
 #include "field.h"
 #include "field_type.h"
+#include "fire_fuel.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
@@ -294,6 +295,7 @@ void item_pocket::deserialize( const JsonObject &data )
 {
     data.allow_omitted_members();
     data.read( "contents", contents );
+    sums_cache = contents_sums();
     int saved_type_int;
     data.read( "pocket_type", saved_type_int );
     _saved_type = static_cast<pocket_type>( saved_type_int );
@@ -3272,8 +3274,9 @@ void item::io( Archive &archive )
     }
 
     // normalize legacy saves to always have charges >= 0
-    archive.io( "charges", charges, 0 );
-    charges = std::max( charges, 0 );
+    int charges_io = charges;
+    archive.io( "charges", charges_io, 0 );
+    charges = std::max( charges_io, 0 );
 
     archive.io( "energy", energy, 0_mJ );
 
@@ -3551,6 +3554,8 @@ void item::migrate_content_item( const item &contained )
 
 void item::deserialize( const JsonObject &data )
 {
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
     data.allow_omitted_members();
     // Since deserialization is handled by the archive, don't check it here.
     // CATA_DO_NOT_CHECK_SERIALIZE
@@ -3626,6 +3631,8 @@ void item::deserialize( const JsonObject &data )
         }
     }
     update_inherited_flags();
+    // everything item::weight() reads may have changed
+    item_weight_epoch::bump();
 }
 
 void item::serialize( JsonOut &json ) const
@@ -5338,6 +5345,10 @@ void submap::store( JsonOut &jsout ) const
 void submap::load( const JsonValue &jv, const std::string &member_name, int version )
 {
     ensure_nonuniform();
+    // items and terrain may be written below (directly, not through
+    // get_items() / set_ter())
+    renew_item_stamps();
+    renew_ter_stamp();
     bool rubpow_update = version < 22;
     if( member_name == "turn_last_touched" ) {
         last_touched = time_point( jv.get_int() );

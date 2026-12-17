@@ -521,6 +521,8 @@ class crafting_ui_impl : public cataimgui::window
         // --- Caches ---
         std::map<character_id, std::map<const recipe *, availability>> guy_availability_cache;
         std::map<const recipe *, availability> *availability_cache;
+        // sort names, filter answers and component filters, kept for the whole session
+        crafting_session_caches session_caches;
         std::unique_ptr<recipe_result_info_cache> result_info;
 
         // --- Tool group expansion state ---
@@ -1197,10 +1199,10 @@ void crafting_ui_impl::draw_recipe_info_panel()
         ImGui::Separator();
 
         // Warnings (right after stats)
-        if( avail.can_craft_recipe && avail.would_use_rotten ) {
+        if( avail.can_craft_recipe && avail.would_use_rotten() ) {
             cataimgui::TextColoredParagraphNewline( c_red, _( "Will use rotten ingredients" ) );
         }
-        if( avail.can_craft_recipe && avail.would_use_favorite ) {
+        if( avail.can_craft_recipe && avail.would_use_favorite() ) {
             cataimgui::TextColoredParagraphNewline( c_red, _( "Will use favorited ingredients" ) );
         }
         if( !avail.can_craft_recipe && !avail.has_proficiencies ) {
@@ -1234,7 +1236,7 @@ void crafting_ui_impl::draw_recipe_info_panel()
             const bool npc_cant = avail.crafter.is_npc()
                                   && !recp.npc_can_craft( npc_reason )
                                   && !avail.inv_override;
-            if( !avail.can_craft_recipe && avail.apparently_craftable
+            if( !avail.can_craft_recipe && avail.apparently_craftable()
                 && !npc_cant ) {
                 cataimgui::TextColoredParagraphNewline( c_red,
                                                         _( "Cannot be crafted because the same item is needed "
@@ -2400,7 +2402,7 @@ void crafting_ui_impl::recalculate_recipes()
         if( !filterstring.empty() ) {
             std::string qry = trim( filterstring );
             recipe_subset filtered_recipes =
-                filter_recipes( *available_recipes, qry, *crafter, progress_callback );
+                session_caches.filter_memo.filter( *available_recipes, qry, *crafter, progress_callback );
             picking.insert( picking.end(), filtered_recipes.begin(), filtered_recipes.end() );
         } else {
             const std::pair<std::vector<const recipe *>, bool> result = recipes_from_cat(
@@ -2417,7 +2419,7 @@ void crafting_ui_impl::recalculate_recipes()
                                            std::move( picking ), skip_hidden, skip_sort,
                                            *crafter, camp_crafting, inventory_override,
                                            highlight_unread, unread_recipes_first,
-                                           *availability_cache, *available_recipes );
+                                           *availability_cache, *available_recipes, &session_caches );
         current = std::move( list_result.entries );
         indent_vec = std::move( list_result.indent );
         available = std::move( list_result.available );

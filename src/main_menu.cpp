@@ -15,6 +15,7 @@
 #include <locale>
 #include <map>
 #include <memory>
+#include <set>
 #include <optional>
 #include <string>
 
@@ -25,6 +26,7 @@
 #endif
 
 #include "auto_pickup.h"
+#include "background_load.h"
 #include "avatar.h"
 #include "cata_path.h"
 #include "cata_scope_helpers.h"
@@ -680,10 +682,43 @@ bool main_menu::opening_screen()
     EM_ASM( window.dispatchEvent( new Event( 'menuready' ) ); );
 #endif
 
+    // Load the last-played world's data while the player looks at the menu.  The
+    // menu waits for it before doing anything but moving the cursor, and always
+    // before returning.
+    const auto wait_for_background_load = []() {
+        if( !background_load::running() ) {
+            return;
+        }
+        {
+            static_popup popup;
+            popup.message( "%s", _( "Please wait while the world data loads…" ) );
+            // Two frames: the popup lays itself out in the first.
+            for( int frame = 0; frame < 2; ++frame ) {
+                ui_manager::redraw();
+                refresh_display();
+            }
+            background_load::wait();
+        }
+        // As before the load started.
+        world_generator->set_active_world( nullptr );
+    };
+    on_out_of_scope wait_on_return( wait_for_background_load );
+    if( !start ) {
+        background_load::start_for_last_world();
+    }
+
     while( !start ) {
         ui_manager::redraw();
         std::string action = ctxt.handle_input();
         input_event sInput = ctxt.get_raw_input();
+
+        static const std::set<std::string> cursor_only_actions = {
+            "UP", "DOWN", "LEFT", "RIGHT", "NEXT_TAB", "PREV_TAB", "PAGE_UP", "PAGE_DOWN",
+            "MOUSE_MOVE", "SCROLL_UP", "SCROLL_DOWN", "TIMEOUT"
+        };
+        if( !cursor_only_actions.count( action ) ) {
+            wait_for_background_load();
+        }
 
         // check automatic menu shortcuts
         bool match = false;
@@ -1090,14 +1125,26 @@ bool main_menu::load_game( std::string const &worldname, save_t const &savegame 
     world_generator->save_last_world_info();
     world_generator->set_active_world( world );
 
+    using clock = std::chrono::steady_clock;
+    const clock::time_point setup_start = clock::now();
     try {
         g->setup();
     } catch( const std::exception &err ) {
         debugmsg( "Error: %s", err.what() );
         return false;
     }
+    const clock::time_point save_start = clock::now();
+    background_load::write_load_digest( "data loaded" );
 
-    if( g->load( savegame ) ) {
+    const bool loaded = g->load( savegame );
+    if( loaded ) {
+        background_load::write_load_digest( "save loaded" );
+    }
+    DebugLog( D_INFO, D_MAIN ) << "Load phase timings: world load: game data (setup) " <<
+                               std::chrono::duration_cast<std::chrono::milliseconds>( save_start - setup_start ).count() <<
+                               " ms, save " << std::chrono::duration_cast<std::chrono::milliseconds>( clock::now() -
+                                       save_start ).count() << " ms";
+    if( loaded ) {
         cleanup.cancel();
         return true;
     }

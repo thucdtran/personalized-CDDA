@@ -3,9 +3,13 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Cached pocket weights (exact, with invalidation), why and numbers: [ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md).
+Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
+macOS release builds use -O3, not upstream's -Os (10-23% faster turns on Apple silicon): [MAC_OPTLEVEL.md](MAC_OPTLEVEL.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
 Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).
+Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (kill switches `CATA_NO_FIRE_FUEL_SUMMARY=1`, `CATA_NO_FLAT_FIELDS=1`; checks `CATA_FIRE_FUEL_VERIFY=1`, `CATA_FLAT_FIELDS_VERIFY=1`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how
@@ -353,7 +357,51 @@ its own equivalence tests):
   Sharing them across NPCs or turns needs a map-wide item generation counter. Items change in
   place through references (charges, contents, rot) without any map call, so a counter that
   catches every change is an audit of its own.
-- Fetch planning (`fetch_required_activity_actor`, see the benchmark branch): not looked at here.
+- Fetch planning: see below.
+
+**Fetch planning** (`fetch_required_activity_actor::requirements_map`, an NPC planning to fetch
+a missing tool from a loot zone; `perf_npc_craft_probes` and `perf_npc_craft_fetch` in
+`tests/perf_npc_crafting_test.cpp` on branch `claude/perf-benchmark`).
+
+The benchmark had it 5.3 → 7.2 ms per plan at 20k items between the fork base (`6d6f18f3`) and
+the perf branch. Rebuilt the base with the benchmark's test adaptations and measured both on one
+machine, alternating, nothing else running: no regression.
+
+| build | plan, 5k items | plan, 20k items | 8 NPCs fetching, 20k, ms per turn (mean / max) |
+|---|---|---|---|
+| fork base `6d6f18f3` | 1.74 ms | 6.51 ms | 6.01 / 77 |
+| this branch, switch off | 1.75 ms | 6.35 ms | 6.20 / 80 |
+| this branch, switch on | 1.06 ms | 3.92 ms | 4.17 / 53 |
+
+(4 runs for the plan, 3 for the per-turn scene. Nothing on this path changed between the base
+and this branch before this change: `requirements_map`, `fetchable_items_at` and
+`fill_requirement_inventory` are as upstream. The run-to-run spread of the plan is ±10% here, so
+5.3 → 7.2 looks like noise between runs.)
+
+Change, same switch: the plan tallies, per loot tile, how much of each wanted type the tile
+holds, in a `std::map` summed over the tile's items, so only which items are counted matters, not
+their order. It now walks the same items `fetchable_items_at` returns (top-level items not holding
+a reserved provider, then the non-liquid items in their CONTAINER pockets) directly, without an
+`item_location` (a heap allocation) for each, and skips `item::has_quality` where it is provably
+false: every pocket empty (`empty_with_no_mods`; every item has MOD, CORPSE and MIGRATION pockets,
+so "no pockets" is never true) and the type lists the quality neither plain nor charged.
+
+Equivalence (`[npc_craft_cache]`): `fetch_plan_matches_original` compares the plan and
+`last_plan` for seven requirement sets (the cudgel's tools, CUT + HAMMER, three CUT, a saw nobody
+has, components, a charged tool, a mix) over a loot zone with tools inside backpacks and bottles
+of water, and a hammer next to the work spot; `npc_fetch_and_craft_matches_original` runs two NPCs
+fetching a knife and crafting for 100 game turns, switch off and on, with the
+`determinism_test` harness (warm-up run, sounds, scent and weather reset, reseeded after the
+scene is built): same NPC states every 20 turns, pile, messages and next random number. Without
+that harness two runs with the switch off already differ (state carried between scenes).
+
+What is left of a plan at 20k: `are_requirements_nearby` (a crafting inventory over the work spot
+and the whole loot zone, then `can_make_with_inventory`, about 40%), the per-item tally (about
+30%, most of it `has_quality` walks of items that hold something), and the work-spot inventory.
+Filtering items that cannot meet any line out of those inventories would need a proof that
+`can_make_with_inventory` cannot use them (charges, UPS power, pseudo tools); not done.
+`requirements_map` runs twice per dispatch (`multi_activity_locations`, then `fetch_activity`);
+reusing the first plan needs a proof that nothing between the two changes what it reads.
 
 ### Zone sorting in a large base (`tests/perf_zones_test.cpp`)
 
@@ -499,3 +547,83 @@ counters (`-fprofile-update=prefer-atomic`).
 - **Linux clang** needs the profiling runtime (`libclang-rt-NN-dev`), `lld` and `llvm-ar`. The script test-links with the instrumentation and LTO flags before building, so a missing piece fails in seconds.
 - **gcc warnings:** the gcc optimized build prints many `Missing counts for called function` warnings. These are functions the training never ran (`-fprofile-partial-training` keeps them at normal optimization), and gcc has no switch to turn the warning off. So that one build runs without `-Werror` (`RELEASE_FLAGS=-Wno-error`).
 - **Re-running:** the instrumented build is incremental. Training and the optimized build always start fresh, because a new profile changes every object.
+
+### NPC crafting next to a stockpile (`tests/perf_npc_crafting_test.cpp`)
+
+```bash
+./tests/cata_test "[npc_craft]"
+```
+
+```bash
+CATA_PERF_NPC_NS=20000 CATA_PERF_NPC_KS=8 CATA_PERF_NPC_HUNGRY=1 ./tests/cata_test "perf_npc_craft_turns"
+```
+
+K follower NPCs (default 0, 1, 2, 4, 8) each craft through the zone multi-activity next to an
+N-item stockpile (default 1k, 5k, 20k). Each line gives ms per game turn.
+
+| test | what it times |
+|---|---|
+| `perf_npc_craft_turns` | tools in the pile |
+| `perf_npc_craft_fetch` | knives in a loot zone 12 tiles away: plan, walk, fetch, craft |
+| `perf_craft_with_helpers` | the avatar crafting with K helpers |
+| `perf_npc_craft_probes` | single calls: `multi_activity_can_do`, NPC crafting inventory, `requirements_map` |
+| `perf_craft_start_and_batch` (`[crafting]`) | the avatar's `make_craft` and the batch-time figures |
+
+Settings:
+- `CATA_PERF_NPC_HUNGRY=1` leaves the NPCs' stomachs empty. A hungry NPC re-scans every item
+  within 6 tiles for food, which costs far more than the crafting.
+- `CATA_PERF_NPC_TURNS` sets how many turns are timed.
+- `CATA_PERF_NPC_DEBUG=1` prints what each NPC is doing.
+
+Before/after numbers against the fork base and the remaining breakdown:
+[BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). The scripts that produced them are in
+[benchmark/](benchmark/), and `bucket_profile.py` groups a folded profile into buckets.
+
+## 8. Guard against slowdowns: `bench.sh`
+
+One command builds two commits and compares them on fixed scenes:
+
+```bash
+tools/perf/bench.sh --base 825a9cf7 --head f9ebf895 --reps 3 --set turns,menus,load \
+    --md bench.md --json bench.json
+```
+
+- `--base` and `--head` take commits. Each is built in its own cached git worktree under
+  `~/.cache/cata-bench` (or `--cache DIR`), with the same flags: `RELEASE=1 TILES=0 BACKTRACE=1
+  LOCALIZE=0 CCACHE=1 TESTS=1 RUNTESTS=0` plus frame pointers. `--head` can also be a directory
+  holding a checkout, which is built in place. Without `--head`, this checkout is the head.
+- Worktrees are reused across runs. When a worktree's commit changes, its objects are wiped,
+  because the `.d` files list only the precompiled header.
+- The scenes come from this checkout. `tests/perf_bench_test.cpp` and
+  `tests/perf_bench_compat.h` are copied into both trees, so an old commit runs the same scenes
+  as the new one. To keep the bench file compiling on old commits, use only long-standing game
+  APIs in it, and add a shim to the compat header when one is missing.
+- Other `*_test.cpp` files are left out of the cached worktrees to shorten builds.
+- Runs interleave base, head, base, head (3 reps by default), then a markdown table is printed:
+  scene, base, head, change, spread. The spread is the larger half-range of the two sides. A row is marked
+  REGRESSION when head is slower by more than twice the spread and by more than 3%. `--json`
+  writes one dataset per scene (id, label, unit, base, head, plus the runs).
+- Per-turn scenes also report their turn-time tail: p50, p95, p99, max, and the number of turns
+  slower than twice the median. These appear in a second table. A scene is marked TAIL
+  REGRESSION when head's p99 or max is worse than base's by more than twice that metric's spread
+  and by more than 5%.
+- `--set` picks scene groups, and `--only id1,id2` picks single scenes.
+  - **turns:** burning city; city with 200 monsters; fight; quiet town; 8 hours of waiting
+    (wall time and ms per turn); pulping 200 corpses (wall time and turns); hungry NPCs at a
+    20k stockpile.
+  - **menus:** crafting menu open, tab and filter keypress; AIM tile, 's' sort and 9 tiles at
+    16k; examine; pickup menu at 16k identical and distinct.
+  - **load:** game data load (the whole `cata_test` start-up), and reloading the bubble from a
+    saved world.
+- `--build-only` just builds.
+
+Run a scene by hand: `CATA_BENCH_ONLY=pulp_200_wall ./tests/cata_test bench_turns`. Each
+result is one `BENCH|id|value|unit|label` line.
+
+**Linux:** needs git, make, g++ or clang++, python3, and optionally ccache. A first run builds
+two trees: about 40 minutes each on 4 cores, much less with a warm ccache.
+
+**macOS:** the TILES=0 (curses) build works with Apple clang. Install the Xcode command line
+tools, plus `brew install ccache` (optional), then run the same command. The script uses only
+bash 3.2 features and no GNU-only options. It leaves out `-mno-omit-leaf-frame-pointer` on
+macOS. Close other apps while it runs.

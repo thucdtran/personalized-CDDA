@@ -35,6 +35,7 @@
 #include "item_search.h"
 #include "item_stack.h"
 #include "item_tname.h"
+#include "name_perf.h"
 #include "itype.h"
 #include "json.h"
 #include "line.h"
@@ -120,6 +121,8 @@ item_name_t &get_cached_name( item const *it )
 {
     auto iter = item_name_cache.find( it );
     if( iter == item_name_cache.end() ) {
+        // both names have their colour tags stripped
+        tname_colors_stripped stripped;
         return item_name_cache
                .emplace( it, item_name_t{ remove_color_tags( it->tname( 1, tname::tname_sort_key ) ),
                                           remove_color_tags( it->tname( 1, tname::unprefixed_tname, true ) ),
@@ -5295,7 +5298,7 @@ bool pickup_selector::wield( int &count )
     if( count == 0 ) {
         count = INT_MAX;
     }
-    int charges = std::min( it->charges, count );
+    int charges = std::min( static_cast<int>( it->charges ), count );
 
     if( u.can_wield( *it ).success() ) {
         remove_from_to_use( it );

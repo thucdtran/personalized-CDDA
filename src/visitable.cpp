@@ -1481,7 +1481,7 @@ int temp_crafting_inventory::charges_of( const itype_id &what, int limit,
         }
         if( e.count_by_charges() )
         {
-            local_qty = sum_no_wrap( local_qty, e.charges );
+            local_qty = sum_no_wrap( local_qty, static_cast<int>( e.charges ) );
         } else
         {
             local_qty = sum_no_wrap( local_qty, e.ammo_remaining_linked( here, nullptr ) );

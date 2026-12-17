@@ -13,6 +13,7 @@
 #include "activity_type.h"
 #include "cached_options.h" // IWYU pragma: keep
 #include "calendar.h"
+#include "cata_scope_helpers.h"
 #include "character.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
@@ -36,6 +37,7 @@
 #include "point.h"
 #include "rng.h"
 #include "safemode_ui.h"
+#include "sound_fire_memo.h"
 #include "string_formatter.h"
 #include "translations.h"
 #include "trap.h"
@@ -471,6 +473,16 @@ static int get_signal_for_hordes( const centroid &centr )
     return 0;
 }
 
+sounds::fire_memo *sounds::active_fire_memo = nullptr;
+
+static bool fire_memo_from_env()
+{
+    const char *v = std::getenv( "CATA_SOUND_FIRE_MEMO" );
+    return v == nullptr || v[0] != '0';
+}
+
+bool sounds::fire_memo_enabled = fire_memo_from_env();
+
 void sounds::process_sounds()
 {
     map &here = get_map();
@@ -494,6 +506,12 @@ void sounds::process_sounds()
             overmap_buffer.signal_hordes( target, sig_power );
         }
         // Alert all monsters (that can hear) to the sound.
+        // The fire check in hear_sound depends only on the source; share it across listeners.
+        sounds::fire_memo memo;
+        sounds::active_fire_memo = sounds::fire_memo_enabled ? &memo : nullptr;
+        const on_out_of_scope clear_memo( []() {
+            sounds::active_fire_memo = nullptr;
+        } );
         for( monster &critter : g->all_monsters() ) {
             // TODO: Generalize this to Creature::hear_sound
             const int dist = sound_distance( source, critter.pos_bub() );

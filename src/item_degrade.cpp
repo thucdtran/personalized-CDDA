@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -36,6 +37,7 @@
 #include "fault.h"
 #include "fire.h"
 #include "fire_burn.h"
+#include "fire_fuel.h"
 #include "flag.h"
 #include "flexbuffer_json.h"
 #include "game.h"
@@ -874,7 +876,7 @@ bool item::mod_damage( int qty, const Character *holder )
         return false;
     }
     if( count_by_charges() ) {
-        charges -= std::min( type->stack_size * qty / itype::damage_scale, charges );
+        charges -= std::min( type->stack_size * qty / itype::damage_scale, static_cast<int>( charges ) );
         return charges == 0; // return destroy = true if no charges
     } else {
         const int dmg_before = damage_;
@@ -1237,10 +1239,18 @@ namespace fire_fast_paths
 bool enabled = true;
 } // namespace fire_fast_paths
 
+namespace
+{
+// item_fire_inert()'s per-type part: 1 inert, 2 not inert (0 not known yet).
+std::unordered_map<const itype *, uint8_t> fire_inert_types;
+} // namespace
+
 void clear_burn_simulation_cache()
 {
     burn_simulation_cache.clear();
     clear_burn_front();
+    fire_inert_types.clear();
+    ++item_fire_key_epoch;
 }
 
 void set_burn_simulation_cache_enabled( const bool enabled )
@@ -1248,6 +1258,44 @@ void set_burn_simulation_cache_enabled( const bool enabled )
     burn_simulation_cache_enabled = enabled;
     burn_simulation_cache.clear();
     clear_burn_front();
+    fire_inert_types.clear();
+    ++item_fire_key_epoch;
+}
+
+namespace fire_fuel_summary
+{
+bool enabled = std::getenv( "CATA_NO_FIRE_FUEL_SUMMARY" ) == nullptr;
+bool verify = std::getenv( "CATA_FIRE_FUEL_VERIFY" ) != nullptr;
+counters stats;
+} // namespace fire_fuel_summary
+
+bool item_fire_inert( const item &it )
+{
+    // burn_cacheable()'s per-item conditions, plus not liquid at all (a type
+    // whose phase is not liquid can't melt into one, see set_temp_flags())
+    if( it.get_corpse_mon() != nullptr || it.is_craft() || it.made_of( phase_id::LIQUID ) ) {
+        return false;
+    }
+    const itype *const t = it.type;
+    uint8_t &state = fire_inert_types[t];
+    if( state != 0 ) {
+        return state == 1;
+    }
+    bool inert = burn_simulation_cache_enabled && !it.will_explode_in_fire() &&
+                 !t->count_by_charges() && t->phase != phase_id::LIQUID;
+    for( int intensity = 1; inert && intensity <= 3; ++intensity ) {
+        // the same entry item::burn_amount() reads for this type
+        burn_simulation &c = burn_simulation_entry( t )[intensity];
+        if( !c.known ) {
+            // fills the entry exactly as the fire's first burn_amount() would
+            // (for these items: no random numbers, a pure function of the type)
+            fire_data probe( intensity, false );
+            it.simulate_burn( probe );
+        }
+        inert = c.known && c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f;
+    }
+    state = inert ? 1 : 2;
+    return inert;
 }
 
 fire_item_burn burn_item_in_fire( item &fuel, fire_data &frd )
@@ -1390,6 +1438,7 @@ bool item::apply_burn( const float burn_added )
         if( active && mt != nullptr && burnt + burn_added > mt->hp &&
             !mt->burn_into.is_null() && mt->burn_into.is_valid() ) {
             corpse = &get_mtype()->burn_into.obj();
+            item_weight_epoch::bump();
             // Delay rezing
             set_age( 0_turns );
             burnt = 0;

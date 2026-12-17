@@ -1,0 +1,874 @@
+// Scenes for tools/perf/bench.sh: one number per scene, in a fixed format, so
+// two builds of different commits can be compared. Hidden ("[.]"):
+//   ./tests/cata_test "bench_turns"   game turns: burning city, quiet town,
+//                                     8 hours of waiting, pulping 200 corpses,
+//                                     hungry NPCs at a 20k stockpile, city and
+//                                     fight turns
+//   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k
+//   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
+//   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
+// CATA_BENCH_ONLY=id1,id2 runs only those scenes (ids as printed).
+//
+// Each result is one line:  BENCH|<id>|<value>|<unit>|<label>
+// Per-turn scenes add the turn-time tail as <id>.p50, .p95, .p99, .max (ms)
+// and <id>.spikes (turns slower than twice the median).
+//
+// This file has to compile against older commits too: bench.sh copies it and
+// perf_bench_compat.h into the base tree. Use only long-standing game APIs here
+// (no kill switches or helpers that the perf work added), and keep each scene's
+// setup in this file.
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <memory>
+#include <numeric>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "activity_actor_definitions.h"
+#include "advanced_inv.h"
+#include "advanced_inv_area.h"
+#include "advanced_inv_pane.h"
+#include "avatar.h"
+#include "calendar.h"
+#include "cata_catch.h"
+#include "character.h"
+#include "coordinates.h"
+#include "crafting_gui.h"
+#include "crafting_gui_helpers.h"
+#include "creature_tracker.h"
+#include "faction.h"
+#include "field.h"
+#include "game.h"
+#include "inventory_ui.h"
+#include "item.h"
+#include "item_location.h"
+#include "map.h"
+#include "map_helpers.h"
+#include "map_helpers_tests.h"
+#include "mapbuffer.h"
+#include "monster.h"
+#include "npc.h"
+#include "options_helpers.h"
+#include "overmapbuffer.h"
+#include "perf_bench_compat.h"
+#include "player_activity.h"
+#include "player_helpers.h"
+#include "point.h"
+#include "pocket_type.h"
+#include "recipe.h"
+#include "recipe_dictionary.h"
+#include "rng.h"
+#include "scent_map.h"
+#include "skill.h"
+#include "temp_crafting_inventory.h"
+#include "type_id.h"
+#include "weather.h"
+
+static const faction_id faction_your_followers( "your_followers" );
+
+static const field_type_str_id field_fd_dust( "fd_dust" );
+static const field_type_str_id field_fd_fire( "fd_fire" );
+
+static const itype_id itype_2x4( "2x4" );
+static const itype_id itype_backpack( "backpack" );
+static const itype_id itype_bottle_plastic( "bottle_plastic" );
+static const itype_id itype_can_beans( "can_beans" );
+static const itype_id itype_crowbar( "crowbar" );
+static const itype_id itype_debug_backpack( "debug_backpack" );
+static const itype_id itype_glass_shard( "glass_shard" );
+static const itype_id itype_hammer_sledge( "hammer_sledge" );
+static const itype_id itype_jeans( "jeans" );
+static const itype_id itype_knife_hunting( "knife_hunting" );
+static const itype_id itype_rock( "rock" );
+static const itype_id itype_scrap( "scrap" );
+static const itype_id itype_seasoning_salt( "seasoning_salt" );
+static const itype_id itype_socks( "socks" );
+static const itype_id itype_tshirt( "tshirt" );
+static const itype_id itype_welding_rod_steel( "welding_rod_steel" );
+
+static const oter_str_id oter_field( "field" );
+static const oter_str_id oter_open_air( "open_air" );
+static const oter_str_id oter_solid_earth( "solid_earth" );
+
+static const recipe_id recipe_cudgel( "cudgel" );
+
+static const skill_id skill_fabrication( "fabrication" );
+static const skill_id skill_melee( "melee" );
+static const skill_id skill_survival( "survival" );
+
+static const ter_str_id ter_t_brick_wall( "t_brick_wall" );
+static const ter_str_id ter_t_door_c( "t_door_c" );
+static const ter_str_id ter_t_door_o( "t_door_o" );
+static const ter_str_id ter_t_flat_roof( "t_flat_roof" );
+static const ter_str_id ter_t_floor( "t_floor" );
+static const ter_str_id ter_t_pavement( "t_pavement" );
+static const ter_str_id ter_t_window_empty( "t_window_empty" );
+
+namespace
+{
+
+using bench_clock = std::chrono::steady_clock;
+
+double ms_since( bench_clock::time_point t0 )
+{
+    return std::chrono::duration<double, std::milli>( bench_clock::now() - t0 ).count();
+}
+
+double median( std::vector<double> v )
+{
+    if( v.empty() ) {
+        return 0.0;
+    }
+    std::sort( v.begin(), v.end() );
+    return v[v.size() / 2];
+}
+
+double mean( const std::vector<double> &v )
+{
+    return v.empty() ? 0.0 : std::accumulate( v.begin(), v.end(), 0.0 ) / v.size();
+}
+
+bool wanted( const char *id )
+{
+    const char *only = std::getenv( "CATA_BENCH_ONLY" );
+    if( only == nullptr || *only == '\0' ) {
+        return true;
+    }
+    std::stringstream ss( only );
+    std::string tok;
+    while( std::getline( ss, tok, ',' ) ) {
+        if( tok == id ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void report( const char *id, double value, const char *unit, const std::string &label )
+{
+    printf( "BENCH|%s|%.4f|%s|%s\n", id, value, unit, label.c_str() );
+    fflush( stdout );
+}
+
+double percentile( std::vector<double> v, double q )
+{
+    if( v.empty() ) {
+        return 0.0;
+    }
+    std::sort( v.begin(), v.end() );
+    const size_t i = std::min( v.size() - 1, static_cast<size_t>( q * ( v.size() - 1 ) + 0.5 ) );
+    return v[i];
+}
+
+// the tail of a per-turn scene: p50, p95, p99, max, and how many turns took
+// more than twice the median
+void report_tail( const char *id, const std::vector<double> &ms, const std::string &label )
+{
+    const double p50 = percentile( ms, 0.50 );
+    int spikes = 0;
+    for( const double t : ms ) {
+        spikes += t > 2.0 * p50 ? 1 : 0;
+    }
+    const std::string base( id );
+    report( ( base + ".p50" ).c_str(), p50, "ms per turn", label + ": p50" );
+    report( ( base + ".p95" ).c_str(), percentile( ms, 0.95 ), "ms per turn", label + ": p95" );
+    report( ( base + ".p99" ).c_str(), percentile( ms, 0.99 ), "ms per turn", label + ": p99" );
+    report( ( base + ".max" ).c_str(), ms.empty() ? 0.0 : *std::max_element( ms.begin(), ms.end() ),
+            "ms per turn", label + ": max" );
+    report( ( base + ".spikes" ).c_str(), spikes, "turns",
+            label + ": turns over 2x median, of " + std::to_string( ms.size() ) );
+}
+
+// Calls fn until min_ms have passed (at least once, at most max_calls); the
+// median of the calls.
+double time_op( const std::function<void()> &fn, double min_ms = 200.0, int max_calls = 50 )
+{
+    std::vector<double> ms;
+    const bench_clock::time_point begin = bench_clock::now();
+    do {
+        const bench_clock::time_point t0 = bench_clock::now();
+        fn();
+        ms.push_back( ms_since( t0 ) );
+    } while( ms_since( begin ) < min_ms && static_cast<int>( ms.size() ) < max_calls );
+    return median( ms );
+}
+
+// ---------------------------------------------------------------------------
+// scene setup
+
+void plain_scene( const tripoint_bub_ms &where = tripoint_bub_ms( 60, 60, 0 ) )
+{
+    bench_compat::ensure_gamemode();
+    clear_avatar();
+    clear_map_without_vision();
+    clear_vehicles();
+    set_time_to_day();
+    g->place_player( where );
+    clear_creatures();
+    clear_npcs();
+    g->set_safe_mode( SAFE_MODE_OFF );
+    get_map().build_map_cache( 0, true );
+}
+
+// houses x houses brick houses on a street grid around the avatar (the scene of
+// tests/perf_fields_city_test.cpp). burning: fuel and fire in every house, burning
+// debris and dust on the streets. Not burning: the same town, untouched.
+void build_town( int houses, bool burning )
+{
+    bench_compat::ensure_gamemode();
+    clear_avatar();
+    clear_map_without_vision( -2, 3 );
+    map &here = get_map();
+    for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+        clear_fields( z );
+    }
+    clear_vehicles();
+    set_time_to_day();
+    g->place_player( tripoint_bub_ms( 60, 60, 0 ) );
+    clear_creatures();
+    clear_npcs();
+    g->set_safe_mode( SAFE_MODE_OFF );
+    get_scent().reset();
+    calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+    {
+        // the same overmap terrain under the bubble every time (wind depends on it)
+        const tripoint_abs_omt omt0 = project_to<coords::omt>( here.get_abs_sub() );
+        for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+            for( int dx = -1; dx <= MAPSIZE / 2 + 1; ++dx ) {
+                for( int dy = -1; dy <= MAPSIZE / 2 + 1; ++dy ) {
+                    overmap_buffer.ter_set( tripoint_abs_omt( omt0.x() + dx, omt0.y() + dy, z ),
+                                            ( z == 0 ? oter_field : ( z > 0 ? oter_open_air : oter_solid_earth ) ).id() );
+                }
+            }
+        }
+    }
+    weather_manager &weather = get_weather();
+    weather.windspeed = 0;
+    weather.winddirection = 100;
+
+    const tripoint_bub_ms avatar_pos = get_avatar().pos_bub();
+    const auto near_avatar = [&]( const tripoint_bub_ms & p ) {
+        return std::abs( p.x() - avatar_pos.x() ) <= 2 && std::abs( p.y() - avatar_pos.y() ) <= 2 &&
+               p.z() == avatar_pos.z();
+    };
+    const int pitch = 12;
+    const int origin = ( MAPSIZE_X - houses * pitch ) / 2;
+    for( int x = origin - 2; x < origin + houses * pitch; ++x ) {
+        for( int y = origin - 2; y < origin + houses * pitch; ++y ) {
+            const tripoint_bub_ms p( x, y, 0 );
+            if( here.inbounds( p ) ) {
+                here.ter_set( p, ter_t_pavement );
+            }
+        }
+    }
+    int n = 0;
+    for( int hx = 0; hx < houses; ++hx ) {
+        for( int hy = 0; hy < houses; ++hy ) {
+            const int x0 = origin + hx * pitch;
+            const int y0 = origin + hy * pitch;
+            for( int dx = 0; dx < 10; ++dx ) {
+                for( int dy = 0; dy < 10; ++dy ) {
+                    const tripoint_bub_ms p( x0 + dx, y0 + dy, 0 );
+                    const bool edge = dx == 0 || dy == 0 || dx == 9 || dy == 9;
+                    here.ter_set( p + tripoint::above, ter_t_flat_roof );
+                    if( edge ) {
+                        ter_str_id t = ter_t_brick_wall;
+                        if( ( dy == 0 || dy == 9 ) && ( dx == 3 || dx == 6 ) ) {
+                            t = ter_t_window_empty;
+                        } else if( dx == 0 && dy == 5 ) {
+                            t = ter_t_door_o;
+                        }
+                        here.ter_set( p, t );
+                        continue;
+                    }
+                    here.ter_set( p, ter_t_floor );
+                    if( near_avatar( p ) ) {
+                        continue;
+                    }
+                    here.add_item( p, item( itype_2x4 ) );
+                    here.add_item( p, item( itype_2x4 ) );
+                    if( burning ) {
+                        here.add_field( p, field_fd_fire, 1 + ( dx * 7 + dy + n ) % 3 );
+                    }
+                }
+            }
+            ++n;
+        }
+    }
+    if( burning ) {
+        for( int x = origin - 2; x < origin + houses * pitch; ++x ) {
+            for( int y = origin - 2; y < origin + houses * pitch; ++y ) {
+                const tripoint_bub_ms p( x, y, 0 );
+                if( !here.inbounds( p ) || here.ter( p ) != ter_t_pavement || near_avatar( p ) ) {
+                    continue;
+                }
+                const int h = ( x * 31 + y * 17 ) % 12;
+                if( h < 3 ) {
+                    here.add_item( p, item( itype_2x4 ) );
+                    here.add_field( p, field_fd_fire, 1 + h % 2 );
+                } else if( h < 7 ) {
+                    here.add_field( p, field_fd_dust, h == 6 ? 2 : 1 );
+                }
+            }
+        }
+    }
+    here.build_map_cache( 0, true );
+}
+
+// n monsters on street tiles without fields, spread by a fixed hash (as
+// tests/perf_parallel_neutral_test.cpp populate_city)
+int populate( int n )
+{
+    map &here = get_map();
+    const tripoint_bub_ms u = get_avatar().pos_bub();
+    const tripoint_bub_ms door( 3, 3, 0 );
+    const std::vector<std::string> kinds = { "mon_zombie", "mon_zombie", "mon_dog", "mon_zombie_fat" };
+    int placed = 0;
+    for( int pass = 0; pass < 4 && placed < n; ++pass ) {
+        for( int x = 2; x < MAPSIZE_X - 2 && placed < n; ++x ) {
+            for( int y = 2; y < MAPSIZE_Y - 2 && placed < n; ++y ) {
+                if( ( x * 37 + y * 101 + pass * 13 ) % 23 != 0 ) {
+                    continue;
+                }
+                const tripoint_bub_ms p( x, y, 0 );
+                if( ( std::abs( x - u.x() ) < 6 && std::abs( y - u.y() ) < 6 ) ||
+                    ( std::abs( x - door.x() ) < 3 && std::abs( y - door.y() ) < 3 ) ) {
+                    continue;
+                }
+                if( !here.passable( p ) || here.field_at( p ).field_count() > 0 ||
+                    get_creature_tracker().creature_at<Creature>( p, true ) ) {
+                    continue;
+                }
+                spawn_test_monster( kinds[placed % kinds.size()], p );
+                ++placed;
+            }
+        }
+    }
+    return placed;
+}
+
+// a closed brick room with a roof around the avatar: the town's monsters can't
+// see or reach them, so waiting is not interrupted
+void wall_in_avatar()
+{
+    map &here = get_map();
+    const tripoint_bub_ms c = get_avatar().pos_bub();
+    for( const tripoint_bub_ms &p : here.points_in_radius( c, 2 ) ) {
+        here.ter_set( p + tripoint::above, ter_t_flat_roof );
+        if( std::max( std::abs( p.x() - c.x() ), std::abs( p.y() - c.y() ) ) == 2 ) {
+            here.ter_set( p, ter_t_brick_wall );
+        } else {
+            here.ter_set( p, ter_t_floor );
+            here.i_clear( p );
+            here.clear_fields( p );
+        }
+    }
+    here.build_map_cache( 0, true );
+}
+
+void keep_avatar_alive()
+{
+    avatar &u = get_avatar();
+    u.set_all_parts_hp_to_max();
+    u.clear_effects();
+    u.set_stored_kcal( u.get_healthy_kcal() );
+    u.set_thirst( 0 );
+    u.set_sleepiness( 0 );
+    u.set_stamina( u.get_stamina_max() );
+    if( !u.activity ) {
+        u.assign_activity( wait_activity_actor( 100_turns ) );
+    }
+}
+
+// a door far from everything opens or closes every turn: in a burning town walls
+// and doors change every turn (as perf_parallel_neutral_test's toggle_door)
+void toggle_far_door( int t )
+{
+    map &here = get_map();
+    const tripoint_bub_ms door( 3, 3, 0 );
+    for( const tripoint_bub_ms &w : here.points_in_radius( door, 1 ) ) {
+        if( w != door && here.ter( w ) != ter_t_brick_wall ) {
+            here.ter_set( w, ter_t_brick_wall );
+        }
+    }
+    here.ter_set( door, t % 2 ? ter_t_door_c : ter_t_door_o );
+}
+
+// ms of each game::do_turn after `warmup` turns
+std::vector<double> run_turns( int warmup, int turns, bool door )
+{
+    std::vector<double> ms;
+    for( int t = 0; t < warmup + turns; ++t ) {
+        keep_avatar_alive();
+        if( door ) {
+            toggle_far_door( t );
+        }
+        const bench_clock::time_point t0 = bench_clock::now();
+        try {
+            g->do_turn();
+        } catch( const std::runtime_error & ) {
+            // the loop asked for input (test mode throws): the turn is over
+        }
+        if( t >= warmup ) {
+            ms.push_back( ms_since( t0 ) );
+        }
+    }
+    return ms;
+}
+
+void stockpile( const tripoint_bub_ms &c, int n, int r )
+{
+    map &here = get_map();
+    const itype_id kinds[] = { itype_welding_rod_steel, itype_rock, itype_socks, itype_can_beans,
+                               itype_tshirt, itype_bottle_plastic
+                             };
+    const int side = 2 * r + 1;
+    for( int i = 0; i < n; ++i ) {
+        const tripoint_bub_ms p = c + tripoint( i % side - r, ( i / side ) % side - r, 0 );
+        here.add_item( p, item( kinds[i % 6] ) );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// menus
+
+enum class pile { kinds10, identical, distinct };
+
+item pile_item( pile k, int i )
+{
+    static const itype_id kinds[] = { itype_2x4, itype_rock, itype_crowbar, itype_jeans, itype_tshirt,
+                                      itype_socks, itype_can_beans, itype_scrap, itype_glass_shard,
+                                      itype_bottle_plastic
+                                    };
+    if( k == pile::kinds10 ) {
+        return item( kinds[i % 10] );
+    }
+    item it( itype_welding_rod_steel );
+    if( k == pile::distinct ) {
+        // a label keeps items from stacking, and names them
+        it.set_var( "item_label", "rod " + std::to_string( i ) );
+    }
+    return it;
+}
+
+const std::map<aim_location, std::string> &aim_actions()
+{
+    static const std::map<aim_location, std::string> m {
+        {aim_location::AIM_INVENTORY, "ITEMS_INVENTORY"},
+        {aim_location::AIM_WEST, "ITEMS_W"},
+        {aim_location::AIM_CENTER, "ITEMS_CE"},
+        {aim_location::AIM_EAST, "ITEMS_E"},
+        {aim_location::AIM_ALL, "ITEMS_AROUND"},
+    };
+    return m;
+}
+
+// source pane shows sloc, the other dloc (as advanced_inventory_test.cpp)
+void init_panes( advanced_inventory &advinv, aim_location sloc, aim_location dloc )
+{
+    advanced_inventory::side src = advinv.get_src();
+    if( advinv.get_pane( src ).get_area() != dloc ) {
+        advinv.process_action( aim_actions().at( dloc ) );
+    }
+    advinv.process_action( "TOGGLE_TAB" );
+    src = advinv.get_src();
+    if( advinv.get_pane( src ).get_area() != sloc ) {
+        advinv.process_action( aim_actions().at( sloc ) );
+    }
+    advinv.recalc_pane( advanced_inventory::side::left );
+    advinv.recalc_pane( advanced_inventory::side::right );
+}
+
+void learn_all_recipes( avatar &u )
+{
+    for( const auto &entry : recipe_dict ) {
+        u.learn_recipe( &entry.second, true );
+    }
+    for( const Skill &sk : Skill::skills ) {
+        u.set_skill_level( sk.ident(), 10 );
+    }
+}
+
+// one crafting-menu session (select_crafter_and_crafting_recipe): one query
+// cache scope and availability cache, the list rebuilt per tab / keypress
+struct crafting_menu_model {
+    avatar &u;
+    temp_crafting_inventory::query_cache_scope scope;
+    std::map<const recipe *, availability> cache;
+    const recipe_subset *available = nullptr;
+    recipe_list_data list;
+
+    explicit crafting_menu_model( avatar &who ) : u( who ) {
+        u.invalidate_crafting_inventory();
+        available = &u.get_group_available_recipes();
+    }
+    void show( std::vector<const recipe *> picking ) {
+        list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
+                                  cache, *available );
+    }
+    void tab( const char *category ) {
+        show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
+    }
+    void filter( const std::string &qry ) {
+        const recipe_subset found = filter_recipes( *available, qry, u, {} );
+        show( std::vector<const recipe *>( found.begin(), found.end() ) );
+    }
+    void frame() const {
+        if( list.entries.empty() ) {
+            return;
+        }
+        const recipe &r = *list.entries.front();
+        if( !r.is_nested() ) {
+            ( void )u.expected_time_to_craft( r, 1 );
+            ( void )u.recipe_success_chance( r );
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE( "bench_noop", "[.][bench]" )
+{
+    // bench.sh times this whole process: that is the game data load
+    SUCCEED();
+}
+
+TEST_CASE( "bench_turns", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const char *turns_env = std::getenv( "CATA_BENCH_TURNS" );
+    const int turns = turns_env ? std::max( 1, std::atoi( turns_env ) ) : 60;
+
+    if( wanted( "burning_city_turn" ) ) {
+        build_town( 8, true );
+        const std::vector<double> ms = run_turns( 3, turns, true );
+        report( "burning_city_turn", median( ms ), "ms per turn",
+                "burning town, 8x8 houses, no monsters" );
+        report_tail( "burning_city_turn", ms, "burning town" );
+    }
+    if( wanted( "city_turn" ) ) {
+        // perf_parallel_city_turn
+        build_town( 8, true );
+        rng_set_engine_seed( 4242 );
+        const int placed = populate( 200 );
+        const std::vector<double> ms = run_turns( 3, turns, true );
+        report( "city_turn", median( ms ), "ms per turn",
+                "burning town + " + std::to_string( placed ) + " monsters" );
+        report_tail( "city_turn", ms, "burning town + monsters" );
+    }
+    if( wanted( "fight_turn" ) ) {
+        // perf_parallel_fight_turn, without the animation frame count
+        override_option anim( "ANIMATIONS", "true" );
+        override_option delay( "ANIMATION_DELAY", "0" );
+        plain_scene();
+        rng_set_engine_seed( 4242 );
+        map &here = get_map();
+        const tripoint_bub_ms c = get_avatar().pos_bub();
+        const std::vector<std::string> kinds = { "mon_zombie", "mon_dog", "mon_zombie_fat" };
+        int placed = 0;
+        for( int i = 0; placed < 60 && i < 4000; ++i ) {
+            const int dx = ( i * 37 ) % 81 - 40;
+            const int dy = ( i * 53 ) % 81 - 40;
+            if( std::max( std::abs( dx ), std::abs( dy ) ) < 15 ) {
+                continue;
+            }
+            const tripoint_bub_ms p = c + point( dx, dy );
+            if( !here.passable( p ) || get_creature_tracker().creature_at<Creature>( p, true ) ) {
+                continue;
+            }
+            spawn_test_monster( kinds[placed % kinds.size()], p );
+            ++placed;
+        }
+        for( const tripoint_bub_ms &p : here.points_in_radius( c, 1 ) ) {
+            if( p != c && !get_creature_tracker().creature_at<Creature>( p, true ) ) {
+                spawn_test_monster( "mon_zombie", p );
+            }
+        }
+        const std::vector<double> ms = run_turns( 2, turns, true );
+        report( "fight_turn", median( ms ), "ms per turn",
+                "avatar surrounded by 8 zombies, 60 more around" );
+        report_tail( "fight_turn", ms, "fight" );
+    }
+    if( wanted( "quiet_town_turn" ) || wanted( "wait_8h_wall" ) ) {
+        build_town( 8, false );
+        rng_set_engine_seed( 4242 );
+        const int placed = populate( 150 );
+        wall_in_avatar();
+        if( wanted( "quiet_town_turn" ) ) {
+            const std::vector<double> ms = run_turns( 5, std::max( 40, turns ), false );
+            report( "quiet_town_turn", median( ms ), "ms per turn",
+                    "quiet town, " + std::to_string( placed ) + " monsters" );
+            report_tail( "quiet_town_turn", ms, "quiet town" );
+        }
+        if( wanted( "wait_8h_wall" ) ) {
+            const char *h_env = std::getenv( "CATA_BENCH_WAIT_HOURS" );
+            const int hours = h_env ? std::max( 1, std::atoi( h_env ) ) : 8;
+            avatar &u = get_avatar();
+            u.cancel_activity();
+            u.assign_activity( wait_activity_actor( time_duration::from_hours( hours ) ) );
+            const time_point start_turn = calendar::turn;
+            const time_point end_turn = start_turn + time_duration::from_hours( hours );
+            int n = 0;
+            std::vector<double> turn_ms;
+            turn_ms.reserve( hours * 3600 + 600 );
+            const bench_clock::time_point t0 = bench_clock::now();
+            while( calendar::turn < end_turn && n < hours * 3600 + 600 ) {
+                // keep the needs flat, but don't restart a finished wait
+                u.set_all_parts_hp_to_max();
+                u.set_stored_kcal( u.get_healthy_kcal() );
+                u.set_thirst( 0 );
+                u.set_sleepiness( 0 );
+                if( !u.activity ) {
+                    u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
+                }
+                const bench_clock::time_point tt = bench_clock::now();
+                try {
+                    g->do_turn();
+                } catch( const std::runtime_error & ) {
+                }
+                turn_ms.push_back( ms_since( tt ) );
+                ++n;
+            }
+            const double wall = ms_since( t0 );
+            report( "wait_8h_wall", wall / 1000.0, "s", std::to_string( hours ) +
+                    " hours of waiting in the quiet town (wall time)" );
+            report( "wait_8h_turn", wall / std::max( 1, n ), "ms per turn",
+                    std::to_string( hours ) + " hours of waiting: mean per turn" );
+            report_tail( "wait_8h_turn", turn_ms, std::to_string( hours ) + " hours of waiting" );
+        }
+    }
+    if( wanted( "pulp_200_wall" ) ) {
+        plain_scene();
+        avatar &u = get_avatar();
+        u.set_wielded_item( item( itype_hammer_sledge ) );
+        u.set_skill_level( skill_survival, 4 );
+        u.set_stored_kcal( 120000 );
+        map &here = get_map();
+        const tripoint_bub_ms pile_pos = u.pos_bub() + tripoint::east;
+        for( int i = 0; i < 200; ++i ) {
+            monster &zed = spawn_test_monster( "mon_zombie", pile_pos, true );
+            zed.die( &here, nullptr );
+            g->cleanup_dead();
+        }
+        u.assign_activity( pulp_activity_actor( here.get_abs( pile_pos ) ) );
+        int n = 0;
+        std::vector<double> turn_ms;
+        const bench_clock::time_point t0 = bench_clock::now();
+        while( u.activity && n < 50000 ) {
+            u.set_stamina( u.get_stamina_max() );
+            u.set_stored_kcal( 120000 );
+            u.set_thirst( 0 );
+            u.set_sleepiness( 0 );
+            ++n;
+            const bench_clock::time_point tt = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+                turn_ms.push_back( ms_since( tt ) );
+                break;
+            }
+            turn_ms.push_back( ms_since( tt ) );
+        }
+        const double wall = ms_since( t0 );
+        int left = 0;
+        for( const item &it : here.i_at( pile_pos ) ) {
+            left += it.is_corpse() && it.can_revive() ? 1 : 0;
+        }
+        report( "pulp_200_wall", wall / 1000.0, "s", "pulp a pile of 200 killed zombies, start to finish" );
+        report( "pulp_200_turns", n, "turns", "pulp 200 corpses: game turns taken" );
+        report_tail( "pulp_200_turn", turn_ms, "pulp 200 corpses" );
+        CHECK( left == 0 );
+    }
+    if( wanted( "npc_hungry_20k_turn" ) ) {
+        plain_scene();
+        map &here = get_map();
+        const tripoint_bub_ms c = get_avatar().pos_bub();
+        stockpile( c, 20000, 6 );
+        const point offs[] = { { 2, 0 }, { -2, 0 }, { 0, 2 }, { 0, -2 }, { 2, 2 }, { -2, -2 }, { 2, -2 }, { -2, 2 } };
+        std::vector<npc *> crafters;
+        for( const point &o : offs ) {
+            const tripoint_bub_ms spot = c + o;
+            npc &guy = spawn_npc( spot.xy(), "test_talker" );
+            // empty stomach: hungry, so the NPC looks over the stockpile for food
+            clear_character( guy, true );
+            guy.setpos( here, spot );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.set_skill_level( skill_fabrication, 4 );
+            guy.set_skill_level( skill_melee, 2 );
+            guy.learn_recipe( &recipe_cudgel.obj() );
+            guy.worn.wear_item( guy, item( itype_backpack ), false, false );
+            guy.i_add( item( itype_2x4 ) );
+            here.add_item( spot + point::north, item( itype_knife_hunting ) );
+            crafters.push_back( &guy );
+        }
+        here.build_map_cache( 0, true );
+        for( npc *guy : crafters ) {
+            guy->make_craft( recipe_cudgel, 1 );
+        }
+        avatar &u = get_avatar();
+        u.assign_activity( wait_activity_actor( 1_hours ) );
+        std::vector<double> ms;
+        for( int t = 0; t < std::max( 60, turns ); ++t ) {
+            if( !u.activity ) {
+                u.assign_activity( wait_activity_actor( 1_hours ) );
+            }
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            ms.push_back( ms_since( t0 ) );
+        }
+        report( "npc_hungry_20k_turn", mean( ms ), "ms per turn",
+                "8 hungry NPCs crafting next to a 20k stockpile (mean)" );
+        report_tail( "npc_hungry_20k_turn", ms, "8 hungry NPCs at 20k" );
+    }
+}
+
+TEST_CASE( "bench_menus", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int n = 16000;
+    if( wanted( "craft_menu_open" ) || wanted( "craft_menu_tab" ) ||
+        wanted( "craft_menu_filter_key" ) ) {
+        plain_scene();
+        avatar &u = get_avatar();
+        learn_all_recipes( u );
+        // salt spread over the 3x3 tiles around the avatar (issue #87034)
+        map &here = get_map();
+        for( int i = 0; i < n; ++i ) {
+            here.add_item( u.pos_bub() + tripoint( i % 3 - 1, ( i / 3 ) % 3 - 1, 0 ),
+                           item( itype_seasoning_salt ) );
+        }
+        here.build_map_cache( 0, true );
+        if( wanted( "craft_menu_open" ) ) {
+            report( "craft_menu_open", time_op( [&]() {
+                crafting_menu_model m( u );
+                m.tab( "CC_FOOD" );
+                m.frame();
+            }, 500.0, 5 ), "ms", "crafting menu open (FOOD tab), 16k salt nearby" );
+        }
+        crafting_menu_model m( u );
+        m.tab( "CC_FOOD" );
+        if( wanted( "craft_menu_tab" ) ) {
+            int i = 0;
+            report( "craft_menu_tab", time_op( [&]() {
+                m.tab( ( i++ % 2 ) ? "CC_FOOD" : "CC_ARMOR" );
+                m.frame();
+            }, 500.0, 10 ), "ms", "crafting menu tab switch, 16k salt nearby" );
+        }
+        if( wanted( "craft_menu_filter_key" ) ) {
+            const char *keys[] = { "s", "sa", "sal", "salt" };
+            int i = 0;
+            report( "craft_menu_filter_key", time_op( [&]() {
+                m.filter( keys[i++ % 4] );
+                m.frame();
+            }, 500.0, 12 ), "ms", "crafting menu filter, one keypress, 16k salt nearby" );
+        }
+    }
+    if( wanted( "aim_tile_16k" ) || wanted( "aim_sort_16k" ) ) {
+        plain_scene();
+        map &here = get_map();
+        for( int i = 0; i < n; ++i ) {
+            here.add_item( get_avatar().pos_bub() + tripoint::east, pile_item( pile::kinds10, i ) );
+        }
+        advanced_inventory advinv;
+        advinv.init();
+        init_panes( advinv, AIM_EAST, AIM_WEST );
+        advanced_inventory_pane &spane = advinv.get_pane( advinv.get_src() );
+        if( wanted( "aim_tile_16k" ) ) {
+            report( "aim_tile_16k", time_op( [&]() {
+                advinv.recalc_pane( advinv.get_src() );
+            } ), "ms", "AIM open one tile, 16k items of 10 kinds" );
+        }
+        if( wanted( "aim_sort_16k" ) ) {
+            report( "aim_sort_16k", time_op( [&]() {
+                spane.sortby = SORTBY_NAME;
+                advinv.recalc_pane( advinv.get_src() );
+                spane.sortby = SORTBY_NONE;
+            } ), "ms", "AIM 's' sort by name, 16k items of 10 kinds" );
+        }
+    }
+    if( wanted( "aim_9tiles_16k" ) ) {
+        plain_scene();
+        map &here = get_map();
+        const tripoint_bub_ms c = get_avatar().pos_bub();
+        for( int i = 0; i < n; ++i ) {
+            here.add_item( c + tripoint( i % 3 - 1, ( i / 3 ) % 3 - 1, 0 ), pile_item( pile::kinds10, i ) );
+        }
+        advanced_inventory advinv;
+        advinv.init();
+        init_panes( advinv, AIM_ALL, AIM_INVENTORY );
+        report( "aim_9tiles_16k", time_op( [&]() {
+            advinv.recalc_pane( advinv.get_src() );
+        } ), "ms", "AIM open all 9 tiles, 16k items of 10 kinds" );
+    }
+    if( wanted( "examine_16k" ) ) {
+        plain_scene();
+        map &here = get_map();
+        const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
+        item &bag = here.add_item( p, item( itype_debug_backpack ) );
+        int stored = 0;
+        for( int i = 0; i < n; ++i ) {
+            stored += bag.put_in( pile_item( pile::identical, i ), pocket_type::CONTAINER ).success() ? 1 : 0;
+        }
+        REQUIRE( stored == n );
+        item_location loc( map_cursor( here.get_abs( p ) ), &bag );
+        report( "examine_16k", time_op( [&]() {
+            inventory_examiner ex( get_avatar(), loc );
+            ex.add_contained_items( loc );
+        } ), "ms", "examine a container holding 16k identical items" );
+    }
+    for( const pile k : {
+             pile::identical, pile::distinct
+         } ) {
+        const char *id = k == pile::identical ? "pickup_16k_identical" : "pickup_16k_distinct";
+        if( !wanted( id ) ) {
+            continue;
+        }
+        plain_scene();
+        map &here = get_map();
+        const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
+        for( int i = 0; i < n; ++i ) {
+            here.add_item( p, pile_item( k, i ) );
+        }
+        report( id, time_op( [&]() {
+            pickup_selector ps( get_avatar() );
+            ps.add_map_items( p );
+        } ), "ms", std::string( "pickup menu, 16k " ) +
+        ( k == pile::identical ? "identical" : "distinct" ) + " items on one tile" );
+    }
+}
+
+TEST_CASE( "bench_load", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    if( wanted( "world_load" ) ) {
+        // A town with items and monsters, saved; then the reality bubble's
+        // submaps are dropped from memory and loaded back from the save.
+        build_town( 8, false );
+        rng_set_engine_seed( 4242 );
+        populate( 150 );
+        map &here = get_map();
+        stockpile( get_avatar().pos_bub() + tripoint( 20, 0, 0 ), 20000, 6 );
+        REQUIRE( g->save() );
+        const tripoint_abs_sm origin = here.get_abs_sub();
+        std::vector<double> ms;
+        for( int i = 0; i < 3; ++i ) {
+            const bench_clock::time_point t0 = bench_clock::now();
+            MAPBUFFER.clear();
+            here.load( origin, true );
+            ms.push_back( ms_since( t0 ) );
+        }
+        report( "world_load", median( ms ), "ms",
+                "reload the bubble's submaps from a saved world (town, 20k items)" );
+    }
+}

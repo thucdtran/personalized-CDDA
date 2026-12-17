@@ -31,6 +31,7 @@
 
 #include "map_scale_constants.h"
 #include "mapdata.h"
+#include "mapgen_perf.h"
 #include "mdarray.h"
 #include "point.h"
 #include "scent_map.h"
@@ -38,6 +39,7 @@
 #include "type_id.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle_perf.h"
 #include "vpart_position.h"
 #include "vpart_range.h"
 #include "weather.h"
@@ -71,9 +73,16 @@ bool map::cast_reached( const tripoint_bub_ms &p ) const
            ch.ledge_hidden[p.x()][p.y()];
 }
 
+bool mapgen_lazy_caches = std::getenv( "CATA_MAPGEN_EAGER_CACHES" ) == nullptr;
+
 void map::set_lightmap_cache_dirty( const int zlev )
 {
     if( inbounds_z( zlev ) ) {
+        // a level with no cache yet gets one that starts out dirty; mapgen's
+        // scratch maps would otherwise allocate and clear one per level
+        if( mapgen_lazy_caches && get_cache_lazy( zlev ) == nullptr ) {
+            return;
+        }
         get_cache( zlev ).lightmap_dirty = true;
     }
 }
@@ -82,6 +91,9 @@ void map::set_lightmap_cache_dirty_below( const int zlev )
 {
     for( int z = zlev; z >= -OVERMAP_DEPTH; z-- ) {
         if( inbounds_z( z ) ) {
+            if( mapgen_lazy_caches && get_cache_lazy( z ) == nullptr ) {
+                continue;
+            }
             get_cache( z ).lightmap_dirty = true;
         }
     }
@@ -759,18 +771,45 @@ void map::scent_blockers( std::array<std::array<bool, MAPSIZE_X>, MAPSIZE_Y> &bl
     const inclusive_rectangle<point_bub_ms> local_bounds( min, max );
 
     // Now vehicles
-
-    VehicleList vehs = get_vehicles();
-    for( wrapped_vehicle &wrapped_veh : vehs ) {
-        vehicle &veh = *( wrapped_veh.v );
+    // (every vehicle on the map, all levels; a part reduces scent at its x,y)
+    const auto mark_vehicle = [&]( vehicle & veh, const std::optional<tripoint_bub_ms> &veh_pos ) {
         for( const vpart_reference &vp : veh.get_all_parts_with_fakes() ) {
             if( !vp.has_feature( VPFLAG_OBSTACLE ) &&
                 ( !vp.has_feature( VPFLAG_OPENABLE ) || !vp.part().open ) ) {
                 continue;
             }
-            const tripoint_bub_ms part_pos = vp.pos_bub( *this );
+            // bub_part_pos() is the vehicle's position plus the part's offset
+            const tripoint_bub_ms part_pos = veh_pos ? *veh_pos + vp.part().precalc[0] :
+                                             vp.pos_bub( *this );
             if( local_bounds.contains( part_pos.xy() ) ) {
                 reduces_scent[part_pos.x()][part_pos.y()] = true;
+            }
+        }
+    };
+
+    if( !vehicle_perf::scent_walk ) {
+        VehicleList vehs = get_vehicles();
+        for( wrapped_vehicle &wrapped_veh : vehs ) {
+            mark_vehicle( *wrapped_veh.v, std::nullopt );
+        }
+        return;
+    }
+    // What get_vehicles() does, without building its list or each vehicle's
+    // position: the same submaps in the same order, the same z fix-up
+    const int zmin = zlevels ? -OVERMAP_DEPTH : abs_sub.z();
+    const int zmax = zlevels ? OVERMAP_HEIGHT : abs_sub.z();
+    for( int cx = 0; cx < my_MAPSIZE; ++cx ) {
+        for( int cy = 0; cy < my_MAPSIZE; ++cy ) {
+            for( int cz = zmin; cz <= zmax; ++cz ) {
+                submap *current_submap = get_submap_at_grid( tripoint_rel_sm{ cx, cy, cz } );
+                if( current_submap == nullptr ) {
+                    debugmsg( "Tried to process vehicle at (%d,%d,%d) but the submap is not loaded", cx, cy, cz );
+                    continue;
+                }
+                for( const auto &elem : current_submap->vehicles ) {
+                    elem->sm_pos.z() = cz;
+                    mark_vehicle( *elem, elem->pos_bub( *this ) );
+                }
             }
         }
     }

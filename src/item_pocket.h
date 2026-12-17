@@ -3,6 +3,7 @@
 #define CATA_SRC_ITEM_POCKET_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <map>
@@ -16,6 +17,7 @@
 #include "coords_fwd.h"
 #include "enums.h"
 #include "flat_set.h"
+#include "item_weight_epoch.h"
 #include "pocket_type.h"
 #include "ret_val.h"
 #include "translation.h"
@@ -369,7 +371,7 @@ class item_pocket
             bool allow_sealed, bool ignore_settings );
 
         // only available to help with migration from previous usage of std::list<item>
-        std::list<item> &edit_contents();
+        weight_tracked<std::list<item>> &edit_contents();
 
         // cost of getting an item from this pocket
         // @TODO: make move cost vary based on other contained items
@@ -445,8 +447,51 @@ class item_pocket
         bool _saved_sealed = false; // NOLINT(cata-serialize)
         const pocket_data *data = nullptr; // NOLINT(cata-serialize)
         // the items inside the pocket
-        std::list<item> contents;
+        weight_tracked<std::list<item>> contents;
+        // Cached contains_weight() and item_weight_modifier(), valid while
+        // item_weight_epoch::value equals the stamp (0: never computed).
+        // See src/item_weight_epoch.h.
+        mutable units::mass cached_contains_weight = 0_gram; // NOLINT(cata-serialize)
+        mutable uint64_t cached_contains_weight_stamp = 0; // NOLINT(cata-serialize)
+        mutable units::mass cached_weight_modifier = 0_gram; // NOLINT(cata-serialize)
+        mutable uint64_t cached_weight_modifier_stamp = 0; // NOLINT(cata-serialize)
+        units::mass contains_weight_uncached() const;
+        units::mass item_weight_modifier_uncached() const;
         bool _sealed = false;
+    public:
+        // Sums over contents, cached inside a pocket_sum_cache scope (pocket_sum_cache.h).
+        struct contents_sums {
+            std::uint64_t epoch = 0;
+            units::volume volume = units::from_milliliter( 0 );
+            units::mass weight = units::from_milligram( 0 );
+            // what item_weight_modifier() sums (non-MOD pockets)
+            units::mass modified_weight = units::from_milligram( 0 );
+            int charge_items = 0;
+
+            contents_sums() = default;
+            contents_sums( const contents_sums & ) = default;
+            contents_sums &operator=( const contents_sums & ) = default;
+            // a moved-from pocket has lost its contents, so it loses its sums too
+            contents_sums( contents_sums &&rhs ) noexcept : contents_sums( rhs ) {
+                rhs.epoch = 0;
+            }
+            contents_sums &operator=( contents_sums &&rhs ) noexcept {
+                *this = rhs;
+                rhs.epoch = 0;
+                return *this;
+            }
+        };
+    private:
+        mutable contents_sums sums_cache; // NOLINT(cata-serialize)
+        // the sums: cached ones, computing them first if needed; nullptr when the cache is off
+        const contents_sums *cached_sums() const;
+        // the cached sums only if already valid, else nullptr; never computes
+        const contents_sums *valid_sums() const;
+        contents_sums compute_sums() const;
+        // with pocket_sum_cache::verify, compare sums_cache with a fresh sum
+        void verify_sums() const;
+        // an item was appended: keep the sums if this pocket may be updated in place
+        void note_appended( std::list<item>::const_iterator first );
         // Running totals tracked only between begin_bulk_fill()/end_bulk_fill().
         std::optional<units::volume> bulk_fill_volume; // NOLINT(cata-serialize)
         std::optional<units::mass> bulk_fill_weight; // NOLINT(cata-serialize)

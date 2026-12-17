@@ -1,5 +1,10 @@
 #include "loading_ui.h"
 
+#include <optional>
+#include <vector>
+
+#include "background_load.h"
+
 #include "cached_options.h"
 #include "input.h"
 #include "options.h"
@@ -171,6 +176,85 @@ static void resize()
 #endif
 }
 
+namespace
+{
+
+// The random parts of a loading screen.  Kept apart from creating the screen so that a
+// background data load (background_load.h), which shows no screen, still makes the
+// same random choices at the same point as a load in the foreground.
+struct screen_choice {
+#ifdef TILES
+    std::string tip;
+    cata_path image;
+#else
+    std::string title_path;
+#endif
+};
+
+screen_choice choose_screen()
+{
+    screen_choice c;
+#ifdef TILES
+    c.tip = SNIPPET.random_from_category( "tip" ).value_or( translation() ).translated();
+
+    // get image
+    std::vector<cata_path> imgs;
+    std::vector<mod_id> &active_mod_list = world_generator->active_world->active_mod_order;
+    bool only_mod_loading_screens = false;
+    for( mod_id &some_mod : active_mod_list ) {
+        // We haven't migrated mods yet
+        // TODO: Move mod migration before this function?
+        if( !some_mod.is_valid() ) {
+            continue;
+        }
+        const MOD_INFORMATION &mod = *some_mod;
+        if( mod.disable_other_loading_screens ) {  // Clear any already loaded screens, use only from the mod that has asked for this behaviour in the modinfo.
+            only_mod_loading_screens = true;
+            imgs.clear();
+        }
+        for( const std::string &img_name : mod.loading_images ) {
+            // There may be more than one file matching the name, so we need to get all of them
+            for( cata_path &img_path : get_files_from_path( img_name, mod.path, true ) ) {
+                imgs.emplace_back( img_path );
+            }
+        }
+        if( only_mod_loading_screens ) {
+            break;
+        }
+    }
+    if( imgs.empty() ||
+        !only_mod_loading_screens ) { // No modded screens available or not disabled in the mods, so let's add vanilla ones.
+        const std::string img_name_pattern = "loading_img";
+        const cata_path load_screens_directory = PATH_INFO::gfxdir() / "loading_screens";
+        for( cata_path &img_path : get_files_from_path( img_name_pattern, load_screens_directory, true ) ) {
+            imgs.emplace_back( img_path );
+        }
+    }
+    c.image = random_entry( imgs );
+#else
+    c.title_path = PATH_INFO::title( get_holiday_from_time() );
+#endif
+    return c;
+}
+
+// A background load's screen: chosen on the worker at its first show(), as the
+// foreground would; written by the worker only, read on the main thread after it ends.
+bool worker_screen_open = false;
+screen_choice worker_screen;
+// Set when a background load's result is used: the next screen reuses its choice, as
+// the foreground load's screen would still be open.
+std::optional<screen_choice> adopted_screen;
+
+} // namespace
+
+void loading_ui::background_load_finished( bool used )
+{
+    if( used && worker_screen_open ) {
+        adopted_screen = worker_screen;
+    }
+    worker_screen_open = false;
+}
+
 static void update_state( const std::string &context, const std::string &step )
 {
     if( gLUI == nullptr ) {
@@ -185,47 +269,11 @@ static void update_state( const std::string &context, const std::string &step )
             resize();
         } );
 
+        const screen_choice choice = adopted_screen ? *adopted_screen : choose_screen();
+        adopted_screen.reset();
 #ifdef TILES
-        gLUI->tip = SNIPPET.random_from_category( "tip" ).value_or(
-                        translation() ).translated();
-
-        // get image
-        std::vector<cata_path> imgs;
-        std::vector<mod_id> &active_mod_list = world_generator->active_world->active_mod_order;
-        bool only_mod_loading_screens = false;
-        for( mod_id &some_mod : active_mod_list ) {
-            // We haven't migrated mods yet
-            // TODO: Move mod migration before this function?
-            if( !some_mod.is_valid() ) {
-                continue;
-            }
-            const MOD_INFORMATION &mod = *some_mod;
-            if( mod.disable_other_loading_screens ) {  // Clear any already loaded screens, use only from the mod that has asked for this behaviour in the modinfo.
-                only_mod_loading_screens = true;
-                imgs.clear();
-            }
-            for( const std::string &img_name : mod.loading_images ) {
-                // There may be more than one file matching the name, so we need to get all of them
-                for( cata_path &img_path : get_files_from_path( img_name, mod.path, true ) ) {
-                    imgs.emplace_back( img_path );
-                }
-            }
-            if( only_mod_loading_screens ) {
-                break;
-            }
-        }
-        // We haven't selected a loading image yet, let's do so.
-        if( gLUI->chosen_load_img == cata_path() ) {
-            if( imgs.empty() ||
-                !only_mod_loading_screens ) { // No modded screens available or not disabled in the mods, so let's add vanilla ones.
-                const std::string img_name_pattern = "loading_img";
-                const cata_path load_screens_directory = PATH_INFO::gfxdir() / "loading_screens";
-                for( cata_path &img_path : get_files_from_path( img_name_pattern, load_screens_directory, true ) ) {
-                    imgs.emplace_back( img_path );
-                }
-            }
-            gLUI->chosen_load_img = random_entry( imgs );
-        }
+        gLUI->tip = choice.tip;
+        gLUI->chosen_load_img = choice.image;
         SDL_Surface_Ptr surf = load_image( from_u8string(
                                                gLUI->chosen_load_img.generic_u8string() ).c_str() );
         gLUI->img_w = surf->w;
@@ -238,7 +286,7 @@ static void update_state( const std::string &context, const std::string &step )
         }
         layout();
 #else
-        std::string splash = PATH_INFO::title( get_holiday_from_time() );
+        std::string splash = choice.title_path;
         if( get_option<bool>( "ENABLE_ASCII_TITLE" ) ) {
             splash = read_whole_file( splash ).value_or( _( "Cataclysm: Dark Days Ahead" ) );
         }
@@ -261,6 +309,15 @@ void loading_ui::show( const std::string &context, const std::string &step )
     if( test_mode ) {
         return;
     }
+    if( background_load::on_worker() ) {
+        // Nothing is shown while loading in the background at the main menu, but the
+        // screen's random choices are made as they would be.
+        if( !worker_screen_open ) {
+            worker_screen = choose_screen();
+            worker_screen_open = true;
+        }
+        return;
+    }
     update_state( context, step );
     drain_renderer_recovery();
     ui_manager::redraw();
@@ -270,6 +327,10 @@ void loading_ui::show( const std::string &context, const std::string &step )
 
 void loading_ui::done()
 {
+    if( background_load::on_worker() ) {
+        worker_screen_open = false;
+        return;
+    }
     if( gLUI != nullptr ) {
 #ifdef TILES
         // Need to manually clear the screen due to using direct ImGui calls

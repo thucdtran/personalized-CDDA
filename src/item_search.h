@@ -6,8 +6,10 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "name_perf.h"
 #include "output.h"
 
 class Creature;
@@ -80,6 +82,14 @@ std::function<bool( const T & )> filter_from_string( std::string filter,
     }
     const bool exclude = filter[0] == '-';
     if( exclude ) {
+        if( name_fastpath::enabled ) {
+            // compiled once here instead of once per item tested
+            std::function<bool( const T & )> inner = filter_from_string( filter.substr( 1 ),
+                    basic_filter );
+            return [inner = std::move( inner )]( const T & i ) {
+                return !inner( i );
+            };
+        }
         return [filter, basic_filter]( const T & i ) {
             return !filter_from_string( filter.substr( 1 ), basic_filter )( i );
         };

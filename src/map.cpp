@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <climits>
 #include <cstdlib>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -30,6 +32,7 @@
 #include "coordinates.h"
 #include "creature.h"
 #include "cuboid_rectangle.h"
+#include "creature_tracker.h"
 #include "current_map.h"
 #include "cursesdef.h"
 #include "debug.h"
@@ -41,9 +44,11 @@
 #include "game.h"
 #include "input.h"
 #include "item.h"
+#include "level_cache.h"
 #include "lightmap.h"
 #include "map_iterator.h"
 #include "map_memory.h"
+#include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapdata.h"
 #include "omdata.h"
@@ -912,6 +917,89 @@ shift_bitset_cache<MAPSIZE_X, SEEX>( std::bitset<MAPSIZE_X *MAPSIZE_X> &cache,
 template void
 shift_bitset_cache<MAPSIZE, 1>( std::bitset<MAPSIZE *MAPSIZE> &cache, const point_rel_sm &s );
 
+bool shift_keeps_transparency = std::getenv( "CATA_SHIFT_TRANSPARENCY_REBUILD" ) == nullptr;
+
+namespace
+{
+
+// set while map::shift loads the submaps it scrolls in
+bool loading_for_shift = false;
+
+// tile x, y takes what tile x + sp.x * SEEX, y + sp.y * SEEY held; tiles with
+// no source keep stale values, which belong to submaps marked dirty
+template<typename T>
+void shift_tile_grid( cata::mdarray<T, point_bub_ms> &grid, const point_rel_sm &sp )
+{
+    const int dx = sp.x() * SEEX;
+    const int dy = sp.y() * SEEY;
+    const std::unique_ptr<cata::mdarray<T, point_bub_ms>> old =
+        std::make_unique<cata::mdarray<T, point_bub_ms>>( grid );
+    for( int x = 0; x < MAPSIZE_X; ++x ) {
+        const int sx = x + dx;
+        if( sx < 0 || sx >= MAPSIZE_X ) {
+            continue;
+        }
+        for( int y = 0; y < MAPSIZE_Y; ++y ) {
+            const int sy = y + dy;
+            if( sy >= 0 && sy < MAPSIZE_Y ) {
+                grid[x][y] = ( *old )[sx][sy];
+            }
+        }
+    }
+}
+
+// the same for a grid kept as one bitset (indexed by y) per x
+void shift_bit_rows( std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X> &rows, const point_rel_sm &sp )
+{
+    const int dx = sp.x() * SEEX;
+    const int dy = sp.y() * SEEY;
+    const std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X> old = rows;
+    for( int x = 0; x < MAPSIZE_X; ++x ) {
+        const int sx = x + dx;
+        if( sx < 0 || sx >= MAPSIZE_X ) {
+            continue;
+        }
+        std::bitset<MAPSIZE_Y> row = old[sx];
+        // bit y takes bit y + dy
+        if( dy > 0 ) {
+            row >>= dy;
+        } else if( dy < 0 ) {
+            row <<= -dy;
+        }
+        rows[x] = row;
+    }
+}
+
+// a per-submap bitset (bit smx * MAPSIZE + smy); submaps with no source are set
+void shift_submap_bits( std::bitset<MAPSIZE *MAPSIZE> &bits, const point_rel_sm &sp )
+{
+    const std::bitset<MAPSIZE *MAPSIZE> old = bits;
+    for( int smx = 0; smx < MAPSIZE; ++smx ) {
+        for( int smy = 0; smy < MAPSIZE; ++smy ) {
+            const int sx = smx + sp.x();
+            const int sy = smy + sp.y();
+            const bool inside = sx >= 0 && sx < MAPSIZE && sy >= 0 && sy < MAPSIZE;
+            bits[smx * MAPSIZE + smy] = !inside || old[sx * MAPSIZE + sy];
+        }
+    }
+}
+
+} // namespace
+
+void invalidate_map_cache_after_shift( map &here, const int zlev )
+{
+    if( !shift_keeps_transparency ) {
+        here.invalidate_map_cache( zlev );
+        return;
+    }
+    // invalidate_map_cache, less the transparency cache's dirty bits: the same
+    // flags, the same lightmap and geometry invalidation
+    level_cache &ch = here.access_cache( zlev );
+    const std::bitset<MAPSIZE *MAPSIZE> keep = ch.transparency_cache_dirty;
+    here.invalidate_map_cache( zlev );
+    ch.transparency_cache_dirty = keep;
+}
+
 void map::shift( const point_rel_sm &sp )
 {
     if( !zlevels ) {
@@ -958,6 +1046,30 @@ void map::shift( const point_rel_sm &sp )
         }
     }
     set_abs_sub( abs + sp );
+
+    if( shift_keeps_transparency ) {
+        // the caches move with the map; what scrolls in is marked dirty, and
+        // whatever reads them is told they changed, as a rebuild would
+        for( int gridz = zmin; gridz <= zmax; gridz++ ) {
+            level_cache *cache = get_cache_lazy( gridz );
+            if( !cache ) {
+                continue;
+            }
+            shift_tile_grid( cache->transparency_cache, sp );
+            shift_tile_grid( cache->sight_cache, sp );
+            shift_tile_grid( cache->transparency_outside, sp );
+            shift_tile_grid( cache->transparency_vehicle_opaque, sp );
+            shift_bit_rows( cache->transparent_cache_wo_fields, sp );
+            shift_bit_rows( cache->sight_cache_wo_fields, sp );
+            shift_submap_bits( cache->transparency_cache_dirty, sp );
+            cache->vision_transparency_dirty.set();
+            cache->sight_revision = next_cache_generation();
+            last_scene_change = cache->sight_revision;
+        }
+        if( this == &reality_bubble() ) {
+            get_creature_tracker().invalidate_reachability_cache();
+        }
+    }
 
     g->shift_destination_preview( { -sp.x() * SEEX, -sp.y() * SEEY } );
 
@@ -1009,7 +1121,9 @@ void map::shift( const point_rel_sm &sp )
                     update_vehicle_list( cur_submap, gridz );
                 }
             } else {
+                loading_for_shift = true;
                 loadn( { gridx, gridy }, true );
+                loading_for_shift = false;
 
                 for( int gridz = zmin; gridz <= zmax; gridz++ ) {
                     loaded_grids.emplace_back( gridx, gridy, gridz );
@@ -1185,7 +1299,17 @@ void map::loadn( const point_bub_sm &grid, bool update_vehicles )
     for( int z = start_z; z <= stop_z; z++ ) {
         const tripoint_abs_sm pos = { grid_abs_sub.xy(), z };
         // New submap changes the content of the map and all caches must be recalculated
-        set_transparency_cache_dirty( z );
+        if( loading_for_shift && shift_keeps_transparency ) {
+            // the level's other submaps moved with their caches: only this
+            // one is new, the rest of what the level-wide call does stands
+            level_cache &ch = get_cache( z );
+            std::bitset<MAPSIZE *MAPSIZE> keep = ch.transparency_cache_dirty;
+            keep.set( grid.x() * MAPSIZE + grid.y() );
+            set_transparency_cache_dirty( z );
+            ch.transparency_cache_dirty = keep;
+        } else {
+            set_transparency_cache_dirty( z );
+        }
         set_seen_cache_dirty( z );
         set_outside_cache_dirty( z );
         set_floor_cache_dirty( z );

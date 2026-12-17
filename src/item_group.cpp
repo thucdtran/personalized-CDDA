@@ -677,7 +677,7 @@ void Item_modifier::modify( item &new_item, const std::string &context ) const
             // Make sure the item is in valid state
             if( new_item.magazine_integral() ) {
                 if( const std::optional<ammotype> at = item::ammotype_of( new_item.ammo_default() ) ) {
-                    new_item.charges = std::min( new_item.charges, new_item.ammo_capacity( *at ) );
+                    new_item.charges = std::min( static_cast<int>( new_item.charges ), new_item.ammo_capacity( *at ) );
                 }
             } else {
                 new_item.charges = 0;
