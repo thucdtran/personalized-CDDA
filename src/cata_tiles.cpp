@@ -2820,11 +2820,11 @@ struct om_resolve_switch_values {
     bool disabled = false;
     bool verify = false;
 };
-// the overmap tile cache's env switches, read once at the first draw_om:
-// startup-only (tools/perf/OVERMAP_UI.md)
-const om_resolve_switch_values &om_resolve_switches()
+// the overmap tile cache's env switches, read once at the first draw_om
+// (tools/perf/OVERMAP_UI.md); the perf switch menu changes them
+om_resolve_switch_values &om_resolve_switches()
 {
-    static const om_resolve_switch_values values = []() {
+    static om_resolve_switch_values values = []() {
         const auto is_one = []( const char *name ) {
             const char *v = std::getenv( name );
             return v != nullptr && std::string( v ) == "1";
@@ -2835,6 +2835,18 @@ const om_resolve_switch_values &om_resolve_switches()
     return values;
 }
 } // namespace
+
+// perf_switches.cpp (CATA_NO_OM_TILE_CACHE, CATA_OM_TILE_CACHE_VERIFY): entries
+// are a function of the tileset only, so either can change at any frame boundary
+bool &om_tile_cache_disabled()
+{
+    return om_resolve_switches().disabled;
+}
+
+bool &om_tile_cache_verify()
+{
+    return om_resolve_switches().verify;
+}
 
 bool cata_tiles::om_resolve_begin_frame()
 {

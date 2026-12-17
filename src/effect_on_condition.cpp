@@ -371,13 +371,18 @@ std::unordered_map<std::string, eoc_profile_row> &eoc_profile_table()
 }
 } // namespace
 
-bool effect_on_conditions::profile_enabled()
+bool &effect_on_conditions::profile_flag()
 {
-    static const bool enabled = []() {
+    static bool enabled = []() {
         const char *v = std::getenv( "CATA_EOC_PROFILE" );
         return v != nullptr && *v != '\0' && *v != '0';
     }();
     return enabled;
+}
+
+bool effect_on_conditions::profile_enabled()
+{
+    return profile_flag();
 }
 
 void effect_on_conditions::profile_reset()

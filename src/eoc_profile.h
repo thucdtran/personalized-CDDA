@@ -15,6 +15,9 @@ namespace effect_on_conditions
  * empties it. Off by default; when off, activate() only tests one static bool.
  */
 bool profile_enabled();
+// the switch itself (perf_switches.cpp); flipping it mid-game only starts or
+// stops timing
+bool &profile_flag();
 void profile_reset();
 std::string profile_report( size_t max_rows = 40 );
 } // namespace effect_on_conditions

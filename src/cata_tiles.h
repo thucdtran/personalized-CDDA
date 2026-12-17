@@ -1354,4 +1354,9 @@ class cata_tiles
         std::string memory_map_mode = "color_pixel_sepia";
 };
 
+// The overmap tile cache's switches (CATA_NO_OM_TILE_CACHE, CATA_OM_TILE_CACHE_VERIFY),
+// read from the environment at the first draw_om; perf_switches.cpp changes them.
+bool &om_tile_cache_disabled();
+bool &om_tile_cache_verify();
+
 #endif // CATA_SRC_CATA_TILES_H

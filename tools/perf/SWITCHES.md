@@ -33,6 +33,22 @@ turn 8. Every turn's digest (fields, items and their weights, monsters, avatar,
 next random number) must match the unflipped run. Switches marked "changes
 results" are left out: they change the simulation on purpose.
 
+## Cost
+
+None measurable. `tools/perf/bench.sh --base d0e0caf6 --head 6be636d2 --reps 3`
+(both sides built as cached worktrees, interleaved, 4-vCPU cloud VM) flagged no
+regression on any scene mean. Scenes whose code paths the change doesn't touch
+moved by as much as the ones it does (AIM +11%, crafting filter -43%), all
+inside the run-to-run spread. The 8-hour wait's p99 was flagged once (+14%,
+±6%); 6 more reps of that scene gave +3% mean, p50 0.897 / 0.904 ms, p99
+inside the spread. Callgrind on a 1-hour wait (snmalloc off on both sides)
+counted 35,164,927,883 instructions in `game::do_turn` on base and
+35,165,092,789 on head: +0.0005%.
+
+(A first run with head built in place, every test file linked in, against a
+slim base worktree, showed head 10-70% slower everywhere, AIM included. That
+was the build, not the change: compare like with like, `--head <commit>`.)
+
 ## Inventory
 
 "Startup" means the variable is read during static initialisation (before
@@ -94,6 +110,8 @@ with the variable unset. Code-only knobs have no variable; tests set them.
 | `CATA_NO_POCKET_SUM_CACHE=1` | on | Pocket volume/weight sums cached inside pickup / try_add scopes | `item_pocket.cpp` `pocket_sum_cache::enabled`, startup; per scope | **flushed**: `pocket_sum_cache::invalidate_all()` |
 | `CATA_POCKET_SUM_CACHE_VERIFY=1` | off | Check: cached pocket sums vs fresh | `pocket_sum_cache::verify`, startup; per use | now |
 | `CATA_NO_STACKING_FASTPATH=1` | on | `aggregated_contents()` shares one `stacks_with()` call | `item_container.cpp` `stacking_fastpath::enabled`, startup; per call | now |
+| `CATA_NO_AGGREGATE_FASTPATH=1` | on | `aggregated_contents()` counts groups first, compares items for one group ([EFILES.md](EFILES.md)) | `item_container.cpp` `stacking_fastpath::deferred`, startup; per call | now (keeps no state) |
+| `CATA_NO_EFILE_FASTPATH=1` | on | E-devices with many files: per-device lists built once per scope ([EFILES.md](EFILES.md)) | `efile_fastpath::enabled()`, function-local static on first use, override for tests and the menu | now (no state outlives one call) |
 | `CATA_NO_DISPLAY_STACK_KEY=1` | on | Item lists compare a stacking hash first | `item.cpp` `display_stacking::use_keys`, startup; per list build | now (menus opened afterwards) |
 | `CATA_NO_LISTING_LEAF_SKIP=1` | on | Inventory menus skip the contents walk of empty items | `inventory_ui.cpp` `inventory_listing::skip_childless`, startup; per entry | now |
 | `CATA_NO_NAME_FASTPATH=1` | on | ASCII `lcmatch`, compiled filters, remembered names ([NAMES.md](NAMES.md)) | `cata_utility.cpp` `name_fastpath::enabled`, startup; per use | **flushed**: remembered recipe and type names are dropped |
@@ -108,6 +126,7 @@ with the variable unset. Code-only knobs have no variable; tests set them.
 | `CATA_NO_NPC_CRAFT_CACHE=1` | on | NPC stockpile scans: filter before LOS, rate once, memoise flags | `npcmove.cpp` `npc_craft_cache::enabled`, startup; per scan (memo scopes live for one scan) | now |
 | `CATA_NO_NPC_ROUTE_MEMO=1` | on | NPC routes remember each tile's avoid answer for one search ([NPC_AI.md](NPC_AI.md)) | `pathfinding.cpp` `npc_ai_perf::memo_avoid`, startup; read per route call (the memo lives for that call / one `route_trip` loop) | now |
 | `CATA_NO_DARK_PRUNE_HOIST=1` | on | Zone jobs: blindness/effects/own light worked out once per location pruning ([NPC_AI.md](NPC_AI.md)) | `activity_item_handling.cpp` `npc_ai_perf::dark_prune_hoist`, startup; read per pruning call (nothing kept after it) | now |
+| `CATA_NO_NUTRIENT_MEMO=1` | on | NPC food scans remember default nutrients per (character, type, flags) ([ACTIVITIES_UPS.md](ACTIVITIES_UPS.md)) | `consumption.cpp` `npc_craft_cache::nutrient_memo_enabled`, startup; per scope | now (a scope lives one scan) |
 | `CATA_ZONE_LEGACY=1` | off | On: original loot-sorting and zone-query paths ([ZONE_ACTIVITIES.md](ZONE_ACTIVITIES.md)) | `clzones.cpp` `zone_perf::legacy`, startup (`read_env`); per use | now (memo scopes live for one scan) |
 | `CATA_ZONE_LEGACY_REQ_INVENTORY=1` | off | On: zone job materials check sees every stockpile item | `zone_perf::old_path(...)`, startup; per use | now |
 | `CATA_ZONE_LEGACY_CONSTRUCT_INVENTORY=1` | off | On: construction sites checked against every item | same | now |
@@ -121,6 +140,22 @@ with the variable unset. Code-only knobs have no variable; tests set them.
 | `CATA_NO_SORT_CONTEXT_CACHE=1` | on | Crafting menu: sort context built once per crafter | `crafting_gui_helpers.cpp` `sort_context_cache_enabled`, startup. Was a function-local `static const` | now (per menu session) |
 | `CATA_NO_KEEP_RECIPE_IDS=1` | on | Recipe sets keep their id set up to date on add | `recipe_dictionary.cpp`, function-local static; per add | now (the id set is either absent or complete in both modes) |
 | `CATA_NO_LAZY_RECIPE_INDEX=1` | on | Recipe sets index on first question | same; per add/question | now (`component_index()` indexes anything pending in both modes) |
+
+### Effects on condition
+
+All read once at first use (`eoc_fastpath.cpp`, `effect_on_condition.cpp`) into
+function-local statics, then per call ([EOC.md](EOC.md)). Every fast path takes
+either path per call; the near-overmap memo and snapshot are keyed on the
+overmap terrain epoch, so nothing needs a flush.
+
+| switch | default | what it does | in-game change |
+|---|---|---|---|
+| `CATA_NO_EOC_NEAR_OM=1` | on | `u/npc_near_om_location` answers remembered while overmap terrain is unchanged | now |
+| `CATA_NO_EOC_CONST_IDS=1` | on | Constant trait names resolved to ids at load | now |
+| `CATA_NO_EOC_EVENT_CTX=1` | on | Event context built once per event | now |
+| `CATA_NO_EOC_MATH_ARGS=1` | on | Math function arguments by reference | now |
+| `CATA_EOC_NEAR_OM_VERIFY=1` | off | Check: memo/snapshot answers recomputed the original way | now |
+| `CATA_EOC_PROFILE=1` | off | Debug: time every EOC activation by id. Was a function-local `static const` | now |
 
 ### Vehicles
 
@@ -154,15 +189,17 @@ with the variable unset. Code-only knobs have no variable; tests set them.
 | `CATA_LOAD_RNG_TRACE=1` | off | Trace random draws while loading (`rng-trace-diff.sh`) | `main()` and background load | **restart only** |
 | `CATA_LOAD_DIGEST=path` | unset | Write a digest after a background load (`bg-load-equivalence.sh`) | background load | **restart only** (shown as on/off) |
 | `CATA_DISABLE_TINT_OVERLAY=1` | off | Tiles: draw without the coloured-light tint | `cata_tiles.cpp` `tint_overlay_off`, startup; per draw (TILES builds only) | now. Was a function-local `static const` |
+| `CATA_NO_OM_TILE_CACHE=1` | cache on | Tiles: overmap tile graphics resolved the slow way ([OVERMAP_UI.md](OVERMAP_UI.md)) | `cata_tiles.cpp` `om_resolve_switches()`, first `draw_om`; per frame (TILES only) | now (entries depend on the tileset only). Was a `static const` |
+| `CATA_OM_TILE_CACHE_VERIFY=1` | off | Tiles: every overmap tile cache hit resolved the slow way too | same | now |
 | `CATA_DISABLE_SPRITE_SHADERS=1` | off | Tiles: no shader variant path | renderer probe at startup (TILES only) | **restart only** |
 | `CATA_FORCE_ATLAS_VARIANTS=1` | off | Tiles: bake variants into the atlas | tileset load (TILES only) | **restart only** |
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 74 entries in a console build (78 with TILES): 62 change in a
-running game (56 "now" + 6 "cache flushed"; 63 with TILES), 3 apply at the next
+**Totals:** 83 entries in a console build (89 with TILES): 71 change in a
+running game (65 "now" + 6 "cache flushed"; 74 with TILES), 3 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 4 of the
-changeable ones are code-only knobs. 61 are checked by the mid-run flip test
+changeable ones are code-only knobs. 70 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered
