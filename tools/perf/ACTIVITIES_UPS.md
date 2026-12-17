@@ -8,7 +8,7 @@ Short version: in this fork the craft activity and the UPS items are cheap, even
 20k-item pile. A whole 4-hour craft runs in 2–4 s of wall time. What makes a long craft slow
 is **assisting NPCs getting hungry partway through it**: each one rescans the whole pile for
 food about every third turn and finds nothing it can eat. One exact fix is in (a food
-nutrient memo, −20%). The large win, skipping repeat scans that found nothing, depends on
+nutrient memo, −20% for the whole craft, −25% with the user's mods). The large win, skipping repeat scans that found nothing, depends on
 invalidation that crosses several systems. It is described below, not done.
 
 ## Scenes (`tests/perf_bench_test.cpp`, `bench_turns`)
@@ -143,7 +143,18 @@ running. Median of 3 [min–max]:
 | | max | 64.5 [51.1–78.9] | 68.9 [60.0–76.1] | within spread |
 | `craft_ups_20k_turn` (no NPCs: the memo is never used) | whole craft | 2.22 s [1.96–2.62] | 2.53 s [2.23–2.92] | within spread |
 
-With the user's mods (`--mods=magiclysm,mindovermatter,xedra_evolved`): see the table at the end.
+With the user's mods (`--mods=magiclysm,mindovermatter,xedra_evolved`), `craft_lift_20k_turn`,
+interleaved, median of 3 [min–max]:
+
+| metric | memo off | memo on | change |
+|---|---|---|---|
+| whole craft | 126.7 s [117.1–130.7] | 94.6 s [90.6–107.7] | **−25%** |
+| turns | 24 669 | 24 669 | same |
+| mean | 5.14 ms [4.75–5.30] | 3.84 ms [3.68–4.37] | −25% |
+| p50 | 0.77 [0.67–0.82] | 0.69 [0.69–0.79] | within spread |
+| p95 | 16.9 [16.2–16.9] | 12.7 [12.2–13.4] | −25% |
+| p99 | 23.3 [19.0–26.5] | 15.6 [14.5–20.7] | −33% |
+| max | 46.8 [45.1–52.5] | 36.3 [28.4–47.6] | within spread |
 
 ## Not done: bigger wins that need a decision
 
