@@ -72,6 +72,7 @@
 #include "value_ptr.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle_perf.h"
 #include "vehicle_selector.h"
 #include "visitable.h"
 #include "vpart_position.h"
@@ -908,7 +909,9 @@ static bool process_map_items( map &here, item_stack &items, safe_reference<item
     return false;
 }
 
-static void process_vehicle_items( vehicle &cur_veh, int part )
+// may_recharge false: no part of the vehicle has RECHARGE, so the recharger
+// lookup below can't find one
+static void process_vehicle_items( vehicle &cur_veh, int part, bool may_recharge )
 {
     map &here = get_map();
 
@@ -1141,7 +1144,10 @@ static void process_vehicle_items( vehicle &cur_veh, int part )
         }
     }
 
-    const int recharge_part_idx = cur_veh.part_with_feature( part, VPFLAG_RECHARGE, true );
+    int recharge_part_idx = -1;
+    if( may_recharge ) {
+        recharge_part_idx = cur_veh.part_with_feature( part, VPFLAG_RECHARGE, true );
+    }
     if( recharge_part_idx >= 0 ) {
 
         vehicle_part &recharge_part = cur_veh.part( recharge_part_idx );
@@ -1374,9 +1380,22 @@ void map::process_items_in_vehicle( vehicle &cur_veh, submap &current_submap )
         vp.part().process_contents( *this, vp.pos_bub( *this ), engine_heater_is_on );
     }
 
+    // part_with_feature( part, VPFLAG_RECHARGE ) finds a part of this vehicle
+    // with that flag or nothing: one scan of every part (removed and fake ones
+    // included) tells whether it can find anything
+    bool may_recharge = true;
+    if( vehicle_perf::recharge_skip ) {
+        may_recharge = false;
+        for( int i = 0; i < cur_veh.part_count(); ++i ) {
+            if( cur_veh.part( i ).info().has_flag( VPFLAG_RECHARGE ) ) {
+                may_recharge = true;
+                break;
+            }
+        }
+    }
     auto cargo_parts = cur_veh.get_parts_including_carried( VPFLAG_CARGO );
     for( const vpart_reference &vp : cargo_parts ) {
-        process_vehicle_items( cur_veh, vp.part_index() );
+        process_vehicle_items( cur_veh, vp.part_index(), may_recharge );
     }
 
     for( item_reference &active_item_ref : cur_veh.active_items.get_for_processing() ) {
