@@ -15,20 +15,125 @@
    "label": "burning town, 8x8 houses, no monsters",
    "unit": "ms per turn",
    "set": "turns",
-   "base": 13.8805,
-   "head": 11.4148,
-   "spread": 0.5137,
-   "change_pct": -17.8,
+   "base": 16.5002,
+   "head": 13.1036,
+   "spread": 3.7128,
+   "change_pct": -20.6,
    "regression": false,
    "base_runs": [
-    13.441,
-    14.4685,
-    13.8805
+    16.5002,
+    19.5457,
+    15.931
    ],
    "head_runs": [
-    11.574,
-    11.4148,
-    11.3575
+    13.1036,
+    20.2379,
+    12.8123
+   ]
+  },
+  {
+   "id": "burning_city_turn.p50",
+   "label": "burning town: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 16.5002,
+   "head": 13.1036,
+   "spread": 3.7128,
+   "change_pct": -20.6,
+   "regression": false,
+   "base_runs": [
+    16.5002,
+    19.5457,
+    15.931
+   ],
+   "head_runs": [
+    13.1036,
+    20.2379,
+    12.8123
+   ]
+  },
+  {
+   "id": "burning_city_turn.p95",
+   "label": "burning town: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 18.1345,
+   "head": 15.0803,
+   "spread": 4.3808,
+   "change_pct": -16.8,
+   "regression": false,
+   "base_runs": [
+    18.1345,
+    26.4652,
+    17.7036
+   ],
+   "head_runs": [
+    14.7434,
+    23.1695,
+    15.0803
+   ]
+  },
+  {
+   "id": "burning_city_turn.p99",
+   "label": "burning town: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 18.7448,
+   "head": 15.4969,
+   "spread": 4.5392,
+   "change_pct": -17.3,
+   "regression": false,
+   "base_runs": [
+    18.7448,
+    26.565,
+    17.7684
+   ],
+   "head_runs": [
+    15.0341,
+    24.1124,
+    15.4969
+   ]
+  },
+  {
+   "id": "burning_city_turn.max",
+   "label": "burning town: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 18.8153,
+   "head": 17.3428,
+   "spread": 4.485,
+   "change_pct": -7.8,
+   "regression": false,
+   "base_runs": [
+    18.8153,
+    26.6085,
+    17.7886
+   ],
+   "head_runs": [
+    15.3216,
+    24.2917,
+    17.3428
+   ]
+  },
+  {
+   "id": "burning_city_turn.spikes",
+   "label": "burning town: turns over 2x median, of 60",
+   "unit": "turns",
+   "set": "turns",
+   "base": 0.0,
+   "head": 0.0,
+   "spread": 0.0,
+   "change_pct": null,
+   "regression": false,
+   "base_runs": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "head_runs": [
+    0.0,
+    0.0,
+    0.0
    ]
   },
   {
@@ -36,20 +141,125 @@
    "label": "burning town + 200 monsters",
    "unit": "ms per turn",
    "set": "turns",
-   "base": 32.7276,
-   "head": 21.1536,
-   "spread": 1.2382,
-   "change_pct": -35.4,
+   "base": 35.5124,
+   "head": 24.0912,
+   "spread": 5.1413,
+   "change_pct": -32.2,
    "regression": false,
    "base_runs": [
-    31.0056,
-    33.482,
-    32.7276
+    35.5124,
+    41.705,
+    35.2308
    ],
    "head_runs": [
-    21.1536,
-    22.1326,
-    20.3769
+    22.9863,
+    33.269,
+    24.0912
+   ]
+  },
+  {
+   "id": "city_turn.p50",
+   "label": "burning town + monsters: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 35.5124,
+   "head": 24.0912,
+   "spread": 5.1413,
+   "change_pct": -32.2,
+   "regression": false,
+   "base_runs": [
+    35.5124,
+    41.705,
+    35.2308
+   ],
+   "head_runs": [
+    22.9863,
+    33.269,
+    24.0912
+   ]
+  },
+  {
+   "id": "city_turn.p95",
+   "label": "burning town + monsters: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 39.8973,
+   "head": 26.9319,
+   "spread": 6.0168,
+   "change_pct": -32.5,
+   "regression": false,
+   "base_runs": [
+    39.8973,
+    44.1427,
+    38.9016
+   ],
+   "head_runs": [
+    26.0201,
+    38.0536,
+    26.9319
+   ]
+  },
+  {
+   "id": "city_turn.p99",
+   "label": "burning town + monsters: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 40.9913,
+   "head": 27.9568,
+   "spread": 6.6391,
+   "change_pct": -31.8,
+   "regression": false,
+   "base_runs": [
+    40.9913,
+    44.3779,
+    40.5638
+   ],
+   "head_runs": [
+    26.189,
+    39.4672,
+    27.9568
+   ]
+  },
+  {
+   "id": "city_turn.max",
+   "label": "burning town + monsters: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 41.6104,
+   "head": 29.0179,
+   "spread": 7.3115,
+   "change_pct": -30.3,
+   "regression": false,
+   "base_runs": [
+    41.6104,
+    44.4357,
+    41.5101
+   ],
+   "head_runs": [
+    26.3438,
+    40.9668,
+    29.0179
+   ]
+  },
+  {
+   "id": "city_turn.spikes",
+   "label": "burning town + monsters: turns over 2x median, of 60",
+   "unit": "turns",
+   "set": "turns",
+   "base": 0.0,
+   "head": 0.0,
+   "spread": 0.0,
+   "change_pct": null,
+   "regression": false,
+   "base_runs": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "head_runs": [
+    0.0,
+    0.0,
+    0.0
    ]
   },
   {
@@ -57,20 +267,125 @@
    "label": "avatar surrounded by 8 zombies, 60 more around",
    "unit": "ms per turn",
    "set": "turns",
-   "base": 12.5503,
-   "head": 5.8459,
-   "spread": 0.1117,
-   "change_pct": -53.4,
+   "base": 12.9396,
+   "head": 5.9833,
+   "spread": 0.5244,
+   "change_pct": -53.8,
    "regression": false,
    "base_runs": [
-    12.521,
-    12.5503,
-    12.6449
+    12.7255,
+    12.9396,
+    12.947
    ],
    "head_runs": [
-    6.0548,
-    5.8315,
-    5.8459
+    5.9833,
+    6.8527,
+    5.8038
+   ]
+  },
+  {
+   "id": "fight_turn.p50",
+   "label": "fight: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 12.9396,
+   "head": 5.9833,
+   "spread": 0.5244,
+   "change_pct": -53.8,
+   "regression": false,
+   "base_runs": [
+    12.7255,
+    12.9396,
+    12.947
+   ],
+   "head_runs": [
+    5.9833,
+    6.8527,
+    5.8038
+   ]
+  },
+  {
+   "id": "fight_turn.p95",
+   "label": "fight: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 14.8888,
+   "head": 7.5777,
+   "spread": 0.7915,
+   "change_pct": -49.1,
+   "regression": false,
+   "base_runs": [
+    14.82,
+    14.8888,
+    15.3536
+   ],
+   "head_runs": [
+    7.3509,
+    8.934,
+    7.5777
+   ]
+  },
+  {
+   "id": "fight_turn.p99",
+   "label": "fight: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 15.4726,
+   "head": 7.8099,
+   "spread": 0.8391,
+   "change_pct": -49.5,
+   "regression": false,
+   "base_runs": [
+    15.4726,
+    15.0285,
+    15.638
+   ],
+   "head_runs": [
+    7.4515,
+    9.1298,
+    7.8099
+   ]
+  },
+  {
+   "id": "fight_turn.max",
+   "label": "fight: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 15.684,
+   "head": 8.5733,
+   "spread": 0.8067,
+   "change_pct": -45.3,
+   "regression": false,
+   "base_runs": [
+    15.6221,
+    15.7602,
+    15.684
+   ],
+   "head_runs": [
+    7.6071,
+    9.2206,
+    8.5733
+   ]
+  },
+  {
+   "id": "fight_turn.spikes",
+   "label": "fight: turns over 2x median, of 60",
+   "unit": "turns",
+   "set": "turns",
+   "base": 0.0,
+   "head": 0.0,
+   "spread": 0.0,
+   "change_pct": null,
+   "regression": false,
+   "base_runs": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "head_runs": [
+    0.0,
+    0.0,
+    0.0
    ]
   },
   {
@@ -78,20 +393,125 @@
    "label": "quiet town, 150 monsters",
    "unit": "ms per turn",
    "set": "turns",
-   "base": 2.9568,
-   "head": 2.5335,
-   "spread": 0.1656,
-   "change_pct": -14.3,
+   "base": 2.9242,
+   "head": 2.5745,
+   "spread": 0.1417,
+   "change_pct": -12.0,
    "regression": false,
    "base_runs": [
-    2.9568,
-    3.1534,
-    2.8223
+    2.9242,
+    2.7954,
+    2.9474
    ],
    "head_runs": [
-    2.5199,
-    2.5335,
-    2.8168
+    2.5745,
+    2.6352,
+    2.3518
+   ]
+  },
+  {
+   "id": "quiet_town_turn.p50",
+   "label": "quiet town: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 2.9242,
+   "head": 2.5745,
+   "spread": 0.1417,
+   "change_pct": -12.0,
+   "regression": false,
+   "base_runs": [
+    2.9242,
+    2.7954,
+    2.9474
+   ],
+   "head_runs": [
+    2.5745,
+    2.6352,
+    2.3518
+   ]
+  },
+  {
+   "id": "quiet_town_turn.p95",
+   "label": "quiet town: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 4.6624,
+   "head": 4.2033,
+   "spread": 0.5056,
+   "change_pct": -9.8,
+   "regression": false,
+   "base_runs": [
+    4.3782,
+    4.6624,
+    5.2161
+   ],
+   "head_runs": [
+    4.4794,
+    4.2033,
+    3.4682
+   ]
+  },
+  {
+   "id": "quiet_town_turn.p99",
+   "label": "quiet town: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 5.2407,
+   "head": 4.4434,
+   "spread": 0.3373,
+   "change_pct": -15.2,
+   "regression": false,
+   "base_runs": [
+    5.0501,
+    5.2407,
+    5.7247
+   ],
+   "head_runs": [
+    4.5134,
+    4.4434,
+    4.3601
+   ]
+  },
+  {
+   "id": "quiet_town_turn.max",
+   "label": "quiet town: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 6.0421,
+   "head": 4.9031,
+   "spread": 1.9882,
+   "change_pct": -18.9,
+   "regression": false,
+   "base_runs": [
+    5.4534,
+    9.4298,
+    6.0421
+   ],
+   "head_runs": [
+    4.8978,
+    4.9031,
+    4.9714
+   ]
+  },
+  {
+   "id": "quiet_town_turn.spikes",
+   "label": "quiet town: turns over 2x median, of 60",
+   "unit": "turns",
+   "set": "turns",
+   "base": 1.0,
+   "head": 0.0,
+   "spread": 0.5,
+   "change_pct": -100.0,
+   "regression": false,
+   "base_runs": [
+    0.0,
+    1.0,
+    1.0
+   ],
+   "head_runs": [
+    0.0,
+    0.0,
+    1.0
    ]
   },
   {
@@ -99,20 +519,18 @@
    "label": "8 hours of waiting in the quiet town (wall time)",
    "unit": "s",
    "set": "turns",
-   "base": 24.0257,
-   "head": 20.3866,
-   "spread": 3.5972,
-   "change_pct": -15.1,
+   "base": 25.6201,
+   "head": 20.0381,
+   "spread": 3.364,
+   "change_pct": -21.8,
    "regression": false,
    "base_runs": [
-    20.2376,
-    27.432,
-    24.0257
+    25.6201,
+    28.4403,
+    21.7124
    ],
    "head_runs": [
-    18.8783,
-    21.5783,
-    20.3866
+    20.0381
    ]
   },
   {
@@ -120,20 +538,125 @@
    "label": "8 hours of waiting: mean per turn",
    "unit": "ms per turn",
    "set": "turns",
-   "base": 0.8342,
-   "head": 0.7079,
-   "spread": 0.1249,
-   "change_pct": -15.1,
+   "base": 0.8896,
+   "head": 0.6958,
+   "spread": 0.1168,
+   "change_pct": -21.8,
    "regression": false,
    "base_runs": [
-    0.7027,
-    0.9525,
-    0.8342
+    0.8896,
+    0.9875,
+    0.7539
    ],
    "head_runs": [
-    0.6555,
-    0.7492,
-    0.7079
+    0.6958,
+    0.8595,
+    0.6277
+   ]
+  },
+  {
+   "id": "wait_8h_turn.p50",
+   "label": "8 hours of waiting: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 0.883,
+   "head": 0.677,
+   "spread": 0.1155,
+   "change_pct": -23.3,
+   "regression": false,
+   "base_runs": [
+    0.883,
+    0.9545,
+    0.7234
+   ],
+   "head_runs": [
+    0.677,
+    0.8286,
+    0.6015
+   ]
+  },
+  {
+   "id": "wait_8h_turn.p95",
+   "label": "8 hours of waiting: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 1.124,
+   "head": 0.9078,
+   "spread": 0.168,
+   "change_pct": -19.2,
+   "regression": false,
+   "base_runs": [
+    1.124,
+    1.3,
+    1.0009
+   ],
+   "head_runs": [
+    0.9078,
+    1.1392,
+    0.8031
+   ]
+  },
+  {
+   "id": "wait_8h_turn.p99",
+   "label": "8 hours of waiting: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 1.2829,
+   "head": 1.0586,
+   "spread": 0.1787,
+   "change_pct": -17.5,
+   "regression": false,
+   "base_runs": [
+    1.2829,
+    1.4638,
+    1.1064
+   ],
+   "head_runs": [
+    1.0586,
+    1.3253,
+    1.0017
+   ]
+  },
+  {
+   "id": "wait_8h_turn.max",
+   "label": "8 hours of waiting: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 13.0441,
+   "head": 99.5306,
+   "spread": 46.5872,
+   "change_pct": 663.0,
+   "regression": false,
+   "base_runs": [
+    12.8955,
+    13.9235,
+    13.0441
+   ],
+   "head_runs": [
+    7.8149,
+    100.9892,
+    99.5306
+   ]
+  },
+  {
+   "id": "wait_8h_turn.spikes",
+   "label": "8 hours of waiting: turns over 2x median, of 28800",
+   "unit": "turns",
+   "set": "turns",
+   "base": 71.0,
+   "head": 107.0,
+   "spread": 18.5,
+   "change_pct": 50.7,
+   "regression": false,
+   "base_runs": [
+    71.0,
+    83.0,
+    53.0
+   ],
+   "head_runs": [
+    84.0,
+    107.0,
+    121.0
    ]
   },
   {
@@ -141,20 +664,20 @@
    "label": "pulp a pile of 200 killed zombies, start to finish",
    "unit": "s",
    "set": "turns",
-   "base": 0.0655,
-   "head": 0.0582,
-   "spread": 0.0083,
-   "change_pct": -11.1,
+   "base": 0.0786,
+   "head": 0.0606,
+   "spread": 0.0037,
+   "change_pct": -22.9,
    "regression": false,
    "base_runs": [
-    0.0596,
-    0.0762,
-    0.0655
+    0.0786,
+    0.0789,
+    0.0723
    ],
    "head_runs": [
-    0.0582,
-    0.0625,
-    0.0566
+    0.0594,
+    0.0669,
+    0.0606
    ]
   },
   {
@@ -179,24 +702,234 @@
    ]
   },
   {
+   "id": "pulp_200_turn.p50",
+   "label": "pulp 200 corpses: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 0.0866,
+   "head": 0.0676,
+   "spread": 0.0041,
+   "change_pct": -21.9,
+   "regression": false,
+   "base_runs": [
+    0.088,
+    0.0866,
+    0.0812
+   ],
+   "head_runs": [
+    0.0659,
+    0.0741,
+    0.0676
+   ]
+  },
+  {
+   "id": "pulp_200_turn.p95",
+   "label": "pulp 200 corpses: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 0.1213,
+   "head": 0.0973,
+   "spread": 0.0062,
+   "change_pct": -19.8,
+   "regression": false,
+   "base_runs": [
+    0.1213,
+    0.1248,
+    0.1128
+   ],
+   "head_runs": [
+    0.095,
+    0.1073,
+    0.0973
+   ]
+  },
+  {
+   "id": "pulp_200_turn.p99",
+   "label": "pulp 200 corpses: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 0.1524,
+   "head": 0.1154,
+   "spread": 0.0141,
+   "change_pct": -24.3,
+   "regression": false,
+   "base_runs": [
+    0.1524,
+    0.1648,
+    0.1367
+   ],
+   "head_runs": [
+    0.112,
+    0.128,
+    0.1154
+   ]
+  },
+  {
+   "id": "pulp_200_turn.max",
+   "label": "pulp 200 corpses: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 3.2824,
+   "head": 3.0835,
+   "spread": 0.4789,
+   "change_pct": -6.1,
+   "regression": false,
+   "base_runs": [
+    3.2781,
+    4.2359,
+    3.2824
+   ],
+   "head_runs": [
+    3.0835,
+    3.4164,
+    2.7995
+   ]
+  },
+  {
+   "id": "pulp_200_turn.spikes",
+   "label": "pulp 200 corpses: turns over 2x median, of 802",
+   "unit": "turns",
+   "set": "turns",
+   "base": 5.0,
+   "head": 3.0,
+   "spread": 1.5,
+   "change_pct": -40.0,
+   "regression": false,
+   "base_runs": [
+    5.0,
+    7.0,
+    4.0
+   ],
+   "head_runs": [
+    3.0,
+    3.0,
+    3.0
+   ]
+  },
+  {
    "id": "npc_hungry_20k_turn",
    "label": "8 hungry NPCs crafting next to a 20k stockpile (mean)",
    "unit": "ms per turn",
    "set": "turns",
-   "base": 23.3147,
-   "head": 12.4333,
-   "spread": 1.9631,
-   "change_pct": -46.7,
+   "base": 25.5129,
+   "head": 12.3437,
+   "spread": 3.8811,
+   "change_pct": -51.6,
    "regression": false,
    "base_runs": [
-    24.5072,
-    20.5811,
-    23.3147
+    20.0413,
+    27.8036,
+    25.5129
    ],
    "head_runs": [
-    13.2522,
-    12.3787,
-    12.4333
+    12.5128,
+    11.9299,
+    12.3437
+   ]
+  },
+  {
+   "id": "npc_hungry_20k_turn.p50",
+   "label": "8 hungry NPCs at 20k: p50",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 25.6621,
+   "head": 11.584,
+   "spread": 2.4965,
+   "change_pct": -54.9,
+   "regression": false,
+   "base_runs": [
+    20.8025,
+    25.7954,
+    25.6621
+   ],
+   "head_runs": [
+    11.584,
+    12.4298,
+    11.0362
+   ]
+  },
+  {
+   "id": "npc_hungry_20k_turn.p95",
+   "label": "8 hungry NPCs at 20k: p95",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 53.5084,
+   "head": 25.2086,
+   "spread": 6.0174,
+   "change_pct": -52.9,
+   "regression": false,
+   "base_runs": [
+    44.7041,
+    56.7389,
+    53.5084
+   ],
+   "head_runs": [
+    25.2086,
+    22.638,
+    27.1425
+   ]
+  },
+  {
+   "id": "npc_hungry_20k_turn.p99",
+   "label": "8 hungry NPCs at 20k: p99",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 57.102,
+   "head": 27.3571,
+   "spread": 7.0321,
+   "change_pct": -52.1,
+   "regression": false,
+   "base_runs": [
+    52.1637,
+    66.2278,
+    57.102
+   ],
+   "head_runs": [
+    27.3571,
+    26.3927,
+    29.5496
+   ]
+  },
+  {
+   "id": "npc_hungry_20k_turn.max",
+   "label": "8 hungry NPCs at 20k: max",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 60.5404,
+   "head": 53.7348,
+   "spread": 8.3753,
+   "change_pct": -11.2,
+   "regression": false,
+   "base_runs": [
+    55.072,
+    71.8226,
+    60.5404
+   ],
+   "head_runs": [
+    54.5437,
+    53.7348,
+    43.3554
+   ]
+  },
+  {
+   "id": "npc_hungry_20k_turn.spikes",
+   "label": "8 hungry NPCs at 20k: turns over 2x median, of 60",
+   "unit": "turns",
+   "set": "turns",
+   "base": 5.0,
+   "head": 6.0,
+   "spread": 3.5,
+   "change_pct": 20.0,
+   "regression": false,
+   "base_runs": [
+    5.0,
+    6.0,
+    5.0
+   ],
+   "head_runs": [
+    6.0,
+    3.0,
+    10.0
    ]
   },
   {
@@ -204,20 +937,20 @@
    "label": "crafting menu open (FOOD tab), 16k salt nearby",
    "unit": "ms",
    "set": "menus",
-   "base": 116.8752,
-   "head": 59.7455,
-   "spread": 8.6066,
-   "change_pct": -48.9,
+   "base": 161.7164,
+   "head": 58.6846,
+   "spread": 14.6476,
+   "change_pct": -63.7,
    "regression": false,
    "base_runs": [
-    116.8752,
-    105.1976,
-    122.4108
+    160.6004,
+    161.7164,
+    164.0876
    ],
    "head_runs": [
-    64.4606,
-    59.7455,
-    52.5095
+    53.7213,
+    58.6846,
+    83.0165
    ]
   },
   {
@@ -225,20 +958,20 @@
    "label": "crafting menu tab switch, 16k salt nearby",
    "unit": "ms",
    "set": "menus",
-   "base": 10.3292,
-   "head": 9.6784,
-   "spread": 0.9041,
-   "change_pct": -6.3,
+   "base": 12.5482,
+   "head": 11.0092,
+   "spread": 2.5291,
+   "change_pct": -12.3,
    "regression": false,
    "base_runs": [
-    10.3292,
-    9.1626,
-    10.9707
+    13.9054,
+    11.6856,
+    12.5482
    ],
    "head_runs": [
-    10.4354,
-    9.6784,
-    9.3698
+    9.1246,
+    11.0092,
+    14.1828
    ]
   },
   {
@@ -246,20 +979,20 @@
    "label": "crafting menu filter, one keypress, 16k salt nearby",
    "unit": "ms",
    "set": "menus",
-   "base": 22.1823,
-   "head": 27.5038,
-   "spread": 3.4127,
-   "change_pct": 24.0,
+   "base": 33.2417,
+   "head": 25.4859,
+   "spread": 6.6457,
+   "change_pct": -23.3,
    "regression": false,
    "base_runs": [
-    22.1823,
-    19.49,
-    26.3153
+    33.2417,
+    28.8534,
+    35.3997
    ],
    "head_runs": [
-    29.2129,
-    27.5038,
-    22.5733
+    22.7426,
+    25.4859,
+    36.0339
    ]
   },
   {
@@ -267,20 +1000,20 @@
    "label": "AIM open one tile, 16k items of 10 kinds",
    "unit": "ms",
    "set": "menus",
-   "base": 163.4629,
-   "head": 12.3361,
-   "spread": 9.6178,
-   "change_pct": -92.5,
+   "base": 180.9449,
+   "head": 16.7355,
+   "spread": 12.5274,
+   "change_pct": -90.8,
    "regression": false,
    "base_runs": [
-    163.4629,
-    161.2218,
-    180.4573
+    180.9449,
+    165.5218,
+    190.5766
    ],
    "head_runs": [
-    14.2189,
-    12.3361,
-    12.3065
+    13.3498,
+    16.7355,
+    18.2058
    ]
   },
   {
@@ -288,20 +1021,20 @@
    "label": "AIM 's' sort by name, 16k items of 10 kinds",
    "unit": "ms",
    "set": "menus",
-   "base": 168.6496,
-   "head": 12.5677,
-   "spread": 9.2383,
-   "change_pct": -92.5,
+   "base": 183.0603,
+   "head": 16.4382,
+   "spread": 9.2147,
+   "change_pct": -91.0,
    "regression": false,
    "base_runs": [
-    163.0689,
-    168.6496,
-    181.5456
+    183.0603,
+    170.3382,
+    188.7677
    ],
    "head_runs": [
-    13.8869,
-    12.5677,
-    12.2115
+    12.8203,
+    16.4382,
+    18.0325
    ]
   },
   {
@@ -309,20 +1042,20 @@
    "label": "AIM open all 9 tiles, 16k items of 10 kinds",
    "unit": "ms",
    "set": "menus",
-   "base": 31.9018,
-   "head": 16.4818,
-   "spread": 1.8163,
-   "change_pct": -48.3,
+   "base": 40.751,
+   "head": 24.0447,
+   "spread": 4.6559,
+   "change_pct": -41.0,
    "regression": false,
    "base_runs": [
-    31.9018,
-    30.8917,
-    33.9583
+    40.751,
+    40.0658,
+    41.3933
    ],
    "head_runs": [
-    18.3112,
-    16.4818,
-    14.6785
+    16.6718,
+    24.0447,
+    25.9836
    ]
   },
   {
@@ -330,20 +1063,20 @@
    "label": "examine a container holding 16k identical items",
    "unit": "ms",
    "set": "menus",
-   "base": 17.0091,
-   "head": 22.7413,
-   "spread": 1.2445,
-   "change_pct": 33.7,
+   "base": 19.1201,
+   "head": 28.796,
+   "spread": 3.7097,
+   "change_pct": 50.6,
    "regression": true,
    "base_runs": [
-    16.4679,
-    18.9568,
-    17.0091
+    19.5762,
+    19.1201,
+    18.3929
    ],
    "head_runs": [
-    21.5307,
-    22.7413,
-    23.8118
+    22.2203,
+    28.796,
+    29.6398
    ]
   },
   {
@@ -351,20 +1084,20 @@
    "label": "pickup menu, 16k identical items on one tile",
    "unit": "ms",
    "set": "menus",
-   "base": 8.2982,
-   "head": 10.1268,
-   "spread": 0.4476,
-   "change_pct": 22.0,
+   "base": 8.9373,
+   "head": 11.9032,
+   "spread": 1.2081,
+   "change_pct": 33.2,
    "regression": true,
    "base_runs": [
-    8.1603,
-    8.9452,
-    8.2982
+    9.2142,
+    8.9373,
+    8.7311
    ],
    "head_runs": [
-    9.5331,
-    10.1268,
-    10.4283
+    10.0716,
+    11.9032,
+    12.4877
    ]
   },
   {
@@ -372,20 +1105,20 @@
    "label": "pickup menu, 16k distinct items on one tile",
    "unit": "ms",
    "set": "menus",
-   "base": 63771.5447,
-   "head": 49.8955,
-   "spread": 918.9467,
+   "base": 65603.2189,
+   "head": 57.5138,
+   "spread": 3548.8884,
    "change_pct": -99.9,
    "regression": false,
    "base_runs": [
-    62280.4489,
-    64118.3424,
-    63771.5447
+    65603.2189,
+    69696.7551,
+    62598.9782
    ],
    "head_runs": [
-    47.5849,
-    49.8955,
-    51.03
+    50.2663,
+    58.8789,
+    57.5138
    ]
   },
   {
@@ -393,20 +1126,20 @@
    "label": "game data load (whole cata_test start-up, no tests run)",
    "unit": "s",
    "set": "load",
-   "base": 20.041,
-   "head": 14.539,
-   "spread": 0.612,
-   "change_pct": -27.5,
+   "base": 20.273,
+   "head": 15.917,
+   "spread": 1.147,
+   "change_pct": -21.5,
    "regression": false,
    "base_runs": [
-    20.041,
-    20.176,
-    19.889
+    19.092,
+    21.386,
+    20.273
    ],
    "head_runs": [
-    14.539,
-    13.765,
-    14.989
+    14.923,
+    16.309,
+    15.917
    ]
   },
   {
@@ -414,21 +1147,22 @@
    "label": "reload the bubble's submaps from a saved world (town, 20k items)",
    "unit": "ms",
    "set": "load",
-   "base": 248.7226,
-   "head": 269.4341,
-   "spread": 6.8067,
-   "change_pct": 8.3,
-   "regression": true,
+   "base": 267.6681,
+   "head": 278.2799,
+   "spread": 6.5611,
+   "change_pct": 4.0,
+   "regression": false,
    "base_runs": [
-    257.9373,
-    246.9711,
-    248.7226
+    263.996,
+    273.7137,
+    267.6681
    ],
    "head_runs": [
-    270.2661,
-    256.6526,
-    269.4341
+    282.625,
+    278.2799,
+    269.5028
    ]
   }
- ]
+ ],
+ "tail_regressions": []
 }

@@ -10,7 +10,7 @@
 #   --base   commit to compare against (built in a cached worktree)
 #   --head   commit (cached worktree) or a directory holding a checkout, built
 #            in place. Default: this checkout.
-#   --reps   repetitions per side (default 3); base and head alternate per rep
+#   --reps   repetitions per side (default 3); runs interleave base, head, base, head...
 #   --set    scene sets: turns, menus, load (default all three)
 #   --only   only these scene ids (see tests/perf_bench_test.cpp)
 #   --cache  where worktrees and run output live (default ~/.cache/cata-bench)
@@ -191,14 +191,10 @@ run_side() {
 
 rep=1
 while [ "$rep" -le "$REPS" ]; do
-    # alternate which side goes first, so slow drift doesn't favour one side
-    if [ $(( rep % 2 )) = 1 ]; then
-        run_side base "$BASE_TREE" "$rep"
-        run_side head "$HEAD_TREE" "$rep"
-    else
-        run_side head "$HEAD_TREE" "$rep"
-        run_side base "$BASE_TREE" "$rep"
-    fi
+    # interleaved A B A B: base then head in every rep, so both see the same
+    # drift in machine state over the run
+    run_side base "$BASE_TREE" "$rep"
+    run_side head "$HEAD_TREE" "$rep"
     rep=$(( rep + 1 ))
 done
 
