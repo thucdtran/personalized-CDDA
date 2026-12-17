@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <functional>
 #include <iosfwd>
 #include <iterator>
@@ -85,6 +86,68 @@ static const zone_type_id zone_type_STUDY_ZONE( "STUDY_ZONE" );
 static const zone_type_id zone_type_UNLOAD_ALL( "UNLOAD_ALL" );
 
 bool zone_perf::legacy = false;
+
+namespace
+{
+struct change_switch {
+    const char *name;
+    bool old;
+};
+change_switch change_switches[static_cast<int>( zone_perf::change::num_changes ) + 1] = {
+    { "REQ_INVENTORY", false },
+    { nullptr, false },
+};
+} // namespace
+
+bool zone_perf::old_path( change c )
+{
+    return change_switches[static_cast<int>( c )].old;
+}
+
+void zone_perf::set_old_path( change c, bool old )
+{
+    change_switches[static_cast<int>( c )].old = old;
+}
+
+void zone_perf::set_all_old( bool old )
+{
+    legacy = old;
+    for( int i = 0; i < static_cast<int>( change::num_changes ); ++i ) {
+        change_switches[i].old = old;
+    }
+}
+
+static bool env_flag( const std::string &name )
+{
+    const char *v = std::getenv( name.c_str() );
+    return v != nullptr && *v != '\0' && *v != '0';
+}
+
+void zone_perf::read_env()
+{
+    legacy = env_flag( "CATA_ZONE_LEGACY" );
+    for( int i = 0; i < static_cast<int>( change::num_changes ); ++i ) {
+        change_switches[i].old = env_flag( std::string( "CATA_ZONE_LEGACY_" ) +
+                                           change_switches[i].name );
+    }
+}
+
+// the switches work in the game too, not only in tests
+[[maybe_unused]] static const bool zone_perf_env_read = ( zone_perf::read_env(), true );
+
+std::string zone_perf::describe()
+{
+    std::string out;
+    if( legacy ) {
+        out += "CATA_ZONE_LEGACY ";
+    }
+    for( int i = 0; i < static_cast<int>( change::num_changes ); ++i ) {
+        if( change_switches[i].old ) {
+            out += std::string( "CATA_ZONE_LEGACY_" ) + change_switches[i].name + " ";
+        }
+    }
+    return out.empty() ? "all new code paths" : "old paths: " + out;
+}
 
 namespace
 {
