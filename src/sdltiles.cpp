@@ -3423,6 +3423,9 @@ void cata_tiles::draw_om( const point &dest, const tripoint_abs_omt &center_abs_
         return tripoint_abs_omt( omp.xy(), 0 );
     };
 
+    // remembered id resolutions for the terrain grid (om_resolve_entry)
+    restore_on_out_of_scope<bool> restore_om_resolve( om_resolve_active_ );
+    om_resolve_active_ = om_resolve_begin_frame();
     for( int row = min_row; row < max_row; row++ ) {
         if( renderer_should_abort_frame() ) {
             // As in cata_tiles::draw(): abort the grid emit mid-draw. The

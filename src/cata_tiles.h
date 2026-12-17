@@ -1267,12 +1267,55 @@ class cata_tiles
         // Set during draw() when any tile with animated=true is rendered.
         bool has_animated_tiles_ = false;
 
+        // Personal fork (tools/perf/OVERMAP_UI.md): what an overmap terrain or
+        // vision level id resolves to, remembered across draw_om frames. A
+        // zoomed-out overmap draws ~500k tiles a frame from a few hundred ids;
+        // with a sparse tileset (ASCIITiles) each one otherwise repeats the
+        // failed lookups, looks_like chain and ASCII fallback. Exact: the
+        // resolution depends only on the id, category, rotation, tileset and
+        // season, and the cache is dropped when the tileset or season changes.
+        // Kill switch CATA_NO_OM_TILE_CACHE=1.
+        struct om_resolve_entry {
+            enum class kind : uint8_t { found, ascii, none };
+            TILE_CATEGORY category = TILE_CATEGORY::NONE;
+            int rota_in = 0;
+            kind what = kind::none;
+            // found: the tile find_tile_looks_like returned
+            std::optional<tile_lookup_res> res;
+            // ascii: the fallback tile id it draws instead
+            std::string generic_id;
+            // the rotation after the fallback adjusted it (ascii, none)
+            int rota_out = 0;
+        };
+        std::unordered_map<std::string, std::vector<om_resolve_entry>> om_resolve_cache_;
+        std::weak_ptr<const tileset> om_resolve_tileset_;
+        season_type om_resolve_season_ = season_type::NUM_SEASONS;
+        // true while draw_om draws the terrain grid with the cache on
+        bool om_resolve_active_ = false;
+        // off under CATA_NO_OM_TILE_CACHE=1; tests turn it off to compare
+        bool om_resolve_enabled_ = true;
+        // check the cache against the bound tileset and season; true when it
+        // may be used for this frame
+        bool om_resolve_begin_frame();
+
         pimpl<pixel_minimap> minimap;
 
     public:
         // True if the last draw() rendered any animated tiles.
         bool has_animated_tiles() const {
             return has_animated_tiles_;
+        }
+        void set_om_resolve_cache_enabled( const bool on ) {
+            om_resolve_enabled_ = on;
+            om_resolve_cache_.clear();
+        }
+        // ids remembered by the overmap tile resolution cache (tests, benches)
+        size_t om_resolve_cache_size() const {
+            size_t n = 0;
+            for( const auto &e : om_resolve_cache_ ) {
+                n += e.second.size();
+            }
+            return n;
         }
 
         // True if the minimap rendered critters with blinking beacons.
