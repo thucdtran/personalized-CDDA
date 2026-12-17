@@ -3,11 +3,13 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Cached pocket weights (exact, with invalidation), why and numbers: [ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md).
 Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
+macOS release builds use -O3, not upstream's -Os (10-23% faster turns on Apple silicon): [MAC_OPTLEVEL.md](MAC_OPTLEVEL.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
 Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).
-Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (`CATA_NO_FIRE_FUEL_SUMMARY=1`).
+Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (kill switches `CATA_NO_FIRE_FUEL_SUMMARY=1`, `CATA_NO_FLAT_FIELDS=1`; checks `CATA_FIRE_FUEL_VERIFY=1`, `CATA_FLAT_FIELDS_VERIFY=1`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how
@@ -560,10 +562,14 @@ tools/perf/bench.sh --base 825a9cf7 --head f9ebf895 --reps 3 --set turns,menus,l
   as the new one. To keep the bench file compiling on old commits, use only long-standing game
   APIs in it, and add a shim to the compat header when one is missing.
 - Other `*_test.cpp` files are left out of the cached worktrees to shorten builds.
-- Each rep runs base and head alternately and prints a markdown table: scene, base, head,
-  change, spread. The spread is the larger half-range of the two sides. A row is marked
+- Runs interleave base, head, base, head (3 reps by default), then a markdown table is printed:
+  scene, base, head, change, spread. The spread is the larger half-range of the two sides. A row is marked
   REGRESSION when head is slower by more than twice the spread and by more than 3%. `--json`
   writes one dataset per scene (id, label, unit, base, head, plus the runs).
+- Per-turn scenes also report their turn-time tail: p50, p95, p99, max, and the number of turns
+  slower than twice the median. These appear in a second table. A scene is marked TAIL
+  REGRESSION when head's p99 or max is worse than base's by more than twice that metric's spread
+  and by more than 5%.
 - `--set` picks scene groups, and `--only id1,id2` picks single scenes.
   - **turns:** burning city; city with 200 monsters; fight; quiet town; 8 hours of waiting
     (wall time and ms per turn); pulping 200 corpses (wall time and turns); hungry NPCs at a

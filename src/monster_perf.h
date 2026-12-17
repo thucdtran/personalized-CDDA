@@ -17,10 +17,32 @@ namespace monster_perf
 // environment variable CATA_NO_FAST_MONSTER_TURNS is set.
 extern bool reference_paths;
 
+// Individual fast paths, each with its own switch for A/B runs and
+// equivalence tests. A path runs only when reference_paths is false and the
+// path isn't turned off. CATA_NO_FAST_MONSTER=name[,name...] turns paths off
+// at startup (names below).
+enum class fast : int {
+    // will_move_to: read the tile's terrain and furniture once for all its
+    // flag tests ("tile_flags")
+    tile_flags = 0,
+    // will_move_to: per field type, whether it can block a monster type or be
+    // impassable, so the field loop reads only those types' data, and is
+    // skipped when no loaded field type can do either ("field_facts")
+    field_facts,
+    num
+};
+bool on( fast f );
+void set( fast f, bool enabled );
+const char *name( fast f );
+
 // The route a monster's movement asks for (map::route with its pathfinding
 // settings and get_path_avoid()), through whichever path reference_paths
 // selects. For tests comparing the two.
 std::vector<tripoint_bub_ms> route_to( const monster &mon, const tripoint_bub_ms &dest );
+
+// For tests: the cached per-field-type facts agree with the loaded field
+// types, recomputed from scratch.
+bool field_facts_match_data();
 } // namespace monster_perf
 
 #endif // CATA_SRC_MONSTER_PERF_H

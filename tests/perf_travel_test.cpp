@@ -45,6 +45,8 @@ namespace
 
 struct leg_stats {
     double median = 0.0;
+    double p95 = 0.0;
+    double p99 = 0.0;
     double worst = 0.0;
     double mean = 0.0;
 };
@@ -58,6 +60,12 @@ leg_stats stats_of( std::vector<double> v )
     s.mean = std::accumulate( v.begin(), v.end(), 0.0 ) / v.size();
     std::sort( v.begin(), v.end() );
     s.median = v[v.size() / 2];
+    // nearest rank
+    const auto rank = [&v]( const double q ) {
+        return v[std::min( v.size() - 1, static_cast<size_t>( std::ceil( q * v.size() ) ) - 1 )];
+    };
+    s.p95 = rank( 0.95 );
+    s.p99 = rank( 0.99 );
     s.worst = v.back();
     return s;
 }
@@ -76,8 +84,8 @@ double step( const int dx )
 void print_leg( const char *name, const std::vector<double> &ms )
 {
     const leg_stats s = stats_of( ms );
-    printf( "%-34s steps %3zu  median %8.2f  mean %8.2f  worst %8.2f ms\n", name, ms.size(), s.median,
-            s.mean, s.worst );
+    printf( "%-34s steps %3zu  p50 %7.2f  p95 %7.2f  p99 %7.2f  max %7.2f  mean %7.2f ms\n", name,
+            ms.size(), s.median, s.p95, s.p99, s.worst, s.mean );
     fflush( stdout );
 }
 

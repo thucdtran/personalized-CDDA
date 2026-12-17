@@ -21,6 +21,7 @@
 #include "ammo_effect.h"
 #include "anatomy.h"
 #include "ascii_art.h"
+#include "background_load.h"
 #include "behavior.h"
 #include "bionics.h"
 #include "bodygraph.h"
@@ -986,7 +987,18 @@ void DynamicDataLoader::finalize_loaded_data()
             { _( "Wound Fixes" ), &wound_fix::finalize_all },
             { _( "Zone Types" ), &zone_type::finalize_all },
 #if defined(TILES)
-            { _( "Tileset" ), &load_tileset },
+            {
+                _( "Tileset" ), []()
+                {
+                    // Graphics must be loaded on the main thread; a background data
+                    // load leaves this to the main thread when its result is used.
+                    if( background_load::on_worker() ) {
+                        background_load::defer_tileset_load();
+                    } else {
+                        load_tileset();
+                    }
+                }
+            },
 #endif
             { _( "Math expressions" ), &finalize_conditions },
         }

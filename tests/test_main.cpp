@@ -86,8 +86,11 @@ static std::vector<mod_id> extract_mod_selection( const std::string_view mod_str
             ret.emplace_back( mod_name );
         }
     }
-    // Always load test data mod
-    ret.emplace_back( "test_data" );
+    // Always load test data mod, unless CATA_TEST_NO_TEST_DATA is set (personal
+    // fork: perf scenarios measuring the base game's data, e.g. field types)
+    if( std::getenv( "CATA_TEST_NO_TEST_DATA" ) == nullptr ) {
+        ret.emplace_back( "test_data" );
+    }
 
     return ret;
 }

@@ -491,3 +491,58 @@ TEST_CASE( "recipe_subset_lazy_index_answers_as_eager", "[crafting][recipe]" )
 }
 
 
+
+// learn_recipe() includes one recipe at a time with knows_recipe() questions in between
+// (npc::randomize asks about every recipe). include() keeps the id set contains() uses
+// up to date instead of discarding it; the answers must match a scan of every recipe.
+// The questions use copies of recipe objects (same id, other address), which only the
+// id set can answer.
+TEST_CASE( "recipe_subset_ids_kept_across_include", "[crafting][recipe]" )
+{
+    std::vector<const recipe *> all;
+    for( const auto &[id, rec] : recipe_dict ) {
+        all.push_back( &rec );
+    }
+    REQUIRE( all.size() > 100 );
+    std::vector<recipe> copies;
+    for( size_t i = 0; i < all.size(); i += 11 ) {
+        copies.push_back( *all[i] );
+    }
+    const auto scan = []( const recipe_subset & s, const recipe * r ) {
+        return std::any_of( s.begin(), s.end(), [r]( const recipe * e ) {
+            return e->ident() == r->ident();
+        } );
+    };
+    const bool was = recipe_subset::lazy_index_enabled();
+    recipe_subset::lazy_index_enabled() = true;
+    const bool keep_was = recipe_subset::keep_ids_enabled();
+    recipe_subset::keep_ids_enabled() = true;
+    recipe_subset learned;
+    recipe_subset snapshot;
+    int checked = 0;
+    int yes = 0;
+    for( size_t i = 0; i < all.size(); i += 3 ) {
+        learned.include( all[i] );
+        if( i % 30 == 0 ) {
+            // a copy sharing the id set: its answers must not change as `learned` grows
+            snapshot = learned;
+        }
+        if( i % 9 == 0 ) {
+            for( const recipe &c : copies ) {
+                const bool known = learned.contains( &c );
+                CHECK( known == scan( learned, &c ) );
+                CHECK( snapshot.contains( &c ) == scan( snapshot, &c ) );
+                yes += known ? 1 : 0;
+                ++checked;
+            }
+        }
+        if( i % 300 == 0 && i > 0 ) {
+            learned.remove( all[i - 3] );
+        }
+    }
+    recipe_subset::lazy_index_enabled() = was;
+    recipe_subset::keep_ids_enabled() = keep_was;
+    CHECK( checked > 1000 );
+    CHECK( yes > 100 );
+    CHECK( yes < checked - 100 );
+}

@@ -143,7 +143,7 @@ static void for_each_item_in_both(
         int num_to_count = other_it->second;
         if( representative.count_by_charges() ) {
             item copy = representative;
-            copy.charges = std::min( copy.charges, num_to_count );
+            copy.charges = std::min( static_cast<int>( copy.charges ), num_to_count );
             f( copy );
         } else {
             for( const item &elem_stack_iter : elem ) {

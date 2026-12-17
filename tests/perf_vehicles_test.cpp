@@ -51,6 +51,8 @@
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "scent_map.h"
+#include "sounds.h"
 #include "type_id.h"
 #include "units.h"
 #include "veh_type.h"
@@ -136,6 +138,10 @@ vehicle_scene build_vehicle_scene( const std::string &name, unsigned int seed, b
     clear_creatures();
     g->set_safe_mode( SAFE_MODE_OFF );
     g->new_game = false;
+    // process state the game resets in game::setup(): sounds (data
+    // verification at startup leaves some queued) and scent
+    sounds::reset_sounds();
+    get_scent().reset();
     rng_set_engine_seed( seed );
     get_weather().set_nextweather( calendar::turn );
     get_weather().update_weather();
@@ -330,12 +336,14 @@ uint64_t vehicle_world_digest( std::ostream *detail = nullptr )
             f.mix( static_cast<uint64_t>( here.i_at( b ).size() ) );
         }
     }
-    // items and terrain along the road (crashes and leaks land there)
+    // items, terrain and scent along the road (crashes and leaks land there)
     for( int x = road_x0; x < road_x1; ++x ) {
         for( int y = road_y - 8; y <= road_y + 8; ++y ) {
             const tripoint_bub_ms b( x, y, 0 );
             f.mix( static_cast<uint64_t>( here.i_at( b ).size() ) );
             f.mix( static_cast<uint64_t>( here.ter( b ).to_i() ) );
+            // vehicles block scent (map::scent_blockers)
+            f.mix( static_cast<uint64_t>( get_scent().get( b ) ) );
             if( detail && !here.i_at( b ).empty() ) {
                 *detail << "I " << b.to_string() << " " << here.i_at( b ).size() << "\n";
             }
@@ -363,6 +371,7 @@ const std::vector<std::vector<std::string>> phase_paths = {
     { "Game Turn", "monmove" },
     { "Game Turn", "process_fields" },
     { "Game Turn", "process_turn" },
+    { "Game Turn", "scent.update" },
 };
 
 void write_rng_trace( const std::string &file )
@@ -432,18 +441,25 @@ scene_result run_vehicle_scene( const std::string &name, int turns, unsigned int
     return r;
 }
 
-double median( std::vector<double> v )
+// nearest-rank percentile, q in [0, 1]
+double percentile( std::vector<double> v, double q )
 {
     if( v.empty() ) {
         return 0;
     }
     std::sort( v.begin(), v.end() );
-    return v[v.size() / 2];
+    const size_t i = std::min( v.size() - 1, static_cast<size_t>( q * v.size() ) );
+    return v[i];
+}
+
+double median( const std::vector<double> &v )
+{
+    return percentile( v, 0.5 );
 }
 
 void print_header()
 {
-    printf( "%-12s %8s %8s", "scene", "turn med", "turn avg" );
+    printf( "%-12s %8s %8s %8s %8s %8s", "scene", "turn med", "turn avg", "p95", "p99", "max" );
     for( const std::vector<std::string> &path : phase_paths ) {
         printf( " %9.9s", path.back().c_str() );
     }
@@ -456,7 +472,8 @@ void print_row( const std::string &label, const scene_result &r )
     if( !r.turn_ms.empty() ) {
         avg = std::accumulate( r.turn_ms.begin(), r.turn_ms.end(), 0.0 ) / r.turn_ms.size();
     }
-    printf( "%-12s %8.3f %8.3f", label.c_str(), median( r.turn_ms ), avg );
+    printf( "%-12s %8.3f %8.3f %8.3f %8.3f %8.3f", label.c_str(), median( r.turn_ms ), avg,
+            percentile( r.turn_ms, 0.95 ), percentile( r.turn_ms, 0.99 ), percentile( r.turn_ms, 1.0 ) );
     for( const std::vector<std::string> &path : phase_paths ) {
         printf( " %9.3f", r.phase_ms.at( path.back() ) );
     }
@@ -511,16 +528,13 @@ TEST_CASE( "perf_vehicle_fastpaths_ab", "[.][perf][vehicles]" )
 
 // Same scenes, fast paths off vs on: identical vehicles, map and RNG every
 // turn, in one process. Also same-seed: two runs with the same settings agree.
-// The car scenes ("drive", "drive_empty") are left to the cross-process check
-// (perf_vehicle_digests, tools/perf/vehicle-equivalence.sh): rebuilding them in
-// one process doesn't reproduce them, though two processes do
-// (tools/perf/VEHICLES.md).
+// tools/perf/vehicle-equivalence.sh does the same across processes.
 TEST_CASE( "vehicle_fastpaths_match_reference", "[vehicle][perf_equivalence]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
     const int turns = int_env( "CATA_PERF_VEH_TURNS", 25 );
     for( const std::string scene : {
-             "parked", "big_drive"
+             "parked", "drive_empty", "drive", "big_drive"
          } ) {
         CAPTURE( scene );
         // warm-up: the first scene of a process starts from state no later

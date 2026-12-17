@@ -32,6 +32,7 @@
 #include "item.h"
 #include "line.h"
 #include "mapdata.h"
+#include "mapgen_perf.h"
 #include "math_defines.h"
 #include "messages.h"
 #include "options.h"
@@ -239,6 +240,10 @@ void map::clear_vehicle_list( const int zlev )
 void map::update_vehicle_list( const submap *const to, const int zlev )
 {
     // Update vehicle data
+    // with nothing to add, asking for the level's cache would only allocate it
+    if( mapgen_lazy_caches && to->vehicles.empty() ) {
+        return;
+    }
     level_cache &ch = get_cache( zlev );
     for( const auto &elem : to->vehicles ) {
         _add_vehicle_to_list( ch, elem.get() );
@@ -1125,6 +1130,10 @@ bool map::check_vehicle_zones( const int zlev )
 std::vector<zone_data *> map::get_vehicle_zones( const int zlev )
 {
     std::vector<zone_data *> veh_zones;
+    // a level with no cache yet has no vehicles registered on it
+    if( mapgen_lazy_caches && get_cache_lazy( zlev ) == nullptr ) {
+        return veh_zones;
+    }
     bool rebuild = false;
     for( vehicle *veh : get_cache( zlev ).zone_vehicles ) {
         if( veh->refresh_zones() ) {

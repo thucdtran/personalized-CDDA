@@ -374,7 +374,7 @@ bool handle_npc_liquid( liquid_wrapper &source, Character &who )
             liquid.charges = 0;
             break;
         }
-        const int amount = std::min( liquid.charges, capacities[best_idx] );
+        const int amount = std::min( static_cast<int>( liquid.charges ), capacities[best_idx] );
         liquid_handled |= amount > 0;
         liquid.charges -= container_locs[best_idx]->fill_with( liquid, amount );
         capacities[best_idx] = 0;

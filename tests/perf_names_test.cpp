@@ -34,6 +34,7 @@
 #include "recipe.h"
 #include "recipe_dictionary.h"
 #include "skill.h"
+#include "temp_crafting_inventory.h"
 #include "type_id.h"
 
 static const itype_id itype_2x4( "2x4" );
@@ -321,6 +322,10 @@ TEST_CASE( "perf_names_crafting_search", "[.][perf][names][crafting]" )
 {
     avatar &u = get_avatar();
     crafting_setup( u );
+    // The crafting menu holds one of these for its whole session
+    // (select_crafter_and_crafting_recipe). Without it every inventory question walks
+    // every item, and the cold pass below took ~6-8 s instead of ~40 ms.
+    temp_crafting_inventory::query_cache_scope scope;
     const recipe_subset &available = u.get_group_available_recipes();
     printf( "\ncrafting menu, %zu recipes known (ms)\n", available.size() );
     std::map<const recipe *, availability> cache;

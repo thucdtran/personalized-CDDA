@@ -1948,7 +1948,7 @@ bool Character::wants_to_consume_now( const item &food ) const
 
 time_duration Character::get_consume_time( const item &it ) const
 {
-    const int charges = std::max( it.charges, 1 );
+    const int charges = std::max( static_cast<int>( it.charges ), 1 );
     int volume = units::to_milliliter( it.volume() ) / charges;
     if( 0 == volume && it.type ) {
         volume = units::to_milliliter( it.type->volume );

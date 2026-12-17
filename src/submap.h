@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_SUBMAP_H
 #define CATA_SRC_SUBMAP_H
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -67,7 +68,20 @@ struct spawn_point {
 
 // Suppression due to bug in clang-tidy 12
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+// Owns a submap's field_block (flat fields); a copy owns none (the copied
+// fields keep their entries in their own std::maps).
+struct field_block_holder {
+    std::unique_ptr<field_block> blk;
+    field_block_holder() = default;
+    field_block_holder( const field_block_holder & ) {}
+    field_block_holder &operator=( const field_block_holder & ) {
+        return *this;
+    }
+};
+
 struct maptile_soa {
+    // declared first so it outlives the fields that point into it
+    field_block_holder fblk;
     cata::mdarray<ter_id, point_sm_ms>             ter; // Terrain on each square
     cata::mdarray<furn_id, point_sm_ms>            frn; // Furniture on each square
     cata::mdarray<std::uint8_t, point_sm_ms>       lum; // Num items emitting light on each square
@@ -79,6 +93,8 @@ struct maptile_soa {
     cata::mdarray<int, point_sm_ms>                rad; // Irradiation of each square
 
     void swap_soa_tile( const point_sm_ms &p1, const point_sm_ms &p2 );
+    /** Moves every field's entries into a field_block (true) or back into their own std::maps. */
+    void set_flat_fields( bool flat );
 };
 
 class submap
@@ -99,8 +115,39 @@ class submap
                 std::uninitialized_fill_n( &m->trp[0][0], elements, tr_null );
                 std::uninitialized_fill_n( &m->rad[0][0], elements, 0 );
                 std::uninitialized_fill_n( &m->itm_stamp[0][0], elements, ++submap_item_stamp_counter );
+                if( flat_fields_enabled() ) {
+                    m->set_flat_fields( true );
+                }
+                renew_ter_stamp();
             }
         }
+
+        /**
+         * Changes (to a value never used before) whenever this submap's
+         * terrain or furniture may change: every writer below, loading,
+         * reverting, merging and rotating. ter/frn are private, so this
+         * covers every change.
+         */
+        std::uint64_t ter_stamp() const {
+            return ter_stamp_;
+        }
+        void renew_ter_stamp() {
+            ter_stamp_ = ++submap_item_stamp_counter;
+        }
+        /**
+         * Terrain fact for gas (FLAT_FIELDS): whether gas may enter the tile
+         * (terrain + furniture move cost above 0, or PERMEABLE), as
+         * map::gas_can_spread_to() asks it. Derived from ter/frn, rebuilt
+         * when ter_stamp() changes.
+         */
+        bool gas_passable( const point_sm_ms &p ) const {
+            if( gas_facts_.stamp != ter_stamp_ ) {
+                build_gas_facts();
+            }
+            return gas_facts_.passable[p.x() * SEEY + p.y()];
+        }
+        /** gas_passable() computed from scratch (tests compare the two). */
+        bool gas_passable_uncached( const point_sm_ms &p ) const;
 
         void revert_submap( submap &sr );
 
@@ -133,11 +180,13 @@ class submap
         void set_furn( const point_sm_ms &p, furn_id furn ) {
             ensure_nonuniform();
             m->frn[p.x()][p.y()] = furn;
+            renew_ter_stamp();
         }
 
         void set_all_furn( const furn_id &furn ) {
             ensure_nonuniform();
             std::uninitialized_fill_n( &m->frn[0][0], elements, furn );
+            renew_ter_stamp();
         }
         int get_map_damage( const point_sm_ms &p ) const {
             auto it = ephemeral_data.find( p );
@@ -161,6 +210,7 @@ class submap
         void set_ter( const point_sm_ms &p, ter_id terr ) {
             ensure_nonuniform();
             m->ter[p.x()][p.y()] = terr;
+            renew_ter_stamp();
         }
 
         void set_all_ter( const ter_id &terr, bool uniform_ok = false ) {
@@ -172,6 +222,7 @@ class submap
             } else {
                 std::uninitialized_fill_n( &m->ter[0][0], elements, terr );
             }
+            renew_ter_stamp();
         }
 
         int get_radiation( const point_sm_ms &p ) const {
@@ -276,6 +327,20 @@ class submap
 
         void clear_fields( const point_sm_ms &p );
 
+        /** Switches this submap's field storage (see field_block); keeps every entry as it is. */
+        void set_flat_fields( bool flat ) {
+            if( !is_uniform() ) {
+                m->set_flat_fields( flat );
+            }
+        }
+        /** The submap's field_block, or null (uniform, or flat fields off). */
+        field_block *get_field_block() {
+            return is_uniform() ? nullptr : m->fblk.blk.get();
+        }
+        const field_block *get_field_block() const {
+            return is_uniform() ? nullptr : m->fblk.blk.get();
+        }
+
         struct cosmetic_t {
             point_sm_ms pos;
             std::string type;
@@ -378,6 +443,14 @@ class submap
         // derived from the items, never saved (see fire_fuel())
         std::unique_ptr<fire_fuel_store> fire_fuel_; // NOLINT(cata-serialize)
         ter_id uniform_ter = t_null;
+        // see ter_stamp(); fresh for every submap object
+        std::uint64_t ter_stamp_ = ++submap_item_stamp_counter; // NOLINT(cata-serialize)
+        struct gas_terrain_facts {
+            std::uint64_t stamp = 0;
+            std::bitset<SEEX * SEEY> passable;
+        };
+        mutable gas_terrain_facts gas_facts_; // NOLINT(cata-serialize)
+        void build_gas_facts() const;
         int temperature_mod = 0; // delta in F
         // Tracks original terrain for tiles transformed by phase logic
         std::map<point_sm_ms, ter_id> original_terrain;
@@ -453,6 +526,17 @@ class maptile_impl
 
         using FieldEntry = cata::copy_const<Submap, field_entry>;
         FieldEntry *find_field( const field_type_id &field_to_find ) {
+            // flat fields: field::find_field() answered from the block's
+            // arrays, without touching the field or entry objects
+            if( auto *const b = sm->get_field_block() ) {
+                const int tile = pos_.x() * SEEY + pos_.y();
+                const int s = b->find_slot( field_to_find );
+                if( !b->has( s, tile ) ) {
+                    return nullptr;
+                }
+                const field_plane_data &d = b->plane( s );
+                return d.intensity[tile] > 0 && d.alive[tile] ? &b->at( s, tile ).second : nullptr;
+            }
             return sm->get_field( pos() ).find_field( field_to_find );
         }
 

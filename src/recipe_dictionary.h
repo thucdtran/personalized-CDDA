@@ -209,6 +209,11 @@ class recipe_subset
          * by category and component at once, and contains() scans all recipes, as before.
          */
         static bool &lazy_index_enabled();
+        /**
+         * Kill switch (CATA_NO_KEEP_RECIPE_IDS): when off, include() drops the id set
+         * contains() uses, and the next question rebuilds it, as before.
+         */
+        static bool &keep_ids_enabled();
 
         std::set<const recipe *>::const_iterator begin() const {
             return recipes.begin();
@@ -240,8 +245,9 @@ class recipe_subset
         const std::map<crafting_category_id, std::set<const recipe *>> &category_index() const;
         const std::map<itype_id, std::set<const recipe *>> &component_index() const;
         // the ids of `recipes`, for contains() of a recipe object not in `recipes` itself;
-        // built on first such query, dropped on any change
-        mutable std::shared_ptr<const std::set<recipe_id>> idents;
+        // built on first such query, kept up to date by include() (copied first when a
+        // copy of this subset shares it), dropped by remove()
+        mutable std::shared_ptr<std::set<recipe_id>> idents;
         mutable input_context ctxt;
 };
 

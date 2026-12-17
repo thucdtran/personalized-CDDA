@@ -3689,6 +3689,12 @@ class Character : public Creature, public visitable
                 const tripoint_bub_ms &src_pos = tripoint_bub_ms::zero,
                 int radius = PICKUP_RANGE, bool clear_path = true ) const;
         void invalidate_crafting_inventory();
+        // What crafting_inventory( here, src_pos, radius, clear_path ) would hold, less the
+        // loose map items keep_map_item turns down, built into out; the cached crafting
+        // inventory is left alone
+        void form_crafting_inventory( temp_crafting_inventory &out, map *here,
+                                      const tripoint_bub_ms &src_pos, int radius, bool clear_path,
+                                      const std::function<bool( const item & )> &keep_map_item ) const;
         // Efficiently query book proficiency bonuses from nearby items
         // without rebuilding the full crafting inventory.
         // Walks map tiles and vehicle cargo in range, plus character inventory.

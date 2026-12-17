@@ -3274,8 +3274,9 @@ void item::io( Archive &archive )
     }
 
     // normalize legacy saves to always have charges >= 0
-    archive.io( "charges", charges, 0 );
-    charges = std::max( charges, 0 );
+    int charges_io = charges;
+    archive.io( "charges", charges_io, 0 );
+    charges = std::max( charges_io, 0 );
 
     archive.io( "energy", energy, 0_mJ );
 
@@ -3630,6 +3631,8 @@ void item::deserialize( const JsonObject &data )
         }
     }
     update_inherited_flags();
+    // everything item::weight() reads may have changed
+    item_weight_epoch::bump();
 }
 
 void item::serialize( JsonOut &json ) const
@@ -5342,8 +5345,10 @@ void submap::store( JsonOut &jsout ) const
 void submap::load( const JsonValue &jv, const std::string &member_name, int version )
 {
     ensure_nonuniform();
-    // items may be written below (directly, not through get_items())
+    // items and terrain may be written below (directly, not through
+    // get_items() / set_ter())
     renew_item_stamps();
+    renew_ter_stamp();
     bool rubpow_update = version < 22;
     if( member_name == "turn_last_touched" ) {
         last_touched = time_point( jv.get_int() );

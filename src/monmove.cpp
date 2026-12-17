@@ -2,6 +2,7 @@
 #include "monster.h" // IWYU pragma: associated
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <climits>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "behavior.h"
@@ -28,6 +30,7 @@
 #include "field.h"
 #include "field_type.h"
 #include "game.h"
+#include "generic_factory.h"
 #include "gates.h"
 #include "item.h"
 #include "line.h"
@@ -35,6 +38,7 @@
 #include "map_iterator.h"
 #include "map_scale_constants.h"
 #include "mapdata.h"
+#include "maptile_fwd.h"
 #include "mattack_common.h"
 #include "messages.h"
 #include "monfaction.h"
@@ -51,6 +55,7 @@
 #include "scent_map.h"
 #include "sounds.h"
 #include "string_formatter.h"
+#include "submap.h" // IWYU pragma: keep
 #include "tileray.h"
 #include "translations.h"
 #include "trap.h"
@@ -116,6 +121,102 @@ static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
 // Kill switch for A/B runs: CATA_NO_FAST_MONSTER_TURNS=1 takes the original
 // code paths everywhere monster_perf::reference_paths is checked.
 bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" ) != nullptr;
+
+namespace
+{
+constexpr int fast_count = static_cast<int>( monster_perf::fast::num );
+const std::array<const char *, fast_count> fast_names = { "tile_flags", "field_facts" };
+
+std::array<bool, fast_count> fast_disabled_from_env()
+{
+    std::array<bool, fast_count> off{};
+    const char *env = std::getenv( "CATA_NO_FAST_MONSTER" );
+    if( env == nullptr ) {
+        return off;
+    }
+    const std::string list = std::string( "," ) + env + ",";
+    for( int i = 0; i < fast_count; ++i ) {
+        off[i] = list.find( std::string( "," ) + fast_names[i] + "," ) != std::string::npos ||
+                 list == ",all,";
+    }
+    return off;
+}
+
+std::array<bool, fast_count> &fast_disabled()
+{
+    static std::array<bool, fast_count> off = fast_disabled_from_env();
+    return off;
+}
+} // namespace
+
+namespace
+{
+// What will_move_to needs to know about each field type, by int id: can it
+// block some monster type, can any of its intensity levels be impassable.
+// Field types don't change after loading; the factory's version changes on
+// every load, finalize and reset, so the table is rebuilt after any of them.
+struct field_type_facts {
+    std::vector<char> blocks;
+    std::vector<char> impassable;
+    bool any_blocks = false;
+    bool any_impassable = false;
+};
+
+field_type_facts compute_field_type_facts()
+{
+    field_type_facts facts;
+    for( const field_type &ft : field_types::get_all() ) {
+        const size_t i = static_cast<size_t>( ft.id.id().to_i() );
+        if( facts.blocks.size() <= i ) {
+            facts.blocks.resize( i + 1, 0 );
+            facts.impassable.resize( i + 1, 0 );
+        }
+        facts.blocks[i] = ft.block_mtypes.empty() ? 0 : 1;
+        facts.impassable[i] = std::any_of( ft.intensity_levels.begin(), ft.intensity_levels.end(),
+        []( const field_intensity_level & lvl ) {
+            return lvl.move_cost < 0;
+        } ) ? 1 : 0;
+        facts.any_blocks = facts.any_blocks || facts.blocks[i];
+        facts.any_impassable = facts.any_impassable || facts.impassable[i];
+    }
+    return facts;
+}
+
+const field_type_facts &cached_field_type_facts()
+{
+    static field_type_facts facts;
+    static generic_factory<field_type>::Version version;
+    generic_factory<field_type> &factory = get_all_field_types();
+    if( !factory.is_valid( version ) ) {
+        facts = compute_field_type_facts();
+        version = factory.get_version();
+    }
+    return facts;
+}
+} // namespace
+
+bool monster_perf::field_facts_match_data()
+{
+    const field_type_facts &cached = cached_field_type_facts();
+    const field_type_facts fresh = compute_field_type_facts();
+    return cached.blocks == fresh.blocks && cached.impassable == fresh.impassable &&
+           cached.any_blocks == fresh.any_blocks && cached.any_impassable == fresh.any_impassable;
+}
+
+bool monster_perf::on( fast f )
+{
+    return !reference_paths && !fast_disabled()[static_cast<int>( f )];
+}
+
+void monster_perf::set( fast f, bool enabled )
+{
+    fast_disabled()[static_cast<int>( f )] = !enabled;
+}
+
+const char *monster_perf::name( fast f )
+{
+    return fast_names[static_cast<int>( f )];
+}
 
 // One map::route search asks get_path_avoid() about the same tile once per
 // neighbour that expands it (route() tests avoid before it looks at the
@@ -226,52 +327,90 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
         // fields (which allocates) only when there is one. Same answers: both
         // loops only read, and the list is used only below.
         bool any_impassable = false;
-        for( const std::pair<const int_id<field_type>, field_entry> &pair :
-             here->field_at( p ) ) {
-            const field_type &ft = pair.first.obj();
-            if( !ft.block_mtypes.empty() && ft.block_mtypes.count( type->id ) > 0 ) {
-                return false;
+        if( monster_perf::on( monster_perf::fast::field_facts ) ) {
+            // Only field types that can block a monster type or be impassable
+            // can change the answer; skip the others' data, and the loop when
+            // none is loaded (the base game has none).
+            const field_type_facts &facts = cached_field_type_facts();
+            if( facts.any_blocks || facts.any_impassable ) {
+                for( const std::pair<const int_id<field_type>, field_entry> &pair :
+                     here->field_at( p ) ) {
+                    const size_t i = static_cast<size_t>( pair.first.to_i() );
+                    if( facts.blocks[i] && pair.first.obj().block_mtypes.count( type->id ) > 0 ) {
+                        return false;
+                    }
+                    any_impassable = any_impassable ||
+                                     ( facts.impassable[i] && pair.second.get_intensity_level().move_cost < 0 );
+                }
             }
-            any_impassable = any_impassable || pair.second.get_intensity_level().move_cost < 0;
+        } else {
+            for( const std::pair<const int_id<field_type>, field_entry> &pair :
+                 here->field_at( p ) ) {
+                const field_type &ft = pair.first.obj();
+                if( !ft.block_mtypes.empty() && ft.block_mtypes.count( type->id ) > 0 ) {
+                    return false;
+                }
+                any_impassable = any_impassable || pair.second.get_intensity_level().move_cost < 0;
+            }
         }
         if( any_impassable ) {
             impassable_field_ids = here->get_impassable_field_type_ids_at( p );
         }
     }
 
-    if( here->has_flag( ter_furn_flag::TFLAG_MON_AVOID_STRICT, p ) ) {
+    // Terrain and furniture flags of p. With the tile_flags fast path the
+    // tile's terrain and furniture are fetched once for all the tests below;
+    // map::has_flag( f, p ) is exactly "terrain has f or furniture has f",
+    // after the same bounds and submap checks.
+    const bool fetch_once = monster_perf::on( monster_perf::fast::tile_flags ) && here->inbounds( p );
+    const ter_t *tile_ter = nullptr;
+    const furn_t *tile_furn = nullptr;
+    if( fetch_once ) {
+        const const_maptile tile = std::as_const( *here ).maptile_at( p );
+        tile_ter = &tile.get_ter_t();
+        tile_furn = &tile.get_furn_t();
+    }
+    const auto tile_has = [&]( const ter_furn_flag flag ) {
+        return fetch_once ? tile_ter->has_flag( flag ) || tile_furn->has_flag( flag ) :
+               here->has_flag( flag, p );
+    };
+    const auto ter_has = [&]( const ter_furn_flag flag ) {
+        return fetch_once ? tile_ter->has_flag( flag ) : here->has_flag_ter( flag, p );
+    };
+
+    if( tile_has( ter_furn_flag::TFLAG_MON_AVOID_STRICT ) ) {
         return false;
     }
 
     if( !here->passable_skip_fields( p ) ||
-        here->has_flag( ter_furn_flag::TFLAG_CLIMBABLE, p ) ||
+        tile_has( ter_furn_flag::TFLAG_CLIMBABLE ) ||
         ( !impassable_field_ids.empty() &&
           !is_immune_fields( impassable_field_ids ) ) ) {
         if( digging() ) {
-            if( !here->has_flag( ter_furn_flag::TFLAG_BURROWABLE, p ) ) {
+            if( !tile_has( ter_furn_flag::TFLAG_BURROWABLE ) ) {
                 return false;
             }
         } else if( !( can_climb() &&
-                      here->has_flag( ter_furn_flag::TFLAG_CLIMBABLE, p ) ) ) {
+                      tile_has( ter_furn_flag::TFLAG_CLIMBABLE ) ) ) {
             return false;
         }
     }
 
     if( !here->has_vehicle_floor( p ) ) {
         if( !can_submerge() && !flies() &&
-            here->has_flag( ter_furn_flag::TFLAG_DEEP_WATER, p ) ) {
+            tile_has( ter_furn_flag::TFLAG_DEEP_WATER ) ) {
             return false;
         }
     }
 
     // digging monster can ONLY move underground?
-    if( digs() && !here->has_flag( ter_furn_flag::TFLAG_DIGGABLE, p ) &&
-        !here->has_flag( ter_furn_flag::TFLAG_BURROWABLE, p ) ) {
+    if( digs() && !tile_has( ter_furn_flag::TFLAG_DIGGABLE ) &&
+        !tile_has( ter_furn_flag::TFLAG_BURROWABLE ) ) {
         return false;
     }
     // one dimensional creatures can ONLY move in their home dimension
     if( has_flag( mon_flag_ONE_DIMENSIONAL_X ) &&
-        ( !here->has_flag( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_X, p ) ||
+        ( !tile_has( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_X ) ||
           // In the off chance a multidimensional vehicle enters a one dimensional
           // tile
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
@@ -279,14 +418,14 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
     }
 
     if( has_flag( mon_flag_ONE_DIMENSIONAL_Y ) &&
-        ( !here->has_flag( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Y, p ) ||
+        ( !tile_has( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Y ) ||
           // In the off chance a multidimensional vehicle enters a one dimensional
           // tile
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
         return false;
     }
     if( has_flag( mon_flag_ONE_DIMENSIONAL_Z ) &&
-        ( !here->has_flag( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Z, p ) ||
+        ( !tile_has( ter_furn_flag::TFLAG_ONE_DIMENSIONAL_Z ) ||
           // In the off chance a multidimensional vehicle enters a one dimensional
           // tile
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
@@ -294,8 +433,8 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
     }
 
     if( has_flag( mon_flag_AQUATIC ) &&
-        ( !( here->has_flag( ter_furn_flag::TFLAG_SWIMMABLE, p ) ||
-             here->has_flag( ter_furn_flag::TFLAG_SWIM_UNDER, p ) ) ||
+        ( !( tile_has( ter_furn_flag::TFLAG_SWIMMABLE ) ||
+             tile_has( ter_furn_flag::TFLAG_SWIM_UNDER ) ) ||
           // AQUATIC (confined to water) monster avoid vehicles, unless they are
           // already underneath one
           ( here->veh_at( p ) && !here->veh_at( pos_bub() ) ) ) ) {
@@ -307,7 +446,7 @@ bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
     }
 
     if( get_size() > creature_size::medium &&
-        here->has_flag_ter( ter_furn_flag::TFLAG_SMALL_PASSAGE, p ) ) {
+        ter_has( ter_furn_flag::TFLAG_SMALL_PASSAGE ) ) {
         return false; // if a large critter, can't move through tight passages
     }
 

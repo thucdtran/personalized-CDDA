@@ -68,7 +68,7 @@ const std::vector<const char *> item_mix = {
 
 } // namespace
 
-layout build( int zones, int items, bool sortable, bool carts )
+layout build( int zones, int items, bool sortable, bool carts, int dest_fill )
 {
     g->ensure_gamemode();
     clear_avatar();
@@ -138,6 +138,11 @@ layout build( int zones, int items, bool sortable, bool carts )
     }
     mgr.cache_data();
 
+    for( const tripoint_bub_ms &p : lay.zone_tiles ) {
+        for( int i = 0; i < dest_fill; ++i ) {
+            here.add_item( p, item( itype_id( "scrap" ), calendar::turn_zero ) );
+        }
+    }
     for( int i = 0; i < items; ++i ) {
         const tripoint_bub_ms &p = lay.unsorted_tiles[i % lay.unsorted_tiles.size()];
         here.add_item( p, item( itype_id( item_mix[( i / lay.unsorted_tiles.size() ) %

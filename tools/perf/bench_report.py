@@ -7,6 +7,11 @@ Per scene: median of the base runs and of the head runs, and the spread: the
 larger half-range ((max - min) / 2) of the two sides. A row is marked
 REGRESSION when head is slower than base by more than 2x the spread and by
 more than 3%. Every unit here is "lower is better".
+
+Per-turn scenes also report their tail (<id>.p50/.p95/.p99/.max in ms and
+<id>.spikes, turns over 2x the median). Those go in a second table; a scene is
+marked TAIL REGRESSION when head's p99 or max is worse than base's by more than
+2x that metric's spread and by more than 5%.
 """
 import argparse
 import glob
@@ -17,6 +22,7 @@ import statistics
 import sys
 
 SET_ORDER = ['turns', 'menus', 'load']
+TAIL_KEYS = ['p50', 'p95', 'p99', 'max', 'spikes']
 
 
 def read_meta(run_dir):
@@ -90,6 +96,30 @@ def summarize(scenes, order):
     return rows
 
 
+def split_rows(rows):
+    """primary rows, and {scene: {metric: row}} for the tail rows"""
+    primary = []
+    tails = {}
+    tail_order = []
+    for r in rows:
+        sid, dot, metric = r['id'].rpartition('.')
+        if dot and metric in TAIL_KEYS:
+            if sid not in tails:
+                tails[sid] = {}
+                tail_order.append(sid)
+            tails[sid][metric] = r
+        else:
+            primary.append(r)
+    return primary, tails, tail_order
+
+
+def tail_regression(metric_row):
+    r = metric_row
+    if not r or not r['base'] or r['head'] is None:
+        return False
+    return r['head'] - r['base'] > 2 * r['spread'] and r['change_pct'] > 5.0
+
+
 def fmt(v):
     if v is None:
         return 'n/a'
@@ -102,11 +132,12 @@ def fmt(v):
     return '%.3f' % v
 
 
-def markdown(rows, meta):
+def markdown(all_rows, meta):
+    rows, tails, tail_order = split_rows(all_rows)
     out = []
     out.append('base: `%s` (%s)  ' % (meta.get('base_ref', '?'), meta.get('base_desc', '')))
     out.append('head: `%s` (%s)  ' % (meta.get('head_ref', '?'), meta.get('head_desc', '')))
-    out.append('%s reps per side, alternating; %s' % (meta.get('reps', '?'), meta.get('host', '')))
+    out.append('%s reps per side, interleaved base, head, base, head; %s' % (meta.get('reps', '?'), meta.get('host', '')))
     out.append('')
     out.append('| scene | unit | base | head | change | spread |')
     out.append('|---|---|---:|---:|---:|---:|')
@@ -129,6 +160,37 @@ def markdown(rows, meta):
     out.append('')
     out.append('spread = larger half-range of the base and head runs; REGRESSION = head slower '
                'by more than 2x the spread and by more than 3%.')
+    if tail_order:
+        out.append('')
+        out.append('### Turn-time tails (ms per turn; spikes = turns over 2x the median)')
+        out.append('')
+        out.append('| scene | p50 base / head | p95 base / head | p99 base / head | '
+                   'max base / head | spikes base / head | flag |')
+        out.append('|---|---:|---:|---:|---:|---:|---|')
+        for sid in tail_order:
+            t = tails[sid]
+            cells = []
+            for k in TAIL_KEYS:
+                r = t.get(k)
+                if r is None:
+                    cells.append('n/a')
+                    continue
+                if k == 'spikes':
+                    cell = '%g / %g' % (r['base'] or 0, r['head'] or 0)
+                else:
+                    cell = '%s / %s' % (fmt(r['base']), fmt(r['head']))
+                if k in ('p99', 'max') and r['spread'] and r['base']:
+                    cell += ' (±%.0f%%)' % (100.0 * r['spread'] / r['base'])
+                cells.append(cell)
+            flag = ''
+            bad = [k for k in ('p99', 'max') if tail_regression(t.get(k))]
+            if bad:
+                flag = '**TAIL REGRESSION** (%s)' % ', '.join(bad)
+            label = (t.get('p50') or next(iter(t.values())))['label'].rsplit(':', 1)[0]
+            out.append('| %s | %s | %s |' % (label, ' | '.join(cells), flag))
+        out.append('')
+        out.append('TAIL REGRESSION = head p99 or max worse than base by more than 2x its run-to-run '
+                   'spread and by more than 5%.')
     return '\n'.join(out) + '\n'
 
 
@@ -156,13 +218,21 @@ def main():
             'reps': int(meta.get('reps', '0') or 0),
             'host': meta.get('host'),
             'datasets': rows,
+            'tail_regressions': [sid for sid in split_rows(rows)[2]
+                                 if any(tail_regression(split_rows(rows)[1][sid].get(k))
+                                        for k in ('p99', 'max'))],
         }
         with open(a.json, 'w') as f:
             json.dump(doc, f, indent=1)
             f.write('\n')
-    if any(r['regression'] for r in rows):
-        print('regressions: %s' % ', '.join(r['id'] for r in rows if r['regression']),
+    primary, tails, tail_order = split_rows(rows)
+    if any(r['regression'] for r in primary):
+        print('regressions: %s' % ', '.join(r['id'] for r in primary if r['regression']),
               file=sys.stderr)
+    tail_bad = [sid for sid in tail_order
+                if any(tail_regression(tails[sid].get(k)) for k in ('p99', 'max'))]
+    if tail_bad:
+        print('tail regressions: %s' % ', '.join(tail_bad), file=sys.stderr)
 
 
 if __name__ == '__main__':

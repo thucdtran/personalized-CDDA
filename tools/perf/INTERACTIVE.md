@@ -14,6 +14,107 @@ keypress, taken from one modelled menu session.
   open 69 vs 75, tab 29 vs 28, 4-key filter 214 vs 217.
 - This VM is noisy (±15%). The ranges below cover two alternating runs.
 
+## Every recipe known: the "~8 s first open"
+
+The parent session asked for this. It is not reproducible in the real menu path. The 8 s
+figure came from `perf_names_crafting_search`'s "cold" line, which runs availability and
+the sort over all 6432 recipes **without** a `temp_crafting_inventory::query_cache_scope`.
+Without that scope, every inventory question walks every item. The real menu
+(`select_crafter_and_crafting_recipe`) always holds one.
+
+`perf_crafting_all_known_cold_list` lists every known recipe: all known, skills 10, 400
+rods and 2x4s nearby, the same scene as that probe.
+
+| | ms |
+|---|---:|
+| without a scope (what the probe measured) | 6330 |
+| inside a scope (what the menu does) | 42 |
+
+`perf_crafting_all_known` runs the menu itself with every recipe known. The scene:
+- `CATA_PERF_KIT_SKILL=10` sets every skill to 10;
+- a realistic kit nearby: the 80 tools recipes name most, plus one item for each
+  required quality at its highest level asked (127 tool items in all), charged where
+  integral;
+- 750 component items: the 150 component types recipes use most, 5 each.
+
+| action | ms | rows |
+|---|---:|---:|
+| first open after acting (WEAPON tab) | 4.9 | 396 |
+| reopen, nothing changed | 4.3 | 396 |
+| tab switch (first visit) | 0.5–24 (ARMOR 24, FOOD 11) | 87–976 |
+| filter, first key `s` | 31 | 4570 |
+| `a` | 1.6 | 208 |
+| `c:s` | 12.5 | 4573 |
+| info panels of the selected row, first call in the process | 15 (`recipe_result_info`; 3.4 after) | |
+
+Of the remaining time, 72% is availability, almost all of it component amount checks
+(`has_comps<item_comp>`) against the indexed inventory. What I considered:
+- **Shared requirement memo:** rejected. The checks take a per-recipe component filter
+  (a closure, not comparable), and they set display state as they go
+  (`quality_requirement::available`). An exact memo would need changes to shared crafting
+  code, and craft start uses the same code.
+- **Early skip on cheap checks:** already there. `gate_recipe` checks skills,
+  proficiencies and character requirements before any inventory query.
+- **Per-turn type→count index:** already there. It is the query-cache type index inside
+  the scope.
+- **Availability only for drawn rows:** the sort needs craftability for every row. The
+  display-only fields are already lazy (see below).
+
+## After merging main (with perf-names), commit 6653726c
+
+`claude/perf-names` (now in main) caches `recipe::result_name()`. After the first call
+it no longer builds a temporary item, so it makes no draws. Its sort also looks up each
+recipe's name once. That made this branch's sort keys and name-draw replay (item 1
+under "What changed" below) redundant, so they were dropped in the merge.
+
+What this branch still adds on top of main:
+- **Incremental filter:** now makes the same `result_name()` calls as `filter_recipes()`;
+  it only skips `lcmatch()`.
+- **Lazy recipe-subset index:** including the fast `contains()` and the one-component
+  `of_component()`.
+- **Lazy availability display fields.**
+- **Per-session sort context:** `CATA_NO_SORT_CONTEXT_CACHE`.
+- **Butcher rows:** grouped with a hash map.
+
+### Crafting menu, 16k items (ms per keypress, two alternating runs)
+
+"main" is this binary with all of this branch's switches set:
+`CATA_NO_INCREMENTAL_RECIPE_FILTER`, `CATA_NO_LAZY_RECIPE_INDEX`,
+`CATA_NO_LAZY_AVAILABILITY`, `CATA_NO_SORT_CONTEXT_CACHE`.
+
+| action | salt carried: main | salt carried: this branch | rods boxed: main | rods boxed: this branch |
+|---|---:|---:|---:|---:|
+| open (first after the player acted) | 60–70 | 29 | 45–46 | 16–17 |
+| … recipe set alone | 30–39 | 3–3.5 | 30–50 | 3.4–4 |
+| reopen with nothing changed | 52–56 | 20 | 44–68 | 14–16 |
+| first open after adding an item | 60–66 | 27–28 | 44–69 | 14–16 |
+| tab FOOD→ARMOR | 16–19 | 12 | 13–16 | 11 |
+| filter: first key `s` | 37–43 | 23–24 | 34–44 | 20–22 |
+| `a` | 15–17 | 11 | 10–18 | 8–9 |
+| `l`, `t`, backspace, clear | 4–7 | 2–3 | 1–4 | 0.5–1 |
+| `c:s` | 30–31 | 13–14 | 24–32 | 11–12 |
+| `c:sa` | 13–14 | 7 | 7–11 | 5 |
+
+All of these are now under 30 ms.
+
+About the reopen rows:
+- A reopen in the same turn reuses the crafting inventory.
+- The recipe set is rebuilt in these rows because test mode skips its per-turn cache; the
+  game would reuse it too (about 3 ms less).
+- Most of the rest is availability for the first tab.
+
+Availability is not kept across menu opens. That would need a key proven to change
+whenever anything availability reads changes, and toggling a favourite takes no game
+time, so no turn-based key covers it.
+
+Equivalence and test runs:
+- `crafting_menu_session_test` clears the name caches before each run, so both runs start
+  alike.
+- `[crafting]`, `[recipe]`, `[inventory]` and `[item]` pass.
+- Every changed `.cpp` passes `clang++-18 -fsyntax-only -Werror -Wall -Wextra`.
+
+The sections below describe the branch before the merge, measured against the old code.
+
 ## Crafting menu, 16k seasoning salt carried (ms per keypress)
 
 | keypress | before | after |
@@ -150,8 +251,34 @@ build.
 
 | env var | off means |
 |---|---|
-| `CATA_NO_RECIPE_SORT_KEYS=1` | sort calls `result_name()` per comparison; context built per list |
+| `CATA_NO_RECIPE_SORT_KEYS=1` | (removed in the merge with main; see above) |
+| `CATA_NO_SORT_CONTEXT_CACHE=1` | the sort's book bonuses are rebuilt for every list |
 | `CATA_NO_INCREMENTAL_RECIPE_FILTER=1` | every keypress runs `filter_recipes()` |
 | `CATA_NO_LAZY_RECIPE_INDEX=1` | eager index, linear `contains()` |
 | `CATA_NO_LAZY_AVAILABILITY=1` | display fields computed in the constructor |
 | `CATA_NO_BUTCHER_STACK_INDEX=1` | butcher rows grouped by linear scan |
+| `CATA_NO_KEEP_RECIPE_IDS=1` | `recipe_subset::include()` drops the id set `contains()` uses |
+
+## Random NPC spawn: recipe ids kept across include()
+
+The hourly random-NPC spawn (`game::perhaps_add_random_npc` → `npc::randomize`) learns
+recipes one at a time and asks `knows_recipe()` about every recipe. `include()` used to
+drop the id set that `contains()` uses, so each question after a learn rebuilt it. Now
+`include()` adds the new id. When a copy shares the set, it copies the set first.
+`remove()` still drops it. Kill switch: `CATA_NO_KEEP_RECIPE_IDS=1`.
+
+`perf_npc_randomize` makes `npc::randomize()` calls, alternating blocks of 10 between the
+two variants (which one goes first alternates too), same seeds:
+
+| `npc::randomize()` | p50 | p95 | max |
+|---|---:|---:|---:|
+| ids dropped (before), 5 blocks | 40.5 | 148 | 185 |
+| ids kept, 5 blocks | 11.7 | 37.3 | 38.2 |
+| ids dropped (before), 10 blocks | 35.1 | 87.6 | 185 |
+| ids kept, 10 blocks | 11.4 | 36.0 | 38.0 |
+
+Equivalence: `recipe_subset_ids_kept_across_include` includes recipes one at a time.
+In between, it asks `contains()` with copies of recipe objects (same id, other address,
+so only the id set can answer them). It compares the answers with a scan of every recipe,
+for the growing subset and for an older copy that shares its set, with `remove()` mixed
+in. `recipe_subset_lazy_index_answers_as_eager` still passes.

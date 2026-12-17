@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <functional>
 #include <iosfwd>
 #include <iterator>
@@ -88,6 +89,73 @@ bool zone_perf::legacy = false;
 
 namespace
 {
+struct change_switch {
+    const char *name;
+    bool old;
+};
+change_switch change_switches[static_cast<int>( zone_perf::change::num_changes ) + 1] = {
+    { "REQ_INVENTORY", false },
+    { "CONSTRUCT_INVENTORY", false },
+    { "DEST_CAPACITY", false },
+    { "SCAN_ZONE_MEMO", false },
+    { "BATCH_ZONE_PREFILTER", false },
+    { "BATCH_ORDER", false },
+    { nullptr, false },
+};
+} // namespace
+
+bool zone_perf::old_path( change c )
+{
+    return change_switches[static_cast<int>( c )].old;
+}
+
+void zone_perf::set_old_path( change c, bool old )
+{
+    change_switches[static_cast<int>( c )].old = old;
+}
+
+void zone_perf::set_all_old( bool old )
+{
+    legacy = old;
+    for( int i = 0; i < static_cast<int>( change::num_changes ); ++i ) {
+        change_switches[i].old = old;
+    }
+}
+
+static bool env_flag( const std::string &name )
+{
+    const char *v = std::getenv( name.c_str() );
+    return v != nullptr && *v != '\0' && *v != '0';
+}
+
+void zone_perf::read_env()
+{
+    legacy = env_flag( "CATA_ZONE_LEGACY" );
+    for( int i = 0; i < static_cast<int>( change::num_changes ); ++i ) {
+        change_switches[i].old = env_flag( std::string( "CATA_ZONE_LEGACY_" ) +
+                                           change_switches[i].name );
+    }
+}
+
+// the switches work in the game too, not only in tests
+[[maybe_unused]] static const bool zone_perf_env_read = ( zone_perf::read_env(), true );
+
+std::string zone_perf::describe()
+{
+    std::string out;
+    if( legacy ) {
+        out += "CATA_ZONE_LEGACY ";
+    }
+    for( int i = 0; i < static_cast<int>( change::num_changes ); ++i ) {
+        if( change_switches[i].old ) {
+            out += std::string( "CATA_ZONE_LEGACY_" ) + change_switches[i].name + " ";
+        }
+    }
+    return out.empty() ? "all new code paths" : "old paths: " + out;
+}
+
+namespace
+{
 struct zone_item_hash {
     size_t operator()( const std::pair<const zone_data *, const item *> &k ) const {
         return std::hash<const void *>()( k.first ) * 31 + std::hash<const void *>()( k.second );
@@ -124,11 +192,48 @@ struct zone_type_fac_hash {
 std::unordered_map<std::pair<zone_type_id, faction_id>, std::vector<const zone_data *>,
     zone_type_fac_hash> type_zones_memo;
 
+// a zone type queried around one place
+struct near_key {
+    zone_type_id type;
+    faction_id fac;
+    tripoint_abs_ms where;
+    int range;
+    bool operator==( const near_key &o ) const {
+        return type == o.type && fac == o.fac && where == o.where && range == o.range;
+    }
+};
+struct near_key_hash {
+    size_t operator()( const near_key &k ) const {
+        return ( ( std::hash<zone_type_id>()( k.type ) * 31 + std::hash<faction_id>()( k.fac ) ) * 31 +
+                 std::hash<tripoint_abs_ms>()( k.where ) ) * 31 + static_cast<size_t>( k.range );
+    }
+};
+std::unordered_map<near_key, bool, near_key_hash> has_near_memo;
+// enabled zones (in zone order) covering a tile of the type in range
+std::unordered_map<near_key, std::vector<const zone_data *>, near_key_hash> covering_zones_memo;
+
+// clear() zeroes every bucket even of an empty map, and a big scan leaves many:
+// skip empty maps, let go of big ones
+template<typename Map>
+void drop( Map &m )
+{
+    if( m.empty() ) {
+        return;
+    }
+    if( m.bucket_count() > 1024 ) {
+        Map().swap( m );
+    } else {
+        m.clear();
+    }
+}
+
 void drop_query_memos()
 {
-    filter_memo_shared.clear();
-    type_lookup_memo.clear();
-    type_zones_memo.clear();
+    drop( filter_memo_shared );
+    drop( type_lookup_memo );
+    drop( type_zones_memo );
+    drop( has_near_memo );
+    drop( covering_zones_memo );
 }
 } // namespace
 
@@ -1311,23 +1416,35 @@ bool zone_manager::has_near( const zone_type_id &type, const tripoint_abs_ms &wh
         // square_dist is 3D Chebyshev: within 0 means the tile itself
         return has( type, where, fac );
     }
-    const auto &point_set = get_point_set( type, fac );
-    for( const tripoint_abs_ms &point : point_set ) {
-        if( square_dist( point, where ) <= range ) {
-            return true;
+    // the same question from the same place in an unchanging stretch
+    const bool memo = filter_memo_depth > 0 &&
+                      !zone_perf::old_path( zone_perf::change::scan_zone_memo );
+    if( memo ) {
+        const auto known = has_near_memo.find( near_key{ type, fac, where, range } );
+        if( known != has_near_memo.end() ) {
+            return known->second;
         }
     }
-
-    const auto &vzone_set = get_vzone_set( type, fac );
-    for( const tripoint_abs_ms &point : vzone_set ) {
-        if( point.z() == where.z() ) {
+    const auto walk = [&]() {
+        for( const tripoint_abs_ms &point : get_point_set( type, fac ) ) {
             if( square_dist( point, where ) <= range ) {
                 return true;
             }
         }
+        for( const tripoint_abs_ms &point : get_vzone_set( type, fac ) ) {
+            if( point.z() == where.z() ) {
+                if( square_dist( point, where ) <= range ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    const bool answer = walk();
+    if( memo ) {
+        has_near_memo.emplace( near_key{ type, fac, where, range }, answer );
     }
-
-    return false;
+    return answer;
 }
 
 std::vector<zone_data const *> zone_manager::get_near_zones( const zone_type_id &type,
@@ -1511,34 +1628,71 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
     bool zones_gathered = false;
     std::vector<const zone_data *> type_zones;
     std::unordered_map<const zone_data *, bool> filter_memo;
-    const auto tile_matches = [&]( const tripoint_abs_ms & point ) {
-        if( !zones_gathered ) {
-            zones_gathered = true;
-            const auto memo_key = std::make_pair( type, fac );
-            const auto memo = filter_memo_depth > 0 ? type_zones_memo.find( memo_key ) :
-                              type_zones_memo.end();
-            if( memo != type_zones_memo.end() ) {
-                // gathered earlier in this unchanging stretch; asking the map
-                // again would refresh nothing
-                type_zones = memo->second;
-            } else {
-                // may rebuild the vehicle zone cache (and drop the memos)
-                const std::vector<zone_data *> vzones = here.get_vehicle_zones( here.get_abs_sub().z() );
-                for( const zone_data &zone : zones ) {
-                    if( zone.get_type() == type && zone.get_faction() == fac ) {
-                        type_zones.push_back( &zone );
-                    }
-                }
-                for( const zone_data *zone : vzones ) {
-                    if( zone->get_type() == type && zone->get_faction() == fac ) {
-                        type_zones.push_back( zone );
-                    }
-                }
-                if( filter_memo_depth > 0 ) {
-                    type_zones_memo.emplace( memo_key, type_zones );
-                }
+    const auto gather_zones = [&]() {
+        if( zones_gathered ) {
+            return;
+        }
+        zones_gathered = true;
+        const auto memo_key = std::make_pair( type, fac );
+        const auto memo = filter_memo_depth > 0 ? type_zones_memo.find( memo_key ) :
+                          type_zones_memo.end();
+        if( memo != type_zones_memo.end() ) {
+            // gathered earlier in this unchanging stretch; asking the map
+            // again would refresh nothing
+            type_zones = memo->second;
+            return;
+        }
+        // may rebuild the vehicle zone cache (and drop the memos)
+        const std::vector<zone_data *> vzones = here.get_vehicle_zones( here.get_abs_sub().z() );
+        for( const zone_data &zone : zones ) {
+            if( zone.get_type() == type && zone.get_faction() == fac ) {
+                type_zones.push_back( &zone );
             }
         }
+        for( const zone_data *zone : vzones ) {
+            if( zone->get_type() == type && zone->get_faction() == fac ) {
+                type_zones.push_back( zone );
+            }
+        }
+        if( filter_memo_depth > 0 ) {
+            type_zones_memo.emplace( memo_key, type_zones );
+        }
+    };
+    // what an enabled zone's filter says of the item, as custom_loot_has
+    const auto zone_accepts = [&]( const zone_data * zone ) {
+        const auto cached = filter_memo.find( zone );
+        if( cached != filter_memo.end() ) {
+            return cached->second;
+        }
+        if( filter_memo_depth > 0 ) {
+            const auto shared = filter_memo_shared.find( { zone, it } );
+            if( shared != filter_memo_shared.end() ) {
+                filter_memo.emplace( zone, shared->second );
+                return shared->second;
+            }
+        }
+        item const *const check_it = it->this_or_single_content();
+        const loot_options &options = dynamic_cast<const loot_options &>( zone->get_options() );
+        const std::string filter_string = options.get_mark();
+        bool has = false;
+        if( type == zone_type_LOOT_CUSTOM ) {
+            const std::function<bool( const item & )> &z = cached_item_filter( filter_string );
+            has = z( *check_it ) || ( check_it != it && z( *it ) );
+        } else if( type == zone_type_LOOT_ITEM_GROUP ) {
+            has = item_group::group_contains_item( item_group_id( filter_string ),
+                                                   check_it->typeId() ) ||
+                  ( check_it != it &&
+                    item_group::group_contains_item( item_group_id( filter_string ),
+                            it->typeId() ) );
+        }
+        filter_memo.emplace( zone, has );
+        if( filter_memo_depth > 0 ) {
+            filter_memo_shared.emplace( std::make_pair( zone, it ), has );
+        }
+        return has;
+    };
+    const auto tile_matches = [&]( const tripoint_abs_ms & point ) {
+        gather_zones();
         for( const zone_data *zone : type_zones ) {
             if( !zone->has_inside( point ) ) {
                 continue;
@@ -1546,48 +1700,55 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
             if( !zone->get_enabled() ) {
                 continue;
             }
-            const auto cached = filter_memo.find( zone );
-            if( cached != filter_memo.end() ) {
-                if( cached->second ) {
-                    return true;
-                }
-                continue;
-            }
-            if( filter_memo_depth > 0 ) {
-                const auto shared = filter_memo_shared.find( { zone, it } );
-                if( shared != filter_memo_shared.end() ) {
-                    filter_memo.emplace( zone, shared->second );
-                    if( shared->second ) {
-                        return true;
-                    }
-                    continue;
-                }
-            }
-            // as custom_loot_has
-            item const *const check_it = it->this_or_single_content();
-            const loot_options &options = dynamic_cast<const loot_options &>( zone->get_options() );
-            const std::string filter_string = options.get_mark();
-            bool has = false;
-            if( type == zone_type_LOOT_CUSTOM ) {
-                const std::function<bool( const item & )> &z = cached_item_filter( filter_string );
-                has = z( *check_it ) || ( check_it != it && z( *it ) );
-            } else if( type == zone_type_LOOT_ITEM_GROUP ) {
-                has = item_group::group_contains_item( item_group_id( filter_string ),
-                                                       check_it->typeId() ) ||
-                      ( check_it != it &&
-                        item_group::group_contains_item( item_group_id( filter_string ),
-                                it->typeId() ) );
-            }
-            filter_memo.emplace( zone, has );
-            if( filter_memo_depth > 0 ) {
-                filter_memo_shared.emplace( std::make_pair( zone, it ), has );
-            }
-            if( has ) {
+            if( zone_accepts( zone ) ) {
                 return true;
             }
         }
         return false;
     };
+
+    // Inside an unchanging stretch, "does any tile in range take this item?" is
+    // "does any enabled zone covering a tile in range take it?": the zones and
+    // tiles do not depend on the item, so they are found once per stretch and
+    // only their filters are asked per item (filters have no effects, so asking
+    // them zone by zone rather than tile by tile gives the same answer). Only
+    // without vehicles waiting to refresh their zones, so gathering the zones
+    // here changes nothing the tile walk would not.
+    if( out == nullptr && filtered && it != nullptr && range > 0 && filter_memo_depth > 0 &&
+        !zone_perf::old_path( zone_perf::change::scan_zone_memo ) &&
+        !here.check_vehicle_zones( here.get_abs_sub().z() ) ) {
+        const near_key key{ type, fac, where, range };
+        auto found = covering_zones_memo.find( key );
+        if( found == covering_zones_memo.end() ) {
+            std::vector<const zone_data *> covering;
+            const auto note = [&]( const tripoint_abs_ms & point ) {
+                gather_zones();
+                for( const zone_data *zone : type_zones ) {
+                    if( zone->get_enabled() && zone->has_inside( point ) &&
+                        std::find( covering.begin(), covering.end(), zone ) == covering.end() ) {
+                        covering.push_back( zone );
+                    }
+                }
+            };
+            for( const tripoint_abs_ms &point : get_point_set( type, fac ) ) {
+                if( square_dist( point, where ) <= range ) {
+                    note( point );
+                }
+            }
+            for( const tripoint_abs_ms &point : get_vzone_set( type, fac ) ) {
+                if( point.z() == where.z() && square_dist( point, where ) <= range ) {
+                    note( point );
+                }
+            }
+            found = covering_zones_memo.emplace( key, std::move( covering ) ).first;
+        }
+        for( const zone_data *zone : found->second ) {
+            if( zone_accepts( zone ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     bool any = false;
     if( range == 0 ) {

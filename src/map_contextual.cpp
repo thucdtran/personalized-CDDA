@@ -62,6 +62,7 @@
 #include "scent_map.h"
 #include "sounds.h"
 #include "submap.h"
+#include "field_batch.h"
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
@@ -71,6 +72,7 @@
 #include "viewer.h"
 #include "vpart_position.h"
 #include "weather.h"
+#include "weather_decay_switch.h"
 
 class computer;
 
@@ -352,6 +354,14 @@ bool map::is_flammable( const tripoint_bub_ms &p )
     return false;
 }
 
+static bool rain_decay_skip_from_env()
+{
+    const char *v = std::getenv( "CATA_RAIN_DECAY_SKIP" );
+    return v == nullptr || v[0] != '0';
+}
+
+bool rain_decay_skip_enabled = rain_decay_skip_from_env();
+
 void map::decay_fields_and_scent( const time_duration &amount )
 {
     // TODO: Make this happen on all z-levels
@@ -398,6 +408,11 @@ void map::decay_fields_and_scent( const time_duration &amount )
                         continue;
                     }
 
+                    if( rain_decay_skip_enabled ) {
+                        // The loop below only changes a copy; see weather_decay_switch.h.
+                        to_proc -= fields.field_count();
+                        continue;
+                    }
                     for( const auto &fp : fields ) {
                         to_proc--;
                         field_entry cur = fp.second;
@@ -1261,8 +1276,45 @@ void map::clear_fields( const tripoint_bub_ms &p )
     set_transparency_cache_dirty( p, true );
 }
 
+field_modified_batch &get_field_modified_batch()
+{
+    static field_modified_batch batch;
+    return batch;
+}
+
 void map::on_field_modified( const tripoint_bub_ms &p, const field_type &fd_type )
 {
+    field_modified_batch &batch = get_field_modified_batch();
+    if( batch.active == this ) {
+        // see field_batch.h
+        uint8_t need = field_modified_batch::done_base;
+        if( fd_type.dirty_transparency_cache || !fd_type.is_transparent() ) {
+            need |= field_modified_batch::done_transparency;
+        }
+        if( fd_type.is_dangerous() ) {
+            need |= field_modified_batch::done_pathfinding;
+        }
+        if( zlevels && fd_type.accelerated_decay ) {
+            need |= field_modified_batch::done_support;
+        }
+        const int zi = p.z() + OVERMAP_DEPTH;
+        std::vector<uint8_t> &done = batch.done[zi];
+        if( done.empty() ) {
+            done.assign( static_cast<size_t>( MAPSIZE_X ) * MAPSIZE_Y, 0 );
+        }
+        const int ti = p.x() * MAPSIZE_Y + p.y();
+        uint8_t &d = done[ti];
+        if( ( d & need ) == need ) {
+            ++batch.skipped;
+            return;
+        }
+        if( d == 0 ) {
+            batch.touched.emplace_back( zi, ti );
+        }
+        d |= need;
+        batch.level_touched[zi] = true;
+        ++batch.passed;
+    }
     invalidate_max_populated_zlev( p.z() );
     set_lightmap_cache_dirty( p.z() );
     get_cache( p.z() ).field_revision = next_cache_generation();
@@ -1716,7 +1768,7 @@ void map::produce_sap( const tripoint_bub_ms &p, const time_duration &time_since
         if( it.will_spill() || it.is_watertight_container() ) {
             const int capacity = it.get_remaining_capacity_for_liquid( sap, true );
             if( capacity > 0 ) {
-                sap.charges = std::min( sap.charges, capacity );
+                sap.charges = std::min( static_cast<int>( sap.charges ), capacity );
 
                 // The environment might have poisoned the sap with animals passing by, insects, leaves or contaminants in the ground
                 sap.poison = one_in( 10 ) ? 1 : 0;

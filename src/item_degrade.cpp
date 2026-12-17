@@ -876,7 +876,7 @@ bool item::mod_damage( int qty, const Character *holder )
         return false;
     }
     if( count_by_charges() ) {
-        charges -= std::min( type->stack_size * qty / itype::damage_scale, charges );
+        charges -= std::min( type->stack_size * qty / itype::damage_scale, static_cast<int>( charges ) );
         return charges == 0; // return destroy = true if no charges
     } else {
         const int dmg_before = damage_;
@@ -1237,6 +1237,7 @@ void clear_burn_front()
 namespace fire_fast_paths
 {
 bool enabled = true;
+bool hot_unbreakable = std::getenv( "CATA_NO_HOT_UNBREAKABLE" ) == nullptr;
 } // namespace fire_fast_paths
 
 namespace
@@ -1395,7 +1396,12 @@ float item::burn_amount( fire_data &frd ) const
                 if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
                     return 0.0f;
                 }
-                if( has_flag( flag_UNBREAKABLE ) ) {
+                // UNBREAKABLE is a hot flag: its bit mirrors has_flag() (type,
+                // own and inherited flags), without three set lookups.
+                // CATA_NO_HOT_UNBREAKABLE=1 asks has_flag() instead.
+                if( fire_fast_paths::hot_unbreakable ?
+                    ( combined_hot_flags() & static_cast<uint64_t>( hot_flag_bit::UNBREAKABLE ) ) != 0 :
+                    has_flag( flag_UNBREAKABLE ) ) {
                     return 0.0f;
                 }
                 // simulate_burn()'s cache hit, without looking it up again
@@ -1438,6 +1444,7 @@ bool item::apply_burn( const float burn_added )
         if( active && mt != nullptr && burnt + burn_added > mt->hp &&
             !mt->burn_into.is_null() && mt->burn_into.is_valid() ) {
             corpse = &get_mtype()->burn_into.obj();
+            item_weight_epoch::bump();
             // Delay rezing
             set_age( 0_turns );
             burnt = 0;

@@ -10,6 +10,8 @@
 // CATA_BENCH_ONLY=id1,id2 runs only those scenes (ids as printed).
 //
 // Each result is one line:  BENCH|<id>|<value>|<unit>|<label>
+// Per-turn scenes add the turn-time tail as <id>.p50, .p95, .p99, .max (ms)
+// and <id>.spikes (turns slower than twice the median).
 //
 // This file has to compile against older commits too: bench.sh copies it and
 // perf_bench_compat.h into the base tree. Use only long-standing game APIs here
@@ -152,6 +154,35 @@ void report( const char *id, double value, const char *unit, const std::string &
 {
     printf( "BENCH|%s|%.4f|%s|%s\n", id, value, unit, label.c_str() );
     fflush( stdout );
+}
+
+double percentile( std::vector<double> v, double q )
+{
+    if( v.empty() ) {
+        return 0.0;
+    }
+    std::sort( v.begin(), v.end() );
+    const size_t i = std::min( v.size() - 1, static_cast<size_t>( q * ( v.size() - 1 ) + 0.5 ) );
+    return v[i];
+}
+
+// the tail of a per-turn scene: p50, p95, p99, max, and how many turns took
+// more than twice the median
+void report_tail( const char *id, const std::vector<double> &ms, const std::string &label )
+{
+    const double p50 = percentile( ms, 0.50 );
+    int spikes = 0;
+    for( const double t : ms ) {
+        spikes += t > 2.0 * p50 ? 1 : 0;
+    }
+    const std::string base( id );
+    report( ( base + ".p50" ).c_str(), p50, "ms per turn", label + ": p50" );
+    report( ( base + ".p95" ).c_str(), percentile( ms, 0.95 ), "ms per turn", label + ": p95" );
+    report( ( base + ".p99" ).c_str(), percentile( ms, 0.99 ), "ms per turn", label + ": p99" );
+    report( ( base + ".max" ).c_str(), ms.empty() ? 0.0 : *std::max_element( ms.begin(), ms.end() ),
+            "ms per turn", label + ": max" );
+    report( ( base + ".spikes" ).c_str(), spikes, "turns",
+            label + ": turns over 2x median, of " + std::to_string( ms.size() ) );
 }
 
 // Calls fn until min_ms have passed (at least once, at most max_calls); the
@@ -512,13 +543,14 @@ TEST_CASE( "bench_turns", "[.][bench]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
     const char *turns_env = std::getenv( "CATA_BENCH_TURNS" );
-    const int turns = turns_env ? std::max( 1, std::atoi( turns_env ) ) : 20;
+    const int turns = turns_env ? std::max( 1, std::atoi( turns_env ) ) : 60;
 
     if( wanted( "burning_city_turn" ) ) {
         build_town( 8, true );
         const std::vector<double> ms = run_turns( 3, turns, true );
         report( "burning_city_turn", median( ms ), "ms per turn",
                 "burning town, 8x8 houses, no monsters" );
+        report_tail( "burning_city_turn", ms, "burning town" );
     }
     if( wanted( "city_turn" ) ) {
         // perf_parallel_city_turn
@@ -528,6 +560,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         const std::vector<double> ms = run_turns( 3, turns, true );
         report( "city_turn", median( ms ), "ms per turn",
                 "burning town + " + std::to_string( placed ) + " monsters" );
+        report_tail( "city_turn", ms, "burning town + monsters" );
     }
     if( wanted( "fight_turn" ) ) {
         // perf_parallel_fight_turn, without the animation frame count
@@ -560,6 +593,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         const std::vector<double> ms = run_turns( 2, turns, true );
         report( "fight_turn", median( ms ), "ms per turn",
                 "avatar surrounded by 8 zombies, 60 more around" );
+        report_tail( "fight_turn", ms, "fight" );
     }
     if( wanted( "quiet_town_turn" ) || wanted( "wait_8h_wall" ) ) {
         build_town( 8, false );
@@ -570,6 +604,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
             const std::vector<double> ms = run_turns( 5, std::max( 40, turns ), false );
             report( "quiet_town_turn", median( ms ), "ms per turn",
                     "quiet town, " + std::to_string( placed ) + " monsters" );
+            report_tail( "quiet_town_turn", ms, "quiet town" );
         }
         if( wanted( "wait_8h_wall" ) ) {
             const char *h_env = std::getenv( "CATA_BENCH_WAIT_HOURS" );
@@ -580,6 +615,8 @@ TEST_CASE( "bench_turns", "[.][bench]" )
             const time_point start_turn = calendar::turn;
             const time_point end_turn = start_turn + time_duration::from_hours( hours );
             int n = 0;
+            std::vector<double> turn_ms;
+            turn_ms.reserve( hours * 3600 + 600 );
             const bench_clock::time_point t0 = bench_clock::now();
             while( calendar::turn < end_turn && n < hours * 3600 + 600 ) {
                 // keep the needs flat, but don't restart a finished wait
@@ -590,10 +627,12 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                 if( !u.activity ) {
                     u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
                 }
+                const bench_clock::time_point tt = bench_clock::now();
                 try {
                     g->do_turn();
                 } catch( const std::runtime_error & ) {
                 }
+                turn_ms.push_back( ms_since( tt ) );
                 ++n;
             }
             const double wall = ms_since( t0 );
@@ -601,6 +640,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                     " hours of waiting in the quiet town (wall time)" );
             report( "wait_8h_turn", wall / std::max( 1, n ), "ms per turn",
                     std::to_string( hours ) + " hours of waiting: mean per turn" );
+            report_tail( "wait_8h_turn", turn_ms, std::to_string( hours ) + " hours of waiting" );
         }
     }
     if( wanted( "pulp_200_wall" ) ) {
@@ -618,6 +658,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         }
         u.assign_activity( pulp_activity_actor( here.get_abs( pile_pos ) ) );
         int n = 0;
+        std::vector<double> turn_ms;
         const bench_clock::time_point t0 = bench_clock::now();
         while( u.activity && n < 50000 ) {
             u.set_stamina( u.get_stamina_max() );
@@ -625,11 +666,14 @@ TEST_CASE( "bench_turns", "[.][bench]" )
             u.set_thirst( 0 );
             u.set_sleepiness( 0 );
             ++n;
+            const bench_clock::time_point tt = bench_clock::now();
             try {
                 g->do_turn();
             } catch( const std::runtime_error & ) {
+                turn_ms.push_back( ms_since( tt ) );
                 break;
             }
+            turn_ms.push_back( ms_since( tt ) );
         }
         const double wall = ms_since( t0 );
         int left = 0;
@@ -638,6 +682,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         }
         report( "pulp_200_wall", wall / 1000.0, "s", "pulp a pile of 200 killed zombies, start to finish" );
         report( "pulp_200_turns", n, "turns", "pulp 200 corpses: game turns taken" );
+        report_tail( "pulp_200_turn", turn_ms, "pulp 200 corpses" );
         CHECK( left == 0 );
     }
     if( wanted( "npc_hungry_20k_turn" ) ) {
@@ -684,6 +729,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         }
         report( "npc_hungry_20k_turn", mean( ms ), "ms per turn",
                 "8 hungry NPCs crafting next to a 20k stockpile (mean)" );
+        report_tail( "npc_hungry_20k_turn", ms, "8 hungry NPCs at 20k" );
     }
 }
 

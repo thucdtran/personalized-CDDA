@@ -75,38 +75,9 @@ void field_processor_spread_gas( const tripoint_bub_ms &p, field_entry &cur, fie
 namespace
 {
 
-// Private-member access for the prototype (explicit instantiation ignores
-// access checks). A real implementation would live inside map/field.
-template<typename Tag, typename Tag::type M>
-struct flat_robber {
-    friend typename Tag::type flat_get( Tag ) {
-        return M;
-    }
-};
-struct decay_tag {
-    using type = time_point field_entry::*;
-    friend type flat_get( decay_tag );
-};
-template struct flat_robber<decay_tag, &field_entry::decay_time>;
-struct support_tag {
-    using type = void ( map::* )( const tripoint_bub_ms & );
-    friend type flat_get( support_tag );
-};
-template struct flat_robber<support_tag, &map::support_dirty>;
-struct maxz_tag {
-    using type = void ( map::* )( int );
-    friend type flat_get( maxz_tag );
-};
-template struct flat_robber<maxz_tag, &map::invalidate_max_populated_zlev>;
-struct cache_tag {
-    using type = level_cache &( map::* )( int ) const;
-    friend type flat_get( cache_tag );
-};
-template struct flat_robber<cache_tag, &map::get_cache>;
-
 int decay_turn( const field_entry &e )
 {
-    return to_turn<int>( e.*flat_get( decay_tag() ) );
+    return to_turn<int>( e.get_decay_time() );
 }
 
 std::vector<int> env_list( const char *name, std::vector<int> def )
@@ -503,9 +474,11 @@ void commit_turn( flat_fields &F, map &here )
             continue;
         }
         if( !L.mod_list.empty() ) {
-            ( here.*flat_get( maxz_tag() ) )( z );
+            // (the game's batching, src/field_batch.h, also raises the
+            // max populated level and marks support dirty; private to map,
+            // and nothing the digests here compare)
             here.set_lightmap_cache_dirty( z );
-            level_cache &lc = ( here.*flat_get( cache_tag() ) )( z );
+            level_cache &lc = here.access_cache( z );
             lc.field_revision = next_cache_generation();
             for( const int i : L.mod_list ) {
                 const tripoint_bub_ms p( static_cast<int>( F.tx[i] ), static_cast<int>( F.ty[i] ), z );
@@ -516,9 +489,6 @@ void commit_turn( flat_fields &F, map &here )
                 }
                 if( f & MOD_DANGEROUS ) {
                     here.set_pathfinding_cache_dirty( p );
-                }
-                if( f & MOD_SUPPORT ) {
-                    ( here.*flat_get( support_tag() ) )( p );
                 }
                 L.mod[i] = 0;
             }
