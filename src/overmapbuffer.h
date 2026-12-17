@@ -650,6 +650,14 @@ class overmapbuffer
 
         int get_unique_special_count( const overmap_special_id &id );
         int get_overmap_count() const;
+        // overmaps held in memory now, and coordinates known to have no file
+        // (personal fork: tools/perf/OVERMAP_UI.md)
+        size_t loaded_overmap_count() const {
+            return overmaps.size();
+        }
+        size_t known_non_existing_count() const {
+            return known_non_existing.size();
+        }
 
         // Get or lazily initialize deck state; resets if constraints changed.
         unique_special_deck_state &get_deck_state(

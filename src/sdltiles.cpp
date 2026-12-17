@@ -2348,6 +2348,24 @@ std::unique_ptr<cata_tiles> renderer_recovery_test_support::make_test_tiles(
     return tiles;
 }
 
+std::unique_ptr<cata_tiles> renderer_recovery_test_support::make_loaded_tiles(
+    const std::string &tileset_id, const int zoom )
+{
+    std::unique_ptr<cata_tiles> tiles = std::make_unique<cata_tiles>( renderer, geometry, ts_cache );
+    try {
+        tiles->load_tileset( tileset_id, /*precheck=*/false, /*force=*/true,
+                             /*pump_events=*/false, /*terrain=*/true );
+    } catch( const std::exception &err ) {
+        fprintf( stderr, "make_loaded_tiles: %s\n", err.what() );
+        return nullptr;
+    }
+    if( !tiles->tileset_ptr ) {
+        return nullptr;
+    }
+    tiles->set_draw_scale( zoom );
+    return tiles;
+}
+
 void renderer_recovery_test_support::draw_test_map( cata_tiles &tiles,
         const tripoint_bub_ms &center, const int w, const int h )
 {
@@ -2373,6 +2391,27 @@ void renderer_recovery_test_support::draw_test_overmap( cata_tiles &tiles,
         }
     } );
     tiles.draw_om( point::zero, center, false );
+}
+
+void renderer_recovery_test_support::draw_test_overmap_frames( cata_tiles &tiles,
+        const std::vector<tripoint_abs_omt> &centers,
+        const std::function<void( size_t )> &after_frame )
+{
+    const bool acquired_ttf = TTF_WasInit() == 0 && TTF_Init();
+    Font_Ptr test_font = Font::load_font( renderer, pixel_format, PATH_INFO::fontdir() + "unifont.ttf",
+                                          16, 8, 16, windowsPalette, false );
+    font.swap( test_font );
+    on_out_of_scope restore_font( [&test_font, acquired_ttf]() {
+        font.swap( test_font );
+        test_font.reset();
+        if( acquired_ttf ) {
+            TTF_Quit();
+        }
+    } );
+    for( size_t i = 0; i < centers.size(); ++i ) {
+        tiles.draw_om( point::zero, centers[i], false );
+        after_frame( i );
+    }
 }
 
 void renderer_recovery_test_support::log_draw_light( cata_tiles &tiles,
