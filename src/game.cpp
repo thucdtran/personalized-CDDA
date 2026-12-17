@@ -1,5 +1,6 @@
 #include "game.h"
 #include "map_memory.h"
+#include "butcher_stack_display.h"
 
 #include <algorithm>
 #include <bitset>
@@ -150,6 +151,7 @@
 #include "map.h"
 #include "map_iterator.h"
 #include "map_selector.h"
+#include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapdata.h"
 #include "mapsharing.h"
@@ -6754,21 +6756,34 @@ static std::optional<input_event> get_initial_hotkey( const size_t menu_index )
 //    Pair.second is the number of equivalent items per unique tname
 // There are options for optimization here, but the function is hit infrequently
 // enough that optimizing now is not a useful time expenditure.
-static std::vector<std::pair<map_stack::iterator, int>> generate_butcher_stack_display(
+bool &butcher_stack_index_enabled()
+{
+    static bool on = std::getenv( "CATA_NO_BUTCHER_STACK_INDEX" ) == nullptr;
+    return on;
+}
+
+std::vector<std::pair<map_stack::iterator, int>> generate_butcher_stack_display(
             const std::vector<map_stack::iterator> &its )
 {
+    const bool indexed = butcher_stack_index_enabled();
     std::vector<std::pair<map_stack::iterator, int>> result;
     std::vector<std::string> result_strings;
+    std::unordered_map<std::string, size_t> index_of;
     result.reserve( its.size() );
     result_strings.reserve( its.size() );
 
     for( const map_stack::iterator &it : its ) {
         const std::string tname = it->tname();
         size_t s = 0;
-        // Search for the index with a string equivalent to tname
-        for( ; s < result_strings.size(); ++s ) {
-            if( result_strings[s] == tname ) {
-                break;
+        if( indexed ) {
+            // the first row with this name, or a new one
+            s = index_of.emplace( tname, result_strings.size() ).first->second;
+        } else {
+            // Search for the index with a string equivalent to tname
+            for( ; s < result_strings.size(); ++s ) {
+                if( result_strings[s] == tname ) {
+                    break;
+                }
             }
         }
         // If none is found, this is a unique tname so we need to add
@@ -10457,7 +10472,7 @@ point_rel_sm game::update_map( int &x, int &y, bool z_level_changed )
 
     // Make sure map cache is consistent since it may have shifted.
     for( int zlev = -OVERMAP_DEPTH; zlev <= OVERMAP_HEIGHT; ++zlev ) {
-        here.invalidate_map_cache( zlev );
+        invalidate_map_cache_after_shift( here, zlev );
     }
     here.build_map_cache( here.get_abs_sub().z() );
 

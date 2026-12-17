@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -117,11 +118,7 @@ class recipe_subset
         }
 
         /** Check if the subset contains a recipe with the specified id. */
-        bool contains( const recipe *r ) const {
-            return std::any_of( recipes.begin(), recipes.end(), [r]( const recipe * elem ) {
-                return elem->ident() == r->ident();
-            } );
-        }
+        bool contains( const recipe *r ) const;
 
         /**
          * Get custom difficulty for the recipe.
@@ -199,10 +196,19 @@ class recipe_subset
         }
 
         void clear() {
-            component.clear();
-            category.clear();
+            index.reset();
+            unindexed_category.clear();
+            unindexed_component.clear();
+            component_answers.clear();
+            idents.reset();
             recipes.clear();
         }
+
+        /**
+         * Kill switch (CATA_NO_LAZY_RECIPE_INDEX): when off, every include() indexes the recipe
+         * by category and component at once, and contains() scans all recipes, as before.
+         */
+        static bool &lazy_index_enabled();
 
         std::set<const recipe *>::const_iterator begin() const {
             return recipes.begin();
@@ -215,8 +221,27 @@ class recipe_subset
     private:
         std::set<const recipe *> recipes;
         std::map<const recipe *, int> difficulties;
-        std::map<crafting_category_id, std::set<const recipe *>> category;
-        std::map<itype_id, std::set<const recipe *>> component;
+        // Recipes by category and by component, built on first query: most subsets (filter
+        // results, intermediate unions) are only iterated.  Shared between copies and never
+        // changed while shared.  Holds every recipe ever included since the last clear(),
+        // remove() included, like the eager index did.
+        struct index_data {
+            std::map<crafting_category_id, std::set<const recipe *>> category;
+            std::map<itype_id, std::set<const recipe *>> component;
+        };
+        mutable std::shared_ptr<index_data> index;
+        // recipes not yet in index->category / index->component (each built on its own use)
+        mutable std::vector<const recipe *> unindexed_category;
+        mutable std::vector<const recipe *> unindexed_component;
+        // of_component() answers worked out without building the whole component index
+        // (one item's info asks for one component); dropped when a recipe is included
+        mutable std::map<itype_id, std::set<const recipe *>> component_answers;
+        index_data &writable_index() const;
+        const std::map<crafting_category_id, std::set<const recipe *>> &category_index() const;
+        const std::map<itype_id, std::set<const recipe *>> &component_index() const;
+        // the ids of `recipes`, for contains() of a recipe object not in `recipes` itself;
+        // built on first such query, dropped on any change
+        mutable std::shared_ptr<const std::set<recipe_id>> idents;
         mutable input_context ctxt;
 };
 

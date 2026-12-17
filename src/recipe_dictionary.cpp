@@ -1,6 +1,7 @@
 #include "recipe_dictionary.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <cctype>
 #include <chrono>
@@ -571,6 +572,7 @@ bool recipe_subset::empty_category( const crafting_category_id &cat,
         return false;
     }
 
+    const auto &category = category_index();
     auto iter = category.find( cat );
     if( iter != category.end() ) {
         if( subcat.empty() ) {
@@ -590,6 +592,7 @@ std::vector<const recipe *> recipe_subset::in_category( const crafting_category_
         const std::string &subcat ) const
 {
     std::vector<const recipe *> res;
+    const auto &category = category_index();
     auto iter = category.find( cat );
     if( iter != category.end() ) {
         if( subcat.empty() ) {
@@ -612,6 +615,35 @@ std::vector<const recipe *> recipe_subset::in_category( const crafting_category_
 
 const std::set<const recipe *> &recipe_subset::of_component( const itype_id &id ) const
 {
+    if( lazy_index_enabled() && !unindexed_component.empty() ) {
+        // what component_index() would hold for `id`: the indexed part plus a scan of
+        // the recipes not indexed yet
+        const auto known = component_answers.find( id );
+        if( known != component_answers.end() ) {
+            return known->second;
+        }
+        std::set<const recipe *> answer;
+        if( index ) {
+            const auto iter = index->component.find( id );
+            if( iter != index->component.end() ) {
+                answer = iter->second;
+            }
+        }
+        for( const recipe *r : unindexed_component ) {
+            for( const auto &opts : r->simple_requirements().get_components() ) {
+                for( const item_comp &comp : opts ) {
+                    if( comp.type == id ) {
+                        answer.insert( r );
+                    }
+                }
+            }
+        }
+        if( answer.empty() ) {
+            return null_match;
+        }
+        return component_answers.emplace( id, std::move( answer ) ).first->second;
+    }
+    const auto &component = component_index();
     auto iter = component.find( id );
     return iter != component.end() ? iter->second : null_match;
 }
@@ -948,25 +980,97 @@ void recipe_subset::include( const recipe *r, int custom_difficulty )
             difficulties[r] = custom_difficulty; // Added again with lower difficulty
         }
     } else {
-        // add recipe to category and component caches
-        for( const auto &opts : r->simple_requirements().get_components() ) {
-            for( const item_comp &comp : opts ) {
-                component[comp.type].insert( r );
-            }
+        // add recipe to category and component caches (on first query)
+        unindexed_category.push_back( r );
+        unindexed_component.push_back( r );
+        component_answers.clear();
+        if( !lazy_index_enabled() ) {
+            ( void )category_index();
+            ( void )component_index();
         }
-        category[r->category].insert( r );
         // Set the difficulty is it's not the default
         if( custom_difficulty != r->difficulty ) {
             difficulties[r] = custom_difficulty;
         }
         // insert the recipe
         recipes.insert( r );
+        idents.reset();
     }
 }
 
 void recipe_subset::remove( const recipe *r )
 {
     recipes.erase( r );
+    idents.reset();
+}
+
+bool &recipe_subset::lazy_index_enabled()
+{
+    static bool on = std::getenv( "CATA_NO_LAZY_RECIPE_INDEX" ) == nullptr;
+    return on;
+}
+
+recipe_subset::index_data &recipe_subset::writable_index() const
+{
+    if( !index ) {
+        index = std::make_shared<index_data>();
+    } else if( index.use_count() > 1 ) {
+        // shared with a copy: leave theirs as it is
+        index = std::make_shared<index_data>( *index );
+    }
+    return *index;
+}
+
+const std::map<crafting_category_id, std::set<const recipe *>> &recipe_subset::category_index()
+const
+{
+    if( !unindexed_category.empty() ) {
+        index_data &idx = writable_index();
+        for( const recipe *r : unindexed_category ) {
+            idx.category[r->category].insert( r );
+        }
+        unindexed_category.clear();
+    }
+    static const std::map<crafting_category_id, std::set<const recipe *>> none;
+    return index ? index->category : none;
+}
+
+const std::map<itype_id, std::set<const recipe *>> &recipe_subset::component_index() const
+{
+    if( !unindexed_component.empty() ) {
+        index_data &idx = writable_index();
+        for( const recipe *r : unindexed_component ) {
+            for( const auto &opts : r->simple_requirements().get_components() ) {
+                for( const item_comp &comp : opts ) {
+                    idx.component[comp.type].insert( r );
+                }
+            }
+        }
+        unindexed_component.clear();
+    }
+    static const std::map<itype_id, std::set<const recipe *>> none;
+    return index ? index->component : none;
+}
+
+bool recipe_subset::contains( const recipe *r ) const
+{
+    if( !lazy_index_enabled() ) {
+        return std::any_of( recipes.begin(), recipes.end(), [r]( const recipe * elem ) {
+            return elem->ident() == r->ident();
+        } );
+    }
+    // the same object has the same id
+    if( recipes.count( r ) > 0 ) {
+        return true;
+    }
+    if( !idents ) {
+        auto ids = std::make_shared<std::set<recipe_id>>();
+        for( const recipe *elem : recipes ) {
+            ids->insert( elem->ident() );
+        }
+        idents = std::move( ids );
+    }
+    return idents->count( r->ident() ) > 0;
 }
 
 void recipe_subset::include( const recipe_subset &subset )

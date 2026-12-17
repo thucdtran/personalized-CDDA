@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
+#include <iterator>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -34,6 +36,7 @@
 #include "messages.h"
 #include "options.h"
 #include "overmapbuffer.h"
+#include "perf.h"
 #include "player_activity.h"
 #include "power_network.h"
 #include "sounds.h"
@@ -45,6 +48,7 @@
 #include "units.h"
 #include "veh_type.h"
 #include "vehicle.h"
+#include "vehicle_perf.h"
 #include "vpart_position.h"
 #include "vpart_range.h"
 
@@ -91,6 +95,21 @@ bool map::place_vehicle( std::unique_ptr<vehicle> &&new_vehicle )
     return collision;
 }
 
+// A run-independent order for vehicles (containers of vehicle * are ordered
+// by address, which differs between runs).
+static bool vehicle_stable_less( const vehicle *a, const vehicle *b )
+{
+    const tripoint_abs_ms pa = a->pos_abs();
+    const tripoint_abs_ms pb = b->pos_abs();
+    if( pa != pb ) {
+        return pa < pb;
+    }
+    if( a->name != b->name ) {
+        return a->name < b->name;
+    }
+    return a->face.dir() < b->face.dir();
+}
+
 void map::rebuild_vehicle_level_caches()
 {
     clear_vehicle_level_caches();
@@ -100,7 +119,14 @@ void map::rebuild_vehicle_level_caches()
         level_cache *ch = get_cache_lazy( gridz );
 
         if( ch ) {
-            for( vehicle * const &elem : ch->vehicle_list ) {
+            // Where vehicles overlap, the last one added owns the tile in
+            // veh_at(): add them in a run-independent order, not vehicle_list's
+            // address order
+            std::vector<vehicle *> ordered( ch->vehicle_list.begin(), ch->vehicle_list.end() );
+            if( vehicle_perf::stable_order ) {
+                std::sort( ordered.begin(), ordered.end(), vehicle_stable_less );
+            }
+            for( vehicle *const elem : ordered ) {
                 add_vehicle_to_cache( elem );
             }
         }
@@ -421,21 +447,6 @@ void map::resolve_appliance_grid_power()
     }
 }
 
-// A run-independent order for vehicles (containers of vehicle * are ordered
-// by address, which differs between runs).
-static bool vehicle_stable_less( const vehicle *a, const vehicle *b )
-{
-    const tripoint_abs_ms pa = a->pos_abs();
-    const tripoint_abs_ms pb = b->pos_abs();
-    if( pa != pb ) {
-        return pa < pb;
-    }
-    if( a->name != b->name ) {
-        return a->name < b->name;
-    }
-    return a->face.dir() < b->face.dir();
-}
-
 void map::vehmove()
 {
     // give vehicles movement points
@@ -454,6 +465,7 @@ void map::vehmove()
         // tie-breaks in vehproceed() don't depend on heap layout
         std::vector<vehicle *> ordered( cache.vehicle_list.begin(), cache.vehicle_list.end() );
         std::sort( ordered.begin(), ordered.end(), vehicle_stable_less );
+        cata_timer gain_moves_timer( "veh_gain_moves" );
         for( vehicle *veh : ordered ) {
             if( veh->is_following ) {
                 veh->drive_to_local_target( this, player_pos, true );
@@ -470,9 +482,12 @@ void map::vehmove()
 
     // 15 equals 3 >50mph vehicles, or up to 15 slow (1 square move) ones
     // But 15 is too low for V12 death-bikes, let's put 100 here
-    for( int count = 0; count < 100; count++ ) {
-        if( !vehproceed( vehicle_list ) ) {
-            break;
+    {
+        cata_timer vehproceed_timer( "vehproceed" );
+        for( int count = 0; count < 100; count++ ) {
+            if( !vehproceed( vehicle_list ) ) {
+                break;
+            }
         }
     }
     // Process item removal on the vehicles that were modified this turn.
@@ -488,42 +503,51 @@ void map::vehmove()
         }
     }
     dirty_vehicle_list.clear();
-    std::map<vehicle *, bool> vehs; // value true means in on map
-    std::unordered_set<vehicle *> connected_vehs;
-    for( int zlev = minz; zlev <= maxz; ++zlev ) {
-        const level_cache *cache = get_cache_lazy( zlev );
-        if( !cache ) {
-            continue;
+    {
+        cata_timer idle_timer( "veh_idle" );
+        std::map<vehicle *, bool> vehs; // value true means in on map
+        std::unordered_set<vehicle *> connected_vehs;
+        for( int zlev = minz; zlev <= maxz; ++zlev ) {
+            const level_cache *cache = get_cache_lazy( zlev );
+            if( !cache ) {
+                continue;
+            }
+            for( vehicle *veh : cache->vehicle_list ) {
+                vehs[veh] = true; // force on map vehicles to true
+                veh->get_connected_vehicles( *this, connected_vehs );
+            }
         }
-        for( vehicle *veh : cache->vehicle_list ) {
-            vehs[veh] = true; // force on map vehicles to true
-            veh->get_connected_vehicles( *this, connected_vehs );
+        std::vector<vehicle *> ordered_connected( connected_vehs.begin(), connected_vehs.end() );
+        std::sort( ordered_connected.begin(), ordered_connected.end(),
+        []( const vehicle * a, const vehicle * b ) {
+            return a->pos_abs() < b->pos_abs();
+        } );
+        for( vehicle *connected_veh : ordered_connected ) {
+            vehs.emplace( connected_veh, false ); // add with 'false' if does not exist (off map)
+        }
+        // idle() draws random numbers: stable order, not vehs' address order
+        std::vector<std::pair<vehicle *, bool>> ordered_vehs( vehs.begin(), vehs.end() );
+        std::sort( ordered_vehs.begin(), ordered_vehs.end(), []( const std::pair<vehicle *, bool> &a,
+        const std::pair<vehicle *, bool> &b ) {
+            return vehicle_stable_less( a.first, b.first );
+        } );
+        for( const std::pair<vehicle *, bool> &veh_pair : ordered_vehs ) {
+            veh_pair.first->process_effects();
+            veh_pair.first->recalculate_enchantment_cache();
+            veh_pair.first->idle( *this, /* on_map = */ veh_pair.second );
         }
     }
-    std::vector<vehicle *> ordered_connected( connected_vehs.begin(), connected_vehs.end() );
-    std::sort( ordered_connected.begin(), ordered_connected.end(),
-    []( const vehicle * a, const vehicle * b ) {
-        return a->pos_abs() < b->pos_abs();
-    } );
-    for( vehicle *connected_veh : ordered_connected ) {
-        vehs.emplace( connected_veh, false ); // add with 'false' if does not exist (off map)
+    {
+        cata_timer off_map_timer( "veh_off_map_grid" );
+        resolve_off_map_grid_generation();
     }
-    // idle() draws random numbers: stable order, not vehs' address order
-    std::vector<std::pair<vehicle *, bool>> ordered_vehs( vehs.begin(), vehs.end() );
-    std::sort( ordered_vehs.begin(), ordered_vehs.end(), []( const std::pair<vehicle *, bool> &a,
-    const std::pair<vehicle *, bool> &b ) {
-        return vehicle_stable_less( a.first, b.first );
-    } );
-    for( const std::pair<vehicle *, bool> &veh_pair : ordered_vehs ) {
-        veh_pair.first->process_effects();
-        veh_pair.first->recalculate_enchantment_cache();
-        veh_pair.first->idle( *this, /* on_map = */ veh_pair.second );
+    {
+        cata_timer appliance_timer( "veh_appliance_grid" );
+        resolve_appliance_grid_power();
     }
-
-    resolve_off_map_grid_generation();
-    resolve_appliance_grid_power();
 
     // refresh vehicle zones for moved vehicles
+    cata_timer vzones_timer( "veh_cache_vzones" );
     zone_manager::get_manager().cache_vzones( this );
 }
 
@@ -677,15 +701,33 @@ vehicle *map::move_vehicle( vehicle &veh, const tripoint_rel_ms &dp, const tiler
         veh.collision( *this, collisions, dp1, false );
 
         // Vehicle collisions
-        std::map<vehicle *, std::vector<veh_collision> > veh_collisions;
+        // Only collide with each vehicle once. Grouped in the order the
+        // collision scan met them: a map keyed by vehicle * would order them by
+        // address, which differs between runs, and with it the damage rolls.
+        std::vector<std::pair<vehicle *, std::vector<veh_collision>>> veh_collisions;
         for( veh_collision &coll : collisions ) {
             if( coll.type != veh_coll_veh ) {
                 continue;
             }
 
             veh_veh_coll_flag = true;
-            // Only collide with each vehicle once
-            veh_collisions[static_cast<vehicle *>( coll.target )].push_back( coll );
+            vehicle *const other = static_cast<vehicle *>( coll.target );
+            auto it = std::find_if( veh_collisions.begin(), veh_collisions.end(),
+            [other]( const std::pair<vehicle *, std::vector<veh_collision>> &e ) {
+                return e.first == other;
+            } );
+            if( it == veh_collisions.end() ) {
+                veh_collisions.emplace_back( other, std::vector<veh_collision>() );
+                it = std::prev( veh_collisions.end() );
+            }
+            it->second.push_back( coll );
+        }
+        if( !vehicle_perf::stable_order ) {
+            // reference: address order, as a std::map<vehicle *, ...> gave
+            const auto by_address = []( const auto & a, const auto & b ) {
+                return std::less<vehicle *>()( a.first, b.first );
+            };
+            std::stable_sort( veh_collisions.begin(), veh_collisions.end(), by_address );
         }
 
         for( auto &pair : veh_collisions ) {
@@ -1542,14 +1584,13 @@ std::string map::obstacle_name( const tripoint_bub_ms &p )
     return name( p );
 }
 
-static void vehicle_caching_internal( map &here, level_cache &zch, const vpart_reference &vp,
-                                      vehicle *v )
+static void vehicle_caching_internal( level_cache &zch, const vpart_reference &vp,
+                                      vehicle *v, const tripoint_bub_ms &part_pos )
 {
     auto &outside_cache = zch.outside_cache;
     auto &floor_cache = zch.floor_cache;
 
     const size_t part = vp.part_index();
-    const tripoint_bub_ms part_pos =  v->bub_part_pos( here, vp.part() );
 
     bool vehicle_is_opaque = vp.has_feature( VPFLAG_OPAQUE ) && !vp.part().is_broken();
 
@@ -1573,11 +1614,10 @@ static void vehicle_caching_internal( map &here, level_cache &zch, const vpart_r
     }
 }
 
-static void vehicle_caching_internal_above( map &here, level_cache &zch_above,
-        const vpart_reference &vp, vehicle *v )
+static void vehicle_caching_internal_above( level_cache &zch_above, const vpart_reference &vp,
+        const tripoint_bub_ms &part_pos )
 {
     if( vp.has_feature( VPFLAG_ROOF ) || vp.has_feature( VPFLAG_OPAQUE ) ) {
-        const tripoint_bub_ms part_pos = v->bub_part_pos( here, vp.part() );
         zch_above.floor_cache[part_pos.x()][part_pos.y()] = true;
     }
 }
@@ -1589,15 +1629,23 @@ void map::do_vehicle_caching( int z )
         return;
     }
     for( vehicle *v : ch->vehicle_list ) {
+        // bub_part_pos() is the vehicle's position plus the part's offset
+        const tripoint_bub_ms veh_pos = v->pos_bub( *this );
         for( const vpart_reference &vp : v->get_all_parts_with_fakes() ) {
-            const tripoint_bub_ms part_pos = v->bub_part_pos( *this, vp.part() );
+            const tripoint_bub_ms part_pos = vehicle_perf::caching_pos_once ? veh_pos +
+                                             vp.part().precalc[0] : v->bub_part_pos( *this, vp.part() );
             if( !inbounds( part_pos.xy() ) ) {
                 continue;
             }
-            // positions on this map, which needn't be the reality bubble
-            vehicle_caching_internal( *this, get_cache( part_pos.z() ), vp, v );
+            // positions on this map, which needn't be the reality bubble.
+            // The reference path recomputes the position in each helper, as
+            // before; bub_part_pos() is pure, so the result is the same.
+            const bool once = vehicle_perf::caching_pos_once;
+            vehicle_caching_internal( get_cache( part_pos.z() ), vp, v,
+                                      once ? part_pos : v->bub_part_pos( *this, vp.part() ) );
             if( part_pos.z() < OVERMAP_HEIGHT ) {
-                vehicle_caching_internal_above( *this, get_cache( part_pos.z() + 1 ), vp, v );
+                vehicle_caching_internal_above( get_cache( part_pos.z() + 1 ), vp,
+                                                once ? part_pos : v->bub_part_pos( *this, vp.part() ) );
             }
         }
     }

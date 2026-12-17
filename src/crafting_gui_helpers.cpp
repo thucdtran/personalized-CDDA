@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <bitset>
+#include <chrono>
+#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -13,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "cached_options.h"
+#include "input_context.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
@@ -33,6 +37,7 @@
 #include "recipe.h"
 #include "recipe_dictionary.h"
 #include "requirements.h"
+#include "rng_snapshot.h"
 #include "skill.h"
 #include "string_formatter.h"
 #include "temp_crafting_inventory.h"
@@ -144,9 +149,11 @@ static craft_flags flags_for( bool camp_crafting )
     return camp_crafting ? craft_flags::none : craft_flags::start_only;
 }
 
+// `filter_draws`: where to log the draws of the get_component_filter() call, if made
 static bool craftable_now( Character &crafter, const recipe &recp, const recipe_gate &g,
                            int batch_size, bool camp_crafting,
-                           temp_crafting_inventory *inventory_override )
+                           temp_crafting_inventory *inventory_override,
+                           rng_draw_log *filter_draws = nullptr )
 {
     if( g.npc_cannot_craft || !g.base_requirements ) {
         return false;
@@ -155,10 +162,12 @@ static bool craftable_now( Character &crafter, const recipe &recp, const recipe_
         return availability::check_can_craft_nested( crafter, recp, camp_crafting,
                 inventory_override );
     }
+    const temp_crafting_inventory &inv = inventory_for( crafter, camp_crafting, inventory_override );
+    rng_record_draws( filter_draws );
+    std::function<bool( const item & )> filter = recp.get_component_filter( recipe_filter_flags::none );
+    rng_record_draws( nullptr );
     return recp.deduped_requirements().can_make_with_inventory(
-               &crafter, inventory_for( crafter, camp_crafting, inventory_override ),
-               recp.get_component_filter( recipe_filter_flags::none ), batch_size,
-               flags_for( camp_crafting ) );
+               &crafter, inv, filter, batch_size, flags_for( camp_crafting ) );
 }
 
 availability::availability( Character &_crafter, const recipe *recp, int batch_size,
@@ -168,9 +177,8 @@ availability::availability( Character &_crafter, const recipe *recp, int batch_s
     rec = recp;
     inv_override = inventory_override;
 
-    const temp_crafting_inventory &inv = inventory_for( crafter, camp_crafting, inventory_override );
-
-    const craft_flags flag = flags_for( camp_crafting );
+    // built here, before anything else asks for it, as before
+    ( void )inventory_for( crafter, camp_crafting, inventory_override );
 
     const bool is_nested = recp->is_nested();
     const bool is_practice = recp->is_practice();
@@ -180,45 +188,32 @@ availability::availability( Character &_crafter, const recipe *recp, int batch_s
     crafter_has_primary_skill = gate.crafter_has_primary_skill;
     has_proficiencies = gate.has_proficiencies;
 
+    rng_draw_log filter_draws;
     can_craft_recipe = craftable_now( crafter, *recp, gate, batch_size, camp_crafting,
-                                      inventory_override );
+                                      inventory_override, &filter_draws );
 
-    would_use_rotten = false;
-    would_use_favorite = false;
-
-    if( can_craft_recipe && !is_nested ) {
-        const deduped_requirement_data &req_data = recp->deduped_requirements();
-
-        const auto no_rotten_filter = recp->get_component_filter( recipe_filter_flags::no_rotten );
-        const auto no_favorite_filter = recp->get_component_filter( recipe_filter_flags::no_favorite );
-
-        would_use_rotten =
-            !req_data.can_make_with_inventory(
-                &crafter, inv, no_rotten_filter,
-                batch_size, flag
-            );
-
-        would_use_favorite =
-            !req_data.can_make_with_inventory(
-                &crafter, inv, no_favorite_filter,
-                batch_size, flag
-            );
-    }
-
-    apparently_craftable = false;
-
-    if( !can_craft_recipe &&
-        !is_nested &&
-        !gate.npc_cannot_craft &&
-        gate.base_requirements ) {
-
-        const auto all_items_filter = recp->get_component_filter( recipe_filter_flags::none );
-
-        apparently_craftable =
-            recp->simple_requirements().can_make_with_inventory(
-                &crafter, inv, all_items_filter,
-                batch_size, flag
-            );
+    this->batch_size = batch_size;
+    this->camp_crafting = camp_crafting;
+    gate_npc_cannot_craft = gate.npc_cannot_craft;
+    gate_base_requirements = gate.base_requirements;
+    if( !lazy_enabled() ) {
+        compute_secondary( false );
+    } else if( !is_nested ) {
+        // the get_component_filter() calls compute_secondary() would make here: each
+        // builds the same temporary items whatever the flags
+        const int filter_calls = can_craft_recipe ? 2 :
+                                 !gate.npc_cannot_craft && gate.base_requirements ? 1 : 0;
+        // (filter_calls > 0 means craftable_now() passed the gate and logged its call)
+        if( filter_calls > 0 ) {
+            const bool replayable = filter_draws.complete() && filter_draws.draws.empty();
+            for( int i = 0; i < filter_calls; ++i ) {
+                if( replayable ) {
+                    rng_replay_draws( filter_draws );
+                } else {
+                    ( void )recp->get_component_filter( recipe_filter_flags::none );
+                }
+            }
+        }
     }
 
     useless_practice = is_practice && cannot_gain_skill_or_prof( crafter, *recp );
@@ -233,6 +228,77 @@ availability::availability( Character &_crafter, const recipe *recp, int batch_s
     }
 }
 
+bool &availability::lazy_enabled()
+{
+    static bool on = std::getenv( "CATA_NO_LAZY_AVAILABILITY" ) == nullptr;
+    return on;
+}
+
+void availability::compute_secondary( bool rng_neutral ) const
+{
+    if( secondary_known ) {
+        return;
+    }
+    secondary_known = true;
+    const bool is_nested = rec->is_nested();
+    if( is_nested || ( !can_craft_recipe && ( gate_npc_cannot_craft || !gate_base_requirements ) ) ) {
+        return;
+    }
+    std::optional<rng_engines_snapshot> before;
+    if( rng_neutral ) {
+        before = rng_snapshot_engines();
+    }
+    const temp_crafting_inventory &inv = inventory_for( crafter, camp_crafting, inv_override );
+    const craft_flags flag = flags_for( camp_crafting );
+    if( can_craft_recipe ) {
+        const deduped_requirement_data &req_data = rec->deduped_requirements();
+
+        const auto no_rotten_filter = rec->get_component_filter( recipe_filter_flags::no_rotten );
+        const auto no_favorite_filter = rec->get_component_filter( recipe_filter_flags::no_favorite );
+
+        would_use_rotten_ =
+            !req_data.can_make_with_inventory(
+                &crafter, inv, no_rotten_filter,
+                batch_size, flag
+            );
+
+        would_use_favorite_ =
+            !req_data.can_make_with_inventory(
+                &crafter, inv, no_favorite_filter,
+                batch_size, flag
+            );
+    } else {
+        const auto all_items_filter = rec->get_component_filter( recipe_filter_flags::none );
+
+        apparently_craftable_ =
+            rec->simple_requirements().can_make_with_inventory(
+                &crafter, inv, all_items_filter,
+                batch_size, flag
+            );
+    }
+    if( before ) {
+        rng_restore_engines( *before );
+    }
+}
+
+bool availability::would_use_rotten() const
+{
+    compute_secondary( true );
+    return would_use_rotten_;
+}
+
+bool availability::would_use_favorite() const
+{
+    compute_secondary( true );
+    return would_use_favorite_;
+}
+
+bool availability::apparently_craftable() const
+{
+    compute_secondary( true );
+    return apparently_craftable_;
+}
+
 nc_color availability::selected_color() const
 {
     if( !can_craft_recipe && is_nested_category ) {
@@ -245,9 +311,9 @@ nc_color availability::selected_color() const
         return h_light_red;
     } else if( is_nested_category ) {
         return h_light_blue;
-    } else if( would_use_rotten || useless_practice ) {
+    } else if( would_use_rotten() || useless_practice ) {
         return has_all_skills ? h_brown : h_red;
-    } else if( would_use_favorite ) {
+    } else if( would_use_favorite() ) {
         return has_all_skills ? h_pink : h_red;
     } else {
         return has_all_skills ? h_white : h_yellow;
@@ -266,9 +332,9 @@ nc_color availability::color( bool ignore_missing_skills ) const
         return c_light_red;
     } else if( is_nested_category ) {
         return c_light_blue;
-    } else if( would_use_rotten || useless_practice ) {
+    } else if( would_use_rotten() || useless_practice ) {
         return has_all_skills || ignore_missing_skills ? c_brown : c_red;
-    } else if( would_use_favorite ) {
+    } else if( would_use_favorite() ) {
         return has_all_skills ? c_pink : c_red;
     } else {
         return has_all_skills || ignore_missing_skills ? c_white : c_yellow;
@@ -483,10 +549,10 @@ std::vector<std::string> recipe_info(
     }
 
     const bool can_craft_this = avail.can_craft_recipe;
-    if( can_craft_this && avail.would_use_rotten ) {
+    if( can_craft_this && avail.would_use_rotten() ) {
         oss << _( "<color_red>Will use rotten ingredients</color>\n" );
     }
-    if( can_craft_this && avail.would_use_favorite ) {
+    if( can_craft_this && avail.would_use_favorite() ) {
         oss << _( "<color_red>Will use favorited ingredients</color>\n" );
     }
     const bool too_complex = recp.deduped_requirements().is_too_complex();
@@ -497,7 +563,7 @@ std::vector<std::string> recipe_info(
     }
     std::string reason;
     bool npc_cant = avail.crafter.is_npc() && !recp.npc_can_craft( reason ) && !avail.inv_override ;
-    if( !can_craft_this && avail.apparently_craftable && !recp.is_nested() && !npc_cant ) {
+    if( !can_craft_this && avail.apparently_craftable() && !recp.is_nested() && !npc_cant ) {
         oss << _( "<color_red>Cannot be crafted because the same item is needed "
                   "for multiple components.</color>\n" );
     }
@@ -790,6 +856,96 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
     return filtered_recipes;
 }
 
+bool &recipe_filter_memo::enabled()
+{
+    static bool on = std::getenv( "CATA_NO_INCREMENTAL_RECIPE_FILTER" ) == nullptr;
+    return on;
+}
+
+// the one term of a query that filter_recipes() treats as a plain name search, and
+// whose matches shrink as it grows (lcmatch: lowercase substring of the name, or of
+// the name without accents; pinyin matching is not known to)
+static std::optional<std::string> plain_name_term( std::string_view qry )
+{
+    if( use_pinyin_search || qry.find( ',' ) != std::string_view::npos ) {
+        return std::nullopt;
+    }
+    std::string term = trim( qry );
+    if( ( term.size() > 2 && term[1] == ':' ) || ( term.size() > 1 && term[0] == '-' ) ) {
+        return std::nullopt;
+    }
+    for( const char c : term ) {
+        if( static_cast<unsigned char>( c ) >= 0x80 ) {
+            return std::nullopt;
+        }
+    }
+    return term;
+}
+
+recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes,
+        std::string_view qry, const Character &crafter,
+        const std::function<void( size_t, size_t )> &progress_callback )
+{
+    const std::optional<std::string> term = enabled() ? plain_name_term( qry ) : std::nullopt;
+    if( !term ) {
+        return filter_recipes( available_recipes, qry, crafter, progress_callback );
+    }
+    // answers hold for the same recipes (and language, constant within a session)
+    uint64_t fp = 1469598103934665603ULL ^ available_recipes.size();
+    for( const recipe *r : available_recipes ) {
+        fp = ( fp ^ reinterpret_cast<uintptr_t>( r ) ) * 1099511628211ULL;
+    }
+    if( fp != source_fingerprint ) {
+        by_term.clear();
+        source_fingerprint = fp;
+    }
+    // the longest earlier term this one extends: its matches hold all of ours
+    const std::vector<const recipe *> *base = nullptr;
+    size_t base_term_size = 0;
+    for( const auto &[t, matches] : by_term ) {
+        if( t.size() <= term->size() && term->compare( 0, t.size(), t ) == 0 &&
+            ( base == nullptr || t.size() > base_term_size ) ) {
+            base = &matches;
+            base_term_size = t.size();
+        }
+    }
+    // recipe_subset::search( term, search_type::name ), with its input polling
+    std::vector<const recipe *> found;
+    input_context ctxt;
+    ctxt.register_action( "QUIT" );
+    std::chrono::steady_clock::time_point next_input_check = std::chrono::steady_clock::now();
+    auto base_it = base ? base->begin() : std::vector<const recipe *>::const_iterator();
+    bool cut_short = false;
+    for( const recipe *r : available_recipes ) {
+        if( !test_mode && std::chrono::steady_clock::now() > next_input_check ) {
+            next_input_check = std::chrono::steady_clock::now() + std::chrono::milliseconds( 250 );
+            if( ctxt.handle_input( 1 ) == "QUIT" ) {
+                cut_short = true;
+                break;
+            }
+        }
+        if( !*r || r->obsolete ) {
+            continue;
+        }
+        // the result_name() call of the name search, made for every recipe as there
+        const std::string name = r->result_name();
+        bool candidate = true;
+        if( base ) {
+            while( base_it != base->end() && std::less<const recipe *>()( *base_it, r ) ) {
+                ++base_it;
+            }
+            candidate = base_it != base->end() && *base_it == r;
+        }
+        if( candidate && lcmatch( name, *term ) ) {
+            found.push_back( r );
+        }
+    }
+    if( !cut_short ) {
+        by_term[*term] = found;
+    }
+    return recipe_subset( available_recipes, found );
+}
+
 const std::vector<SearchPrefix> prefixes = {
     //~ Example result description search term
     { 'q', to_translation( "metal sawing" ), to_translation( "<color_cyan>quality</color> of resulting item" ) },
@@ -1045,12 +1201,33 @@ std::vector<iteminfo> recipe_result_info( const recipe &rec, Character &crafter,
 
 // --- Recipe list pipeline ---
 
+// The sort's crafting_cost_context (book bonuses nearby: a walk of the crafting
+// inventory, drawing nothing), built once per crafter for the whole session: the
+// crafting inventory does not change while the menu is open.  It used to be rebuilt
+// for every list and every expanded nested group.  CATA_NO_SORT_CONTEXT_CACHE=1
+// rebuilds it every time, as before.
+static const crafting_cost_context &session_sort_context( const Character &crafter,
+        crafting_session_caches &session )
+{
+    static const bool cached = std::getenv( "CATA_NO_SORT_CONTEXT_CACHE" ) == nullptr;
+    if( !cached ) {
+        session.sort_contexts.erase( &crafter );
+    }
+    auto found = session.sort_contexts.find( &crafter );
+    if( found == session.sort_contexts.end() ) {
+        found = session.sort_contexts.emplace( &crafter,
+                                               crafting_cost_context{ crafter.book_bonuses_nearby(), {} } ).first;
+    }
+    return found->second;
+}
+
 static void recursively_expand_recipes( std::vector<const recipe *> &current,
                                         std::vector<int> &indent,
                                         std::map<const recipe *, availability> &availability_cache, int i,
                                         Character &crafter, bool unread_recipes_first, bool highlight_unread_recipes,
                                         const recipe_subset &available_recipes, const std::set<recipe_id> &hidden_recipes,
-                                        bool camp_crafting, temp_crafting_inventory *inventory_override )
+                                        bool camp_crafting, temp_crafting_inventory *inventory_override,
+                                        crafting_session_caches &session )
 {
     std::vector<const recipe *> tmp;
     for( const recipe_id &nested : current[i]->nested_category_data ) {
@@ -1066,7 +1243,7 @@ static void recursively_expand_recipes( std::vector<const recipe *> &current,
     }
 
     const bool want_unread = highlight_unread_recipes && unread_recipes_first;
-    const crafting_cost_context sort_ctx{ crafter.book_bonuses_nearby(), {} };
+    const crafting_cost_context &sort_ctx = session_sort_context( crafter, session );
     std::stable_sort( tmp.begin(), tmp.end(), [
                        &crafter, &availability_cache, want_unread, &sort_ctx
     ]( const recipe * const a, const recipe * const b ) {
@@ -1086,7 +1263,8 @@ static void expand_recipes( std::vector<const recipe *> &current,
                             std::map<const recipe *, availability> &availability_cache,
                             Character &crafter, bool unread_recipes_first, bool highlight_unread_recipes,
                             const recipe_subset &available_recipes, const std::set<recipe_id> &hidden_recipes,
-                            bool camp_crafting, temp_crafting_inventory *inventory_override )
+                            bool camp_crafting, temp_crafting_inventory *inventory_override,
+                            crafting_session_caches &session )
 {
     for( size_t i = 0; i < current.size(); ++i ) {
         if( current[i]->is_nested()
@@ -1094,7 +1272,7 @@ static void expand_recipes( std::vector<const recipe *> &current,
           ) {
             recursively_expand_recipes( current, indent, availability_cache, i, crafter,
                                         unread_recipes_first, highlight_unread_recipes, available_recipes,
-                                        hidden_recipes, camp_crafting, inventory_override );
+                                        hidden_recipes, camp_crafting, inventory_override, session );
         }
     }
 }
@@ -1129,9 +1307,15 @@ recipe_list_data build_recipe_list(
     bool highlight_unread,
     bool unread_first,
     std::map<const recipe *, availability> &availability_cache,
-    const recipe_subset &available_recipes )
+    const recipe_subset &available_recipes,
+    crafting_session_caches *session_caches )
 {
     recipe_list_data result;
+    std::unique_ptr<crafting_session_caches> local_caches;
+    if( !session_caches ) {
+        local_caches = std::make_unique<crafting_session_caches>();
+    }
+    crafting_session_caches &session = session_caches ? *session_caches : *local_caches;
 
     if( skip_hidden_filter ) {
         result.entries = std::move( picking );
@@ -1181,7 +1365,7 @@ recipe_list_data build_recipe_list(
 
     if( !skip_sort ) {
         const bool want_unread = highlight_unread && unread_first;
-        const crafting_cost_context sort_ctx{ crafter.book_bonuses_nearby(), {} };
+        const crafting_cost_context &sort_ctx = session_sort_context( crafter, session );
         if( name_fastpath::enabled ) {
             // The same comparison, with each recipe's availability, read state and name looked
             // up once instead of on every comparison.
@@ -1227,7 +1411,7 @@ recipe_list_data build_recipe_list(
     result.indent.assign( result.entries.size(), 0 );
     expand_recipes( result.entries, result.indent, availability_cache, crafter,
                     unread_first, highlight_unread, available_recipes, uistate.hidden_recipes,
-                    camp_crafting, inventory_override );
+                    camp_crafting, inventory_override, session );
 
     // Build the parallel availability vector
     result.available.reserve( result.entries.size() );

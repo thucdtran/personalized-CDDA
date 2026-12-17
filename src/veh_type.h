@@ -122,9 +122,25 @@ enum vpart_bitflags : int {
     VPFLAG_INOPERABLE_SMALL,
     VPFLAG_IGNORE_HEIGHT_REQUIREMENT,
     VPFLAG_NL_BOILER,
+    // flags vehicle::idle(), act_on_map() and item processing look for on every
+    // part of every vehicle, every turn (tools/perf/VEHICLES.md)
+    VPFLAG_STEREO,
+    VPFLAG_CHIMES,
+    VPFLAG_CRASH_TERRAIN_AROUND,
+    VPFLAG_TRANSFORM_TERRAIN,
+    VPFLAG_SCOOP,
+    VPFLAG_PLANTER,
+    VPFLAG_REAPER,
+    VPFLAG_E_HEATER,
 
     NUM_VPFLAGS
 };
+
+// the bitflag backing a flag name, if it has one
+std::optional<vpart_bitflags> vpart_bitflag_of( const std::string &flag );
+// every flag name that has a bitflag
+const std::unordered_map<std::string, vpart_bitflags> &vpart_bitflag_names();
+
 
 struct vpslot_engine {
     bool was_loaded = false;
