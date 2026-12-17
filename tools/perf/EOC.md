@@ -143,6 +143,48 @@ without `--mods=magiclysm,mindovermatter,xedra_evolved`, all pass; also
 
 The existing `[eoc]`, `[math_parser]` and `[condition]` tests (60 cases) pass with the fast paths on.
 
+**Switch timing.** Each `CATA_NO_EOC_*` variable is read once, at first use
+(`src/eoc_fastpath.cpp`, the only place they are read), into a flag that is tested on every
+call. Flipping a flag mid-game is safe for all four. Each call takes either the fast or the
+original path. The near_om memo and snapshot stay valid while off: they are guarded by the epoch,
+not by the switch. Nothing needs a cache flush, and nothing is startup-only.
+
+**Verify mode for the near_om memo and snapshot: `CATA_EOC_NEAR_OM_VERIFY=1`** (read once at first
+use, safe to flip mid-game; `eoc_fastpath::set_near_om_verify`). Every answer taken from the memo
+or the snapshot is recomputed the original way (the original per-tile loop for a plain terrain
+name). A mismatch is counted (`eoc_fastpath::near_om_mismatch_count`), the recomputed answer is
+used, and the first mismatch is reported with `debugmsg`. The recomputation has no side effects:
+the epoch is unchanged, so every overmap it reads exists. Test `eoc_near_om_verify_mode`:
+- verify on through conditions at three places while a church appears and goes, plus a 600-turn
+  whole run (with the mods: Xedra's anathema EOC). It recomputes, finds no mismatch.
+- a terrain write hidden from the epoch: it reports the stale answer and returns the right one.
+
+With verify on, the modded `bench_eoc` and the `[eoc]`/`[condition]` tests log no mismatch.
+
+**Safety conditions for the across-turn near_om memo and snapshot:**
+- (a) **Done; not funnelled through one function.** Every terrain writer bumps the epoch:
+  `overmap::ter_set` (also the path for `mapgen_update`'s overmap changes, special placement and
+  debug edits), the overmap constructor and destructor (creation, loading from disk, unloading,
+  `overmapbuffer::clear`), `init_layers`, `populate`, `generate`, `unserialize`, `unserialize_omap`.
+  Those are all the places that write `layer[].terrain` (`grep 'terrain\['` in `src/`).
+- (b) **Done:** plain terrain names only; `FACTION_CAMP_ANY/START` and variable locations take the
+  original code.
+- (c) **Done:** the verify mode above.
+- (d) **Partly done.** Terrain changing mid-run through `ter_set` is tested, in conditions and in
+  the whole run, and so is first-touch overmap generation (hidden test). Not yet tested:
+  an EOC `mapgen_update`, creating a faction camp, walking off the overmap edge into new
+  generation, save and reload.
+- (e) **Done:** `CATA_NO_EOC_NEAR_OM=1`.
+
+How long each fast path remembers state: `near_om` keeps the per-terrain-type match table for the
+life of the loaded data, and the memo and snapshot until the next epoch change (across turns).
+`const_ids` keeps ids built at load for the life of the data (fixed, nothing to invalidate).
+`event_ctx` keeps its state for one event; `math_args` keeps none.
+
+Known flaky bench check: `eoc_walk_step`'s "walked far enough" check failed once in four
+modded full-scene runs, when the walk ran after the wait in the same process; it is a bench check,
+not a test, unrelated to the verify mode.
+
 ## 4. A/B (interleaved, same binary, fast paths off vs on)
 
 `tools/perf/eoc-ab.sh` runs `bench_eoc` alternately with every switch off and on, and reports

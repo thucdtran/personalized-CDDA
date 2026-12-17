@@ -1152,6 +1152,9 @@ class near_om_matcher
 {
     public:
         explicit near_om_matcher( std::string loc ) : location( std::move( loc ) ) {}
+        const std::string &name() const {
+            return location;
+        }
         bool matches( const oter_id &ter ) const {
             const int i = ter.to_i();
             if( i < 0 ) {
@@ -1268,6 +1271,37 @@ near_om_snapshot &the_near_om_snapshot()
     return snap;
 }
 
+// CATA_EOC_NEAR_OM_VERIFY=1: an answer that came from the memo or the snapshot is
+// recomputed the original way (the per-tile loop of the original code for a plain
+// terrain name) and a mismatch is counted and reported once. Every overmap the
+// recomputation reads exists already (the epoch is unchanged), so it has no side
+// effects on the game.
+bool near_om_verify( const near_om_matcher &matcher, const tripoint_abs_omt &omt_pos, int r,
+                     bool cached, const char *source )
+{
+    eoc_fastpath::near_om_verify_count()++;
+    bool slow = false;
+    for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos, r ) ) {
+        const oter_id &omt_ter = overmap_buffer.ter( curr_pos );
+        overmap_buffer.mapgen_args( omt_pos );
+        if( oter_no_dir_or_connections( omt_ter ) == matcher.name() ) {
+            slow = true;
+            break;
+        }
+    }
+    if( slow != cached ) {
+        static bool reported = false;
+        eoc_fastpath::near_om_mismatch_count()++;
+        if( !reported ) {
+            reported = true;
+            debugmsg( "near_om_location verify: %s answered %s, recomputed %s (location %s, at %s, range %d)",
+                      source, cached ? "true" : "false", slow ? "true" : "false", matcher.name(),
+                      omt_pos.to_string(), r );
+        }
+    }
+    return slow;
+}
+
 conditional_t::func f_near_om_location( const JsonObject &jo, std::string_view member,
                                         bool is_npc )
 {
@@ -1292,19 +1326,28 @@ conditional_t::func f_near_om_location( const JsonObject &jo, std::string_view m
         if( matcher && eoc_fastpath::enabled( eoc_fastpath::path::near_om ) ) {
             // the same conversion as passing the double to points_in_radius
             const int r = static_cast<int>( range.evaluate( d ) );
+            const bool verify = eoc_fastpath::near_om_verify();
             if( const std::optional<bool> known = matcher->remembered( omt_pos, r ) ) {
+                if( verify ) {
+                    return near_om_verify( *matcher, omt_pos, r, *known, "memo" );
+                }
                 return *known;
             }
             const uint64_t epoch_before = overmap_terrain_epoch::value;
             const bool result = [&]() {
                 near_om_snapshot &snap = the_near_om_snapshot();
                 if( snap.covers( omt_pos, r ) ) {
+                    bool found = false;
                     for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos, r ) ) {
                         if( matcher->matches( snap.at( curr_pos ) ) ) {
-                            return true;
+                            found = true;
+                            break;
                         }
                     }
-                    return false;
+                    if( verify ) {
+                        return near_om_verify( *matcher, omt_pos, r, found, "snapshot" );
+                    }
+                    return found;
                 }
                 snap.start( omt_pos, r );
                 bool first = true;
