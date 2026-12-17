@@ -197,3 +197,12 @@ The upstream reports this hotspot came from: #78723 (Hub 01, 3–4 s per tile) i
 `weapon_talk_hallucination` repeating and a 500 MB file (save growth). That needs the save and
 is a data bug, not EOC evaluation cost. #75705's "15 ms per evaluation batch" matches the
 anathema-type pattern above: a few conditions that scan the overmap, run every second.
+
+## 6. Full test suite
+
+`./tests/cata_test --rng-seed 1`: 2406 test cases, 2405 pass. The one failure is `available_reloadables`
+(known, upstream). The run is still marked failed because two errors are logged mid-suite: "Labrador
+mutt can't move to its location (46:87:0), brick wall" and "Globally unique overmap special placed
+more than once: evac_center". Both also appear with the new tests excluded and every EOC fast path off
+(`CATA_NO_EOC_*=1 ./tests/cata_test --rng-seed 1 "~[eoc_fastpath]~[.]"`: 2403 cases, the same one
+failure, the same two errors). They come from test interactions that were there before this change.
