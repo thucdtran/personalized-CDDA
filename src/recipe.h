@@ -297,6 +297,8 @@ class recipe
         /// @returns The name (@ref item::nname) of the resulting item (@ref result).
         /// @param decorated whether the result includes decoration (favorite mark, etc).
         std::string result_name( bool decorated = false ) const;
+        // result_name( false ) built from scratch (no remembered name)
+        std::string result_name_uncached() const;
         std::vector<effect_on_condition_id> result_eocs;
         std::pair<int, time_duration> morale_modifier;
         skill_id skill_used;

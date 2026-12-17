@@ -30,6 +30,7 @@
 #include "item.h"
 #include "line.h"
 #include "map_iterator.h"
+#include "map_shift_caches.h"
 #include "mapdata.h"
 #include "messages.h"
 #include "monster.h"
@@ -807,6 +808,8 @@ ter_str_id map::get_roof( const tripoint_bub_ms &p, const bool allow_air ) const
     return roof;
 }
 
+bool scene_uniform_shortcut = std::getenv( "CATA_SCENE_UNIFORM_OFF" ) == nullptr;
+
 void map::build_outside_cache( const int zlev )
 {
     auto *ch_lazy = get_cache_lazy( zlev );
@@ -841,6 +844,13 @@ void map::build_outside_cache( const int zlev )
                 continue;
             }
 
+            // a uniform submap: one terrain, no furniture, so every tile
+            // answers as its first does
+            if( scene_uniform_shortcut && cur_submap->is_uniform() &&
+                !cur_submap->get_ter( point_sm_ms::zero ).obj().has_flag( ter_furn_flag::TFLAG_INDOORS ) &&
+                !cur_submap->get_furn( point_sm_ms::zero ).obj().has_flag( ter_furn_flag::TFLAG_INDOORS ) ) {
+                continue;
+            }
             for( int sx = 0; sx < SEEX; ++sx ) {
                 for( int sy = 0; sy < SEEY; ++sy ) {
                     point_sm_ms sp( sx, sy );
@@ -998,6 +1008,12 @@ void map::build_floor_cache( const int zlev )
                 continue;
             }
 
+            // a uniform submap whose one terrain has a floor leaves every tile
+            // floored
+            if( scene_uniform_shortcut && cur_submap->is_uniform() &&
+                !has_floor_gap_flag( cur_submap->get_ter( point_sm_ms::zero ).obj() ) ) {
+                continue;
+            }
             for( int sx = 0; sx < SEEX; ++sx ) {
                 for( int sy = 0; sy < SEEY; ++sy ) {
                     point_sm_ms sp( sx, sy );

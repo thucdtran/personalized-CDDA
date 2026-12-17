@@ -1,0 +1,46 @@
+#pragma once
+#ifndef CATA_TESTS_PERF_BENCH_COMPAT_H
+#define CATA_TESTS_PERF_BENCH_COMPAT_H
+
+// Shims that let tests/perf_bench_test.cpp compile against older commits as
+// well as the current one, so tools/perf/bench.sh can copy that one file into
+// any tree it compares. Only test-side code: nothing here changes the game.
+
+#include <memory>
+#include <type_traits>
+#include <utility>
+
+#include "game.h"
+#include "gamemode.h"
+
+namespace bench_compat
+{
+
+// game::gamemode is private, and older trees have no game::ensure_gamemode().
+// game::do_turn() calls gamemode->per_turn(), and the test harness never
+// starts a game, so the bench sets it the way ensure_gamemode() does. The
+// member is reached through the explicit-instantiation access rule (access
+// checks don't apply to the template arguments of an explicit instantiation).
+struct gamemode_tag {
+    using type = std::unique_ptr<special_game> game::*;
+    friend type get_member( gamemode_tag );
+};
+template<typename Tag, typename Tag::type M>
+struct member_access {
+    friend typename Tag::type get_member( Tag ) {
+        return M;
+    }
+};
+template struct member_access<gamemode_tag, &game::gamemode>;
+
+inline void ensure_gamemode()
+{
+    std::unique_ptr<special_game> &gm = ( *g ).*get_member( gamemode_tag() );
+    if( !gm ) {
+        gm = std::make_unique<special_game>();
+    }
+}
+
+} // namespace bench_compat
+
+#endif // CATA_TESTS_PERF_BENCH_COMPAT_H

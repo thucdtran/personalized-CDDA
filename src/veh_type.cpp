@@ -159,7 +159,29 @@ static const std::unordered_map<std::string, vpart_bitflags> vpart_bitflag_map =
     { "MWS", VPFLAG_MWS },
     { "ADVANCED_MWS", VPFLAG_ADVANCED_MWS },
     { "NL_BOILER", VPFLAG_NL_BOILER },
+    { "STEREO", VPFLAG_STEREO },
+    { "CHIMES", VPFLAG_CHIMES },
+    { "CRASH_TERRAIN_AROUND", VPFLAG_CRASH_TERRAIN_AROUND },
+    { "TRANSFORM_TERRAIN", VPFLAG_TRANSFORM_TERRAIN },
+    { "SCOOP", VPFLAG_SCOOP },
+    { "PLANTER", VPFLAG_PLANTER },
+    { "REAPER", VPFLAG_REAPER },
+    { "E_HEATER", VPFLAG_E_HEATER },
 };
+
+std::optional<vpart_bitflags> vpart_bitflag_of( const std::string &flag )
+{
+    const auto iter = vpart_bitflag_map.find( flag );
+    if( iter == vpart_bitflag_map.end() ) {
+        return std::nullopt;
+    }
+    return iter->second;
+}
+
+const std::unordered_map<std::string, vpart_bitflags> &vpart_bitflag_names()
+{
+    return vpart_bitflag_map;
+}
 
 static std::map<vpart_id, vpart_migration> vpart_migrations;
 

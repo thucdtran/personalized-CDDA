@@ -1948,11 +1948,14 @@ void map::add_tree_tops( const tripoint_rel_sm &grid )
         return;
     }
 
+    // runs on every tile of every level a shift loads: the flag name built
+    // once, the terrain reached by its int id
+    static const std::string flag_empty_space( "EMPTY_SPACE" );
     for( int x = 0; x < SEEX; x++ ) {
         for( int y = 0; y < SEEY; y++ ) {
             const ter_id &ter_here = sub_here->get_ter( { x, y } );
 
-            if( !ter_here.id()->has_flag( "EMPTY_SPACE" ) ) {
+            if( !ter_here.obj().has_flag( flag_empty_space ) ) {
                 continue;
             }
 

@@ -1836,6 +1836,22 @@ mapgen_parameters mapgen_parameters::params_for_scope( mapgen_parameter_scope sc
     return result;
 }
 
+// The argument given for @p param_name, else the parameter's (possibly random)
+// default.  Normal mapgen always evaluates the default, drawing its random numbers even
+// when the value is given.  A terrain census (mapgendata::skip_item_pieces) only
+// evaluates it when needed, which gives the same arguments.
+static cata_variant arg_or_default( const mapgendata &md, const std::string &param_name,
+                                    const mapgen_parameter &param )
+{
+    if( md.skip_item_pieces ) {
+        cata_variant given = md.get_arg_or( param_name, cata_variant() );
+        if( given.type() != cata_variant_type::void_ ) {
+            return given;
+        }
+    }
+    return md.get_arg_or( param_name, param.get( md ) );
+}
+
 mapgen_arguments mapgen_parameters::get_args(
     const mapgendata &md, mapgen_parameter_scope scope ) const
 {
@@ -1844,7 +1860,7 @@ mapgen_arguments mapgen_parameters::get_args(
         const std::string &param_name = p.first;
         const mapgen_parameter &param = p.second;
         if( param.scope() == scope ) {
-            cata_variant value = md.get_arg_or( param_name, param.get( md ) );
+            cata_variant value = arg_or_default( md, param_name, param );
             result.emplace( param_name, value );
         }
         if( param.scope() == mapgen_parameter_scope::omt_stack && scope == mapgen_parameter_scope::omt ) {
@@ -1854,7 +1870,7 @@ mapgen_arguments mapgen_parameters::get_args(
             if( !!v ) {
                 result.emplace( param_name, *v );
             } else {
-                cata_variant value = md.get_arg_or( param_name, param.get( md ) );
+                cata_variant value = arg_or_default( md, param_name, param );
                 om->add_omt_stack_argument( p_scope, param_name, value );
                 result.emplace( param_name, value );
             }
@@ -3565,6 +3581,18 @@ class jmapgen_remove_all : public jmapgen_piece
  * Note: can't use regular overmap ids.
  * @param entries list of pairs [nested mapgen id, weight].
  */
+// Pick from a weighted list.  Normal mapgen draws a random number even when the list
+// has a single entry; a terrain census (mapgendata::skip_item_pieces) takes the only
+// entry without drawing, which is the same pick.
+template<typename List>
+auto census_pick( const mapgendata &dat, const List &list ) -> decltype( list.pick() )
+{
+    if( dat.skip_item_pieces && list.size() == 1 ) {
+        return list.pick( 0u );
+    }
+    return list.pick();
+}
+
 class jmapgen_nested : public jmapgen_piece
 {
     private:
@@ -3844,7 +3872,7 @@ class jmapgen_nested : public jmapgen_piece
         }
         void apply( const mapgendata &dat, const jmapgen_int &x, const jmapgen_int &y, const jmapgen_int &z,
                     const std::string &context ) const override {
-            const mapgen_value<nested_mapgen_id> *val = get_entries( dat ).pick();
+            const mapgen_value<nested_mapgen_id> *val = census_pick( dat, get_entries( dat ) );
             if( val == nullptr ) {
                 return;
             }
@@ -3862,7 +3890,7 @@ class jmapgen_nested : public jmapgen_piece
             }
 
             // A second roll? Let's allow it for now
-            const auto &ptr = iter->second.funcs().pick();
+            const auto &ptr = census_pick( dat, iter->second.funcs() );
             if( ptr == nullptr ) {
                 return;
             }
@@ -6438,10 +6466,11 @@ void jmapgen_objects::apply( const mapgendata &dat, mapgen_phase phase,
 
         // The user will only specify repeat once in JSON, but it may get loaded both
         // into the what and where in some cases--we just need the greater value of the two.
-        const int repeat = std::max( where.repeat.get(), what.repeat.get() );
         if( dat.skip_item_pieces && only_places_items( what ) ) {
+            // Skipped before drawing its repeat count, which would only be thrown away.
             continue;
         }
+        const int repeat = std::max( where.repeat.get(), what.repeat.get() );
         // Repeated item group spawns only add items (map::place_items keeps the
         // add_items_batch memo valid across calls), so they can share one memo.
         std::optional<map::add_items_batch> batch;
@@ -6479,7 +6508,6 @@ void map::temp_based_phase_change_at( const tripoint_bub_ms &p, const weather_ge
         const ter_id orig_id = get_original_terrain_at( p );
         ter_set( p, orig_id );
     }
-    const tripoint_abs_ms abs_p = get_abs( p );
     const ter_str_id cur_id = ter( p ).id();
     const ter_t &cur_ter = cur_id.obj();
     // Bail out early if neither this terrain nor a recorded original
@@ -6487,6 +6515,8 @@ void map::temp_based_phase_change_at( const tripoint_bub_ms &p, const weather_ge
     if( cur_ter.phase_method.empty() && !has_original_terrain_at( p ) ) {
         return;
     }
+    // after the bail-out: every tile of every level a shift loads gets here
+    const tripoint_abs_ms abs_p = get_abs( p );
     units::temperature standard = 0_K;
     // `phase_method` selects which phase behavior to apply.
     if( cur_ter.phase_method == "water_freeze" ) {

@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_SCENARIO_H
 #define CATA_SRC_SCENARIO_H
 
+#include <array>
 #include <optional>
 #include <set>
 #include <string>
@@ -44,11 +45,13 @@ class scenario
         bool hobbies_whitelist = true;
 
         /**
-         * @ref permitted_professions populates this vector on the first call, which takes
-         * a bit of work. On subsequent calls, this vector is returned.
+         * @ref permitted_professions and @ref permitted_hobbies fill these on the first
+         * call, which takes a bit of work; later calls return them.  Indexed by is_npc:
+         * the NPC lists leave out professions with chargen_allow_npc false, so the two
+         * must not share a cache.
         */
-        mutable std::vector<string_id<profession>> cached_permitted_professions;
-        mutable std::vector<string_id<profession>> cached_permitted_hobbies;
+        mutable std::array<std::vector<string_id<profession>>, 2> cached_permitted_professions;
+        mutable std::array<std::vector<string_id<profession>>, 2> cached_permitted_hobbies;
 
         std::set<trait_id> _allowed_traits;
         std::set<trait_id> _forced_traits;
@@ -130,6 +133,9 @@ class scenario
         const profession *weighted_random_profession( bool is_npc = false ) const;
         std::vector<string_id<profession>> permitted_professions( bool is_npc = false ) const;
         std::vector<string_id<profession>> permitted_hobbies( bool is_npc = false ) const;
+        /** The uncached computations behind the two functions above. */
+        std::vector<string_id<profession>> compute_permitted_professions( bool is_npc ) const;
+        std::vector<string_id<profession>> compute_permitted_hobbies( bool is_npc ) const;
 
         bool traitquery( const trait_id &trait ) const;
         std::set<trait_id> get_locked_traits() const;

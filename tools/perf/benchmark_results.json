@@ -1,0 +1,2592 @@
+{
+ "machine": {
+  "cpus": 4,
+  "note": "cloud VM, Intel Xeon @ 2.10GHz, 4 vCPUs, 15 GB; both builds RELEASE=1 TILES=0 BACKTRACE=1 with -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer, gcc 13.3; BEFORE = 6d6f18f3 (fork base) + perf test files, AFTER = 2ad732a2; runs alternate BEFORE/AFTER on an otherwise idle machine"
+ },
+ "scenarios": [
+  {
+   "id": "items_pickup_50_16k",
+   "group": "items",
+   "label": "pickup activity: 50 items from the ground, 16k carried",
+   "unit": "ms per action (50 items)",
+   "before_ms": 6482.0222,
+   "after_ms": 602.3358,
+   "speedup": 10.76,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "pocket search: best_pocket / can_contain re-sum pocket volume+weight",
+     "pct": 78.9
+    },
+    {
+     "bucket": "insert into pocket",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other",
+     "pct": 19.2
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1665 perf samples on HEAD"
+  },
+  {
+   "id": "items_i_add_one_16k",
+   "group": "items",
+   "label": "add one item to inventory, 16k carried",
+   "unit": "ms per action",
+   "before_ms": 4.9989,
+   "after_ms": 2.0628,
+   "speedup": 2.42,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "pocket search: best_pocket / can_contain re-sum pocket volume+weight",
+     "pct": 77.1
+    },
+    {
+     "bucket": "insert into pocket",
+     "pct": 11.2
+    },
+    {
+     "bucket": "other",
+     "pct": 11.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 37646 perf samples on HEAD"
+  },
+  {
+   "id": "items_carry_16k_total",
+   "group": "items",
+   "label": "carry 16k items: i_add 16k one by one (total)",
+   "unit": "ms total",
+   "before_ms": 40444.3226,
+   "after_ms": 16527.1009,
+   "speedup": 2.45,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "pocket search: best_pocket / can_contain re-sum pocket volume+weight",
+     "pct": 77.1
+    },
+    {
+     "bucket": "insert into pocket",
+     "pct": 11.2
+    },
+    {
+     "bucket": "other",
+     "pct": 11.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 37646 perf samples on HEAD"
+  },
+  {
+   "id": "items_inventory_menu_16k",
+   "group": "items",
+   "label": "inventory menu build (#87034), 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 5294.9061,
+   "after_ms": 100.452,
+   "speedup": 52.71,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "contents aggregation (stacks_with over a container's contents)",
+     "pct": 68.7
+    },
+    {
+     "bucket": "item names (tname)",
+     "pct": 0.9
+    },
+    {
+     "bucket": "display-stack grouping (stacks_with / display_stacked_with)",
+     "pct": 9.2
+    },
+    {
+     "bucket": "entry bookkeeping (add_entry, caches)",
+     "pct": 21.3
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1484 perf samples on HEAD"
+  },
+  {
+   "id": "items_nearby_list_16k",
+   "group": "items",
+   "label": "nearby item list, 16k salt on 9 tiles",
+   "unit": "ms per action",
+   "before_ms": 22.9793,
+   "after_ms": 26.062,
+   "speedup": 0.88,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "display-stack grouping (stacks_with / display_stacked_with)",
+     "pct": 33.0
+    },
+    {
+     "bucket": "item names (tname)",
+     "pct": 0.2
+    },
+    {
+     "bucket": "entry bookkeeping (add_entry, caches)",
+     "pct": 55.8
+    },
+    {
+     "bucket": "other",
+     "pct": 10.9
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 403 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_open_tile_16k_identical",
+   "group": "items",
+   "label": "AIM open one tile, 16k identical rods",
+   "unit": "ms per action",
+   "before_ms": 7.198,
+   "after_ms": 9.166,
+   "speedup": 0.79,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_open_tile_16k_10kinds",
+   "group": "items",
+   "label": "AIM open one tile, 16k 10 kinds",
+   "unit": "ms per action",
+   "before_ms": 230.623,
+   "after_ms": 20.196,
+   "speedup": 11.42,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_open_tile_16k_distinct",
+   "group": "items",
+   "label": "AIM open one tile, 16k distinct (labelled) rods",
+   "unit": "ms per action",
+   "before_ms": 75764.735,
+   "after_ms": 65.321,
+   "speedup": 1159.88,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_filter_16k_distinct",
+   "group": "items",
+   "label": "AIM filter \"rod\", 16k distinct rods",
+   "unit": "ms per action",
+   "before_ms": 85653.892,
+   "after_ms": 88.313,
+   "speedup": 969.89,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_move_16k_10kinds",
+   "group": "items",
+   "label": "AIM move 1 item + refresh, 16k of 10 kinds",
+   "unit": "ms per action",
+   "before_ms": 234.849,
+   "after_ms": 19.906,
+   "speedup": 11.8,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_9tiles_16k_distinct",
+   "group": "items",
+   "label": "AIM open all 9 tiles, 16k distinct rods",
+   "unit": "ms per action",
+   "before_ms": 7397.557,
+   "after_ms": 108.109,
+   "speedup": 68.43,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_aim_container_16k_distinct",
+   "group": "items",
+   "label": "AIM open container, 16k distinct rods",
+   "unit": "ms per action",
+   "before_ms": 63721.832,
+   "after_ms": 69.768,
+   "speedup": 913.34,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 50.1
+    },
+    {
+     "bucket": "display-stack grouping (stack keys / stacks_with)",
+     "pct": 27.6
+    },
+    {
+     "bucket": "auto-pickup rule check per entry",
+     "pct": 0.7
+    },
+    {
+     "bucket": "list entries (advanced_inv_listitem)",
+     "pct": 14.6
+    },
+    {
+     "bucket": "sort / filter",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other",
+     "pct": 6.3
+    }
+   ],
+   "notes": "median of 1 BEFORE / 3 AFTER runs; breakdown from 3932 perf samples on HEAD"
+  },
+  {
+   "id": "items_examine_container_16k",
+   "group": "items",
+   "label": "examine container menu, 16k identical",
+   "unit": "ms per action",
+   "before_ms": 27.987,
+   "after_ms": 35.282,
+   "speedup": 0.79,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "entry cache: update_cache builds item names (tname)",
+     "pct": 36.9
+    },
+    {
+     "bucket": "item names (tname)",
+     "pct": 0.1
+    },
+    {
+     "bucket": "display-stack grouping",
+     "pct": 8.1
+    },
+    {
+     "bucket": "entry bookkeeping (add_entry)",
+     "pct": 38.8
+    },
+    {
+     "bucket": "other",
+     "pct": 16.1
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1120 perf samples on HEAD"
+  },
+  {
+   "id": "items_examine_container_16k_distinct",
+   "group": "items",
+   "label": "examine container menu, 16k distinct",
+   "unit": "ms per action",
+   "before_ms": 93377.774,
+   "after_ms": 85.459,
+   "speedup": 1092.66,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "entry cache: update_cache builds item names (tname)",
+     "pct": 36.9
+    },
+    {
+     "bucket": "item names (tname)",
+     "pct": 0.1
+    },
+    {
+     "bucket": "display-stack grouping",
+     "pct": 8.1
+    },
+    {
+     "bucket": "entry bookkeeping (add_entry)",
+     "pct": 38.8
+    },
+    {
+     "bucket": "other",
+     "pct": 16.1
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1120 perf samples on HEAD"
+  },
+  {
+   "id": "items_vlist_16k_10kinds",
+   "group": "items",
+   "label": "V list open, 16k of 10 kinds on 9 tiles",
+   "unit": "ms per action",
+   "before_ms": 44.625,
+   "after_ms": 42.562,
+   "speedup": 1.05,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 46.0
+    },
+    {
+     "bucket": "visibility per tile (sees, radius 60)",
+     "pct": 24.4
+    },
+    {
+     "bucket": "grouping by name (add_item_recursive)",
+     "pct": 7.9
+    },
+    {
+     "bucket": "filter / sort",
+     "pct": 14.7
+    },
+    {
+     "bucket": "other",
+     "pct": 7.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3801 perf samples on HEAD"
+  },
+  {
+   "id": "items_vlist_16k_distinct",
+   "group": "items",
+   "label": "V list open, 16k distinct on 9 tiles",
+   "unit": "ms per action",
+   "before_ms": 324.722,
+   "after_ms": 77.04,
+   "speedup": 4.21,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "item names (tname)",
+     "pct": 46.0
+    },
+    {
+     "bucket": "visibility per tile (sees, radius 60)",
+     "pct": 24.4
+    },
+    {
+     "bucket": "grouping by name (add_item_recursive)",
+     "pct": 7.9
+    },
+    {
+     "bucket": "filter / sort",
+     "pct": 14.7
+    },
+    {
+     "bucket": "other",
+     "pct": 7.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3801 perf samples on HEAD"
+  },
+  {
+   "id": "items_pickup_menu_16k",
+   "group": "items",
+   "label": "pickup menu (g), 16k identical on 1 tile",
+   "unit": "ms per action",
+   "before_ms": 13.747,
+   "after_ms": 17.123,
+   "speedup": 0.8,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "entry cache: update_cache builds item names (tname)",
+     "pct": 37.9
+    },
+    {
+     "bucket": "display-stack grouping",
+     "pct": 11.3
+    },
+    {
+     "bucket": "item names (tname)",
+     "pct": 0.1
+    },
+    {
+     "bucket": "entry bookkeeping (add_entry)",
+     "pct": 41.9
+    },
+    {
+     "bucket": "other",
+     "pct": 8.9
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1216 perf samples on HEAD"
+  },
+  {
+   "id": "items_pickup_menu_16k_distinct",
+   "group": "items",
+   "label": "pickup menu (g), 16k distinct on 1 tile",
+   "unit": "ms per action",
+   "before_ms": 93040.975,
+   "after_ms": 60.044,
+   "speedup": 1549.55,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "entry cache: update_cache builds item names (tname)",
+     "pct": 37.9
+    },
+    {
+     "bucket": "display-stack grouping",
+     "pct": 11.3
+    },
+    {
+     "bucket": "item names (tname)",
+     "pct": 0.1
+    },
+    {
+     "bucket": "entry bookkeeping (add_entry)",
+     "pct": 41.9
+    },
+    {
+     "bucket": "other",
+     "pct": 8.9
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1216 perf samples on HEAD"
+  },
+  {
+   "id": "items_zone_sort_20k_turn",
+   "group": "items",
+   "label": "zone sort (sortable), 20k items, 20 zones",
+   "unit": "ms per turn",
+   "before_ms": 22.008,
+   "after_ms": 9.37,
+   "speedup": 2.35,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "carry check per item (best_pocket on the backpack)",
+     "pct": 52.8
+    },
+    {
+     "bucket": "destination zone lookup per item (custom filters match names)",
+     "pct": 42.0
+    },
+    {
+     "bucket": "skip checks (sort_skip_item)",
+     "pct": 1.0
+    },
+    {
+     "bucket": "pathing",
+     "pct": 0.3
+    },
+    {
+     "bucket": "other",
+     "pct": 3.9
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1145 perf samples on HEAD"
+  },
+  {
+   "id": "items_zone_sort_20k_scan",
+   "group": "items",
+   "label": "zone sort first scan, 20k items, 20 zones",
+   "unit": "ms per action",
+   "before_ms": 1.67,
+   "after_ms": 1.59,
+   "speedup": 1.05,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "carry check per item (best_pocket on the backpack)",
+     "pct": 52.8
+    },
+    {
+     "bucket": "destination zone lookup per item (custom filters match names)",
+     "pct": 42.0
+    },
+    {
+     "bucket": "skip checks (sort_skip_item)",
+     "pct": 1.0
+    },
+    {
+     "bucket": "pathing",
+     "pct": 0.3
+    },
+    {
+     "bucket": "other",
+     "pct": 3.9
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1145 perf samples on HEAD"
+  },
+  {
+   "id": "items_zone_unsortable_20k_scan",
+   "group": "items",
+   "label": "zone sort scan, 20k items with nowhere to go",
+   "unit": "ms per action",
+   "before_ms": 103.622,
+   "after_ms": 75.5,
+   "speedup": 1.37,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "destination zone lookup per item (custom filters match names)",
+     "pct": 98.2
+    },
+    {
+     "bucket": "other",
+     "pct": 1.8
+    }
+   ],
+   "notes": "the activity finds nothing to move, so it ends after the scan; median of 3 BEFORE / 3 AFTER runs; breakdown from 906 perf samples on HEAD"
+  },
+  {
+   "id": "items_drop_4000_one_tile",
+   "group": "items",
+   "label": "drop 4000 items onto one tile one by one (total)",
+   "unit": "ms total",
+   "before_ms": 234.5631,
+   "after_ms": 238.1438,
+   "speedup": 0.98,
+   "n": 4000,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "items_turn_nearby_16k",
+   "group": "items",
+   "label": "world turn while waiting, 16k items nearby",
+   "unit": "ms per turn",
+   "before_ms": 0.105,
+   "after_ms": 0.0934,
+   "speedup": 1.12,
+   "n": 16000,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "items_turn_carried_16k",
+   "group": "items",
+   "label": "world turn while waiting, 16k items carried",
+   "unit": "ms per turn",
+   "before_ms": 1.3862,
+   "after_ms": 1.5496,
+   "speedup": 0.89,
+   "n": 16000,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "items_crowded_add_6000",
+   "group": "items",
+   "label": "add one item to a tile holding ~6000 items (per add)",
+   "unit": "ms per action",
+   "before_ms": 0.2476,
+   "after_ms": 0.2084,
+   "speedup": 1.19,
+   "n": 6000,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "items_spawn_onto_crowded",
+   "group": "items",
+   "label": "spawn_items onto a crowded tile (per item, largest N)",
+   "unit": "ms per action",
+   "before_ms": 0.2337,
+   "after_ms": 0.0043,
+   "speedup": 54.98,
+   "n": null,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "craft_menu_open_16k_salt_carried",
+   "group": "crafting",
+   "label": "crafting menu open (FOOD tab), 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 128.5988,
+   "after_ms": 74.9156,
+   "speedup": 1.72,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_tab_16k_salt_carried",
+   "group": "crafting",
+   "label": "crafting menu tab switch FOOD->ARMOR, 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 73.5989,
+   "after_ms": 27.9617,
+   "speedup": 2.63,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_filter_16k_salt_carried",
+   "group": "crafting",
+   "label": "crafting menu type filter \"salt\" (4 keys), 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 338.5407,
+   "after_ms": 217.0734,
+   "speedup": 1.56,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_frame_16k_salt_carried",
+   "group": "crafting",
+   "label": "crafting menu info panel frame, 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 0.9989,
+   "after_ms": 1.0293,
+   "speedup": 0.97,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_open_16k_salt_nearby",
+   "group": "crafting",
+   "label": "crafting menu open (FOOD tab), 16k salt nearby",
+   "unit": "ms per action",
+   "before_ms": 128.4659,
+   "after_ms": 68.774,
+   "speedup": 1.87,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_tab_16k_salt_nearby",
+   "group": "crafting",
+   "label": "crafting menu tab switch FOOD->ARMOR, 16k salt nearby",
+   "unit": "ms per action",
+   "before_ms": 74.397,
+   "after_ms": 27.0339,
+   "speedup": 2.75,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_filter_16k_salt_nearby",
+   "group": "crafting",
+   "label": "crafting menu type filter \"salt\" (4 keys), 16k salt nearby",
+   "unit": "ms per action",
+   "before_ms": 328.3812,
+   "after_ms": 199.2145,
+   "speedup": 1.65,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_frame_16k_salt_nearby",
+   "group": "crafting",
+   "label": "crafting menu info panel frame, 16k salt nearby",
+   "unit": "ms per action",
+   "before_ms": 0.442,
+   "after_ms": 0.4,
+   "speedup": 1.1,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_open_16k_rods_boxed",
+   "group": "crafting",
+   "label": "crafting menu open (FOOD tab), 16k rods boxed",
+   "unit": "ms per action",
+   "before_ms": 93.2729,
+   "after_ms": 54.8463,
+   "speedup": 1.7,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_tab_16k_rods_boxed",
+   "group": "crafting",
+   "label": "crafting menu tab switch FOOD->ARMOR, 16k rods boxed",
+   "unit": "ms per action",
+   "before_ms": 52.1799,
+   "after_ms": 24.8405,
+   "speedup": 2.1,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_filter_16k_rods_boxed",
+   "group": "crafting",
+   "label": "crafting menu type filter \"salt\" (4 keys), 16k rods boxed",
+   "unit": "ms per action",
+   "before_ms": 263.7601,
+   "after_ms": 182.2811,
+   "speedup": 1.45,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_menu_frame_16k_rods_boxed",
+   "group": "crafting",
+   "label": "crafting menu info panel frame, 16k rods boxed",
+   "unit": "ms per action",
+   "before_ms": 0.0804,
+   "after_ms": 0.0752,
+   "speedup": 1.07,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "recipe sort: result_name() builds a temporary item per comparison",
+     "pct": 30.2
+    },
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 37.3
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 27.1
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 1.4
+    },
+    {
+     "bucket": "info panel (time, success chance)",
+     "pct": 0.0
+    },
+    {
+     "bucket": "other",
+     "pct": 4.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 5186 perf samples on HEAD"
+  },
+  {
+   "id": "craft_tab_87034_food_16k_carried",
+   "group": "crafting",
+   "label": "#87034 crafting tab FOOD, 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 124.2642,
+   "after_ms": 68.767,
+   "speedup": 1.81,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 19.4
+    },
+    {
+     "bucket": "recipe set (get_available_recipes)",
+     "pct": 79.2
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 1.4
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 7376 perf samples on HEAD"
+  },
+  {
+   "id": "craft_tab_87034_armor_16k_carried",
+   "group": "crafting",
+   "label": "#87034 crafting tab ARMOR, 16k salt carried",
+   "unit": "ms per action",
+   "before_ms": 128.0233,
+   "after_ms": 72.5805,
+   "speedup": 1.76,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 19.4
+    },
+    {
+     "bucket": "recipe set (get_available_recipes)",
+     "pct": 79.2
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 1.4
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 7376 perf samples on HEAD"
+  },
+  {
+   "id": "craft_tab_89633_armor_16k_boxed",
+   "group": "crafting",
+   "label": "#89633 crafting tab ARMOR, 16k rods in wooden boxes",
+   "unit": "ms per action",
+   "before_ms": 93.0595,
+   "after_ms": 63.9939,
+   "speedup": 1.45,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 34.2
+    },
+    {
+     "bucket": "recipe set (get_available_recipes)",
+     "pct": 64.1
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 1.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 4061 perf samples on HEAD"
+  },
+  {
+   "id": "craft_tab_89633_armor_16k_loose",
+   "group": "crafting",
+   "label": "#89633 crafting tab ARMOR, 16k rods loose",
+   "unit": "ms per action",
+   "before_ms": 142.9788,
+   "after_ms": 79.3771,
+   "speedup": 1.8,
+   "n": 16000,
+   "remaining_breakdown": [
+    {
+     "bucket": "availability: requirement checks against the inventory",
+     "pct": 34.2
+    },
+    {
+     "bucket": "recipe set (get_available_recipes)",
+     "pct": 64.1
+    },
+    {
+     "bucket": "crafting inventory build + query index",
+     "pct": 1.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 4061 perf samples on HEAD"
+  },
+  {
+   "id": "craft_inventory_rebuild_16k",
+   "group": "crafting",
+   "label": "crafting inventory rebuild, 16k items in reach",
+   "unit": "ms per action",
+   "before_ms": 2.3557,
+   "after_ms": 2.3547,
+   "speedup": 1.0,
+   "n": 16000,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "craft_inventory_amount_of_16k",
+   "group": "crafting",
+   "label": "crafting inventory amount_of query, 16k items",
+   "unit": "ms per action",
+   "before_ms": 1.9708,
+   "after_ms": 1.9231,
+   "speedup": 1.02,
+   "n": 16000,
+   "remaining_breakdown": [],
+   "notes": "median of 3 BEFORE / 3 AFTER runs"
+  },
+  {
+   "id": "craft_start_20k",
+   "group": "crafting",
+   "label": "start a craft (make_craft cudgel), 20k items around",
+   "unit": "ms per action",
+   "before_ms": 26.41,
+   "after_ms": 26.25,
+   "speedup": 1.01,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "component checks: amount_of walks every item",
+     "pct": 40.9
+    },
+    {
+     "bucket": "tool-quality checks: has_quality walks every item",
+     "pct": 32.4
+    },
+    {
+     "bucket": "crafting inventory build (form_from_map)",
+     "pct": 16.2
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 9.8
+    },
+    {
+     "bucket": "other",
+     "pct": 0.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1116 perf samples on HEAD"
+  },
+  {
+   "id": "craft_can_start_batch20_20k",
+   "group": "crafting",
+   "label": "can_start_craft batch 20, fresh inventory, 20k items",
+   "unit": "ms per action",
+   "before_ms": 6.089,
+   "after_ms": 5.957,
+   "speedup": 1.02,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "component checks: amount_of walks every item",
+     "pct": 40.9
+    },
+    {
+     "bucket": "tool-quality checks: has_quality walks every item",
+     "pct": 32.4
+    },
+    {
+     "bucket": "crafting inventory build (form_from_map)",
+     "pct": 16.2
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 9.8
+    },
+    {
+     "bucket": "other",
+     "pct": 0.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1116 perf samples on HEAD"
+  },
+  {
+   "id": "craft_batch_time_20k",
+   "group": "crafting",
+   "label": "expected_time_to_craft batch 20, 20k items",
+   "unit": "ms per action",
+   "before_ms": 0.622,
+   "after_ms": 0.627,
+   "speedup": 0.99,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "component checks: amount_of walks every item",
+     "pct": 40.9
+    },
+    {
+     "bucket": "tool-quality checks: has_quality walks every item",
+     "pct": 32.4
+    },
+    {
+     "bucket": "crafting inventory build (form_from_map)",
+     "pct": 16.2
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 9.8
+    },
+    {
+     "bucket": "other",
+     "pct": 0.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1116 perf samples on HEAD"
+  },
+  {
+   "id": "craft_start_5k",
+   "group": "crafting",
+   "label": "start a craft (make_craft cudgel), 5k items around",
+   "unit": "ms per action",
+   "before_ms": 7.022,
+   "after_ms": 6.972,
+   "speedup": 1.01,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "component checks: amount_of walks every item",
+     "pct": 40.9
+    },
+    {
+     "bucket": "tool-quality checks: has_quality walks every item",
+     "pct": 32.4
+    },
+    {
+     "bucket": "crafting inventory build (form_from_map)",
+     "pct": 16.2
+    },
+    {
+     "bucket": "book bonuses scan of nearby items",
+     "pct": 9.8
+    },
+    {
+     "bucket": "other",
+     "pct": 0.7
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1116 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_1k_K8",
+   "group": "npc_craft",
+   "label": "8 NPC(s) crafting, 1k-item stockpile (fed)",
+   "unit": "ms per turn",
+   "before_ms": 0.684,
+   "after_ms": 0.643,
+   "speedup": 1.06,
+   "n": 1000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "mean over 60 game turns from the start of the crafts; median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_5k_K8",
+   "group": "npc_craft",
+   "label": "8 NPC(s) crafting, 5k-item stockpile (fed)",
+   "unit": "ms per turn",
+   "before_ms": 0.886,
+   "after_ms": 0.925,
+   "speedup": 0.96,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "mean over 60 game turns from the start of the crafts; median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_20k_K1",
+   "group": "npc_craft",
+   "label": "1 NPC(s) crafting, 20k-item stockpile (fed)",
+   "unit": "ms per turn",
+   "before_ms": 0.565,
+   "after_ms": 0.638,
+   "speedup": 0.89,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "mean over 60 game turns from the start of the crafts; median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_20k_K2",
+   "group": "npc_craft",
+   "label": "2 NPC(s) crafting, 20k-item stockpile (fed)",
+   "unit": "ms per turn",
+   "before_ms": 0.724,
+   "after_ms": 0.745,
+   "speedup": 0.97,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "mean over 60 game turns from the start of the crafts; median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_20k_K4",
+   "group": "npc_craft",
+   "label": "4 NPC(s) crafting, 20k-item stockpile (fed)",
+   "unit": "ms per turn",
+   "before_ms": 0.898,
+   "after_ms": 1.014,
+   "speedup": 0.89,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "mean over 60 game turns from the start of the crafts; median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_20k_K8",
+   "group": "npc_craft",
+   "label": "8 NPC(s) crafting, 20k-item stockpile (fed)",
+   "unit": "ms per turn",
+   "before_ms": 1.612,
+   "after_ms": 1.474,
+   "speedup": 1.09,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "mean over 60 game turns from the start of the crafts; median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_20k_K8_first15",
+   "group": "npc_craft",
+   "label": "8 NPCs starting crafts, 20k stockpile: first 15 turns",
+   "unit": "ms per turn",
+   "before_ms": 4.501,
+   "after_ms": 4.025,
+   "speedup": 1.12,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_craft_start_20k",
+   "group": "npc_craft",
+   "label": "NPC make_craft (start), 20k stockpile, per NPC",
+   "unit": "ms per action",
+   "before_ms": 25.38,
+   "after_ms": 24.48,
+   "speedup": 1.04,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_fetch_20k_K1",
+   "group": "npc_craft",
+   "label": "1 NPC(s) fetching a tool from a 20k loot zone, then crafting",
+   "unit": "ms per turn",
+   "before_ms": 1.209,
+   "after_ms": 1.231,
+   "speedup": 0.98,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "mean over 60 turns: plan, walk, pick up, craft; median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_fetch_20k_K4",
+   "group": "npc_craft",
+   "label": "4 NPC(s) fetching a tool from a 20k loot zone, then crafting",
+   "unit": "ms per turn",
+   "before_ms": 2.718,
+   "after_ms": 3.199,
+   "speedup": 0.85,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "mean over 60 turns: plan, walk, pick up, craft; median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_fetch_20k_K8",
+   "group": "npc_craft",
+   "label": "8 NPC(s) fetching a tool from a 20k loot zone, then crafting",
+   "unit": "ms per turn",
+   "before_ms": 5.199,
+   "after_ms": 6.285,
+   "speedup": 0.83,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "mean over 60 turns: plan, walk, pick up, craft; median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_fetch_20k_K8_first15",
+   "group": "npc_craft",
+   "label": "8 NPCs planning a fetch, 20k loot zone: first 15 turns",
+   "unit": "ms per turn",
+   "before_ms": 5.721,
+   "after_ms": 7.3,
+   "speedup": 0.78,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_fetch_5k_K8",
+   "group": "npc_craft",
+   "label": "8 NPCs fetching a tool from a 5k loot zone, then crafting",
+   "unit": "ms per turn",
+   "before_ms": 2.069,
+   "after_ms": 2.14,
+   "speedup": 0.97,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_helpers_20k_K1",
+   "group": "npc_craft",
+   "label": "avatar crafting with 1 helper NPC(s), 20k stockpile",
+   "unit": "ms per turn",
+   "before_ms": 0.594,
+   "after_ms": 0.619,
+   "speedup": 0.96,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_helpers_20k_K3",
+   "group": "npc_craft",
+   "label": "avatar crafting with 3 helper NPC(s), 20k stockpile",
+   "unit": "ms per turn",
+   "before_ms": 0.555,
+   "after_ms": 0.652,
+   "speedup": 0.85,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_can_do_fresh_inv_5k",
+   "group": "npc_craft",
+   "label": "multi-activity craft check (can_do), fresh inventory, 5k items",
+   "unit": "ms per action",
+   "before_ms": 0.892,
+   "after_ms": 0.974,
+   "speedup": 0.92,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_can_do_fresh_inv_20k",
+   "group": "npc_craft",
+   "label": "multi-activity craft check (can_do), fresh inventory, 20k items",
+   "unit": "ms per action",
+   "before_ms": 3.049,
+   "after_ms": 3.45,
+   "speedup": 0.88,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_can_do_cached_inv_5k",
+   "group": "npc_craft",
+   "label": "multi-activity craft check (can_do), inventory cached, 5k items",
+   "unit": "ms per action",
+   "before_ms": 0.237,
+   "after_ms": 0.245,
+   "speedup": 0.97,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_can_do_cached_inv_20k",
+   "group": "npc_craft",
+   "label": "multi-activity craft check (can_do), inventory cached, 20k items",
+   "unit": "ms per action",
+   "before_ms": 1.036,
+   "after_ms": 1.084,
+   "speedup": 0.96,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_crafting_inventory_rebuild_5k",
+   "group": "npc_craft",
+   "label": "NPC crafting inventory rebuild at the craft spot, 5k items",
+   "unit": "ms per action",
+   "before_ms": 0.629,
+   "after_ms": 0.686,
+   "speedup": 0.92,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_crafting_inventory_rebuild_20k",
+   "group": "npc_craft",
+   "label": "NPC crafting inventory rebuild at the craft spot, 20k items",
+   "unit": "ms per action",
+   "before_ms": 1.96,
+   "after_ms": 2.275,
+   "speedup": 0.86,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "multi-activity craft check: NPC crafting inventory build + requirements",
+     "pct": 8.1
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist scans items nearby",
+     "pct": 14.3
+    },
+    {
+     "bucket": "craft progress (craft_activity_actor)",
+     "pct": 9.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 18.9
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 26.2
+    },
+    {
+     "bucket": "monsters / world",
+     "pct": 17.2
+    },
+    {
+     "bucket": "other",
+     "pct": 6.0
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 3625 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_fetch_requirements_map_5k",
+   "group": "npc_craft",
+   "label": "fetch planning: requirements_map over the loot zone, 5k items",
+   "unit": "ms per action",
+   "before_ms": 1.439,
+   "after_ms": 1.628,
+   "speedup": 0.88,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_probe_fetch_requirements_map_20k",
+   "group": "npc_craft",
+   "label": "fetch planning: requirements_map over the loot zone, 20k items",
+   "unit": "ms per action",
+   "before_ms": 5.305,
+   "after_ms": 7.181,
+   "speedup": 0.74,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "fetch planning: requirement inventory over the loot zone (fill_requirement_inventory)",
+     "pct": 21.4
+    },
+    {
+     "bucket": "fetch planning: fetchable_items_at (item_location per item)",
+     "pct": 29.7
+    },
+    {
+     "bucket": "fetch planning: per-item quality/type matching (requirements_map)",
+     "pct": 18.5
+    },
+    {
+     "bucket": "multi-activity craft check (crafting inventory build)",
+     "pct": 6.0
+    },
+    {
+     "bucket": "workbench speed: best_nearby_lifting_assist",
+     "pct": 5.5
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 2.6
+    },
+    {
+     "bucket": "pathing / walking",
+     "pct": 2.0
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 7.7
+    },
+    {
+     "bucket": "other",
+     "pct": 6.8
+    }
+   ],
+   "notes": "median of 3 BEFORE / 3 AFTER runs; breakdown from 1241 perf samples on HEAD"
+  },
+  {
+   "id": "npc_hungry_5k_K8",
+   "group": "npc_craft",
+   "label": "8 hungry NPC(s) crafting next to a 5k stockpile with food",
+   "unit": "ms per turn",
+   "before_ms": 9.907,
+   "after_ms": 9.997,
+   "speedup": 0.99,
+   "n": 5000,
+   "remaining_breakdown": [
+    {
+     "bucket": "food search: find_nearby_food rates every item within 6 tiles",
+     "pct": 91.7
+    },
+    {
+     "bucket": "multi-activity craft check",
+     "pct": 1.1
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 1.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 3.5
+    },
+    {
+     "bucket": "other",
+     "pct": 1.7
+    }
+   ],
+   "notes": "hungry NPCs re-scan every item within 6 tiles for food on 1 turn in 3; median of 3 BEFORE / 3 AFTER runs; breakdown from 4115 perf samples on HEAD"
+  },
+  {
+   "id": "npc_hungry_20k_K1",
+   "group": "npc_craft",
+   "label": "1 hungry NPC(s) crafting next to a 20k stockpile with food",
+   "unit": "ms per turn",
+   "before_ms": 5.729,
+   "after_ms": 4.897,
+   "speedup": 1.17,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "food search: find_nearby_food rates every item within 6 tiles",
+     "pct": 91.7
+    },
+    {
+     "bucket": "multi-activity craft check",
+     "pct": 1.1
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 1.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 3.5
+    },
+    {
+     "bucket": "other",
+     "pct": 1.7
+    }
+   ],
+   "notes": "hungry NPCs re-scan every item within 6 tiles for food on 1 turn in 3; median of 3 BEFORE / 3 AFTER runs; breakdown from 4115 perf samples on HEAD"
+  },
+  {
+   "id": "npc_hungry_20k_K4",
+   "group": "npc_craft",
+   "label": "4 hungry NPC(s) crafting next to a 20k stockpile with food",
+   "unit": "ms per turn",
+   "before_ms": 17.425,
+   "after_ms": 13.877,
+   "speedup": 1.26,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "food search: find_nearby_food rates every item within 6 tiles",
+     "pct": 91.7
+    },
+    {
+     "bucket": "multi-activity craft check",
+     "pct": 1.1
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 1.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 3.5
+    },
+    {
+     "bucket": "other",
+     "pct": 1.7
+    }
+   ],
+   "notes": "hungry NPCs re-scan every item within 6 tiles for food on 1 turn in 3; median of 3 BEFORE / 3 AFTER runs; breakdown from 4115 perf samples on HEAD"
+  },
+  {
+   "id": "npc_hungry_20k_K8",
+   "group": "npc_craft",
+   "label": "8 hungry NPC(s) crafting next to a 20k stockpile with food",
+   "unit": "ms per turn",
+   "before_ms": 10.297,
+   "after_ms": 10.022,
+   "speedup": 1.03,
+   "n": 20000,
+   "remaining_breakdown": [
+    {
+     "bucket": "food search: find_nearby_food rates every item within 6 tiles",
+     "pct": 91.7
+    },
+    {
+     "bucket": "multi-activity craft check",
+     "pct": 1.1
+    },
+    {
+     "bucket": "craft progress",
+     "pct": 1.4
+    },
+    {
+     "bucket": "NPC AI cache / danger / vision",
+     "pct": 0.6
+    },
+    {
+     "bucket": "other NPC turn",
+     "pct": 3.5
+    },
+    {
+     "bucket": "other",
+     "pct": 1.7
+    }
+   ],
+   "notes": "hungry NPCs re-scan every item within 6 tiles for food on 1 turn in 3; median of 3 BEFORE / 3 AFTER runs; breakdown from 4115 perf samples on HEAD"
+  }
+ ]
+}

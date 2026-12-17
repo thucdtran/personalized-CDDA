@@ -176,8 +176,8 @@ struct listed_recipe {
 
 std::vector<int> state_of( const availability &a )
 {
-    return { a.can_craft_recipe, a.crafter_has_primary_skill, a.would_use_rotten,
-             a.would_use_favorite, a.useless_practice, a.apparently_craftable, a.has_proficiencies,
+    return { a.can_craft_recipe, a.crafter_has_primary_skill, a.would_use_rotten(),
+             a.would_use_favorite(), a.useless_practice, a.apparently_craftable(), a.has_proficiencies,
              a.has_all_skills, a.is_nested_category, static_cast<int>( a.color() ),
              static_cast<int>( a.selected_color() )
            };

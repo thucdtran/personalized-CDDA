@@ -31,6 +31,7 @@
 #include "itype.h"
 #include "json.h"
 #include "map.h"
+#include "name_perf.h"
 #include "map_selector.h"
 #include "material.h"
 #include "options.h"
@@ -697,6 +698,10 @@ void rule::test_pattern() const
 
 bool player_settings::has_rule( const item *it )
 {
+    if( name_fastpath::enabled && character_rules.empty() ) {
+        // no rule to compare the name with (AIM asks this for every row)
+        return false;
+    }
     const std::string &name = it->tname( 1 );
     for( auto_pickup::rule &elem : character_rules ) {
         if( name.length() == elem.sRule.length() && ci_find_substr( name, elem.sRule ) != -1 ) {

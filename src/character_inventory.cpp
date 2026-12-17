@@ -65,6 +65,7 @@
 #include "pickup.h"
 #include "pickup_fastpath.h"
 #include "pimpl.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "requirements.h"
 #include "ret_val.h"
@@ -315,6 +316,7 @@ std::pair<item_location, item_pocket *> Character::best_pocket( const item &it, 
 item_location Character::try_add( item it, const item *avoid, const item *original_inventory_item,
                                   const bool allow_wield, bool ignore_pkt_settings )
 {
+    pocket_sum_cache::scope sums_scope;
     invalidate_inventory_validity_cache();
     invalidate_leak_level_cache();
     itype_id item_type_id = it.typeId();
@@ -333,6 +335,7 @@ item_location Character::try_add( item it, const item *avoid, const item *origin
     item_location ret = item_location::nowhere;
     bool wielded = false;
     if( pocket.second == nullptr ) {
+        pocket_sum_cache::suspend no_sums;
         if( !has_weapon() && allow_wield && wield( it ) ) {
             ret = item_location( *this, &weapon );
             wielded = true;
@@ -342,7 +345,12 @@ item_location Character::try_add( item it, const item *avoid, const item *origin
     } else {
         // this will set ret to either it, or to stack where it was placed
         item *newit = nullptr;
-        pocket.second->add( it, &newit );
+        {
+            // a worn or wielded container is in no pocket: no other pocket's sums change
+            const pocket_sum_cache::top_level_insert top_level( pocket.first.has_parent() ? nullptr :
+                    pocket.second );
+            pocket.second->add( it, &newit );
+        }
         if( is_avatar() && !keep_invlet && ( !it.count_by_charges() || it.charges == newit->charges ) ) {
             as_avatar()->update_invlet( *newit, original_inventory_item );
         }
@@ -365,6 +373,7 @@ item_location Character::try_add( item it, int &copies_remaining, const item *av
                                   const item *original_inventory_item,
                                   const bool allow_wield, bool ignore_pkt_settings )
 {
+    pocket_sum_cache::scope sums_scope;
     invalidate_inventory_validity_cache();
     invalidate_leak_level_cache();
     itype_id item_type_id = it.typeId();
@@ -401,7 +410,12 @@ item_location Character::try_add( item it, int &copies_remaining, const item *av
         }
 
         std::vector<item *>newits;
-        pocket.second->add( it, max_copies, newits );
+        {
+            // a worn or wielded container is in no pocket: no other pocket's sums change
+            const pocket_sum_cache::top_level_insert top_level( pocket.first.has_parent() ? nullptr :
+                    pocket.second );
+            pocket.second->add( it, max_copies, newits );
+        }
 
         if( newits.empty() ) {
             // Failed to insert into best pocket - break out to prevent infinite loop.
@@ -428,7 +442,12 @@ item_location Character::try_add( item it, int &copies_remaining, const item *av
         pocket.second->on_contents_changed();
     }
 
-    if( copies_remaining > 0 && allow_wield && !has_weapon() && wield( it ) ) {
+    bool wielded_copy = copies_remaining > 0 && allow_wield && !has_weapon();
+    if( wielded_copy ) {
+        pocket_sum_cache::suspend no_sums;
+        wielded_copy = wield( it );
+    }
+    if( wielded_copy ) {
         copies_remaining--;
         if( !first_item_added ) {
             first_item_added = item_location( *this, &weapon );
@@ -518,6 +537,8 @@ ret_val<item_location> Character::i_add_or_fill( item &it, bool should_stack, co
     item_location loc = item_location::nowhere;
     bool success = false;
     if( it.count_by_charges() && it.charges >= 2 && !ignore_pkt_settings ) {
+        // filling may change charges of carried stacks directly
+        pocket_sum_cache::suspend no_sums;
         const int last_charges = it.charges;
         int new_charge = last_charges;
         this->worn.add_stash( *this, it, new_charge, false );
