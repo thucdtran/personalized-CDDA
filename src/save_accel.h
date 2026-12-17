@@ -38,6 +38,8 @@ void set_parallel_compress( bool on );
 int threads();
 /** 0 = back to CATA_SAVE_THREADS / hardware default. */
 void set_threads( int n );
+/** What set_threads() / CATA_SAVE_THREADS asked for (0 = hardware default). */
+int thread_setting();
 
 /** 64-bit content hash (XXH64) used to recognise unchanged serialised text. */
 uint64_t content_hash( std::string_view content );

@@ -10,6 +10,10 @@ Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ra
 Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
 Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).
 Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and the turn budget towards 20 ms: [FLAT_DATA.md](FLAT_DATA.md). What was built from it, kill switches and measurements: [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md) (kill switches `CATA_NO_FIRE_FUEL_SUMMARY=1`, `CATA_NO_FLAT_FIELDS=1`; checks `CATA_FIRE_FUEL_VERIFY=1`, `CATA_FLAT_FIELDS_VERIFY=1`).
+E-devices holding many files (photos, e-books): causes, exact fixes, kill switches `CATA_NO_EFILE_FASTPATH=1`, `CATA_NO_AGGREGATE_FASTPATH=1`, measurements: [EFILES.md](EFILES.md).
+Long crafts and waiting with UPS items on, heavy crafts with lifting help (upstream #47264, #63586): causes, the food nutrient memo (`CATA_NO_NUTRIENT_MEMO=1`), A/B: [ACTIVITIES_UPS.md](ACTIVITIES_UPS.md).
+The overmap zoomed out (ASCII overmap tileset, #88328): memory, frame time, the tileset-only tile graphic cache (kill switch `CATA_NO_OM_TILE_CACHE=1`, verify `CATA_OM_TILE_CACHE_VERIFY=1`) and options that would change the view: [OVERMAP_UI.md](OVERMAP_UI.md).
+Every kill switch, knob and perf check, its default and whether it can change in a running game (Debug menu → Info → Performance switches): [SWITCHES.md](SWITCHES.md).
 Light and sight on several cores, SIMD, GPU: what is exact, two parallel prototypes (`CATA_LIGHT_THREADS`), measurements: [LIGHTING_PARALLEL.md](LIGHTING_PARALLEL.md).
 NPC AI churn (followers fighting, catching up on load, sleeping): bench scenes, profiles, the NPC route avoid memo and the zone-job light-test hoist, behaviour-changing options: [NPC_AI.md](NPC_AI.md) (kill switches `CATA_NO_NPC_ROUTE_MEMO=1`, `CATA_NO_DARK_PRUNE_HOIST=1`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of

@@ -41,10 +41,11 @@
 
 namespace background_load
 {
+// read when the main menu starts a background load (perf_switches.cpp)
+bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
+
 namespace
 {
-
-const bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
 
 thread_local bool tl_on_worker = false;
 

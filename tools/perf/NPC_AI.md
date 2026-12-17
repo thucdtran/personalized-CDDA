@@ -89,7 +89,16 @@ the search fails after expanding the whole box around the start and target
 ## 3. What changed
 
 All of it is behind switches in `src/npc_ai_perf.h`, set from environment
-variables at startup. Tests flip them at runtime.
+variables at startup and registered in `src/perf_switches.cpp` (debug menu,
+[SWITCHES.md](SWITCHES.md)). Tests flip them at runtime.
+
+| switch | read | remembered state lives | flipping mid-game |
+|---|---|---|---|
+| `CATA_NO_NPC_ROUTE_MEMO=1` | `npc_ai_perf::memo_avoid`, set at startup, read on every NPC route call | one route call (or one `route_trip` loop over goals); nothing across turns | safe at once (`now`) |
+| `CATA_NO_DARK_PRUNE_HOIST=1` | `npc_ai_perf::dark_prune_hoist`, set at startup, read on every location pruning | one pruning call | safe at once (`now`) |
+
+Neither keeps anything across calls, so there is nothing to flush and no
+"nothing found" answer to go stale when the area changes.
 
 ### 3.1 One avoid answer per tile per NPC search (`CATA_NO_NPC_ROUTE_MEMO=1`)
 
@@ -197,6 +206,13 @@ The fast and off ranges don't overlap on any line.
 run-to-run spread. Catch-up load + 20 turns: 61.0 [60.6..68.4] against 68.3
 [61.4..111.0]. Sleep median: 0.166 against 0.173. Sleep p99: 1.97 [1.90..2.39]
 against 2.47 [1.90..2.88]. They don't count as gains.
+
+**With the user's mods** (`--mods=magiclysm,mindovermatter,xedra_evolved`),
+the fight plays out cheaper (about 3.2 ms per turn either way) and the memo
+makes no measurable difference: `npc_fight_turn` median 3.16 [3.11..3.84]
+fast against 3.49 [3.12..3.85] off (5 runs each); p95 4.67 against 5.10, also
+overlapping. Catch-up and sleep with mods are also within spread. The
+equivalence tests pass with those mods too (54,676 assertions).
 
 ## 6. Not done: bigger wins that change behaviour
 
