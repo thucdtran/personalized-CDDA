@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "activity_actor_definitions.h"
+#include "achievement.h"
 #include "activity_item_handling.h"
 #include "avatar.h"
 #include "calendar.h"
@@ -31,6 +32,7 @@
 #include "requirements.h"
 #include "ret_val.h"
 #include "rng.h"
+#include "stats_tracker.h"
 #include "string_formatter.h"
 #include "type_id.h"
 #include "visitable.h"
@@ -227,6 +229,10 @@ job_trace run_traced( bool old, job kind, bool use_npc, int items, int sites, in
     const switches_guard guard( old );
     // the fixture moves on to the next noon: start every run on the same day
     calendar::turn = calendar::turn_zero;
+    // one-off messages (a conduct lost on the first tree felled) depend on what ran
+    // before: every run starts untracked
+    get_stats().clear();
+    get_achievements().clear();
     rng_set_engine_seed( 9001 );
     zone_jobs_fixture::scene s = zone_jobs_fixture::build( kind, items, sites, use_npc );
     stock_extras( s );
