@@ -97,17 +97,57 @@ How to read it:
   (median 534 → 581 ms, seed 42; 403 → 445 ms, seed 7, both within noise),
   because the noise isn't where the time goes. Removed.
 
+## Change: skip the safe-special lookups that can't succeed (kill switch `CATA_OVERMAP_SAFE_SCAN_FULL=1`)
+
+`src/overmap.cpp` (`can_place_special`), `src/mapgen_perf.h`.
+
+- **What it does.** For a special that spawns monsters, every candidate placement
+  checks each tile within the spawn radius for a SAFE_AT_WORLDGEN special, with
+  `overmapbuffer::overmap_special_at`. Each overmap already keeps
+  `safe_at_worldgen`. Both writers of `overmap_special_placements`
+  (`place_special` and loading a save) add every tile of a SAFE_AT_WORLDGEN
+  special to it, and nothing ever removes from it. So a tile not in it can't
+  hold one. The scan now checks that set first and skips the lookup otherwise.
+- **What stays the same.** The loop, its order and its `get_existing` calls
+  (which may load an overmap from disk) are unchanged. The answers are the
+  same, so placements and RNG draws are too.
+- **Test: `overmap_safe_scan_matches_full`** (`[overmap][perf_equivalence]`).
+  - It covers every special with monster spawns, on an overmap with an
+    `evac_center` force-placed. Positions are a coarse grid over the overmap
+    plus a dense one around the evac centre, every direction, explored or not:
+    `can_place_special` must answer the same both ways.
+  - It also checks that the safe special alone refused some placements
+    (`refused_by_safe > 0`), so the skipped path is exercised.
+  - An injected bug (skip every tile) fails it.
+- **Whole-overmap check.** `perf_overmap_generate` prints a digest of the
+  serialised overmaps it generated. With `--rng-seed 7`, old and new give the
+  same digest. With `--rng-seed 42`, 4 old-path runs and all 6 new-path runs
+  give the same digest. One earlier old-path run gave a different one; that is
+  run-to-run variation in the harness, not this change.
+
+Numbers: interleaved A/B, 3 reps. `perf_overmap_generate` generates the
+next 4 overmaps east; `perf_travel_walk` is the fresh-ground leg. Values are
+listed rep 1 / rep 2 / rep 3.
+
+| seed | measure | before | after |
+|---|---|---|---|
+| 42 | new overmap, median ms | 382 / 376 / 380 | 281 / 286 / 282 |
+| 42 | new overmap, worst ms | 1457 / 1317 / 1333 | 961 / 846 / 927 |
+| 7 | new overmap, median ms | 565 / 533 / 510 | 337 / 340 / 373 |
+| 7 | new overmap, worst ms | 599 / 579 / 562 | 376 / 372 / 374 |
+| 42 | walk p50 / max | 19.9-20.0 / 111 | 18.2-20.7 / 103-110 |
+| 7 | walk p50 / max | 40.7-44.7 / 1166-1285 | 36.8-45.9 / 1084-1311 |
+
+- **New overmaps count as a gain:** median 25–35% faster, worst 30–37%,
+  well beyond the spread.
+- **The walk does not, at either seed.** Its p50 and max move within the
+  spread. Its worst step (seed 7, about 1.1–1.3 s) generates a new overmap
+  where special placement isn't what dominates, so it's for a later pass.
+
 ## Left for later
 
-- **`can_place_special`'s safe-special scan.** The scan only needs to know
-  whether any SAFE_AT_WORLDGEN special lies within the spawn radius. A
-  per-overmap list of where those specials are would replace (2r+1)² pairs of
-  hash lookups with a short list. It has to stay right while specials are
-  placed during the very generation that asks, and when a placement replaces
-  one. That needs its own equivalence test (overmaps generated both ways,
-  serialised). The harness for that is fiddly: generating from a cleared
-  buffer is not reproducible on the first call, and far from the start it
-  takes minutes per overmap.
+- **The walk's worst step at seed 7** (a new overmap, about 1.2 s) needs its
+  own profile: special placement is no longer the main cost there.
 - **Mapgen proper** (jmapgen objects, item groups, nested chunks). Every change
   there must keep the RNG draws identical; nothing cheap and exact stood out
   in the profile.

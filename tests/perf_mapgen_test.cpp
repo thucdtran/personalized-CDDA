@@ -6,6 +6,9 @@
 //
 // lazy_level_caches_read_as_eager: what the lazy path skips reads the same.
 //
+// overmap_safe_scan_matches_full: can_place_special, with and without the
+// safe_at_worldgen shortcut (mapgen_perf.h).
+//
 // perf_overmap_generate (hidden): time to generate the next overmaps east.
 //   ./tests/cata_test --rng-seed 42 "perf_overmap_generate"
 // Env: CATA_PERF_OVERMAPS (default 4).
@@ -14,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -29,7 +33,9 @@
 #include "json.h"
 #include "level_cache.h"
 #include "map.h"
+#include "map_scale_constants.h"
 #include "mapgen_perf.h"
+#include "omdata.h"
 #include "overmap.h"
 #include "overmapbuffer.h"
 #include "point.h"
@@ -59,6 +65,13 @@ TEST_CASE( "perf_overmap_generate", "[.][perf][overmap]" )
         printf( " %.0f", v );
     }
     printf( "\n" );
+    // what was generated, for comparing runs with and without a switch
+    std::ostringstream all;
+    for( int i = 0; i < n; ++i ) {
+        overmap_buffer.get( home + point( 2 + i, 0 ) ).serialize( all );
+    }
+    printf( "overmaps digest %016zx (%zu bytes)\n", std::hash<std::string>()( all.str() ),
+            all.str().size() );
 }
 
 namespace
@@ -176,4 +189,74 @@ TEST_CASE( "lazy_level_caches_read_as_eager", "[map][perf_equivalence]" )
             CHECK( ch.zone_vehicles.empty() );
         }
     }
+}
+
+// can_place_special answers the same with the safe-special scan skipping
+// tiles outside safe_at_worldgen as with every tile looked up: every special
+// that spawns monsters, at positions all over an overmap holding a
+// SAFE_AT_WORLDGEN special, every direction, explored or not.
+TEST_CASE( "overmap_safe_scan_matches_full", "[overmap][perf_equivalence]" )
+{
+    restore_on_out_of_scope restore_fast( overmap_safe_scan_fast );
+    const point_abs_om home = project_to<coords::om>( get_avatar().pos_abs_sm().xy() );
+    overmap &om = overmap_buffer.get( home + point( 1, 1 ) );
+    om.place_special_forced( overmap_special_id( "evac_center" ), tripoint_om_omt( 90, 90, 0 ),
+                             om_direction::type::north );
+    int checked = 0;
+    int mismatched = 0;
+    int refused_by_safe = 0;
+    int allowed = 0;
+    for( const overmap_special &special : overmap_specials::get_all() ) {
+        if( !special.get_monster_spawns().group ) {
+            continue;
+        }
+        // the whole overmap coarsely, and densely around the safe special
+        std::vector<point> spots;
+        for( int x = 4; x < OMAPX - 4; x += 11 ) {
+            for( int y = 4; y < OMAPY - 4; y += 11 ) {
+                spots.emplace_back( x, y );
+            }
+        }
+        for( int x = 66; x <= 114; x += 2 ) {
+            for( int y = 66; y <= 114; y += 2 ) {
+                spots.emplace_back( x, y );
+            }
+        }
+        for( const point &xy : spots ) {
+            {
+                const int x = xy.x;
+                const int y = xy.y;
+                for( om_direction::type dir : om_direction::all ) {
+                    for( const bool unexplored : {
+                             false, true
+                         } ) {
+                        const tripoint_om_omt p( x, y, 0 );
+                        overmap_safe_scan_fast = false;
+                        const bool full = om.can_place_special( special, p, dir, unexplored );
+                        overmap_safe_scan_fast = true;
+                        const bool fast = om.can_place_special( special, p, dir, unexplored );
+                        mismatched += full != fast;
+                        if( !full ) {
+                            // what the scan alone decided: without any lookups
+                            // the answer would have been yes
+                            overmap_safe_scan_fast = true;
+                            overmap_safe_scan_skip_all_for_test = true;
+                            refused_by_safe += om.can_place_special( special, p, dir, unexplored );
+                            overmap_safe_scan_skip_all_for_test = false;
+                        }
+                        allowed += full;
+                        ++checked;
+                    }
+                }
+            }
+        }
+    }
+    CAPTURE( checked, allowed, refused_by_safe );
+    CHECK( mismatched == 0 );
+    // the safe special refuses some placements the terrain would allow
+    CHECK( refused_by_safe > 0 );
+    // both answers occur, or the comparison means little
+    CHECK( checked > 1000 );
+    CHECK( allowed > 0 );
+    CHECK( allowed < checked );
 }
