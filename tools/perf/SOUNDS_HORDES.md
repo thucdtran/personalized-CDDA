@@ -122,3 +122,116 @@ for `entity_at`, maintained on every horde insert, erase and extract. That touch
 - `overmap_npc_move` → `get_travel_path`: claude/perf-travel.
 - The burning-city scene reuses `build_burning_city` from `tests/perf_fields_city_test.cpp`
   (fields session).
+
+## Reading in a noisy world
+
+Scene: `tests/perf_reading_noise_test.cpp` (hidden `perf_reading_noise`). The avatar reads SICP
+(real `ACT_READ`, continuous, restarted when a session ends, as a player would) in a closed,
+roofless 7x7 concrete room in daylight while the whole simulation runs. Noise sources combine:
+thunderstorm (`rain`), a car with its engine running next to the room (`engine`), a burning
+wooden house 30 tiles away (`fire`), 20/60/100 monsters outside (`monstersN`), 1500 overmap horde
+entities with a car alarm every 2 minutes (`horde`), NPCs talking (`npcsN`), and all of them at
+once.
+
+```bash
+CATA_PERF_RN_CASES=quiet,rain,engine,fire,monsters100,npcs6,rain+engine+fire+monsters60+horde+npcs6 \
+CATA_PERF_RN_TURNS=1200 CATA_PERF_RN_AB=1 CATA_PERF_MIN_PCT=0 ./tests/cata_test "perf_reading_noise"
+```
+
+`CATA_PERF_RN_AB=1` runs every case twice in one process: this branch's kill switches all off,
+then all on.
+
+Where a reading turn goes (all switches off, 1200 turns):
+
+| case | ms/turn | biggest phases |
+|---|---|---|
+| quiet | 0.11 | body temperature, process_turn, scent |
+| rain | 0.21 | weather effects 6 µs, body temperature / wetness |
+| engine | 0.16 | vehicle idle ~15 µs |
+| fire | 0.47 | fields 251 µs |
+| 100 monsters | 0.57 | monster turns 278 µs, monster-seen update 26 µs, sounds 12 + 6 µs |
+| 6 NPCs talking | 0.86 | NPC turns (in monmove) 583 µs |
+| everything | 3.35 | monster/NPC turns 2.2 ms, fields 400 µs, weather effects 75 µs, sounds 26 + 17 µs |
+
+Per perf (everything): `monmove` 59%, `process_fields` 15%, `Character::process_turn` 3.8%,
+`handle_weather_effects` 2.9%, `build_map_cache` 2.4%, `update_bodytemp` 2.1%, `vehmove` 2.1%,
+`mon_info_update` 1.9% (of which 92% is `Character::get_visible_creatures`),
+`process_sound_markers` 1.1%, `process_sounds` 0.4%. The activity distraction checks
+(`get_distractions`) and `cancel_activity_or_ignore_query` are under 0.2%. With the room closed,
+nothing is seen, so they're cheap. Cluster building and horde signalling don't show.
+
+### Change: skip rain's no-op field walk (exact)
+
+`map::decay_fields_and_scent` runs every turn while it rains. For every outdoor field entry it
+does `field_entry cur = fp.second;` and ages `cur`, a copy that is then thrown away. So the walk
+only counts entries. With `CATA_RAIN_DECAY_SKIP` on (default), the per-entry walk is replaced by
+`to_proc -= fields.field_count()` (the same count: `field_count()` is the size of the map the
+loop walks). Control flow, the per-submap counter, its error check, the field-cache reset and
+scent decay are unchanged. `src/weather_decay_switch.h`, `src/map_contextual.cpp` (overlaps the
+fields session's file, but only inside this weather-driven function).
+
+Same-process A/B, `handle_weather_effects` per turn: everything 74.8 → 32.1 µs, 100 monsters
+1.4 → 1.2 µs, rain alone (few fields) 6.1 → 5.8 µs. The shared fire check (above) in the same
+runs: `process_sounds` 100 monsters 12.1 → 2.6 µs, everything 25.7 → 15.8 µs.
+
+**Behaviour question (not changed):** because the loop ages a copy, rain never ages fields:
+fire, smoke and so on outside don't burn out faster in the rain as the code clearly intends. Fixing
+it (`field_entry &cur`) changes the simulation.
+
+### Equivalence
+
+`tests/reading_noise_equivalence_test.cpp`, `reading_noise_kill_switches_match`
+(`[sounds][reading][weather]`): for each kill switch (`CATA_RAIN_DECAY_SKIP`,
+`CATA_SOUND_FIRE_MEMO`) and five scenes (rain+fire, engine+fire, fire+40 monsters, fire+4 NPCs,
+40 monsters+horde): a warm-up run, two runs with the switch off (a control that must match), one
+with it on. A per-turn digest must match turn for turn over 120 turns. It contains:
+
+- the next RNG value (from a copy of the engine);
+- the avatar's activity and moves left, and the turn reading stopped;
+- the message log (count and last 5);
+- every monster's type, position, wander target, urge, HP, anger, morale and moves;
+- NPC positions, attitudes and activities;
+- active overmap horde entities in iteration order;
+- every field on z −1..1 with intensity and age;
+- the scent grid.
+
+3324 assertions pass. All runs share one call site, so `CATA_RN_RNG_TRACE=<prefix>` traces are
+comparable with `tools/perf/rng-trace-diff.sh`.
+
+The full combination (everything at once) is **not** compared in-process: it carries state
+between scenes that the harness can't reset. The hidden `reading_noise_determinism_by_source`
+shows which combinations replay. `tools/perf/reading-noise-ab.sh <SWITCH>` compares it across
+two processes instead, but that currently fails for a reason unrelated to these switches (next
+section).
+
+### Found, not fixed: monsters sometimes get a garbage wander target from a sound
+
+In the full combination, in some processes, at one turn (turn 60 in the case seen) every
+monster in earshot got the same absurd wander target, e.g. `(1599357824,1145128320,842412544)`,
+and an urge of ~82.8 million. They then try to walk there for millions of turns. The call chain
+(caught with a temporary abort in `monster::wander_to`) is `sounds::process_sounds` →
+`monster::hear_sound` → `wander_to`. So a sound cluster came out with an absurd volume and
+position. It depends on memory layout: it doesn't reproduce under gdb, it disappeared when probes
+were added to `sounds.cpp`, and later it didn't come back even on the exact build that had
+aborted twice. It happens with the fire memo on and off. Likely an uninitialised read on the
+path into `cluster_sounds` / `process_sounds`, or a corrupt sound event. An ASan build of the
+reading scene is the next step. Until it's fixed, cross-process replays of noisy scenes can
+diverge.
+
+### Also found
+
+- `horde_map`'s iterator assumes no empty per-submap maps (`horde_map.cpp`, `insure_valid`).
+  `signal_sm` extracts idle entities with `unordered_map::extract` and leaves empty maps
+  behind, so walking the idle view after a horde signal reads past the end. The game only walks
+  the active view (`move_hordes`), so play doesn't hit it. A test or debug view that walks all
+  flavours crashes.
+
+### Left alone
+
+- `mon_info_update` (twice per turn, either side of monster turns, so not redundant). Its cost
+  is the avatar's per-creature sight checks: claude/perf-monster-turns.
+- `process_sound_markers`: per sound, `has_flag(HEARING_PROTECTION)` and (for deafening sounds)
+  `is_immune_effect` are looked up again. Hoisting them is exact only if nothing in the loop
+  can change the character's flags (deafness effects, `handle_sound` for NPCs, activity
+  cancellation). Worth ~1% in the full scene, not done yet.
+- Monster and NPC turns and fields dominate every noisy reading scene (other sessions).
