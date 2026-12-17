@@ -1201,6 +1201,8 @@ struct crafting_menu_model {
     avatar &u;
     temp_crafting_inventory::query_cache_scope scope;
     std::map<const recipe *, availability> cache;
+    recipe_sort_keys sort_keys;
+    recipe_filter_memo filter_memo;
     const recipe_subset *available = nullptr;
     recipe_list_data list;
 
@@ -1210,13 +1212,13 @@ struct crafting_menu_model {
     }
     void show( std::vector<const recipe *> picking ) {
         list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
-                                  cache, *available );
+                                  cache, *available, &sort_keys );
     }
     void tab( const char *category ) {
         show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
     }
     void filter( const std::string &qry ) {
-        const recipe_subset found = filter_recipes( *available, qry, u, {} );
+        const recipe_subset found = filter_memo.filter( *available, qry, u, {}, sort_keys );
         show( std::vector<const recipe *>( found.begin(), found.end() ) );
     }
     // what draw_recipe_info_panel asks the game for on every frame
@@ -1322,6 +1324,41 @@ TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
                 }
                 return ms_since( t0 );
             } ) );
+            // one menu session, every keystroke timed on its own (best of 3 sessions)
+            if( n == ns.back() ) {
+                const std::vector<std::pair<std::string, std::function<void( crafting_menu_model & )>>>
+                keys = {
+                    { "open FOOD", []( crafting_menu_model & m ) { m.tab( "CC_FOOD" ); } },
+                    { "tab ARMOR", []( crafting_menu_model & m ) { m.tab( "CC_ARMOR" ); } },
+                    { "tab FOOD", []( crafting_menu_model & m ) { m.tab( "CC_FOOD" ); } },
+                    { "key 's'", []( crafting_menu_model & m ) { m.filter( "s" ); } },
+                    { "key 'a'", []( crafting_menu_model & m ) { m.filter( "sa" ); } },
+                    { "key 'l'", []( crafting_menu_model & m ) { m.filter( "sal" ); } },
+                    { "key 't'", []( crafting_menu_model & m ) { m.filter( "salt" ); } },
+                    { "backspace", []( crafting_menu_model & m ) { m.filter( "sal" ); } },
+                    { "clear", []( crafting_menu_model & m ) { m.tab( "CC_FOOD" ); } },
+                    { "key 'c:'", []( crafting_menu_model & m ) { m.filter( "c:" ); } },
+                    { "key 'c:s'", []( crafting_menu_model & m ) { m.filter( "c:s" ); } },
+                    { "key 'c:sa'", []( crafting_menu_model & m ) { m.filter( "c:sa" ); } },
+                    { "tab TOOLS", []( crafting_menu_model & m ) { m.tab( "CC_TOOLS" ); } },
+                };
+                std::vector<double> best( keys.size(), 1e300 );
+                for( int rep = 0; rep < 3; ++rep ) {
+                    const auto t_open = std::chrono::steady_clock::now();
+                    crafting_menu_model m( u );
+                    for( size_t k = 0; k < keys.size(); ++k ) {
+                        const auto t0 = k == 0 ? t_open : std::chrono::steady_clock::now();
+                        keys[k].second( m );
+                        m.frame( 0 );
+                        best[k] = std::min( best[k], ms_since( t0 ) );
+                    }
+                }
+                printf( "  per keypress, %s, N=%d (ms):", l.name, n );
+                for( size_t k = 0; k < keys.size(); ++k ) {
+                    printf( " %s=%.1f", keys[k].first.c_str(), best[k] );
+                }
+                printf( "\n" );
+            }
         }
         for( const probe *p : {
                  &open, &tab, &frame, &search

@@ -3,16 +3,19 @@
 #define CATA_SRC_CRAFTING_GUI_HELPERS_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "color.h"
 #include "item.h"
 #include "proficiency.h"
+#include "rng_snapshot.h"
 #include "translation.h"
 
 class Character;
@@ -103,6 +106,39 @@ bool recipe_sort_compare(
     bool a_read, bool b_read,
     bool unread_first );
 
+// Sort keys of the crafting menu's recipe list, kept for one menu session: the
+// undecorated result_name() of each recipe, computed on first use without
+// touching the RNG engines, plus how many draws that call makes, so that sorting
+// on the cached names can replay exactly the draws the comparator's own
+// result_name() calls would have made (result_name() builds a temporary item,
+// which draws an item seed and, for types with variants, a world number).
+// CATA_NO_RECIPE_SORT_KEYS=1 sorts with recipe_sort_compare() as before.
+class recipe_sort_keys
+{
+    public:
+        struct entry {
+            std::string name;
+            // the draws one result_name() call makes; replayable when they are item-seed
+            // draws only, otherwise the call is made for real instead
+            rng_draw_log draws;
+            bool replayable = false;
+        };
+        const entry &get( const recipe &r );
+        // the draws `r->result_name()` would make, in place of calling it
+        void replay_result_name( const recipe &r );
+        static bool &enabled();
+    private:
+        std::unordered_map<const recipe *, entry> by_recipe;
+};
+
+// recipe_sort_compare() on cached sort keys: same answer, same RNG draws.
+bool recipe_sort_compare_keyed(
+    const recipe *a, const recipe *b,
+    const availability &avail_a, const availability &avail_b,
+    const Character &crafter, const crafting_cost_context &ctx,
+    bool a_read, bool b_read,
+    bool unread_first, recipe_sort_keys &keys );
+
 // Builds the recipe info text for the crafting menu info panel.
 // Returns pre-folded lines at the given fold_width.
 std::vector<std::string> recipe_info(
@@ -124,6 +160,27 @@ std::string practice_recipe_description( const recipe &recp,
 recipe_subset filter_recipes( const recipe_subset &available_recipes,
                               std::string_view qry, const Character &crafter,
                               const std::function<void( size_t, size_t )> &progress_callback );
+
+// filter_recipes() for one menu session, reusing earlier answers to plain name
+// queries (one term, no prefix, ASCII, pinyin search off): a query that extends an
+// earlier one is matched only against that one's result, and a query seen before
+// (backspace) is answered from memory.  Same result, and the same RNG draws: the
+// result_name() calls filter_recipes() makes are replayed through `keys`.
+// CATA_NO_INCREMENTAL_RECIPE_FILTER=1 calls filter_recipes() every time.
+class recipe_filter_memo
+{
+    public:
+        recipe_subset filter( const recipe_subset &available_recipes, std::string_view qry,
+                              const Character &crafter,
+                              const std::function<void( size_t, size_t )> &progress_callback,
+                              recipe_sort_keys &keys );
+        static bool &enabled();
+    private:
+        // what the answers were computed from
+        uint64_t source_fingerprint = 0;
+        // matches of each plain name term, in recipe_subset order
+        std::map<std::string, std::vector<const recipe *>, std::less<>> by_term;
+};
 
 // Data for search prefix help display.
 struct SearchPrefix {
@@ -171,7 +228,8 @@ recipe_list_data build_recipe_list(
     bool highlight_unread,
     bool unread_first,
     std::map<const recipe *, availability> &availability_cache,
-    const recipe_subset &available_recipes );
+    const recipe_subset &available_recipes,
+    recipe_sort_keys *sort_keys = nullptr );
 
 // Generates a colored hierarchical text description of nested recipe contents.
 // Used by the item info panel when a nested category is selected.

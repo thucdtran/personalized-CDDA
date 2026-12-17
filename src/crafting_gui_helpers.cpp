@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <bitset>
+#include <chrono>
+#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -12,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "cached_options.h"
+#include "input_context.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
@@ -31,6 +35,7 @@
 #include "recipe.h"
 #include "recipe_dictionary.h"
 #include "requirements.h"
+#include "rng_snapshot.h"
 #include "skill.h"
 #include "string_formatter.h"
 #include "temp_crafting_inventory.h"
@@ -332,6 +337,78 @@ bool recipe_sort_compare(
     }
     const std::string a_name = a->result_name();
     const std::string b_name = b->result_name();
+    if( a_name != b_name ) {
+        return localized_compare( a_name, b_name );
+    }
+    return b->time_to_craft( crafter, ctx ) < a->time_to_craft( crafter, ctx );
+}
+
+bool &recipe_sort_keys::enabled()
+{
+    static bool on = std::getenv( "CATA_NO_RECIPE_SORT_KEYS" ) == nullptr;
+    return on;
+}
+
+const recipe_sort_keys::entry &recipe_sort_keys::get( const recipe &r )
+{
+    const auto found = by_recipe.find( &r );
+    if( found != by_recipe.end() ) {
+        return found->second;
+    }
+    entry e;
+    const rng_engines_snapshot before = rng_snapshot_engines();
+    rng_record_draws( &e.draws );
+    e.name = r.result_name();
+    rng_record_draws( nullptr );
+    const rng_engines_snapshot after = rng_snapshot_engines();
+    // Only item-seed draws are replayed: their number is fixed by the item types built.
+    // World draws can depend on each other (a variant picked decides which snippet
+    // category is drawn from next), so a recipe making any is called for real.
+    if( e.draws.complete() && e.draws.draws.empty() ) {
+        // check the log makes the very same draws
+        rng_restore_engines( before );
+        rng_replay_draws( e.draws );
+        const rng_engines_snapshot replayed = rng_snapshot_engines();
+        e.replayable = replayed.world == after.world && replayed.item_seed == after.item_seed;
+    }
+    rng_restore_engines( before );
+    return by_recipe.emplace( &r, std::move( e ) ).first->second;
+}
+
+void recipe_sort_keys::replay_result_name( const recipe &r )
+{
+    const entry &e = get( r );
+    if( !e.replayable ) {
+        // draws we could not log: make them the original way
+        ( void )r.result_name();
+        return;
+    }
+    rng_replay_draws( e.draws );
+}
+
+bool recipe_sort_compare_keyed(
+    const recipe *a, const recipe *b,
+    const availability &avail_a, const availability &avail_b,
+    const Character &crafter, const crafting_cost_context &ctx,
+    bool a_read, bool b_read,
+    bool unread_first, recipe_sort_keys &keys )
+{
+    if( unread_first ) {
+        if( a_read != b_read ) {
+            return !a_read;
+        }
+    }
+    if( avail_a.can_craft_recipe != avail_b.can_craft_recipe ) {
+        return avail_a.can_craft_recipe;
+    }
+    if( b->difficulty != a->difficulty ) {
+        return b->difficulty < a->difficulty;
+    }
+    // recipe_sort_compare() calls a->result_name() then b->result_name() here
+    keys.replay_result_name( *a );
+    keys.replay_result_name( *b );
+    const std::string &a_name = keys.get( *a ).name;
+    const std::string &b_name = keys.get( *b ).name;
     if( a_name != b_name ) {
         return localized_compare( a_name, b_name );
     }
@@ -750,6 +827,96 @@ recipe_subset filter_recipes( const recipe_subset &available_recipes,
     return filtered_recipes;
 }
 
+bool &recipe_filter_memo::enabled()
+{
+    static bool on = std::getenv( "CATA_NO_INCREMENTAL_RECIPE_FILTER" ) == nullptr;
+    return on;
+}
+
+// the one term of a query that filter_recipes() treats as a plain name search, and
+// whose matches shrink as it grows (lcmatch: lowercase substring of the name, or of
+// the name without accents; pinyin matching is not known to)
+static std::optional<std::string> plain_name_term( std::string_view qry )
+{
+    if( use_pinyin_search || qry.find( ',' ) != std::string_view::npos ) {
+        return std::nullopt;
+    }
+    std::string term = trim( qry );
+    if( ( term.size() > 2 && term[1] == ':' ) || ( term.size() > 1 && term[0] == '-' ) ) {
+        return std::nullopt;
+    }
+    for( const char c : term ) {
+        if( static_cast<unsigned char>( c ) >= 0x80 ) {
+            return std::nullopt;
+        }
+    }
+    return term;
+}
+
+recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes,
+        std::string_view qry, const Character &crafter,
+        const std::function<void( size_t, size_t )> &progress_callback, recipe_sort_keys &keys )
+{
+    const std::optional<std::string> term = enabled() ? plain_name_term( qry ) : std::nullopt;
+    if( !term ) {
+        return filter_recipes( available_recipes, qry, crafter, progress_callback );
+    }
+    // answers hold for the same recipes (and language, constant within a session)
+    uint64_t fp = 1469598103934665603ULL ^ available_recipes.size();
+    for( const recipe *r : available_recipes ) {
+        fp = ( fp ^ reinterpret_cast<uintptr_t>( r ) ) * 1099511628211ULL;
+    }
+    if( fp != source_fingerprint ) {
+        by_term.clear();
+        source_fingerprint = fp;
+    }
+    // the longest earlier term this one extends: its matches hold all of ours
+    const std::vector<const recipe *> *base = nullptr;
+    size_t base_term_size = 0;
+    for( const auto &[t, matches] : by_term ) {
+        if( t.size() <= term->size() && term->compare( 0, t.size(), t ) == 0 &&
+            ( base == nullptr || t.size() > base_term_size ) ) {
+            base = &matches;
+            base_term_size = t.size();
+        }
+    }
+    // recipe_subset::search( term, search_type::name ), with its input polling
+    std::vector<const recipe *> found;
+    input_context ctxt;
+    ctxt.register_action( "QUIT" );
+    std::chrono::steady_clock::time_point next_input_check = std::chrono::steady_clock::now();
+    auto base_it = base ? base->begin() : std::vector<const recipe *>::const_iterator();
+    bool cut_short = false;
+    for( const recipe *r : available_recipes ) {
+        if( !test_mode && std::chrono::steady_clock::now() > next_input_check ) {
+            next_input_check = std::chrono::steady_clock::now() + std::chrono::milliseconds( 250 );
+            if( ctxt.handle_input( 1 ) == "QUIT" ) {
+                cut_short = true;
+                break;
+            }
+        }
+        if( !*r || r->obsolete ) {
+            continue;
+        }
+        // the result_name() call of the name search
+        keys.replay_result_name( *r );
+        bool candidate = true;
+        if( base ) {
+            while( base_it != base->end() && std::less<const recipe *>()( *base_it, r ) ) {
+                ++base_it;
+            }
+            candidate = base_it != base->end() && *base_it == r;
+        }
+        if( candidate && lcmatch( keys.get( *r ).name, *term ) ) {
+            found.push_back( r );
+        }
+    }
+    if( !cut_short ) {
+        by_term[*term] = found;
+    }
+    return recipe_subset( available_recipes, found );
+}
+
 const std::vector<SearchPrefix> prefixes = {
     //~ Example result description search term
     { 'q', to_translation( "metal sawing" ), to_translation( "<color_cyan>quality</color> of resulting item" ) },
@@ -1010,7 +1177,8 @@ static void recursively_expand_recipes( std::vector<const recipe *> &current,
                                         std::map<const recipe *, availability> &availability_cache, int i,
                                         Character &crafter, bool unread_recipes_first, bool highlight_unread_recipes,
                                         const recipe_subset &available_recipes, const std::set<recipe_id> &hidden_recipes,
-                                        bool camp_crafting, temp_crafting_inventory *inventory_override )
+                                        bool camp_crafting, temp_crafting_inventory *inventory_override,
+                                        recipe_sort_keys &sort_keys )
 {
     std::vector<const recipe *> tmp;
     for( const recipe_id &nested : current[i]->nested_category_data ) {
@@ -1027,11 +1195,17 @@ static void recursively_expand_recipes( std::vector<const recipe *> &current,
 
     const bool want_unread = highlight_unread_recipes && unread_recipes_first;
     const crafting_cost_context sort_ctx{ crafter.book_bonuses_nearby(), {} };
+    const bool keyed = recipe_sort_keys::enabled();
     std::stable_sort( tmp.begin(), tmp.end(), [
-                       &crafter, &availability_cache, want_unread, &sort_ctx
+                       &crafter, &availability_cache, want_unread, &sort_ctx, keyed, &sort_keys
     ]( const recipe * const a, const recipe * const b ) {
         const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
         const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
+        if( keyed ) {
+            return recipe_sort_compare_keyed( a, b,
+                                              availability_cache.at( a ), availability_cache.at( b ),
+                                              crafter, sort_ctx, a_read, b_read, want_unread, sort_keys );
+        }
         return recipe_sort_compare( a, b,
                                     availability_cache.at( a ), availability_cache.at( b ),
                                     crafter, sort_ctx, a_read, b_read, want_unread );
@@ -1046,7 +1220,8 @@ static void expand_recipes( std::vector<const recipe *> &current,
                             std::map<const recipe *, availability> &availability_cache,
                             Character &crafter, bool unread_recipes_first, bool highlight_unread_recipes,
                             const recipe_subset &available_recipes, const std::set<recipe_id> &hidden_recipes,
-                            bool camp_crafting, temp_crafting_inventory *inventory_override )
+                            bool camp_crafting, temp_crafting_inventory *inventory_override,
+                            recipe_sort_keys &sort_keys )
 {
     for( size_t i = 0; i < current.size(); ++i ) {
         if( current[i]->is_nested()
@@ -1054,7 +1229,7 @@ static void expand_recipes( std::vector<const recipe *> &current,
           ) {
             recursively_expand_recipes( current, indent, availability_cache, i, crafter,
                                         unread_recipes_first, highlight_unread_recipes, available_recipes,
-                                        hidden_recipes, camp_crafting, inventory_override );
+                                        hidden_recipes, camp_crafting, inventory_override, sort_keys );
         }
     }
 }
@@ -1089,9 +1264,12 @@ recipe_list_data build_recipe_list(
     bool highlight_unread,
     bool unread_first,
     std::map<const recipe *, availability> &availability_cache,
-    const recipe_subset &available_recipes )
+    const recipe_subset &available_recipes,
+    recipe_sort_keys *sort_keys )
 {
     recipe_list_data result;
+    recipe_sort_keys local_keys;
+    recipe_sort_keys &keys = sort_keys ? *sort_keys : local_keys;
 
     if( skip_hidden_filter ) {
         result.entries = std::move( picking );
@@ -1126,11 +1304,17 @@ recipe_list_data build_recipe_list(
     if( !skip_sort ) {
         const bool want_unread = highlight_unread && unread_first;
         const crafting_cost_context sort_ctx{ crafter.book_bonuses_nearby(), {} };
+        const bool keyed = recipe_sort_keys::enabled();
         std::stable_sort( result.entries.begin(), result.entries.end(), [
-                       &crafter, &availability_cache, want_unread, &sort_ctx
+                       &crafter, &availability_cache, want_unread, &sort_ctx, keyed, &keys
         ]( const recipe * const a, const recipe * const b ) {
             const bool a_read = !want_unread || uistate.read_recipes.count( a->ident() );
             const bool b_read = !want_unread || uistate.read_recipes.count( b->ident() );
+            if( keyed ) {
+                return recipe_sort_compare_keyed( a, b,
+                                                  availability_cache.at( a ), availability_cache.at( b ),
+                                                  crafter, sort_ctx, a_read, b_read, want_unread, keys );
+            }
             return recipe_sort_compare( a, b,
                                         availability_cache.at( a ), availability_cache.at( b ),
                                         crafter, sort_ctx, a_read, b_read, want_unread );
@@ -1141,7 +1325,7 @@ recipe_list_data build_recipe_list(
     result.indent.assign( result.entries.size(), 0 );
     expand_recipes( result.entries, result.indent, availability_cache, crafter,
                     unread_first, highlight_unread, available_recipes, uistate.hidden_recipes,
-                    camp_crafting, inventory_override );
+                    camp_crafting, inventory_override, keys );
 
     // Build the parallel availability vector
     result.available.reserve( result.entries.size() );

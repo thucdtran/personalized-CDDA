@@ -521,6 +521,10 @@ class crafting_ui_impl : public cataimgui::window
         // --- Caches ---
         std::map<character_id, std::map<const recipe *, availability>> guy_availability_cache;
         std::map<const recipe *, availability> *availability_cache;
+        // names for sorting, computed once per recipe for the whole session
+        recipe_sort_keys sort_keys;
+        // earlier answers of the name filter, for the next keystroke
+        recipe_filter_memo filter_memo;
         std::unique_ptr<recipe_result_info_cache> result_info;
 
         // --- Tool group expansion state ---
@@ -2400,7 +2404,7 @@ void crafting_ui_impl::recalculate_recipes()
         if( !filterstring.empty() ) {
             std::string qry = trim( filterstring );
             recipe_subset filtered_recipes =
-                filter_recipes( *available_recipes, qry, *crafter, progress_callback );
+                filter_memo.filter( *available_recipes, qry, *crafter, progress_callback, sort_keys );
             picking.insert( picking.end(), filtered_recipes.begin(), filtered_recipes.end() );
         } else {
             const std::pair<std::vector<const recipe *>, bool> result = recipes_from_cat(
@@ -2417,7 +2421,7 @@ void crafting_ui_impl::recalculate_recipes()
                                            std::move( picking ), skip_hidden, skip_sort,
                                            *crafter, camp_crafting, inventory_override,
                                            highlight_unread, unread_recipes_first,
-                                           *availability_cache, *available_recipes );
+                                           *availability_cache, *available_recipes, &sort_keys );
         current = std::move( list_result.entries );
         indent_vec = std::move( list_result.indent );
         available = std::move( list_result.available );
