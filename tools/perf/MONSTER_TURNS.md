@@ -8,7 +8,8 @@ made faster without changing the game, and what's left.
   it was one callback, the monster's "should I avoid this tile?" test, asked
   again and again about the same tiles within one search. Remembering its
   answer for the length of one search cuts monster time per turn by about
-  40–55% in that scene. The game is identical, random numbers included.
+  30% in that scene (median of 8 runs against a fair baseline, §5). The game
+  is identical, random numbers included.
 - In a quiet town, monster time is spread thin. When the player is in the
   open, most of it is monsters fighting the player (Character pain and wound
   code, not monster code). Changes here are small: medians a little faster,
@@ -158,22 +159,37 @@ unchanged and now also covered by the env switch.
 
 ## 5. Numbers (no profiler)
 
-Main (f9ebf895) against this branch, the same scenes, alternating binaries,
-20 turns per run, mean of 3 runs:
+**Burning city.** Fair baseline: the same tree (main d53595c2 merged) with
+only src/monmove.cpp, src/monster.cpp and src/monster_perf.h reverted to
+main. 8 runs per binary, alternating which goes first, 20 turns per run.
+Median [min–max]:
 
-**Burning city**
+| monsters | ms/turn before | after | monster ms/turn before | after | µs per monster before | after |
+|---|---|---|---|---|---|---|
+| 47 | 36.1 [30.6–40.6] | 35.8 [28.4–42.7] | 4.00 [3.08–4.24] | 2.70 [2.15–4.19] | 85 | 57 |
+| 187 | 47.4 [42.2–54.1] | 42.1 [38.3–48.9] | 11.46 [10.0–13.7] | 8.05 [6.7–10.1] | 61 | 43 |
 
-| monsters | ms/turn before | after | monster ms/turn before | after | change |
-|---|---|---|---|---|---|
-| 47 | 39.5 | 29.5 | 4.79 | 2.01 | −58% |
-| 92 | 41.9 | 32.3 | 6.49 | 3.74 | −42% |
-| 121 | 43.2 | 34.9 | 10.29 | 5.83 | −43% |
-| 187 | 45.3 | 41.0 | 12.50 | 7.42 | −41% |
+- **Where the whole turn goes.** With `CATA_PERF_MT_PHASES=1`, the split is
+  fields ≈ 27–29 ms, monsters 3–11 ms and map caches ≈ 3 ms. Fields are the
+  same code on both sides and swing about ±5 ms between runs, so whole-turn
+  differences at 47 monsters are noise. Only the monster phase moved.
+- **Earlier table corrected.** The first version of this table (commit
+  f304d881) compared against an older main (f9ebf895) with 3 runs. It
+  overstated the saving: whole turn −10 ms and monster time −58% at 47
+  monsters.
+- **Scaling.** Per-monster cost falls as the count grows: there's a fixed
+  per-turn part, such as the first flood and refreshing the pathfinding cache
+  after fields change. Fitted k for monster time between 47 and 187
+  monsters: 0.76 before, 0.79 after.
 
-Whole turns in the burning city are mostly fields and vary by several ms
-from run to run, so the monster column is the reliable one. Fitted k for
-monster time: 0.73 before, 0.98 after. The cut is largest at low counts, so
-the exponent rises; the absolute time is lower at every count.
+**Top costs left at 187 monsters** (perf profile of the after binary, share
+of samples under `monmove`):
+1. **Pathfinding, 54%.** The first evaluation of each tile's avoid test is
+   30%. The straight-line check is 13%, which includes refreshing the
+   pathfinding cache after fields change. A* bookkeeping is the rest.
+2. **Monsters standing in fields (fire), 8.5%** (`map::creature_in_field`).
+3. **Combat and deaths:** monster deaths with item drops 5.6%, special melee
+   attacks 5%, planning 4.8%.
 
 **Quiet town, player in the open** (6 alternating runs, 30 turns, median
 monster ms/turn):
@@ -229,3 +245,72 @@ ms/turn, 2 runs:
   monsters (SUNDEATH, one-dimensional, digging) aren't covered by a game
   test, only by reading the code.
 - Adding two field types to the test-data mod changes nothing outside tests.
+
+## 8. Round 2: pathfinding, spikes, and per-path switches
+
+**Per-path switches.** Each fast path added from here on has its own name.
+`CATA_NO_FAST_MONSTER=tile_flags` (comma-separated, or `all`) turns
+individual paths off; `CATA_NO_FAST_MONSTER_TURNS=1` still turns everything
+off. `perf_monster_turns_ab` compares one path, or all of them
+(`CATA_PERF_MT_AB_PATH=`), against the original code. It interleaves runs in
+one process, alternating which side goes first, and reports per-turn mean,
+p50, p95, p99 and max for the whole turn and for monster time, plus each
+rep's mean as the spread. `CATA_PERF_MT_EACH=1` prints every turn with the
+reachability flood's count and time.
+
+**`tile_flags`.** `will_move_to` (the avoid test inside every route search)
+asked the map about the tile's terrain and furniture flags up to ten times,
+and each query did its own bounds check and submap lookup. It now fetches
+the tile once and reads every flag from it. `map::has_flag( f, p )` is
+"terrain has f or furniture has f", so the answers are the same.
+- Equivalence: `monster_turns_tile_flags_will_move_to_matches` crosses 18
+  terrains × 6 furnitures, covering every flag `will_move_to` reads, with 10
+  monster types that walk, fly, swim, dig or are large. It compares the
+  original against all fast paths, and against only `tile_flags` off. Making
+  the fast path ignore furniture flags fails it.
+- Numbers, interleaved A/B with 4 reps × 20 turns per side at 187 or 300
+  monsters, monster ms per turn:
+
+| scene | original mean / p50 / p99 | `tile_flags` mean / p50 / p99 | rep means original | rep means fast |
+|---|---|---|---|---|
+| burning, 187 | 7.80 / 7.04 / 18.6 | 7.42 / 6.69 / 18.5 | 7.22–8.76 | 6.36–8.57 |
+| quiet, 300 | 6.07 / 6.13 / 9.20 | 5.66 / 5.55 / 8.35 | 4.77–6.59 | 4.97–6.13 |
+| town, 300 | 4.64 / 4.61 / 6.13 | 4.62 / 4.60 / 6.28 | 4.54–4.73 | 4.52–4.79 |
+
+  About 5% lower in the busy scenes, but inside the run-to-run spread, so it
+  doesn't count as a measured gain. It is kept because it is exact, small,
+  and removes work the profile shows.
+
+**Where the spikes come from.** In the burning city, monster time per turn
+has p50 7 ms but p99 18.6 ms. `CATA_PERF_MT_EACH=1` shows two things:
+- The reachability flood didn't run in any timed turn, so it isn't the cause
+  here.
+- The slow turns are the first turns after the scene starts (9–14 ms
+  against 5–8 ms later). Every monster then plans a fresh route to the
+  player; later turns reuse their paths.
+
+A profile of only those first turns: route search 42% of monster time,
+planning 22%, and refreshing the pathfinding cache (`update_pathfinding_cache`
+after the map changed) 15%. So spikes are mass repaths, which is real work.
+Exactly, each search can only be made cheaper.
+
+**Option, not done: share the avoid answers between monsters within a
+turn.** Monsters of the same type searching the same area evaluate
+`will_move_to` on the same tiles again. A per-turn table keyed by monster
+type and tile would remove most of the first-evaluation cost (30% of monster
+time at 187 monsters). The problem is exactness: the answer depends on
+- the tile's fields, which monsters create during the turn (blood, acid);
+- terrain and furniture, which bashing changes;
+- vehicles, and sunlight for SUNDEATH;
+- for some types, the monster's own position.
+
+It would need a map revision counter that every one of those changes bumps.
+Field changes don't have one today, and adding it touches field code (owned
+by another session). Estimate: up to a third off monster time in spike
+turns.
+
+**Flaky test seen on main.** `reachability_fast_predicate_same_lists` failed
+1 in 3 runs of `[perf_equivalence]` with all monster fast paths off
+(`CATA_NO_FAST_MONSTER_TURNS=1`), and once with them on. It passes alone.
+The assertion count of the set varies between runs, so something in it isn't
+deterministic. Not caused by this work.
