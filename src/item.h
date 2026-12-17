@@ -33,6 +33,7 @@
 #include "item_components.h"
 #include "item_contents.h"
 #include "item_location.h"
+#include "item_weight_epoch.h"
 #include "item_pocket.h"
 #include "item_tname.h"
 #include "item_uid.h"
@@ -3718,7 +3719,7 @@ class item
         // any relic data specific to this item
         cata::value_ptr<relic> relic_data;
         units::energy energy = 0_mJ; // Amount of energy currently stored in a battery
-        int charges = 0;
+        item_charges charges;
         int recipe_charges = 1;    // The number of charges a recipe creates.
         int burnt = 0;             // How badly we're burnt
         int poison = 0;            // How badly poisoned is it?

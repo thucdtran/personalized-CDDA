@@ -309,7 +309,7 @@ TEST_CASE( "AIM_basic_move_items", "[items][advanced_inv]" )
                 REQUIRE( map_i_9mm_ammo.count_by_charges() );
                 REQUIRE( map_i_9mm_ammo.charges == num_charges );
 
-                const units::mass unitweight = i_9mm_ammo.weight() / i_9mm_ammo.charges;
+                const units::mass unitweight = i_9mm_ammo.weight() / static_cast<int>( i_9mm_ammo.charges );
                 REQUIRE( unitweight > 0_gram );
                 int left_over = num_charges;
 

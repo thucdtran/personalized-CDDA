@@ -4873,7 +4873,7 @@ bool try_fuel_fire( Character &you, std::optional<tripoint_bub_ms> fire_target )
         float last_fuel = fd.fuel_produced;
         it.simulate_burn( fd );
         if( fd.fuel_produced > last_fuel ) {
-            int quantity = std::max( 1, std::min( it.charges, it.charges_per_volume( 250_ml ) ) );
+            int quantity = std::max( 1, std::min( static_cast<int>( it.charges ), it.charges_per_volume( 250_ml ) ) );
             // Note: move_item() handles messages (they're the generic "you drop x")
             move_item( you, it, quantity, *refuel_spot, *best_fire, std::nullopt );
             return true;

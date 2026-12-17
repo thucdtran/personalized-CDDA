@@ -13,6 +13,7 @@
 #include "coords_fwd.h"
 #include "enums.h"
 #include "item_pocket.h"
+#include "item_weight_epoch.h"
 #include "pocket_type.h"
 #include "ret_val.h"
 #include "type_id.h"
@@ -41,6 +42,10 @@ class item_contents
         item_contents() = default;
         /** Used for loading itype. */
         explicit item_contents( const std::vector<pocket_data> &pockets );
+        // Same as `*this = item_contents( pockets )` without bumping the item
+        // weight epoch. Only for an item under construction, which no
+        // container holds yet (see src/item_weight_epoch.h).
+        void reset_untracked( const std::vector<pocket_data> &pockets );
 
         /**
          * Return an item_location and a pointer to the best pocket that can contain the item @it.
@@ -470,10 +475,10 @@ class item_contents
         ret_val<const item_pocket *> find_pocket_for( const item &it,
                 pocket_type pk_type = pocket_type::CONTAINER ) const;
 
-        std::list<item_pocket> contents;
+        weight_tracked<std::list<item_pocket>> contents;
 
         /** Pockets that have been custom added. */
-        std::vector<item> additional_pockets;
+        weight_tracked<std::vector<item>> additional_pockets;
         // TODO make this work with non torso items
         units::volume additional_pockets_volume = 0_ml; // NOLINT(cata-serialize)
         // Similar to additional_pockets_volume but respect volume_encumber_modifier of the pocket

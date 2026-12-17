@@ -1496,8 +1496,8 @@ int Character::throwing_dispersion( const item &to_throw, Creature *critter,
     units::mass weight = to_throw.weight();
     units::volume volume = to_throw.volume();
     if( to_throw.count_by_charges() && to_throw.charges > 1 ) {
-        weight /= to_throw.charges;
-        volume /= to_throw.charges;
+        weight /= static_cast<int>( to_throw.charges );
+        volume /= static_cast<int>( to_throw.charges );
     }
 
     int throw_difficulty = 1000;

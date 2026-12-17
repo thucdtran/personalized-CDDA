@@ -874,7 +874,7 @@ bool item::mod_damage( int qty, const Character *holder )
         return false;
     }
     if( count_by_charges() ) {
-        charges -= std::min( type->stack_size * qty / itype::damage_scale, charges );
+        charges -= std::min( type->stack_size * qty / itype::damage_scale, static_cast<int>( charges ) );
         return charges == 0; // return destroy = true if no charges
     } else {
         const int dmg_before = damage_;
@@ -1390,6 +1390,7 @@ bool item::apply_burn( const float burn_added )
         if( active && mt != nullptr && burnt + burn_added > mt->hp &&
             !mt->burn_into.is_null() && mt->burn_into.is_valid() ) {
             corpse = &get_mtype()->burn_into.obj();
+            item_weight_epoch::bump();
             // Delay rezing
             set_age( 0_turns );
             burnt = 0;

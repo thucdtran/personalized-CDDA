@@ -221,7 +221,7 @@ void handle_npc_liquid( item liquid, Character &who )
             liquid.charges = 0;
             break;
         }
-        const int amount = std::min( liquid.charges, capacities[best_idx] );
+        const int amount = std::min( static_cast<int>( liquid.charges ), capacities[best_idx] );
         liquid.charges -= container_locs[best_idx]->fill_with( liquid, amount );
         capacities[best_idx] = 0;
     }
@@ -520,7 +520,7 @@ static bool handle_vehicle_target( Character &player_character, item &liquid,
     const units::volume stack = 250_ml / liquid.type->stack_size;
     const std::string title = string_format( _( "Select target tank for <color_%s>%.1fL %s</color>" ),
                               get_all_colors().get_name( liquid.color() ),
-                              round_up( to_liter( liquid.charges * stack ), 1 ),
+                              round_up( to_liter( static_cast<int>( liquid.charges ) * stack ), 1 ),
                               liquid.tname() );
 
     const std::optional<vpart_reference> vpr = veh_interact::select_part( here, *target.veh, sel,

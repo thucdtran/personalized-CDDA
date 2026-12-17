@@ -170,7 +170,7 @@ bool Character::list_ammo( const item_location &base, std::vector<item::reload_o
 int Character::item_reload_cost( const item &it, const item &ammo, int qty ) const
 {
     if( ammo.is_ammo() || ammo.is_frozen_liquid() || ammo.made_of_from_type( phase_id::LIQUID ) ) {
-        qty = std::max( std::min( ammo.charges, qty ), 1 );
+        qty = std::max( std::min( static_cast<int>( ammo.charges ), qty ), 1 );
     } else if( ammo.is_ammo_container() ) {
         int min_clamp = 0;
         // find the first ammo in the container to get its charges

@@ -1750,7 +1750,7 @@ void map::produce_sap( const tripoint_bub_ms &p, const time_duration &time_since
         if( it.will_spill() || it.is_watertight_container() ) {
             const int capacity = it.get_remaining_capacity_for_liquid( sap, true );
             if( capacity > 0 ) {
-                sap.charges = std::min( sap.charges, capacity );
+                sap.charges = std::min( static_cast<int>( sap.charges ), capacity );
 
                 // The environment might have poisoned the sap with animals passing by, insects, leaves or contaminants in the ground
                 sap.poison = one_in( 10 ) ? 1 : 0;

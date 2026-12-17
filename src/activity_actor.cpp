@@ -2979,7 +2979,7 @@ void move_items_activity_actor::do_turn( player_activity &act, Character &who )
 
         // Handle charges, quantity == 0 means move all
         if( quantity != 0 && newit.count_by_charges() ) {
-            newit.charges = std::min( newit.charges, quantity );
+            newit.charges = std::min( static_cast<int>( newit.charges ), quantity );
             leftovers.charges -= quantity;
         } else {
             leftovers.charges = 0;
