@@ -197,3 +197,26 @@ rewrote.
   `reading_noise_kill_switches_match` (above) and the hidden manual test
   `reading_noise_digest_dump`, which a `[#file]` tag selection includes. It
   needs `CATA_RN_DIGEST_OUT`, so it is not a real failure.
+
+## 2026-12-17 (15:27 UTC, on request): main then upstream
+
+- Main: `8126b3c2` (21 new commits: batch C merges of perf-light-threads,
+  perf-crafting-c, perf-benchmark, perf-scent, perf-lookups and
+  perf-startup-bg). Merge `164ed661`, no conflicts.
+- Upstream: `a62e4364` (1 new commit, "fixed wooden stove issue with light
+  source", #89996). It fixes two inverted conditions in `add_firestarter`
+  (src/iexamine.cpp). Merge `55ffeaf3`, no conflicts. The fork never changed
+  iexamine.cpp, and none of our perf areas are touched.
+- Fast paths adjusted: none.
+- Build: clean. clang `-Werror` on the 66 changed .cpp files: clean.
+- Full suite (`--rng-seed 1`, fresh test_user_dir): 2402/2404. The failures
+  are memorials and available_reloadables, the upstream test-order failures
+  (both pass alone).
+  - `reading_noise_kill_switches_match` passed this run (it is flaky, see
+    above).
+  - The `item_wakeup` stale-uid error did not appear.
+  - Logged error: only the known `evac_center` one from
+    `overmap_safe_scan_matches_full`, which main also has.
+- `[determinism]`: pass. Equivalence files (21): 73/74. The one failure is
+  the hidden `reading_noise_digest_dump`, which the `[#file]` selection pulls
+  in; it is not a real failure.
