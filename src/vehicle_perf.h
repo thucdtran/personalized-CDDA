@@ -21,6 +21,10 @@ extern bool recharge_skip;
 // map::do_vehicle_caching() computes each part's position once, not up to
 // three times (CATA_NO_VEH_CACHING_POS_ONCE)
 extern bool caching_pos_once;
+// map::scent_blockers() visits the vehicles the way get_vehicles() does but
+// without building its list, and takes each part's position from the
+// vehicle's (CATA_NO_VEH_SCENT_WALK)
+extern bool scent_walk;
 // Determinism fix, not a speed-up: where vehicle code walked vehicles in heap
 // address order (which differs between runs) and the order changed the
 // outcome, use a run-independent order: the vehicles one move collides with in
