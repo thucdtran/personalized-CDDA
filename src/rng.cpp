@@ -11,6 +11,7 @@
 #include <execinfo.h>
 #endif
 
+#include "background_load.h"
 #include "calendar.h"
 #include "cata_assert.h"
 #include "cata_utility.h"
@@ -272,8 +273,18 @@ static cata_default_random_engine &rng_world_engine()
     return eng;
 }
 
+// While a background data load's result is pending, a draw on the main thread would
+// give the load different numbers than loading in order; the result is then not used.
+static void watch_background_load_draw()
+{
+    if( background_load::watching_rng() && !background_load::on_worker() ) {
+        background_load::note_main_thread_rng_draw();
+    }
+}
+
 cata_default_random_engine &rng_get_engine()
 {
+    watch_background_load_draw();
     cata_default_random_engine &eng = rng_world_engine();
     if( rng_recording ) {
         ++rng_recording->engine_accesses;
@@ -298,6 +309,7 @@ rng_state_snapshot rng_snapshot_state()
 
 int rng_item_seed()
 {
+    watch_background_load_draw();
     if( rng_recording ) {
         ++rng_recording->item_seeds;
     }

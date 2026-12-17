@@ -109,6 +109,58 @@ above):
 
 The key costs about 0.1 s per load.
 
+## Loading in the background at the main menu
+
+While the main menu waits for input, the game data for the last-played world (the
+one the Load tab opens on) is loaded on a second thread. Load that world and the
+data is already there; pick another world, change options or mods
+first, or anything else that could change the data, and it loads as before.
+
+What the player sees and the random numbers are the same as loading in order:
+
+* The worker runs exactly the code `game::setup()` runs, from the same random state.
+  The menu draws no random numbers; if anything on the main thread draws one while
+  the result is pending, the result is thrown away. The worker still makes the
+  loading screen's random choices (title art, tip, image), and the next loading
+  screen reuses them, as the foreground load's screen would still be open.
+* The menu waits for the worker before acting on anything but cursor movement
+  (Enter, hotkeys, Escape, ...), showing "Please wait while the world data loads".
+* Nothing UI-related runs on the worker. Loading screens and input pumping are
+  skipped; any other UI (a popup or redraw) marks the result unusable. Error
+  messages and log lines are held and shown or written when the result is used.
+  The tileset (tiles builds) is loaded on the main thread then.
+* Not used for `--record`/`--replay` (the recording seeds the RNG just before
+  the load) or with `--world` (no menu).
+
+**Threads:** one extra thread, alive only while the menu is open and a load is
+running; it does what the main thread would do later. On a 4-core machine (or
+Apple Silicon) it uses one core for the length of the load (about 7 s warm,
+14 s cold here) while the main thread sleeps waiting for input.
+
+**Turning it off:** set the environment variable `CATA_NO_BG_LOAD=1` when starting
+the game, e.g. `CATA_NO_BG_LOAD=1 ./cataclysm-tiles` (macOS app:
+`open --env CATA_NO_BG_LOAD=1 -a Cataclysm` (macOS 13+), or `export CATA_NO_BG_LOAD=1` in the launcher
+script). The data is then loaded after you pick the world, exactly as before.
+`debug.log` says "Background data load used" or "... not used: <reason>" for each load.
+
+Measured (curses game, DDA + Magiclysm + MoM + Xedra, small save; *Enter to in
+game* is from pressing Enter on the Load tab until the game screen):
+
+| time on the menu before Enter | in order | background |
+|---|---|---|
+| 10 s (warm load cache) | 7.4 s | 0.8 s |
+| 3 s (warm) | 7.4 s | 4.3 s |
+| 0 s (warm) | 7.4 s | 7.3 s |
+| 20 s (no load cache) | 15.3 s | 0.8 s |
+| 5 s (no load cache) | 15.2 s | 10.0 s |
+
+Equivalence check (reproducible): `tools/perf/bg-load-equivalence.sh <binary>
+<userdir>` loads a save in order and in the background with the same `--seed`
+and compares a digest of the loaded item types, recipes, requirements, monsters,
+terrain and furniture, the random engines after the data and after the save, the
+avatar, and the full sequence of random draws. Identical with the load cache
+(496 draws) and without it (verification on the worker, 2,073,910 draws).
+
 ## `--noverify`: what it skips, and is it safe?
 
 `--noverify` (or Options → Debug → *Skip verification step during loading*)

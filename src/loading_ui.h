@@ -12,6 +12,12 @@ void done();
 // device reset/loss invalidates or replaces it, so the texture is destroyed
 // against a valid renderer. No-op when no loading session is active.
 void release_gpu_resources();
+/**
+ * A background data load (background_load.h) ended.  If its result is @p used, the
+ * next loading screen reuses the screen it chose, as a foreground load's screen would
+ * still be open.
+ */
+void background_load_finished( bool used );
 } // namespace loading_ui
 
 #endif // CATA_SRC_LOADING_UI_H
