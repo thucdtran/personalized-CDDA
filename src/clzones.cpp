@@ -95,6 +95,7 @@ struct change_switch {
 };
 change_switch change_switches[static_cast<int>( zone_perf::change::num_changes ) + 1] = {
     { "REQ_INVENTORY", false },
+    { "CONSTRUCT_INVENTORY", false },
     { nullptr, false },
 };
 } // namespace

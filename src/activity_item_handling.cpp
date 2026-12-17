@@ -1938,6 +1938,12 @@ bool already_done( construction const &build, tripoint_bub_ms const &loc )
 
 } // namespace
 
+namespace multi_activity_actor
+{
+static bool cannot_build_with_reachable( Character &you, const tripoint_bub_ms &inv_from_loc,
+        const construction &build );
+} // namespace multi_activity_actor
+
 static activity_reason_info find_base_construction(
     Character &you,
     const tripoint_bub_ms &inv_from_loc,
@@ -1986,6 +1992,9 @@ static activity_reason_info find_base_construction(
     }
     if( !cc ) {
         return activity_reason_info::build( do_activity_reason::BLOCKING_TILE, false, idx );
+    }
+    if( multi_activity_actor::cannot_build_with_reachable( you, inv_from_loc, build ) ) {
+        return activity_reason_info::build( do_activity_reason::NO_COMPONENTS, false, build.id );
     }
     const temp_crafting_inventory &inv = you.crafting_inventory( inv_from_loc, PICKUP_RANGE );
     if( !player_can_build( you, inv, build, true ) ) {
@@ -2263,6 +2272,32 @@ void fill_requirement_inventory( temp_crafting_inventory &temp_inv,
             } );
         }
     } );
+}
+
+// Inside a scan of work sites (requirement_scan_scope) the worker's cached crafting
+// inventory was dropped just before the site check, so building it can be put
+// off: if the reachable items that can count for the construction (see
+// relevance_of) cannot build it, neither can all of them, and the requirement is
+// left marked the same. Then the site check answers without the full inventory;
+// the cache stays dropped, as it was, and the next reader builds it from the same
+// unchanged map. Only a site that can be built goes on to build the full one.
+static bool cannot_build_with_reachable( Character &you, const tripoint_bub_ms &inv_from_loc,
+        const construction &build )
+{
+    if( requirement_scan_depth == 0 ||
+        zone_perf::old_path( zone_perf::change::construction_inventory ) ) {
+        return false;
+    }
+    requirement_relevance rel = relevance_of( build.requirements.obj() );
+    if( !rel.filterable ) {
+        return false;
+    }
+    temp_crafting_inventory relevant;
+    you.form_crafting_inventory( relevant, &get_map(), inv_from_loc, PICKUP_RANGE, true,
+    [&rel]( const item & it ) {
+        return item_matters( it, rel );
+    } );
+    return !player_can_build( you, relevant, build, true );
 }
 
 bool are_requirements_nearby(

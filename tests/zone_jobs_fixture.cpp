@@ -101,9 +101,10 @@ scene build( job kind, int items, int sites, bool use_npc )
     s.kind = kind;
     s.pile = lay.unsorted_tiles;
     const tripoint_bub_ms stock = s.pile.front();
-    // work tiles: a row south of the pile, 2 apart
+    // work tiles: a row 3 south of the pile, 2 apart: those in the middle are within
+    // reach (PICKUP_RANGE) of the pile
     for( int i = 0; i < sites; ++i ) {
-        s.sites.emplace_back( 30 + 2 * ( i % 35 ), 84 + 3 * ( i / 35 ), 0 );
+        s.sites.emplace_back( 30 + 2 * ( i % 35 ), 79 + 3 * ( i / 35 ), 0 );
     }
     switch( kind ) {
         case job::construct_missing:

@@ -20,6 +20,9 @@ enum class change : int {
     // requirement only the stockpile items that can count for it, each tile
     // sorted out once per scan
     requirement_inventory,
+    // CONSTRUCT_INVENTORY: a construction site that cannot be built with what is in
+    // reach is found out with only the reachable items that can count for it
+    construction_inventory,
     num_changes
 };
 bool old_path( change c );

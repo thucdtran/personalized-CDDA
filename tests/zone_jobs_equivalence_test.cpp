@@ -6,9 +6,11 @@
 #include <climits>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "activity_actor_definitions.h"
 #include "activity_item_handling.h"
 #include "avatar.h"
 #include "calendar.h"
@@ -16,6 +18,7 @@
 #include "character.h"
 #include "construction.h"
 #include "do_turn.h"
+#include "enum_conversions.h"
 #include "item.h"
 #include "item_location.h"
 #include "item_pocket.h"
@@ -315,6 +318,52 @@ TEST_CASE( "zone_job_requirement_check_matches_legacy", "[zones][activities]" )
             return a[0] == '0';
         } ) > 50 );
         check_same( answers[1], answers[0], "answers and availability marks" );
+    }
+}
+
+// what a construction site check answers, and the marks it leaves
+static std::vector<std::string> construction_site_answers( zone_jobs_fixture::scene &s,
+        Character &who )
+{
+    std::vector<std::string> out;
+    const requirement_data &wall = construction_constr_wall_wood->requirements.obj();
+    for( const tripoint_bub_ms &site : s.sites ) {
+        for( const bool in_scan : { true, false } ) {
+            std::optional<zone_perf::requirement_scan_scope> scan;
+            if( in_scan ) {
+                scan.emplace();
+            }
+            who.invalidate_crafting_inventory();
+            const activity_reason_info info =
+                multi_build_construction_activity_actor().multi_activity_can_do( who, site );
+            out.push_back( string_format( "%d,%d scan %d: %s can %d con %s | %s %s", site.x(), site.y(),
+                                          in_scan ? 1 : 0, io::enum_to_string( info.reason ), info.can_do ? 1 : 0,
+                                          info.con_idx ? info.con_idx->id().str() : "-", flags_of( wall.get_components() ),
+                                          flags_of( wall.get_qualities() ) ) );
+        }
+    }
+    return out;
+}
+
+TEST_CASE( "zone_job_construction_check_matches_legacy", "[zones][activities][construction]" )
+{
+    for( const job kind : { job::construct_missing, job::construct_fetch } ) {
+        for( const bool use_npc : { false, true } ) {
+            CAPTURE( zone_jobs_fixture::job_name( kind ), use_npc );
+            calendar::turn = calendar::turn_zero;
+            rng_set_engine_seed( 77 );
+            // sites within reach of the pile, and the pile's own tiles
+            zone_jobs_fixture::scene s = zone_jobs_fixture::build( kind, 2000, 30, use_npc );
+            stock_extras( s );
+            Character &who = zone_jobs_fixture::worker( s );
+            std::vector<std::string> answers[2];
+            for( const bool old : { true, false } ) {
+                const switches_guard guard( old );
+                answers[old ? 0 : 1] = construction_site_answers( s, who );
+            }
+            CHECK( answers[0].size() == 60 );
+            check_same( answers[1], answers[0], "site checks" );
+        }
     }
 }
 

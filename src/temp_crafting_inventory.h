@@ -110,7 +110,13 @@ class temp_crafting_inventory : public visitable
         void form_from_map( map *here, const tripoint_bub_ms &origin, int range,
                             const Character *pl = nullptr,
                             bool clear_path = true );
-        void form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const Character *pl );
+        // keep_item, when given, decides which loose map items (not furniture, fire,
+        // water, vehicle or keg contributions) are taken
+        void form_from_map( map *here, const tripoint_bub_ms &origin, int range,
+                            const Character *pl, bool clear_path,
+                            const std::function<bool( const item & )> *keep_item );
+        void form_from_map( map &m, std::vector<tripoint_bub_ms> pts, const Character *pl,
+                            const std::function<bool( const item & )> *keep_item = nullptr );
         // does not delete items that do not belong to the inventory
         std::list<item> remove_items_with( const std::function<bool( const item & )> &filter,
                                            int count = INT_MAX ) override;
