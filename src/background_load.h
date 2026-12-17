@@ -1,0 +1,73 @@
+#pragma once
+#ifndef CATA_SRC_BACKGROUND_LOAD_H
+#define CATA_SRC_BACKGROUND_LOAD_H
+
+#include <iosfwd>
+#include <string>
+
+struct WORLD;
+
+/**
+ * Loading the game data for the last-played world on a worker thread while the main
+ * menu waits for input.  When the player loads that world (and nothing the load
+ * depends on changed), game::setup() uses the prepared data instead of loading again.
+ *
+ * Exactness: the worker runs the same code as game::setup() would, from the same RNG
+ * state (the menu draws no random numbers; any draw on the main thread while the
+ * worker's result is pending discards it).  Anything not safe off the main thread is
+ * kept off it: no UI or input pumping (loading screens are skipped; any other UI call
+ * discards the result), debug messages and log lines are held and replayed on the main
+ * thread when the result is used, and the tileset is loaded on the main thread then.
+ * The main menu waits for the worker before acting on any input other than moving
+ * the cursor, so nothing else reads the data while it is being built.  If the result
+ * is not used, game::setup() loads normally (which first unloads it).
+ *
+ * One extra thread, alive only while the main menu is open.
+ * Off with CATA_NO_BG_LOAD=1, for --record/--replay, and in tests.
+ */
+namespace background_load
+{
+
+/** True on the background loading thread. */
+bool on_worker();
+
+/** Main menu: start loading the last-played world's data, if possible. */
+void start_for_last_world();
+/** Main menu: wait for the worker to finish (no-op if none). */
+void wait();
+/** Whether a worker has been started and not yet waited for. */
+bool running();
+
+/**
+ * game::setup(): if data was prepared for @p world and is still valid, finish it on
+ * this thread (held messages, tileset) and return true; the caller then skips loading.
+ * Otherwise discard it and return false.
+ */
+bool take_prepared( const WORLD *world );
+
+// Used by debug.cpp, ui_manager, popups and rng while on the worker.
+/** Hold a debugmsg for replay on the main thread. */
+void hold_debugmsg( const char *filename, const char *line, const char *funcname,
+                    const std::string &text );
+/** Stream that collects the worker's debug.log lines. */
+std::ostream &held_log();
+/** Something the worker must not do was attempted: its result will not be used. */
+void mark_unusable( const char *why );
+/** A random number was drawn on the main thread. */
+void note_main_thread_rng_draw();
+/** Whether rng should report main-thread draws (a result is pending). */
+bool watching_rng();
+/** Tileset loading was skipped on the worker; do it when the result is taken. */
+void defer_tileset_load();
+
+/**
+ * If CATA_LOAD_DIGEST names a file, append a digest of the loaded game data, the
+ * random number engines and (once a save is loaded) the avatar, labelled @p stage.
+ * Comparing the file from a serial and a background load with the same --seed shows
+ * whether they are the same (tools/perf/bg-load-equivalence.sh).
+ */
+void write_load_digest( const std::string &stage );
+
+} // namespace background_load
+
+#endif // CATA_SRC_BACKGROUND_LOAD_H

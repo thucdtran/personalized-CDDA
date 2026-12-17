@@ -48,6 +48,7 @@
 #include "auto_note.h"
 #include "auto_pickup.h"
 #include "avatar.h"
+#include "background_load.h"
 #include "avatar_action.h"
 #include "basecamp.h"
 #include "bionics.h"
@@ -687,23 +688,29 @@ void game::reenter_fullscreen()
 void game::setup()
 {
     new_game = true;
-    {
-        static_popup popup;
-        popup.message( "%s", _( "Please wait while the world data loads…\nLoading core data" ) );
-        ui_manager::redraw();
-        refresh_display();
+    // The data may already have been loaded in the background at the main menu.
+    if( background_load::take_prepared( world_generator->active_world ) ) {
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+    } else {
+        {
+            static_popup popup;
+            popup.message( "%s", _( "Please wait while the world data loads…\nLoading core data" ) );
+            ui_manager::redraw();
+            refresh_display();
 
-        load_core_data();
+            load_core_data();
+        }
+
+        // invalidate calendar caches in case we were previously playing
+        // a different world
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        // must be called before load_world_modfiles() #81904
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+
+        world_generator->get_mod_manager().check_mods_list( world_generator->active_world );
+        load_world_modfiles();
     }
-
-    // invalidate calendar caches in case we were previously playing
-    // a different world
-    calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
-    // must be called before load_world_modfiles() #81904
-    calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
-
-    world_generator->get_mod_manager().check_mods_list( world_generator->active_world );
-    load_world_modfiles();
     // Panel manager needs JSON data to be loaded before init
     panel_manager::get_manager().init();
 
