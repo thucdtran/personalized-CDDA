@@ -5342,8 +5342,10 @@ void submap::store( JsonOut &jsout ) const
 void submap::load( const JsonValue &jv, const std::string &member_name, int version )
 {
     ensure_nonuniform();
-    // items may be written below (directly, not through get_items())
+    // items and terrain may be written below (directly, not through
+    // get_items() / set_ter())
     renew_item_stamps();
+    renew_ter_stamp();
     bool rubpow_update = version < 22;
     if( member_name == "turn_last_touched" ) {
         last_touched = time_point( jv.get_int() );

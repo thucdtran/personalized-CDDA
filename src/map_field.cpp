@@ -3,6 +3,7 @@
 #include <bitset>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -37,6 +38,7 @@
 #include "fire_burn.h"
 #include "fire.h"
 #include "fire_fuel.h"
+#include "field_batch.h"
 #include "fungal_effects.h"
 #include "game.h"
 #include "item.h"
@@ -196,6 +198,12 @@ void map::process_fields()
     field_perf_probe *const timing_probe = active_field_probe && active_field_probe->timing ?
                                            active_field_probe : nullptr;
     const int64_t probe_t0 = timing_probe ? probe_now_ns() : 0;
+    // batched on_field_modified() (field_batch.h); not re-entrant
+    field_modified_batch &batch = get_field_modified_batch();
+    const bool batching = flat_fields_enabled() && batch.active == nullptr;
+    if( batching ) {
+        batch.active = this;
+    }
     for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; z++ ) {
         auto &field_cache = get_cache( z ).field_cache;
         for( int x = 0; x < my_MAPSIZE; x++ ) {
@@ -211,6 +219,19 @@ void map::process_fields()
                         field_cache[ x + y * MAPSIZE ] = false;
                     }
                 }
+            }
+        }
+    }
+    if( batching ) {
+        batch.active = nullptr;
+        for( const std::pair<int, int> &t : batch.touched ) {
+            batch.done[t.first][t.second] = 0;
+        }
+        batch.touched.clear();
+        for( int zi = 0; zi < OVERMAP_LAYERS; ++zi ) {
+            if( batch.level_touched[zi] ) {
+                batch.level_touched[zi] = false;
+                get_cache( zi - OVERMAP_DEPTH ).field_revision = next_cache_generation();
             }
         }
     }
@@ -287,8 +308,61 @@ std::array<std::pair<tripoint_bub_ms, maptile>, 8> map::get_neighbors( const tri
     };
 }
 
+// Set by the flat gas kernel while spread_gas_fast() runs for an entry (see
+// map::gas_can_spread_to()); cleared when it returns.
+namespace
+{
+struct spreading_gas_t {
+    const field_entry *entry = nullptr;
+    int type = -1;
+    int intensity = 0;
+} spreading_gas;
+} // namespace
+
+namespace flat_fields_check
+{
+// Tests (and CATA_FLAT_FIELDS_VERIFY=1): every terrain fact used is compared
+// with a fresh computation; a difference is a debugmsg.
+bool verify = std::getenv( "CATA_FLAT_FIELDS_VERIFY" ) != nullptr;
+uint64_t mismatches = 0;
+} // namespace flat_fields_check
+
 bool map::gas_can_spread_to( field_entry &cur, const maptile &dst )
 {
+    // Flat fields: the entry straight from the submap's field_block and the
+    // tile's gas passability from the submap's terrain facts. The same
+    // questions as below, answered from flat data.
+    if( const field_block *const blk = dst.wrapped_submap()->get_field_block() ) {
+        const point_sm_ms l = dst.pos();
+        const int tile = l.x() * SEEY + l.y();
+        // the spreading entry's type and intensity: known to the flat gas
+        // kernel (it doesn't change during the neighbour scan), else asked
+        int cur_type;
+        int cur_intensity;
+        if( spreading_gas.entry == &cur ) {
+            cur_type = spreading_gas.type;
+            cur_intensity = spreading_gas.intensity;
+        } else {
+            cur_type = cur.get_field_type().to_i();
+            cur_intensity = cur.get_field_intensity();
+        }
+        const int slot = blk->find_slot( field_type_id( cur_type ) );
+        if( blk->has( slot, tile ) ) {
+            // field_entry::is_field_alive() and intensity, from the arrays
+            const field_plane_data &there = blk->plane( slot );
+            if( there.intensity[tile] > 0 && there.alive[tile] && there.intensity[tile] >= cur_intensity ) {
+                return false;
+            }
+        }
+        const bool passable = dst.wrapped_submap()->gas_passable( l );
+        if( flat_fields_check::verify &&
+            passable != dst.wrapped_submap()->gas_passable_uncached( l ) ) {
+            ++flat_fields_check::mismatches;
+            debugmsg( "gas passability fact out of date at %s", l.to_string() );
+            return !passable;
+        }
+        return passable;
+    }
     const field_entry *tmpfld = dst.get_field().find_field( cur.get_field_type() );
     // Candidates are existing weaker fields or navigable/flagged tiles with no field.
     if( tmpfld == nullptr || tmpfld->get_field_intensity() < cur.get_field_intensity() ) {
@@ -434,50 +508,81 @@ void map::spread_gas( field_entry &cur, const tripoint_bub_ms &p, int percent_sp
 //   with the same rng( 0, size - 1 ) roll random_entry() makes);
 // - scent is neutralised over the 3x3 block with plain loops instead of a
 //   tripoint_range.
+// Handed from the flat gas kernel (process_fields_in_submap) to
+// spread_gas_fast(): the kernel has done everything up to the spread roll.
+namespace
+{
+struct gas_move_request_t {
+    bool pending = false;
+    bool sheltered = false;
+    int windpower = 0;
+} gas_move_request;
+} // namespace
+
 void map::spread_gas_fast( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
                            const time_duration &outdoor_age_speedup, scent_block &sblk, const oter_id &om_ter )
 {
-    const int current_intensity = cur.get_field_intensity();
-    const field_type_id ft_id = cur.get_field_type();
+    int current_intensity;
+    bool sheltered;
+    int windpower;
+    const int winddirection = get_weather().winddirection;
+    if( gas_move_request.pending ) {
+        gas_move_request.pending = false;
+        current_intensity = cur.get_field_intensity();
+        sheltered = gas_move_request.sheltered;
+        windpower = gas_move_request.windpower;
+    } else {
+        current_intensity = cur.get_field_intensity();
+        const field_type_id ft_id = cur.get_field_type();
 
-    const int scent_neutralize = ft_id->get_intensity_level( current_intensity -
-                                 1 ).scent_neutralization;
+        const int scent_neutralize = ft_id->get_intensity_level( current_intensity -
+                                     1 ).scent_neutralization;
 
-    if( scent_neutralize > 0 ) {
-        // modify scents by neutralization value (minus); the same points in
-        // the same order as points_in_radius( p, 1 ), without its generator
-        const int max_xy = SEEX * my_MAPSIZE - 1;
-        const int x0 = std::max( 0, p.x() - 1 );
-        const int x1 = std::min( max_xy, p.x() + 1 );
-        const int y0 = std::max( 0, p.y() - 1 );
-        const int y1 = std::min( max_xy, p.y() + 1 );
-        for( int y = y0; y <= y1; ++y ) {
-            for( int x = x0; x <= x1; ++x ) {
-                sblk.apply_gas( tripoint_bub_ms( x, y, p.z() ), scent_neutralize );
+        if( scent_neutralize > 0 ) {
+            // modify scents by neutralization value (minus); the same points in
+            // the same order as points_in_radius( p, 1 ), without its generator
+            const int max_xy = SEEX * my_MAPSIZE - 1;
+            const int x0 = std::max( 0, p.x() - 1 );
+            const int x1 = std::min( max_xy, p.x() + 1 );
+            const int y0 = std::max( 0, p.y() - 1 );
+            const int y1 = std::min( max_xy, p.y() + 1 );
+            for( int y = y0; y <= y1; ++y ) {
+                for( int x = x0; x <= x1; ++x ) {
+                    sblk.apply_gas( tripoint_bub_ms( x, y, p.z() ), scent_neutralize );
+                }
             }
         }
-    }
 
-    // Dissipate faster outdoors.
-    if( is_outside( p ) ) {
-        const time_duration current_age = cur.get_field_age();
-        cur.set_field_age( current_age + outdoor_age_speedup );
-    }
+        // Dissipate faster outdoors.
+        const bool outside = is_outside( p );
+        if( outside ) {
+            const time_duration current_age = cur.get_field_age();
+            cur.set_field_age( current_age + outdoor_age_speedup );
+        }
 
-    if( current_intensity <= 1 ) {
-        return;
-    }
+        if( current_intensity <= 1 ) {
+            return;
+        }
 
-    const bool sheltered = g->is_sheltered( p );
-    weather_manager &weather = get_weather();
-    const int winddirection = weather.winddirection;
-    const int windpower = get_local_windpower( weather.windspeed, om_ter, get_abs( p ),
-                          winddirection,
-                          sheltered );
+        // game::is_sheltered( p ) is !is_outside( p ) || p.z() < 0 || inside a
+        // vehicle; the vehicle lookup (no side effects) only when it decides
+        if( flat_fields_enabled() ) {
+            sheltered = !outside || p.z() < 0;
+            if( !sheltered ) {
+                const optional_vpart_position vp = veh_at( p );
+                sheltered = vp && vp->is_inside();
+            }
+        } else {
+            sheltered = g->is_sheltered( p );
+        }
+        weather_manager &weather = get_weather();
+        windpower = get_local_windpower( weather.windspeed, om_ter, get_abs( p ), winddirection,
+                                         sheltered );
 
-    // Bail out if we don't meet the spread chance.
-    if( rng( 1, 100 - windpower ) > percent_spread ) {
-        return;
+        // Bail out if we don't meet the spread chance.
+        if( rng( 1, 100 - windpower ) > percent_spread ) {
+            return;
+        }
     }
 
     // First check if we can fall
@@ -632,7 +737,29 @@ void map::create_hot_air( const tripoint_bub_ms &p, int intensity )
         }
         current_submap->ensure_nonuniform();
         invalidate_max_populated_zlev( dst.z() );
-        if( current_submap->get_field( l ).add_field( hot_air, 1, 0_turns, effect_source() ) ) {
+        // Flat fields: field::add_field( hot_air, 1, 0_turns, no source ) on an
+        // entry that exists, done on the slot's arrays without touching the
+        // field object (field.cpp has the same steps); anything else (a new
+        // entry, a causer to drop) through field::add_field()
+        field_block *const hblk = flat_fields_enabled() ? current_submap->get_field_block() : nullptr;
+        const int htile = l.x() * SEEY + l.y();
+        const int hslot = hblk ? hblk->find_slot( hot_air ) : -1;
+        bool added = false;
+        if( hblk != nullptr && hblk->has( hslot, htile ) && !hblk->plane( hslot ).has_causer[htile] ) {
+            field_plane_data &d = hblk->plane( hslot );
+            int prev_intensity = d.intensity[htile];
+            if( !( d.intensity[htile] > 0 && d.alive[htile] ) ) {
+                d.decay[htile] = 0;
+                d.age[htile] = 0;
+                prev_intensity = 0;
+            }
+            const int v = prev_intensity + 1;
+            d.alive[htile] = v > 0;
+            d.intensity[htile] = std::max( std::min( v, fd_type.get_max_intensity() ), 1 );
+        } else {
+            added = current_submap->get_field( l ).add_field( hot_air, 1, 0_turns, effect_source() );
+        }
+        if( added ) {
             if( !current_submap->field_count++ ) {
                 get_cache( dst.z() ).field_cache.set(
                     static_cast<size_t>( dst.x() / SEEX ) + ( ( dst.y() / SEEX ) * MAPSIZE ) );
@@ -661,6 +788,42 @@ struct field_proc_data {
     field_type_id cur_fd_type_id;
     field_type const *cur_fd_type;
 };
+
+void field_processor_spread_gas( const tripoint_bub_ms &p, field_entry &cur, field_proc_data &pd );
+
+// Per field type, what the flat gas kernel (process_fields_in_submap) needs.
+namespace
+{
+struct flat_type_info {
+    const field_type *ft = nullptr;
+    // the type's only processor is spread_gas (and it isn't fire)
+    bool pure_gas = false;
+    int outdoor_speedup = 0;
+    int half_life = 0;
+    int max_intensity = 1;
+};
+// filled per process_fields_in_submap() call (field types may be reloaded)
+std::vector<flat_type_info> flat_type_infos;
+
+const flat_type_info &flat_type( int ty )
+{
+    if( static_cast<int>( flat_type_infos.size() ) <= ty ) {
+        flat_type_infos.resize( ty + 1 );
+    }
+    flat_type_info &ti = flat_type_infos[ty];
+    if( ti.ft == nullptr ) {
+        const field_type &ft = field_type_id( ty ).obj();
+        ti.ft = &ft;
+        const std::vector<FieldProcessorPtr> &procs = ft.get_processors();
+        ti.pure_gas = procs.size() == 1 && procs[0] == &field_processor_spread_gas &&
+                      ft.id != fd_fire;
+        ti.outdoor_speedup = to_turns<int>( ft.outdoor_age_speedup );
+        ti.half_life = to_turns<int>( ft.half_life );
+        ti.max_intensity = ft.get_max_intensity();
+    }
+    return ti;
+}
+} // namespace
 
 /*
 Function: process_fields_in_submap
@@ -700,16 +863,33 @@ void map::process_fields_in_submap( submap *const current_submap,
         probe->tiles_scanned += SEEX * SEEY;
     }
 
+    // Flat fields: tiles without entries are skipped by their mask word,
+    // without touching their field objects
+    // (In a field_block a tile's mask word is non-zero exactly when its field
+    // has a displayed type: field::add_field() sets one with every new entry,
+    // remove_field() and clear() recompute it from what is left. So the mask
+    // answers the displayed_field_type() test below.)
+    field_block *const blk = current_submap->get_field_block();
+    flat_type_infos.clear();
+    const bool gas_kernel = blk != nullptr && field_fast_paths_enabled() && whatif_probe == nullptr &&
+                            probe == nullptr;
+    const int now_turn = to_turn<int>( calendar::turn );
+    const auto &outside_cache = get_cache( submap.z() ).outside_cache;
     // Loop through all tiles in this submap indicated by current_submap
     for( locx = 0; locx < SEEX; locx++ ) {
         for( locy = 0; locy < SEEY; locy++ ) {
+            const int tile = locx * SEEY + locy;
+            if( blk != nullptr && blk->mask[tile] == 0 ) {
+                continue;
+            }
             // Get a reference to the field variable from the submap;
             // contains all the pointers to the real field effects.
-            field &curfield = current_submap->get_field( { static_cast<int>( locx ), static_cast<int>( locy ) } );
+            // (Flat fields: only needed to remove an entry.)
+            const point_sm_ms loc( static_cast<int>( locx ), static_cast<int>( locy ) );
 
             // when displayed_field_type == fd_null it means that `curfield` has no fields inside
             // avoids instantiating (relatively) expensive map iterator
-            if( !curfield.displayed_field_type() ) {
+            if( blk == nullptr && !current_submap->get_field( loc ).displayed_field_type() ) {
                 continue;
             }
 
@@ -719,9 +899,95 @@ void map::process_fields_in_submap( submap *const current_submap,
                 probe->tiles_with_fields++;
             }
 
-            for( auto it = curfield.begin(); it != curfield.end(); ) {
+            const field::iterator end_it = blk ? field::iterator( blk, tile, -1 ) :
+                                           current_submap->get_field( loc ).end();
+            for( field::iterator it = blk ? field::iterator( blk, tile, blk->first_type( tile ) ) :
+                                      current_submap->get_field( loc ).begin(); it != end_it; ) {
                 // Iterating through all field effects in the submap's field.
                 field_entry &cur = it->second;
+                if( gas_kernel ) {
+                    // Flat gas kernel: an entry of a type whose only
+                    // processor is spread_gas, done on the slot's arrays
+                    // (field_plane_data) without touching the entry. The
+                    // same steps, values and rolls as the code below with
+                    // spread_gas_fast() and field_entry::do_decay(): only
+                    // an entry that passes its spread roll goes on to
+                    // spread_gas_fast() (gas_move_request), with the entry.
+                    const int ty = it.block_type();
+                    const flat_type_info &ti = flat_type( ty );
+                    field_plane_data &d = blk->plane( blk->find_slot( field_type_id( ty ) ) );
+                    const int cur_intensity = d.intensity[tile];
+                    const bool alive = cur_intensity > 0 && d.alive[tile];
+                    if( ti.pure_gas && alive && d.age[tile] != 0 ) {
+                        const field_type &ft = *ti.ft;
+                        pd.cur_fd_type_id = field_type_id( ty );
+                        pd.cur_fd_type = &ft;
+                        const int prev = cur_intensity;
+                        // spread_gas_fast(), up to the spread roll
+                        const int scent_neutralize = ft.get_intensity_level( cur_intensity - 1 ).scent_neutralization;
+                        if( scent_neutralize > 0 ) {
+                            const int max_xy = SEEX * my_MAPSIZE - 1;
+                            const int x0 = std::max( 0, p.x() - 1 );
+                            const int x1 = std::min( max_xy, p.x() + 1 );
+                            const int y0 = std::max( 0, p.y() - 1 );
+                            const int y1 = std::min( max_xy, p.y() + 1 );
+                            for( int y = y0; y <= y1; ++y ) {
+                                for( int x = x0; x <= x1; ++x ) {
+                                    sblk.apply_gas( tripoint_bub_ms( x, y, p.z() ), scent_neutralize );
+                                }
+                            }
+                        }
+                        const bool outside = outside_cache[p.x()][p.y()];
+                        if( outside ) {
+                            // set_field_age( age + speedup ): resets the decay time
+                            d.age[tile] += ti.outdoor_speedup;
+                            d.decay[tile] = 0;
+                        }
+                        if( cur_intensity > 1 ) {
+                            bool sheltered = !outside || p.z() < 0;
+                            if( !sheltered ) {
+                                const optional_vpart_position vp = veh_at( p );
+                                sheltered = vp && vp->is_inside();
+                            }
+                            const weather_manager &weather = get_weather();
+                            const int windpower = get_local_windpower( weather.windspeed, om_ter, get_abs( p ),
+                                                  weather.winddirection, sheltered );
+                            if( rng( 1, 100 - windpower ) <= ft.percent_spread ) {
+                                gas_move_request.pending = true;
+                                gas_move_request.sheltered = sheltered;
+                                gas_move_request.windpower = windpower;
+                                // the entry's intensity can't change before
+                                // the neighbour scan ends (only spreading
+                                // changes it, after the scan)
+                                spreading_gas.entry = &cur;
+                                spreading_gas.type = ty;
+                                spreading_gas.intensity = cur_intensity;
+                                spread_gas_fast( cur, p, ft.percent_spread, ft.outdoor_age_speedup, sblk, om_ter );
+                                spreading_gas.entry = nullptr;
+                            }
+                        }
+                        // field_entry::do_decay() for a type that isn't fire
+                        const int age = d.age[tile] + 1;
+                        d.age[tile] = age;
+                        if( ti.half_life > 0 && age > 0 ) {
+                            if( d.decay[tile] == 0 ) {
+                                cur.initialize_decay();
+                            }
+                            if( d.decay[tile] <= now_turn ) {
+                                d.age[tile] = 0;
+                                d.decay[tile] = 0;
+                                const int v = d.intensity[tile] - 1;
+                                d.alive[tile] = v > 0;
+                                d.intensity[tile] = std::max( std::min( v, ti.max_intensity ), 1 );
+                            }
+                        }
+                        if( !( d.intensity[tile] > 0 && d.alive[tile] ) || d.intensity[tile] != prev ) {
+                            on_field_modified( p, ft );
+                        }
+                        ++it;
+                        continue;
+                    }
+                }
                 const int prev_intensity = cur.is_field_alive() ? cur.get_field_intensity() : 0;
 
                 pd.cur_fd_type_id = cur.get_field_type();
@@ -734,7 +1000,7 @@ void map::process_fields_in_submap( submap *const current_submap,
                     }
                     on_field_modified( p, *pd.cur_fd_type );
                     --current_submap->field_count;
-                    curfield.remove_field( it++ );
+                    current_submap->get_field( loc ).remove_field( it++ );
                     continue;
                 }
 
@@ -1631,7 +1897,9 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
                 maximum_intensity = 3;
             } else {
                 for( auto &neigh : neighs ) {
-                    if( neigh.second.get_field().find_field( fd_fire ) ) {
+                    // (maptile::find_field(): the same answer, from the
+                    // block's arrays when the submap has one)
+                    if( neigh.second.find_field( fd_fire ) ) {
                         adjacent_fires++;
                     }
                 }
