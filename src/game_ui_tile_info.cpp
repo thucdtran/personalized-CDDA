@@ -40,6 +40,7 @@
 #include "npc.h"
 #include "omdata.h"
 #include "output.h"
+#include "tile_food_summary.h"
 #include "overmapbuffer.h"
 #include "pimpl.h"
 #include "point.h"
@@ -470,6 +471,13 @@ void game::print_items_info( const tripoint_bub_ms &lp, const catacurses::window
                    _( "There's something there, but you can't see what it is." ) );
         return;
     } else {
+        if( tile_food_summary::shown() && line < last_line ) {
+            const tile_food_summary::totals food = tile_food_summary::sum_at( u, here, lp );
+            if( food.count > 0 ) {
+                trim_and_print( w_look, point( column, ++line ), getmaxx( w_look ) - column - 1, c_dark_gray,
+                                _( "Food: %d kcal · %d quench" ), food.kcal, food.quench );
+            }
+        }
         std::map<std::string, std::pair<int, nc_color>> item_names;
         // This should probably use a map_entity_stack!
         for( const item &it : here.i_at( lp ) ) {

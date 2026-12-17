@@ -205,6 +205,7 @@
 #include "talker.h"
 #include "temp_crafting_inventory.h"
 #include "text_snippets.h"
+#include "tile_food_summary.h"
 #include "tileray.h"
 #include "timed_event.h"
 #include "translation.h"
@@ -6155,6 +6156,7 @@ look_around_result game::look_around(
         ctxt.register_action( "LEVEL_DOWN" );
     }
     ctxt.register_action( "TOGGLE_FAST_SCROLL" );
+    ctxt.register_action( "TOGGLE_FOOD_TOTALS" );
     if( !has_first_point && !select_zone && !peeking && !is_moving_zone ) {
         ctxt.register_action( "map" );
     }
@@ -6218,6 +6220,12 @@ look_around_result game::look_around(
                                                     ctxt.get_desc( "EXTENDED_DESCRIPTION" ),
                                                     ctxt.get_action_name( "EXTENDED_DESCRIPTION" ) );
             mvwprintz( w_info, point( 1, getmaxy( w_info ) - 3 ), c_light_green, extended_description_text );
+
+            std::string food_totals_text = string_format( _( "%s - %s" ),
+                                           ctxt.get_desc( "TOGGLE_FOOD_TOTALS" ),
+                                           ctxt.get_action_name( "TOGGLE_FOOD_TOTALS" ) );
+            right_print( w_info, getmaxy( w_info ) - 3, 1,
+                         tile_food_summary::shown() ? c_light_green : c_green, food_totals_text );
 
             std::string fast_scroll_text = string_format( _( "%s - %s" ),
                                            ctxt.get_desc( "TOGGLE_FAST_SCROLL" ),
@@ -6321,6 +6329,8 @@ look_around_result game::look_around(
             list_surroundings();
         } else if( action == "TOGGLE_FAST_SCROLL" ) {
             fast_scroll = !fast_scroll;
+        } else if( action == "TOGGLE_FOOD_TOTALS" ) {
+            tile_food_summary::toggle_shown();
         } else if( action == "map" ) {
             uistate.open_menu = [center, &here]() {
                 ui::omap::look_around_map( here.get_abs( center ) );
