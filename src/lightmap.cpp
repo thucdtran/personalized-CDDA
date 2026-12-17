@@ -164,11 +164,16 @@ void map::add_light_from_items( const tripoint_bub_ms &p, const item_stack &item
 
 // CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
 // view for a recast (tools/perf/FOV.md)
+bool perf_fov_trace = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
+
 static bool fov_trace()
 {
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
+    return perf_fov_trace;
 }
+
+// flat fields (field.h): the transparency build reads entries from the block's
+// arrays (own kill switch for A/B: CATA_NO_FLAT_TRANSPARENCY=1)
+bool flat_transparency_enabled = std::getenv( "CATA_NO_FLAT_TRANSPARENCY" ) == nullptr;
 
 // CATA_PERF_FOV_TILE=x,y,z also prints what is on that tile at each build
 static bool fov_trace_what( const point_bub_ms &p, const int zlev )
@@ -287,9 +292,8 @@ bool map::build_transparency_cache( const int zlev )
                 continue;
             }
             // flat fields (field.h): read entries from the block's arrays
-            // (own kill switch for A/B: CATA_NO_FLAT_TRANSPARENCY=1)
-            static const bool flat_transparency = std::getenv( "CATA_NO_FLAT_TRANSPARENCY" ) == nullptr;
-            const field_block *const fblk = flat_transparency ? cur_submap->get_field_block() : nullptr;
+            const field_block *const fblk = flat_transparency_enabled ? cur_submap->get_field_block() :
+                                            nullptr;
             std::array<const field_type *, field_block::max_slots> slot_types{};
             for( int sx = 0; sx < SEEX; ++sx ) {
                 for( int sy = 0; sy < SEEY; ++sy ) {

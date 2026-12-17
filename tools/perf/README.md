@@ -13,6 +13,7 @@ Flat (struct-of-arrays) fields and fire fuel summaries, measured prototype, and 
 E-devices holding many files (photos, e-books): causes, exact fixes, kill switches `CATA_NO_EFILE_FASTPATH=1`, `CATA_NO_AGGREGATE_FASTPATH=1`, measurements: [EFILES.md](EFILES.md).
 Long crafts and waiting with UPS items on, heavy crafts with lifting help (upstream #47264, #63586): causes, the food nutrient memo (`CATA_NO_NUTRIENT_MEMO=1`), A/B: [ACTIVITIES_UPS.md](ACTIVITIES_UPS.md).
 The overmap zoomed out (ASCII overmap tileset, #88328): memory, frame time, the tileset-only tile graphic cache (kill switch `CATA_NO_OM_TILE_CACHE=1`, verify `CATA_OM_TILE_CACHE_VERIFY=1`) and options that would change the view: [OVERMAP_UI.md](OVERMAP_UI.md).
+Every kill switch, knob and perf check, its default and whether it can change in a running game (Debug menu → Info → Performance switches): [SWITCHES.md](SWITCHES.md).
 Light and sight on several cores, SIMD, GPU: what is exact, two parallel prototypes (`CATA_LIGHT_THREADS`), measurements: [LIGHTING_PARALLEL.md](LIGHTING_PARALLEL.md).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or

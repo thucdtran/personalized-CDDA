@@ -584,11 +584,12 @@ static std::map<tripoint_bub_ms, int> display_npc_attack_potential()
 }
 
 // CATA_DISABLE_TINT_OVERLAY turns only the colored-light tint overlay off;
-// memory comparison can hold everything else in the draw equal. Read once.
+// memory comparison can hold everything else in the draw equal.
+bool tint_overlay_off = std::getenv( "CATA_DISABLE_TINT_OVERLAY" ) != nullptr;
+
 static bool tint_overlay_disabled()
 {
-    static const bool disabled = std::getenv( "CATA_DISABLE_TINT_OVERLAY" ) != nullptr;
-    return disabled;
+    return tint_overlay_off;
 }
 
 void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int width, int height,

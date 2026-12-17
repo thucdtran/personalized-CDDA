@@ -3809,6 +3809,9 @@ void item::mark_chapter_as_read( Character &u )
     u.book_chapters[typeId()] = std::max( 0, get_remaining_chapters( u ) - 1 );
 }
 
+// CATA_NO_SAVED_RECIPES_FASTPATH=1: get_saved_recipes() parses an absent variable anyway
+bool saved_recipes_fastpath = std::getenv( "CATA_NO_SAVED_RECIPES_FASTPATH" ) == nullptr;
+
 std::set<recipe_id> item::get_saved_recipes() const
 {
     if( is_broken_on_active() ) {
@@ -3823,8 +3826,7 @@ std::set<recipe_id> item::get_saved_recipes() const
     // Every item in reach is asked this whenever the crafting menu's recipe set is
     // built; almost none carry saved recipes. Without the variable get_var() returns
     // "", which yields no recipes. CATA_NO_SAVED_RECIPES_FASTPATH=1 parses it anyway.
-    static const bool fastpath = std::getenv( "CATA_NO_SAVED_RECIPES_FASTPATH" ) == nullptr;
-    if( fastpath && !has_var( "EIPC_RECIPES" ) ) {
+    if( saved_recipes_fastpath && !has_var( "EIPC_RECIPES" ) ) {
         return {};
     }
     std::set<recipe_id> result;
