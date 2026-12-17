@@ -442,11 +442,10 @@ endif
 # enable optimizations. slow to build
 ifeq ($(RELEASE), 1)
   ifeq ($(NATIVE), osx)
-    ifeq ($(shell $(CXX) -E -Os - < /dev/null > /dev/null 2>&1 && echo fos),fos)
-      OPTLEVEL = -Os
-    else
-      OPTLEVEL = -O3
-    endif
+    # -O3 rather than upstream's -Os: on Apple silicon the same code ran most
+    # benchmark scenes 10-23% faster per turn, with lower p95/p99
+    # (tools/perf/MAC_OPTLEVEL.md). OPTLEVEL=-Os on the command line restores it.
+    OPTLEVEL = -O3
   else ifeq ($(NATIVE), emscripten)
     OPTLEVEL = -Os
   else
@@ -1588,3 +1587,5 @@ compile_commands.txt:
 	@echo 'LINK.c := $(LINK.c)' >> $@
 
 -include ${OBJS:.o=.d}
+# The precompiled header's own dependencies (the headers main-pch.hpp includes).
+-include $(basename $(PCH_P)).d

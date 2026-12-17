@@ -72,6 +72,7 @@
 #include "viewer.h"
 #include "vpart_position.h"
 #include "weather.h"
+#include "weather_decay_switch.h"
 
 class computer;
 
@@ -391,6 +392,14 @@ bool map::is_flammable( const tripoint_bub_ms &p )
     return false;
 }
 
+static bool rain_decay_skip_from_env()
+{
+    const char *v = std::getenv( "CATA_RAIN_DECAY_SKIP" );
+    return v == nullptr || v[0] != '0';
+}
+
+bool rain_decay_skip_enabled = rain_decay_skip_from_env();
+
 void map::decay_fields_and_scent( const time_duration &amount )
 {
     // TODO: Make this happen on all z-levels
@@ -437,6 +446,11 @@ void map::decay_fields_and_scent( const time_duration &amount )
                         continue;
                     }
 
+                    if( rain_decay_skip_enabled ) {
+                        // The loop below only changes a copy; see weather_decay_switch.h.
+                        to_proc -= fields.field_count();
+                        continue;
+                    }
                     for( const auto &fp : fields ) {
                         to_proc--;
                         field_entry cur = fp.second;
@@ -1792,7 +1806,7 @@ void map::produce_sap( const tripoint_bub_ms &p, const time_duration &time_since
         if( it.will_spill() || it.is_watertight_container() ) {
             const int capacity = it.get_remaining_capacity_for_liquid( sap, true );
             if( capacity > 0 ) {
-                sap.charges = std::min( sap.charges, capacity );
+                sap.charges = std::min( static_cast<int>( sap.charges ), capacity );
 
                 // The environment might have poisoned the sap with animals passing by, insects, leaves or contaminants in the ground
                 sap.poison = one_in( 10 ) ? 1 : 0;

@@ -181,15 +181,17 @@ const int item::INFINITE_CHARGES = INT_MAX;
 item::item() : bday( calendar::start_of_cataclysm )
 {
     type = nullitem();
-    charges = 0;
-    contents = item_contents( type->pockets );
+    // a new item is in no container: initialising it needs no weight epoch bump
+    charges.set_untracked( 0 );
+    contents.reset_untracked( type->pockets );
     select_itype_variant();
 }
 
 item::item( const itype *type, time_point turn, int qty ) : type( type ), bday( turn ),
     uid_( generate_next_item_uid() )
 {
-    contents = item_contents( type->pockets );
+    // a new item is in no container: initialising it needs no weight epoch bump
+    contents.reset_untracked( type->pockets );
     if( type->countdown_interval > 0_seconds ) {
         countdown_point = calendar::turn + type->countdown_interval;
     }
@@ -206,12 +208,12 @@ item::item( const itype *type, time_point turn, int qty ) : type( type ), bday( 
 
     if( qty >= 0 ) {
         if( type->can_have_charges() ) {
-            charges = qty;
+            charges.set_untracked( qty );
         } else if( qty > 1 ) {
             debugmsg( "Tried to set charges for item %s that could not have them!", tname() );
         }
     } else {
-        charges = type->charges_default();
+        charges.set_untracked( type->charges_default() );
     }
 
     if( has_flag( flag_SPAWN_ACTIVE ) ) {
@@ -470,6 +472,7 @@ item &item::convert( const itype_id &new_type, Character *carrier )
     // fire_fuel.h: the item may stop being inert
     ++item_fire_key_epoch;
     type = find_type( new_type );
+    item_weight_epoch::bump();
     set_relative_rot( rel_rot );
     requires_tags_processing = true; // new type may have "active" flags
     item temp( *this );
@@ -1144,9 +1147,39 @@ bool item::merge_charges( const item &rhs )
     return true;
 }
 
+namespace
+{
+// The item vars item::weight() reads.
+bool weight_var( const std::string &key )
+{
+    return key == "weight" || key == "integral_weight";
+}
+
+// The hot flag bits item::weight() reads.
+constexpr uint64_t weight_hot_bits =
+    static_cast<uint64_t>( hot_flag_bit::NO_DROP ) |
+    static_cast<uint64_t>( hot_flag_bit::REDUCED_WEIGHT ) |
+    static_cast<uint64_t>( hot_flag_bit::CORPSE ) |
+    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS ) |
+    static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS_FAILED ) |
+    static_cast<uint64_t>( hot_flag_bit::GIBBED ) |
+    static_cast<uint64_t>( hot_flag_bit::SKINNED ) |
+    static_cast<uint64_t>( hot_flag_bit::QUARTERED );
+
+void bump_if_weight_bits_changed( uint64_t before, uint64_t after )
+{
+    if( ( before ^ after ) & weight_hot_bits ) {
+        item_weight_epoch::bump();
+    }
+}
+} // namespace
+
 void item::set_var( const std::string &key, diag_value value )
 {
     item_vars[ key ] = std::move( value );
+    if( weight_var( key ) ) {
+        item_weight_epoch::bump();
+    }
 }
 
 double item::get_var( std::string_view key, double default_value ) const
@@ -1188,6 +1221,9 @@ tripoint_abs_ms item::get_var( std::string_view key, tripoint_abs_ms default_val
 void item::remove_var( const std::string &key )
 {
     item_vars.erase( key );
+    if( weight_var( key ) ) {
+        item_weight_epoch::bump();
+    }
 }
 
 diag_value const &item::get_value( std::string_view name ) const
@@ -1216,11 +1252,15 @@ bool item::has_var( std::string_view name ) const
 void item::erase_var( const std::string &name )
 {
     item_vars.erase( name );
+    if( weight_var( name ) ) {
+        item_weight_epoch::bump();
+    }
 }
 
 void item::clear_vars()
 {
     item_vars.clear();
+    item_weight_epoch::bump();
 }
 
 bool item::is_owned_by( const Character &c, bool available_to_take ) const
@@ -1668,11 +1708,13 @@ void item::update_inherited_flags()
         }
     }
 
+    const uint64_t inherited_before = hot_flags_inherited;
     hot_flags_inherited = 0;
     const FlagsSetType &inherited = inherited_tags_cache;
     for( const flag_id &f : inherited ) {
         hot_flags_inherited |= hot_bit_for( f );
     }
+    bump_if_weight_bits_changed( inherited_before, hot_flags_inherited );
 
     update_prefix_suffix_flags();
 }
@@ -2185,7 +2227,8 @@ units::mass linkage_weight( const itype_id &link, int charges )
     if( !proto ) {
         proto = std::make_unique<item>( link );
     }
-    proto->charges = charges;
+    // the prototype is in no container and nothing caches it: no epoch bump
+    proto->charges.set_untracked( charges );
     return proto->weight();
 }
 } // namespace
@@ -2577,6 +2620,7 @@ int item::lift_strength() const
 void item::unset_flags()
 {
     item_tags.clear();
+    bump_if_weight_bits_changed( hot_flags_own, 0 );
     hot_flags_own = 0;
     requires_tags_processing = true;
 }
@@ -2612,7 +2656,9 @@ item &item::set_flag( const flag_id &flag )
 {
     if( flag.is_valid() ) {
         item_tags.insert( flag );
+        const uint64_t before = hot_flags_own;
         hot_flags_own |= hot_bit_for( flag );
+        bump_if_weight_bits_changed( before, hot_flags_own );
         update_prefix_suffix_flags( flag );
         requires_tags_processing = true;
     } else {
@@ -2642,7 +2688,9 @@ bool item::has_vitamin( const vitamin_id &v ) const
 item &item::unset_flag( const flag_id &flag )
 {
     item_tags.erase( flag );
+    const uint64_t before = hot_flags_own;
     hot_flags_own &= ~hot_bit_for( flag );
+    bump_if_weight_bits_changed( before, hot_flags_own );
     update_prefix_suffix_flags();
     requires_tags_processing = true;
     return *this;
@@ -3507,6 +3555,7 @@ void item::set_mtype( const mtype *const m )
         return;
     }
     corpse = m;
+    item_weight_epoch::bump();
     // fire_fuel.h: the item may stop being inert
     ++item_fire_key_epoch;
 }
@@ -4725,7 +4774,9 @@ void item::heat_up()
                  flag_COLD, flag_FROZEN, flag_SHREDDED
              } ) {
             item_tags.erase( f );
+            const uint64_t before = hot_flags_own;
             hot_flags_own &= ~hot_bit_for( f );
+            bump_if_weight_bits_changed( before, hot_flags_own );
         }
         update_prefix_suffix_flags();
         requires_tags_processing = true;

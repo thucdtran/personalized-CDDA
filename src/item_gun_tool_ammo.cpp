@@ -1900,14 +1900,14 @@ int item::ammo_consume( int qty, map &here, const tripoint_bub_ms &pos, Characte
 
     // Dirty fix: activating a container of meds leads here, and used to use up all of the charges.
     if( is_medication() && charges > 1 ) {
-        int charg_used = std::min( charges, qty );
+        int charg_used = std::min( static_cast<int>( charges ), qty );
         charges -= charg_used;
         qty -= charg_used;
     }
 
     // Some weird internal non-item charges (used by grenades)
     if( is_tool() && type->tool->ammo_id.empty() ) {
-        int charg_used = std::min( charges, qty );
+        int charg_used = std::min( static_cast<int>( charges ), qty );
         charges -= charg_used;
         qty -= charg_used;
     }
@@ -3457,7 +3457,7 @@ bool item::reload( Character &u, item_location ammo, int qty, int pocket_index )
             if( limit <= 0 ) {
                 return false;
             }
-            const int take = std::min( { qty, ammo->charges, limit } );
+            const int take = std::min( { qty, static_cast<int>( ammo->charges ), limit } );
             if( take <= 0 ) {
                 return false;
             }
@@ -3535,7 +3535,7 @@ bool item::reload( Character &u, item_location ammo, int qty, int pocket_index )
     } );
 
     if( is_magazine() ) {
-        qty = std::min( qty, ammo->charges );
+        qty = std::min( qty, static_cast<int>( ammo->charges ) );
 
         if( is_ammo_belt() && type->magazine->linkage ) {
             if( !u.use_charges_if_avail( *type->magazine->linkage, qty ) ) {

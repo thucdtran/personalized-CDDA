@@ -105,3 +105,7 @@ includes: $(OBJS:.o=.inc)
 .SECONDARY: $(OBJS)
 
 -include ${OBJS:.o=.d}
+# The precompiled header's own dependencies (../pch/main-pch.hpp and what it
+# includes): without them a stale test PCH survives a change to main-pch.hpp,
+# and clang then refuses every test object.
+-include $(basename $(PCH_P)).d

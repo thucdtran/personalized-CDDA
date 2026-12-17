@@ -399,7 +399,7 @@ units::energy vehicle_part::consume_energy( const vehicle_cursor &cur, const ity
         }
         const units::energy energy_per_charge = fuel->fuel_energy();
         const int charges_wanted = static_cast<int>( wanted_energy / energy_per_charge );
-        const int charges_to_use = std::min( charges_wanted, fuel->charges );
+        const int charges_to_use = std::min( charges_wanted, static_cast<int>( fuel->charges ) );
         fuel->charges -= charges_to_use;
         if( fuel->charges == 0 ) {
             item_location( cur, &base ).remove_item( *fuel );
@@ -693,11 +693,6 @@ bool vehicle_part::is_seat() const
 bool vehicle_part::is_wheel() const
 {
     return info().wheel_info.has_value();
-}
-
-const vpart_info &vehicle_part::info() const
-{
-    return *info_;
 }
 
 void vehicle::set_hp( vehicle_part &pt, int qty, bool keep_degradation, int new_degradation )

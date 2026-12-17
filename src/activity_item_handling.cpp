@@ -1230,7 +1230,7 @@ carry_gate_result carry_gate_check( Character &you, const item &it,
 // vehicle::add_item and map::add_item_or_charges silently fail at the count
 // limits even when volume fits, so sort must pre-check to avoid bounce loops.
 bool dest_has_capacity( const tripoint_abs_ms &dest, const zone_type_id &ztype,
-                        const item &sample, const faction_id &fac )
+                        const item &sample, const faction_id &fac, tile_volume_memo *free_volume_memo )
 {
     const zone_manager &mgr = zone_manager::get_manager();
     map &here = get_map();
@@ -1247,16 +1247,26 @@ bool dest_has_capacity( const tripoint_abs_ms &dest, const zone_type_id &ztype,
             return false;
         }
     }
-    return static_cast<int>( here.i_at( dest_bub ).size() ) < MAX_ITEM_IN_SQUARE &&
-           here.free_volume( dest_bub ) >= sample.volume();
+    if( static_cast<int>( here.i_at( dest_bub ).size() ) >= MAX_ITEM_IN_SQUARE ) {
+        return false;
+    }
+    if( free_volume_memo == nullptr || zone_perf::old_path( zone_perf::change::dest_capacity ) ) {
+        return here.free_volume( dest_bub ) >= sample.volume();
+    }
+    // summing every item's volume on a full destination tile, for every item sorted
+    auto known = free_volume_memo->find( dest_bub );
+    if( known == free_volume_memo->end() ) {
+        known = free_volume_memo->emplace( dest_bub, here.free_volume( dest_bub ) ).first;
+    }
+    return known->second >= sample.volume();
 }
 
 static bool any_dest_has_capacity( const std::unordered_set<tripoint_abs_ms> &dests,
                                    const zone_type_id &ztype, const item &sample,
-                                   const faction_id &fac )
+                                   const faction_id &fac, tile_volume_memo *free_volume_memo )
 {
     for( const tripoint_abs_ms &dest : dests ) {
-        if( dest_has_capacity( dest, ztype, sample, fac ) ) {
+        if( dest_has_capacity( dest, ztype, sample, fac, free_volume_memo ) ) {
             return true;
         }
     }
@@ -1274,6 +1284,8 @@ bool has_items_to_sort( Character &you, const tripoint_abs_ms &src,
     const tripoint_abs_ms &abspos = you.pos_abs();
     // this scan changes nothing: filtered zones can answer once per item
     const zone_perf::filter_memo_scope filter_memo;
+    // nor any tile's items: each destination's free volume is summed once
+    tile_volume_memo free_volume_memo;
 
     *pickup_failure = false;
 
@@ -1374,7 +1386,7 @@ bool has_items_to_sort( Character &you, const tripoint_abs_ms &src,
             }
         }
         if( !dest_set.empty() &&
-            any_dest_has_capacity( dest_set, dest_zone_type_id, *it, fac_id ) ) {
+            any_dest_has_capacity( dest_set, dest_zone_type_id, *it, fac_id, &free_volume_memo ) ) {
             return true;
         }
     }
@@ -5180,7 +5192,7 @@ bool try_fuel_fire( Character &you, std::optional<tripoint_bub_ms> fire_target )
         float last_fuel = fd.fuel_produced;
         it.simulate_burn( fd );
         if( fd.fuel_produced > last_fuel ) {
-            int quantity = std::max( 1, std::min( it.charges, it.charges_per_volume( 250_ml ) ) );
+            int quantity = std::max( 1, std::min( static_cast<int>( it.charges ), it.charges_per_volume( 250_ml ) ) );
             // Note: move_item() handles messages (they're the generic "you drop x")
             move_item( you, it, quantity, *refuel_spot, *best_fire, std::nullopt );
             return true;

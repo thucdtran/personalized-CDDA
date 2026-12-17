@@ -6,13 +6,14 @@
 
 cata_timer::timers_map &cata_timer::top_level_timer_map()
 {
-    static cata_timer::timers_map map;
+    // Per thread: the background data load (background_load.h) times its own phases.
+    thread_local cata_timer::timers_map map;
     return map;
 }
 
 std::vector<cata_timer::timers_map::iterator> &cata_timer::timer_stack()
 {
-    static std::vector<cata_timer::timers_map::iterator> stack;
+    thread_local std::vector<cata_timer::timers_map::iterator> stack;
     return stack;
 }
 

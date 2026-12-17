@@ -1,0 +1,382 @@
+#include "background_load.h"
+
+#include <atomic>
+#include <cstdlib>
+#include <exception>
+#include <fstream>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "cached_options.h"
+#include "calendar.h"
+#include "debug.h"
+#include "game.h"
+#include "init.h"
+#include "input_recorder.h"
+#include "load_cache.h"
+#include "loading_ui.h"
+#include "mod_manager.h"
+#include "options.h"
+#include "avatar.h"
+#include "item_factory.h"
+#include "itype.h"
+#include "mapdata.h"
+#include "monstergenerator.h"
+#include "mtype.h"
+#include "recipe.h"
+#include "recipe_dictionary.h"
+#include "requirements.h"
+#include "rng.h"
+#include "string_formatter.h"
+#include "worldfactory.h"
+
+#if defined(TILES)
+#include "sdltiles.h"
+#endif
+
+namespace background_load
+{
+namespace
+{
+
+// Off by default until the main menu waits for the worker on every path that
+// reads game data: opening the character creator while the worker was still
+// verifying crashed in Item_factory::find_template. Opt in with CATA_BG_LOAD=1.
+const bool enabled = std::getenv( "CATA_BG_LOAD" ) != nullptr &&
+                     std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
+
+thread_local bool tl_on_worker = false;
+
+struct held_message {
+    std::string filename;
+    std::string line;
+    std::string funcname;
+    std::string text;
+};
+
+struct state_t {
+    std::thread worker;
+    // Set when a worker was started, cleared when its result is taken or dropped.
+    std::atomic<bool> pending{ false };
+    std::atomic<bool> unusable{ false };
+    std::atomic<bool> main_rng_drawn{ false };
+    const WORLD *world = nullptr;
+    // Written by the worker, read after join.
+    bool loaded = false;
+    std::string failure;
+    std::string unusable_reason;
+    std::optional<std::string> key;
+    bool tileset_deferred = false;
+    std::mutex held_mutex;
+    std::vector<held_message> held_messages;
+    std::ostringstream held_log_stream;
+};
+
+state_t &state()
+{
+    static state_t s;
+    return s;
+}
+
+void run_worker()
+{
+    tl_on_worker = true;
+    state_t &s = state();
+    try {
+        // What game::setup() does before and around loading the data.
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+        g->load_core_data();
+        g->load_world_modfiles();
+        s.key = load_cache::compute_key_now();
+        s.loaded = true;
+    } catch( const std::exception &e ) {
+        s.failure = e.what();
+    } catch( ... ) {
+        s.failure = "unknown exception";
+    }
+    tl_on_worker = false;
+}
+
+void join()
+{
+    state_t &s = state();
+    if( s.worker.joinable() ) {
+        s.worker.join();
+    }
+}
+
+void drop_held()
+{
+    state_t &s = state();
+    std::lock_guard<std::mutex> lock( s.held_mutex );
+    s.held_messages.clear();
+    s.held_log_stream.str( std::string() );
+}
+
+} // namespace
+
+bool on_worker()
+{
+    return tl_on_worker;
+}
+
+void start_for_last_world()
+{
+    state_t &s = state();
+    if( !enabled || test_mode || input_recorder::enabled() || s.pending ||
+        DynamicDataLoader::get_instance().is_data_finalized() ) {
+        return;
+    }
+    WORLD *world = world_generator->get_world( world_generator->last_world_name );
+    if( world == nullptr || world->world_saves.empty() ) {
+        return;
+    }
+    for( const mod_id &m : world->active_mod_order ) {
+        if( !m.is_valid() ) {
+            // Loading would ask the player what to do about the missing mod.
+            return;
+        }
+    }
+    s.world = world;
+    s.loaded = false;
+    s.failure.clear();
+    s.unusable_reason.clear();
+    s.key.reset();
+    s.tileset_deferred = false;
+    s.unusable = false;
+    s.main_rng_drawn = false;
+    drop_held();
+    // game::setup() runs with the world active; so does the worker.
+    world_generator->set_active_world( world );
+    s.pending = true;
+    s.worker = std::thread( run_worker );
+}
+
+void wait()
+{
+    join();
+}
+
+bool running()
+{
+    return state().worker.joinable();
+}
+
+bool take_prepared( const WORLD *world )
+{
+    state_t &s = state();
+    if( !s.pending ) {
+        return false;
+    }
+    join();
+    std::string reason;
+    if( !s.loaded ) {
+        reason = "load failed: " + s.failure;
+    } else if( s.unusable ) {
+        reason = "worker attempted " + s.unusable_reason;
+    } else if( s.main_rng_drawn ) {
+        reason = "random numbers were drawn on the main thread meanwhile";
+    } else if( world != s.world ) {
+        reason = "a different world is being loaded";
+    } else {
+        const std::optional<std::string> key_now = load_cache::compute_key_now();
+        if( !s.key || key_now != s.key ) {
+            reason = "load inputs changed (options, mods or files)";
+        }
+    }
+    s.pending = false;
+    loading_ui::background_load_finished( reason.empty() );
+    if( !reason.empty() ) {
+        drop_held();
+        DebugLog( D_INFO, D_MAIN ) << "Background data load not used: " << reason;
+        return false;
+    }
+    std::vector<held_message> messages;
+    std::string log_text;
+    {
+        std::lock_guard<std::mutex> lock( s.held_mutex );
+        messages.swap( s.held_messages );
+        log_text = s.held_log_stream.str();
+        s.held_log_stream.str( std::string() );
+    }
+    DebugLog( D_INFO, D_MAIN ) << "Background data load used; its log follows:" << log_text;
+    for( const held_message &m : messages ) {
+        realDebugmsg( m.filename.c_str(), m.line.c_str(), m.funcname.c_str(), m.text );
+    }
+#if defined(TILES)
+    if( s.tileset_deferred ) {
+        load_tileset();
+    }
+#endif
+    return true;
+}
+
+void hold_debugmsg( const char *filename, const char *line, const char *funcname,
+                    const std::string &text )
+{
+    state_t &s = state();
+    std::lock_guard<std::mutex> lock( s.held_mutex );
+    s.held_messages.push_back( { filename, line, funcname, text } );
+}
+
+std::ostream &held_log()
+{
+    return state().held_log_stream;
+}
+
+void mark_unusable( const char *why )
+{
+    state_t &s = state();
+    if( !s.unusable.exchange( true ) ) {
+        s.unusable_reason = why;
+    }
+}
+
+void note_main_thread_rng_draw()
+{
+    state().main_rng_drawn = true;
+}
+
+bool watching_rng()
+{
+    return state().pending.load( std::memory_order_relaxed );
+}
+
+void defer_tileset_load()
+{
+    state().tileset_deferred = true;
+}
+
+namespace
+{
+
+std::string hashed( const std::string &label, size_t count, const std::string &text )
+{
+    return string_format( "%s %zu %zu\n", label, count, std::hash<std::string>()( text ) );
+}
+
+// Ids and counts only: to_string() would build items, drawing random numbers.
+std::string describe( const tool_comp &c )
+{
+    return c.type.str() + ":" + std::to_string( c.count );
+}
+std::string describe( const item_comp &c )
+{
+    return c.type.str() + ":" + std::to_string( c.count );
+}
+std::string describe( const quality_requirement &c )
+{
+    return c.type.str() + ":" + std::to_string( c.level ) + ":" + std::to_string( c.count );
+}
+
+template<typename T>
+void add_lists( const std::vector<std::vector<T>> &lists, std::string &out )
+{
+    for( const std::vector<T> &alternatives : lists ) {
+        out += "[";
+        for( const T &c : alternatives ) {
+            out += describe( c ) + ";";
+        }
+        out += "]";
+    }
+}
+
+} // namespace
+
+void write_load_digest( const std::string &stage )
+{
+    const char *path = std::getenv( "CATA_LOAD_DIGEST" );
+    if( path == nullptr ) {
+        return;
+    }
+    std::string out = "== " + stage + "\n";
+    {
+        const rng_state_snapshot rng = rng_snapshot_state();
+        std::ostringstream os;
+        os << "rng world " << rng.world << " item_seed " << rng.item_seed << "\n";
+        out += os.str();
+    }
+    if( DynamicDataLoader::get_instance().is_data_finalized() ) {
+        std::string text;
+        size_t n = 0;
+        for( const itype *t : item_controller->all() ) {
+            text += string_format( "%s %d %d %d %zu|", t->get_id().str(), to_gram( t->weight ),
+                                   to_milliliter( t->volume ), static_cast<int>( units::to_cent( t->price ) ),
+                                   t->get_flags().size() );
+            ++n;
+        }
+        out += hashed( "itypes", n, text );
+        text.clear();
+        n = 0;
+        for( const auto &p : recipe_dict ) {
+            const recipe &r = p.second;
+            text += r.ident().str() + " " + r.result().str() + " " + std::to_string( r.difficulty );
+            const requirement_data req = r.simple_requirements();
+            add_lists( req.get_tools(), text );
+            add_lists( req.get_qualities(), text );
+            add_lists( req.get_components(), text );
+            text += "|";
+            ++n;
+        }
+        out += hashed( "recipes", n, text );
+        text.clear();
+        n = 0;
+        for( const auto &p : requirement_data::all() ) {
+            text += p.first.str();
+            add_lists( p.second.get_tools(), text );
+            add_lists( p.second.get_qualities(), text );
+            add_lists( p.second.get_components(), text );
+            text += "|";
+            ++n;
+        }
+        out += hashed( "requirements", n, text );
+        text.clear();
+        n = 0;
+        for( const mtype &m : MonsterGenerator::generator().get_all_mtypes() ) {
+            text += string_format( "%s %d %d|", m.id.str(), m.hp, m.speed );
+            ++n;
+        }
+        out += hashed( "monsters", n, text );
+        text.clear();
+        n = 0;
+        for( const ter_t &t : mapdata::terrain_data.get_all() ) {
+            text += string_format( "%s %d|", t.id.str(), t.movecost );
+            ++n;
+        }
+        out += hashed( "terrain", n, text );
+        text.clear();
+        n = 0;
+        for( const furn_t &f : mapdata::furniture_data.get_all() ) {
+            text += string_format( "%s %d|", f.id.str(), f.movecost );
+            ++n;
+        }
+        out += hashed( "furniture", n, text );
+    }
+    if( stage == "save loaded" ) {
+        const avatar &u = get_avatar();
+        out += string_format( "avatar %s %s turn %d\n", u.get_name(), u.pos_abs().to_string(),
+                              to_turns<int>( calendar::turn - calendar::turn_zero ) );
+    }
+    std::ofstream f( path, std::ios::app );
+    f << out;
+    if( const char *trace_path = std::getenv( "CATA_LOAD_RNG_TRACE" ) ) {
+        // Every world-engine draw so far, in the format tools/perf/rng-trace-diff.sh reads.
+        std::ofstream t( std::string( trace_path ) + "." + stage.substr( 0, stage.find( ' ' ) ) );
+        t << "base " << rng_trace_base_offset() << "\n";
+        for( const rng_trace_entry &e : rng_trace() ) {
+            t << e.turn << " " << e.state;
+            for( const std::ptrdiff_t fr : e.frames ) {
+                t << " " << std::hex << fr << std::dec;
+            }
+            t << "\n";
+        }
+    }
+}
+
+} // namespace background_load

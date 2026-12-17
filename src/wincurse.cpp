@@ -5,6 +5,7 @@
 #endif
 #define UNICODE 1
 #include "cursesport.h" // IWYU pragma: associated
+#include "background_load.h"
 #ifndef TUI
 #include <cstdlib>
 #include <fstream>
@@ -687,7 +688,7 @@ static uint64_t GetPerfCount()
 
 void input_manager::pump_events()
 {
-    if( test_mode ) {
+    if( test_mode || background_load::on_worker() ) {
         return;
     }
 

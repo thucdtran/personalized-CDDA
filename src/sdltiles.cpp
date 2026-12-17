@@ -1,4 +1,5 @@
 #include "cursesdef.h" // IWYU pragma: associated
+#include "background_load.h"
 #include "sdltiles.h" // IWYU pragma: associated
 
 #include "cata_shader.h"
@@ -7082,7 +7083,7 @@ void input_manager::set_timeout( const int delay )
 
 void input_manager::pump_events()
 {
-    if( test_mode ) {
+    if( test_mode || background_load::on_worker() ) {
         return;
     }
 

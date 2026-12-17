@@ -5,6 +5,7 @@
 // input.h must be include *before* the ncurses header. The latter has some macro
 // defines that clash with the constants defined in input.h (e.g. KEY_UP).
 #include "input.h"
+#include "background_load.h"
 #include "point.h"
 #include "translations.h"
 #include "cata_imgui.h"
@@ -399,7 +400,7 @@ bool catacurses::supports_256_colors()
 
 void input_manager::pump_events()
 {
-    if( test_mode ) {
+    if( test_mode || background_load::on_worker() ) {
         return;
     }
 

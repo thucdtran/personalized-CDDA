@@ -346,6 +346,14 @@ std::vector<item> tname_corpus()
     std::vector<item> out = perf_names_corpus( 60 );
     int i = 0;
     for( const itype *t : item_controller->all() ) {
+        // Other tests add runtime item types and leave them registered (e.g.
+        // multimag_matrix_capacity_mods_scale_integral_pockets). They skip the
+        // loader's finalize step, so they have no materials or no default
+        // material, and naming them logs "invalid material id" errors. Every
+        // loaded item type has both.
+        if( t->materials.empty() || !t->default_mat.is_valid() ) {
+            continue;
+        }
         if( t->variants.empty() ) {
             out.emplace_back( t );
         } else {

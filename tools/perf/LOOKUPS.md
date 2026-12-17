@@ -141,7 +141,7 @@ so every caller holding a `field_entry &` across an `add_field` needs auditing.
 static each call; caching the list pointer would save the guard check only.
 Estimated 2–4% of process_fields. Implement only together with the gas session.
 
-**H. Per-item cached weight with invalidation** (like `craft_data_->cached_weight`).
+**H. Per-item cached weight with invalidation** (done as cached *pocket* weights, see [ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md)) (like `craft_data_->cached_weight`).
 Inputs that would need invalidation: `charges` (a public member written directly
 from hundreds of call sites, with no setter), contents (every
 `item_pocket` insert/erase/restack/spill/combine, and **any change to any nested

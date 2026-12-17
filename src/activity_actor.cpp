@@ -74,6 +74,7 @@
 #include "input_popup.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "item_category.h"
 #include "item_components.h"
 #include "item_contents.h"
 #include "item_group.h"
@@ -312,6 +313,7 @@ static const faction_id faction_your_followers( "your_followers" );
 static const fault_id fault_fail_to_feed( "fault_fail_to_feed" );
 
 static const flag_id json_flag_ALWAYS_AIMED( "ALWAYS_AIMED" );
+static const flag_id json_flag_FIREWOOD( "FIREWOOD" );
 static const flag_id json_flag_NO_RELOAD( "NO_RELOAD" );
 
 static const furn_str_id furn_f_crate_o( "f_crate_o" );
@@ -334,6 +336,8 @@ static const item_group_id Item_spawn_data_forage_autumn( "forage_autumn" );
 static const item_group_id Item_spawn_data_forage_spring( "forage_spring" );
 static const item_group_id Item_spawn_data_forage_summer( "forage_summer" );
 static const item_group_id Item_spawn_data_forage_winter( "forage_winter" );
+
+static const item_category_id item_category_food( "food" );
 
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_animal( "animal" );
@@ -441,6 +445,17 @@ static const vpart_location_id vpart_location_structure( "structure" );
 
 static const vproto_id vehicle_prototype_none( "none" );
 
+static const zone_type_id zone_type_DISASSEMBLE( "DISASSEMBLE" );
+static const zone_type_id zone_type_DISSECT( "DISSECT" );
+static const zone_type_id zone_type_LOOT_CORPSE( "LOOT_CORPSE" );
+static const zone_type_id zone_type_LOOT_CUSTOM( "LOOT_CUSTOM" );
+static const zone_type_id zone_type_LOOT_DEFAULT( "LOOT_DEFAULT" );
+static const zone_type_id zone_type_LOOT_DRINK( "LOOT_DRINK" );
+static const zone_type_id zone_type_LOOT_FOOD( "LOOT_FOOD" );
+static const zone_type_id zone_type_LOOT_ITEM_GROUP( "LOOT_ITEM_GROUP" );
+static const zone_type_id zone_type_LOOT_PDRINK( "LOOT_PDRINK" );
+static const zone_type_id zone_type_LOOT_PFOOD( "LOOT_PFOOD" );
+static const zone_type_id zone_type_LOOT_WOOD( "LOOT_WOOD" );
 static const zone_type_id zone_type_LOOT_IGNORE( "LOOT_IGNORE" );
 static const zone_type_id zone_type_LOOT_IGNORE_FAVORITES( "LOOT_IGNORE_FAVORITES" );
 static const zone_type_id zone_type_LOOT_UNSORTED( "LOOT_UNSORTED" );
@@ -2979,7 +2994,7 @@ void move_items_activity_actor::do_turn( player_activity &act, Character &who )
 
         // Handle charges, quantity == 0 means move all
         if( quantity != 0 && newit.count_by_charges() ) {
-            newit.charges = std::min( newit.charges, quantity );
+            newit.charges = std::min( static_cast<int>( newit.charges ), quantity );
             leftovers.charges -= quantity;
         } else {
             leftovers.charges = 0;
@@ -14805,6 +14820,43 @@ void zone_sort_activity_actor::return_items_to_source( Character &you,
     dropoff_coords.clear();
 }
 
+// Every zone type get_near_zone_type_for_item can answer for this item, from
+// its return statements: filtered zones and the default for any item, wood for
+// firewood, corpse and dissect zones for a corpse, disassembly for a
+// disassembly, the category's priority and own zones, and the food zones for food.
+// It answers a type at a tile only when a zone of that type covers the tile.
+static bool item_may_go_to_one_of( const item &it, const std::set<zone_type_id> &types )
+{
+    const auto has = [&types]( const zone_type_id & t ) {
+        return types.count( t ) > 0;
+    };
+    if( has( zone_type_LOOT_CUSTOM ) || has( zone_type_LOOT_ITEM_GROUP ) ||
+        has( zone_type_LOOT_DEFAULT ) ) {
+        return true;
+    }
+    if( it.has_flag( json_flag_FIREWOOD ) && has( zone_type_LOOT_WOOD ) ) {
+        return true;
+    }
+    if( it.is_corpse() && ( has( zone_type_LOOT_CORPSE ) || has( zone_type_DISSECT ) ) ) {
+        return true;
+    }
+    if( it.typeId() == itype_disassembly && has( zone_type_DISASSEMBLE ) ) {
+        return true;
+    }
+    const item_category &cat = it.get_category_of_contents();
+    const std::optional<zone_type_id> first = cat.priority_zone( it );
+    if( first && has( *first ) ) {
+        return true;
+    }
+    const std::optional<zone_type_id> own = cat.zone();
+    if( own && has( *own ) ) {
+        return true;
+    }
+    return cat.get_id() == item_category_food &&
+           ( has( zone_type_LOOT_PDRINK ) || has( zone_type_LOOT_DRINK ) || has( zone_type_LOOT_PFOOD ) ||
+             has( zone_type_LOOT_FOOD ) );
+}
+
 void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
 {
     map &here = get_map();
@@ -14987,6 +15039,8 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
     // picked_up_this_pass is a member variable that persists across do_turn
     // calls so batching still fires when move exhaustion splits pickup and
     // batching into separate turns. Reset after the batching check evaluates.
+    // destination tiles' free volume, summed once until an item moves
+    zone_sorting::tile_volume_memo dest_volume_memo;
     //Skip items that have already been processed
     for( zone_sorting::zone_items::iterator it = items.begin() + num_processed; it < items.end();
          ++it ) {
@@ -15027,7 +15081,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
         // Drop count-full destinations so pickup does not bounce.
         for( auto dit = dest_set.begin(); dit != dest_set.end(); ) {
             if( zt_id != zone_type_id::NULL_ID() &&
-                !zone_sorting::dest_has_capacity( *dit, zt_id, thisitem, fac_id ) ) {
+                !zone_sorting::dest_has_capacity( *dit, zt_id, thisitem, fac_id, &dest_volume_memo ) ) {
                 dit = dest_set.erase( dit );
             } else {
                 ++dit;
@@ -15042,8 +15096,15 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
         } else {
             loc = item_location( map_cursor( src ), it->first );
         }
+        // unload_item changes items only next to an unload zone (or a strip-corpses
+        // zone, for a corpse), the test it starts with
+        const bool unload_may_change = mgr.has_near( zone_type_UNLOAD_ALL, abspos, 1, fac_id ) ||
+                                       ( mgr.has_near( zone_type_STRIP_CORPSES, abspos, 1, fac_id ) && thisitem.is_corpse() );
         std::optional<bool> move_and_reset = zone_sorting::unload_item( you, src,
                                              zone_unload_options, it->second ? vp : std::nullopt, loc, dest_set, num_processed );
+        if( unload_may_change ) {
+            dest_volume_memo.clear();
+        }
         // out of moves, or unloaded item container was destroyed or prompted an activity restart
         if( !move_and_reset ) {
             return;
@@ -15095,6 +15156,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                 } else {
                     here.i_rem( src_bub, &thisitem );
                 }
+                dest_volume_memo.clear();
                 num_processed--;
                 delivered = true;
                 note_progress();
@@ -15262,6 +15324,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
             } else {
                 here.i_rem( src_bub, &thisitem );
             }
+            dest_volume_memo.clear();
             num_processed--;
         }
 
@@ -15482,6 +15545,21 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
             tripoint_abs_ms batch_target;
             // a pure scan: filtered zones can answer once per item
             const zone_perf::filter_memo_scope batch_filter_memo;
+            // An item shares a drop-off only if its destination type is a type of
+            // zone on a drop-off tile (get_near_zone_type_for_item at range 0 answers
+            // only types covering the tile), so an item that can go to none of those
+            // is passed over without working out its destination
+            std::set<zone_type_id> dropoff_types;
+            const bool prefilter = !zone_perf::old_path( zone_perf::change::batch_zone_prefilter );
+            if( prefilter ) {
+                for( const tripoint_abs_ms &dest : dropoff_coords ) {
+                    for( const auto &ztype : mgr.get_types() ) {
+                        if( mgr.has( ztype.first, dest, fac_id ) ) {
+                            dropoff_types.insert( ztype.first );
+                        }
+                    }
+                }
+            }
             for( const auto &[cand_dist, candidate] : batch_candidates ) {
                 const tripoint_bub_ms cand_bub = here.get_bub( candidate );
                 const bool cand_has_terrain_unsorted =
@@ -15521,11 +15599,14 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                         }
                         return fits;
                     };
-                    // every test on an item is free of effects, so the result is
-                    // the first item passing all of them in whatever order: test
-                    // the cheap capacity gate before the zone lookups (a full
-                    // carrier otherwise looks up every item on every closer tile)
-                    if( !zone_perf::legacy && !item_fits() ) {
+                    // BATCH_ORDER old path: the previous order, capacity first (all
+                    // these tests are free of effects; only the cost differs)
+                    const bool fits_first = zone_perf::old_path( zone_perf::change::batch_order ) &&
+                                            !zone_perf::legacy;
+                    if( fits_first && !item_fits() ) {
+                        continue;
+                    }
+                    if( prefilter && !item_may_go_to_one_of( *it, dropoff_types ) ) {
                         continue;
                     }
                     std::optional<zone_type_id> known_dest;
@@ -15551,7 +15632,7 @@ void zone_sort_activity_actor::stage_do( player_activity &act, Character &you )
                     if( !shares_dest ) {
                         continue;
                     }
-                    const bool fits = !zone_perf::legacy || item_fits();
+                    const bool fits = fits_first || item_fits();
                     if( fits ) {
                         should_batch = true;
                         batch_target = candidate;
