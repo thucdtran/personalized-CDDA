@@ -45,10 +45,12 @@ TEST_CASE( "toolkit_item_qualities", "[toolkit]" )
 {
     toolkit::quality_levels levels;
 
-    SECTION( "penalty levels are not counted" ) {
+    SECTION( "penalty levels count and are flagged" ) {
         toolkit::add_item_qualities( item( itype_saw ), false, levels );
         CHECK( levels.count( qual_SAW_W ) == 1 );
-        CHECK( levels.count( qual_BUTCHER ) == 0 );
+        REQUIRE( levels.count( qual_BUTCHER ) == 1 );
+        CHECK( toolkit::is_penalty( levels.at( qual_BUTCHER ).lvl ) );
+        CHECK_FALSE( toolkit::is_penalty( levels.at( qual_SAW_W ).lvl ) );
     }
 
     SECTION( "charged qualities are flagged" ) {

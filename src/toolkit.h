@@ -47,6 +47,9 @@ struct level {
     bool needs_charge = false;
 };
 
+/** Below-zero levels: the tool can do the job, but poorly (e.g. a saw butchering). */
+bool is_penalty( const level &l );
+
 /** Whether @p a is a better source than @p b: higher level, then not needing charge. */
 bool better( const level &a, const level &b );
 
