@@ -4,7 +4,10 @@
 //                                     8 hours of waiting, pulping 200 corpses,
 //                                     hungry NPCs at a 20k stockpile, city and
 //                                     fight turns, armed NPC followers
-//                                     fighting, auto-pickup past a stockpile
+//                                     fighting, auto-pickup past a stockpile,
+//                                     a long craft next to a stockpile (plain,
+//                                     with UPS items on, with lifting help),
+//                                     waiting with UPS items on
 //   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k
 //   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
 //   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
@@ -80,6 +83,16 @@ static const field_type_str_id field_fd_dust( "fd_dust" );
 static const field_type_str_id field_fd_fire( "fd_fire" );
 
 static const itype_id itype_2x4( "2x4" );
+static const itype_id itype_UPS_off( "UPS_off" );
+static const itype_id itype_angle_grinder( "angle_grinder" );
+static const itype_id itype_battery( "battery" );
+static const itype_id itype_battery_ups( "battery_ups" );
+static const itype_id itype_engine_block_large( "engine_block_large" );
+static const itype_id itype_flashlight_on( "flashlight_on" );
+static const itype_id itype_hammer( "hammer" );
+static const itype_id itype_jack( "jack" );
+static const itype_id itype_wearable_light_on( "wearable_light_on" );
+static const itype_id itype_wrench( "wrench" );
 static const itype_id itype_backpack( "backpack" );
 static const itype_id itype_bottle_plastic( "bottle_plastic" );
 static const itype_id itype_can_beans( "can_beans" );
@@ -100,6 +113,10 @@ static const oter_str_id oter_field( "field" );
 static const oter_str_id oter_open_air( "open_air" );
 static const oter_str_id oter_solid_earth( "solid_earth" );
 
+static const proficiency_id proficiency_prof_blacksmithing( "prof_blacksmithing" );
+static const proficiency_id proficiency_prof_metalworking( "prof_metalworking" );
+
+static const recipe_id recipe_anvil_scavenged( "anvil_scavenged" );
 static const recipe_id recipe_cudgel( "cudgel" );
 
 static const skill_id skill_fabrication( "fabrication" );
@@ -437,6 +454,105 @@ void stockpile( const tripoint_bub_ms &c, int n, int r )
         const tripoint_bub_ms p = c + tripoint( i % side - r, ( i / side ) % side - r, 0 );
         here.add_item( p, item( kinds[i % 6] ) );
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// long activities next to a stockpile (upstream #47264, #63586)
+
+enum class craft_kind { plain, ups, lift };
+
+// a tool running from the UPS: the UPS conversion mod instead of a battery
+item ups_powered( const itype_id &id, bool on )
+{
+    item it( id );
+    it.put_in( item( itype_battery_ups ), pocket_type::MOD );
+    if( on ) {
+        it.activate();
+    }
+    return it;
+}
+
+// The avatar next to (in the middle of) a 20k stockpile. ups: wears a
+// switched-on headlamp and carries a switched-on flashlight, both running from
+// a carried UPS, and an angle grinder with the UPS mod. Otherwise the grinder
+// has its own battery and nothing is switched on.
+void ups_scene( bool ups )
+{
+    plain_scene();
+    avatar &u = get_avatar();
+    const tripoint_bub_ms c = u.pos_bub();
+    stockpile( c, 20000, 6 );
+    u.worn.wear_item( u, item( itype_backpack ), false, false );
+    if( ups ) {
+        item pack( itype_UPS_off );
+        pack.ammo_set( itype_battery );
+        u.i_add( pack );
+        u.worn.wear_item( u, ups_powered( itype_wearable_light_on, true ), false, false );
+        u.i_add( ups_powered( itype_flashlight_on, true ) );
+        u.i_add( ups_powered( itype_angle_grinder, false ) );
+    } else {
+        item grinder( itype_angle_grinder );
+        grinder.ammo_set( itype_battery );
+        u.i_add( grinder );
+    }
+    u.set_stored_kcal( u.get_healthy_kcal() );
+}
+
+void keep_crafter_going( avatar &u )
+{
+    u.set_all_parts_hp_to_max();
+    u.set_stamina( u.get_stamina_max() );
+    u.set_stored_kcal( u.get_healthy_kcal() );
+    u.set_thirst( 0 );
+    u.set_sleepiness( 0 );
+    u.set_focus( 100 );
+}
+
+// returns 1 while the avatar is still crafting at the end
+int craft_scene( craft_kind kind, int turns, std::vector<double> &ms )
+{
+    ups_scene( kind != craft_kind::plain );
+    avatar &u = get_avatar();
+    map &here = get_map();
+    const tripoint_bub_ms c = u.pos_bub();
+    // the hand tools lie at the far corner of the pile; the 100 kg engine
+    // block next to the avatar (crafted on the ground)
+    here.add_item( c + point( 6, 6 ), item( itype_hammer ) );
+    here.add_item( c + point( 6, 6 ), item( itype_wrench ) );
+    here.add_item( c + point::east, item( itype_engine_block_large ) );
+    u.set_skill_level( skill_fabrication, 5 );
+    u.add_proficiency( proficiency_prof_metalworking, true );
+    u.add_proficiency( proficiency_prof_blacksmithing, true );
+    u.learn_recipe( &recipe_anvil_scavenged.obj() );
+    if( kind == craft_kind::lift ) {
+        // lifting help: a jack in the pile and two follower NPCs who can assist
+        here.add_item( c + point( -6, 6 ), item( itype_jack ) );
+        const point offs[] = { { 0, 2 }, { 0, -2 } };
+        for( const point &o : offs ) {
+            npc &guy = spawn_npc( ( c + o ).xy(), "test_talker" );
+            clear_character( guy, false );
+            guy.setpos( here, c + o );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.set_skill_level( skill_fabrication, 5 );
+        }
+    }
+    here.build_map_cache( 0, true );
+    u.make_craft( recipe_anvil_scavenged, 1 );
+    for( int t = 0; t < 3 + turns; ++t ) {
+        keep_crafter_going( u );
+        const bench_clock::time_point t0 = bench_clock::now();
+        try {
+            g->do_turn();
+        } catch( const std::runtime_error & ) {
+        }
+        if( t >= 3 ) {
+            ms.push_back( ms_since( t0 ) );
+        }
+    }
+    return u.activity && u.activity.id().str() == "ACT_CRAFT" ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -864,6 +980,53 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                 "auto-pickup check per step, 20k items packed in 4k backpacks (3x3 tiles)" :
                 "auto-pickup check per step through a 20k mixed stockpile (3x3 tiles)" );
         report_tail( id, ms, "auto-pickup per step" );
+    }
+    // upstream #47264, #63586: a long craft next to a 20k stockpile, plain;
+    // with switched-on UPS-powered items; and heavy with lifting help
+    const struct {
+        const char *id;
+        craft_kind kind;
+        const char *label;
+    } crafts[] = {
+        { "craft_20k_turn", craft_kind::plain, "crafting a scavenged anvil next to a 20k stockpile" },
+        { "craft_ups_20k_turn", craft_kind::ups, "the same craft, UPS carried, headlamp and flashlight on from it, grinder on the UPS" },
+        { "craft_lift_20k_turn", craft_kind::lift, "the same with UPS items, a jack in the pile and 2 assisting NPCs" },
+    };
+    for( const auto &cs : crafts ) {
+        if( !wanted( cs.id ) ) {
+            continue;
+        }
+        std::vector<double> ms;
+        const int active = craft_scene( cs.kind, std::max( 300, turns ), ms );
+        report( ( std::string( cs.id ) + "_active" ).c_str(), active, "flag",
+                "still crafting at the end (1 = yes)" );
+        report( cs.id, median( ms ), "ms per turn", cs.label );
+        report_tail( cs.id, ms, cs.label );
+        CHECK( active == 1 );
+    }
+    if( wanted( "wait_ups_20k_turn" ) ) {
+        // upstream #47264: waiting (reading, sleeping) with switched-on UPS items
+        ups_scene( true );
+        avatar &u = get_avatar();
+        u.assign_activity( wait_activity_actor( 2_hours ) );
+        std::vector<double> ms;
+        for( int t = 0; t < 3 + std::max( 300, turns ); ++t ) {
+            keep_crafter_going( u );
+            if( !u.activity ) {
+                u.assign_activity( wait_activity_actor( 2_hours ) );
+            }
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            if( t >= 3 ) {
+                ms.push_back( ms_since( t0 ) );
+            }
+        }
+        report( "wait_ups_20k_turn", median( ms ), "ms per turn",
+                "waiting next to a 20k stockpile, headlamp and flashlight on from a UPS" );
+        report_tail( "wait_ups_20k_turn", ms, "waiting with UPS items on" );
     }
 }
 
