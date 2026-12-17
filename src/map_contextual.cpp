@@ -71,6 +71,7 @@
 #include "viewer.h"
 #include "vpart_position.h"
 #include "weather.h"
+#include "weather_decay_switch.h"
 
 class computer;
 
@@ -350,7 +351,11 @@ bool map::flammable_items_at( const tripoint_bub_ms &p, int threshold )
         return false;
     }
 
-    for( const item &i : i_at( p ) ) {
+    // read through the const submap: i_at() would count as a change of the
+    // tile's items (submap::item_stamp(), the fire's fuel summary)
+    point_sm_ms l;
+    const submap *const current_submap = unsafe_get_submap_at( p, l );
+    for( const item &i : current_submap->get_items( l ) ) {
         if( i.flammable( threshold ) ) {
             return true;
         }
@@ -385,6 +390,14 @@ bool map::is_flammable( const tripoint_bub_ms &p )
 
     return false;
 }
+
+static bool rain_decay_skip_from_env()
+{
+    const char *v = std::getenv( "CATA_RAIN_DECAY_SKIP" );
+    return v == nullptr || v[0] != '0';
+}
+
+bool rain_decay_skip_enabled = rain_decay_skip_from_env();
 
 void map::decay_fields_and_scent( const time_duration &amount )
 {
@@ -432,6 +445,11 @@ void map::decay_fields_and_scent( const time_duration &amount )
                         continue;
                     }
 
+                    if( rain_decay_skip_enabled ) {
+                        // The loop below only changes a copy; see weather_decay_switch.h.
+                        to_proc -= fields.field_count();
+                        continue;
+                    }
                     for( const auto &fp : fields ) {
                         to_proc--;
                         field_entry cur = fp.second;
@@ -1906,11 +1924,14 @@ void map::add_tree_tops( const tripoint_rel_sm &grid )
         return;
     }
 
+    // runs on every tile of every level a shift loads: the flag name built
+    // once, the terrain reached by its int id
+    static const std::string flag_empty_space( "EMPTY_SPACE" );
     for( int x = 0; x < SEEX; x++ ) {
         for( int y = 0; y < SEEY; y++ ) {
             const ter_id &ter_here = sub_here->get_ter( { x, y } );
 
-            if( !ter_here.id()->has_flag( "EMPTY_SPACE" ) ) {
+            if( !ter_here.obj().has_flag( flag_empty_space ) ) {
                 continue;
             }
 

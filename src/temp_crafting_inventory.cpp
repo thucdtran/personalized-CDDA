@@ -401,11 +401,17 @@ void temp_crafting_inventory::form_from_map( map *here, const tripoint_bub_ms &o
         const Character *pl,
         bool clear_path )
 {
+    form_from_map( here, origin, range, pl, clear_path, nullptr );
+}
+
+void temp_crafting_inventory::form_from_map( map *here, const tripoint_bub_ms &origin, int range,
+        const Character *pl, bool clear_path, const std::function<bool( const item & )> *keep_item )
+{
     // Populate a grid of spots that can be reached
     // If we need a clear path we care about the reachability of points
     if( clear_path ) {
         const std::vector<tripoint_bub_ms> &reachable_pts = here->reachable_flood_steps( origin, range );
-        form_from_map( *here, reachable_pts, pl );
+        form_from_map( *here, reachable_pts, pl, keep_item );
     } else {
         std::vector<tripoint_bub_ms> reachable_pts;
         // Fill reachable points with points_in_radius
@@ -413,7 +419,7 @@ void temp_crafting_inventory::form_from_map( map *here, const tripoint_bub_ms &o
         for( const tripoint_bub_ms &p : in_radius ) {
             reachable_pts.emplace_back( p );
         }
-        form_from_map( *here, reachable_pts, pl );
+        form_from_map( *here, reachable_pts, pl, keep_item );
     }
 }
 
@@ -427,7 +433,7 @@ bool tile_has_sufficient_sunlight( const map &m, const tripoint_bub_ms &p )
 }
 
 void temp_crafting_inventory::form_from_map( map &m, std::vector<tripoint_bub_ms> pts,
-        const Character *pl )
+        const Character *pl, const std::function<bool( const item & )> *keep_item )
 {
     clear();
 
@@ -496,7 +502,9 @@ void temp_crafting_inventory::form_from_map( map &m, std::vector<tripoint_bub_ms
                         const int count = i.count_by_charges() ? i.charges : 1;
                         update_liq_container_count( i.typeId(), count );
                     }
-                    add_item_loc( item_location( map_cursor( p ), &i ) );
+                    if( keep_item == nullptr || ( *keep_item )( i ) ) {
+                        add_item_loc( item_location( map_cursor( p ), &i ) );
+                    }
                 }
             }
         }
@@ -515,7 +523,7 @@ void temp_crafting_inventory::form_from_map( map &m, std::vector<tripoint_bub_ms
         if( f->has_examine( iexamine::keg ) ) {
             map_stack liq_contained = m.i_at( p );
             for( item &i : liq_contained ) {
-                if( i.made_of( phase_id::LIQUID ) ) {
+                if( i.made_of( phase_id::LIQUID ) && ( keep_item == nullptr || ( *keep_item )( i ) ) ) {
                     add_item_loc( item_location( map_cursor( p ),  &i ) );
                 }
             }

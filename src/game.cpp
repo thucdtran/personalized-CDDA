@@ -1,5 +1,6 @@
 #include "game.h"
 #include "map_memory.h"
+#include "butcher_stack_display.h"
 
 #include <algorithm>
 #include <bitset>
@@ -48,6 +49,7 @@
 #include "auto_note.h"
 #include "auto_pickup.h"
 #include "avatar.h"
+#include "background_load.h"
 #include "avatar_action.h"
 #include "basecamp.h"
 #include "bionics.h"
@@ -150,6 +152,7 @@
 #include "map.h"
 #include "map_iterator.h"
 #include "map_selector.h"
+#include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapdata.h"
 #include "mapsharing.h"
@@ -687,23 +690,29 @@ void game::reenter_fullscreen()
 void game::setup()
 {
     new_game = true;
-    {
-        static_popup popup;
-        popup.message( "%s", _( "Please wait while the world data loads…\nLoading core data" ) );
-        ui_manager::redraw();
-        refresh_display();
+    // The data may already have been loaded in the background at the main menu.
+    if( background_load::take_prepared( world_generator->active_world ) ) {
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+    } else {
+        {
+            static_popup popup;
+            popup.message( "%s", _( "Please wait while the world data loads…\nLoading core data" ) );
+            ui_manager::redraw();
+            refresh_display();
 
-        load_core_data();
+            load_core_data();
+        }
+
+        // invalidate calendar caches in case we were previously playing
+        // a different world
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        // must be called before load_world_modfiles() #81904
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+
+        world_generator->get_mod_manager().check_mods_list( world_generator->active_world );
+        load_world_modfiles();
     }
-
-    // invalidate calendar caches in case we were previously playing
-    // a different world
-    calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
-    // must be called before load_world_modfiles() #81904
-    calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
-
-    world_generator->get_mod_manager().check_mods_list( world_generator->active_world );
-    load_world_modfiles();
     // Panel manager needs JSON data to be loaded before init
     panel_manager::get_manager().init();
 
@@ -1660,6 +1669,9 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
     map &here = get_map();
     const field_type_id fd_fire_int = fd_fire.id();
     const tripoint_range<tripoint_bub_ms> range = here.points_in_radius( location, 6 );
+    const bool ter_memo = item_processing_fastpath::heat_ter_memo;
+    ter_id memo_ter = ter_str_id::NULL_ID().id();
+    int memo_heat = memo_ter->heat_radiation;
     const tripoint_bub_ms &mn = range.min();
     const tripoint_bub_ms &mx = range.max();
     for( int z = mn.z(); z <= mx.z(); ++z ) {
@@ -1681,6 +1693,15 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
                     const int ffire = fire == nullptr ? 0 : fire->get_field_intensity();
                     if( ffire > 0 ) {
                         heat_intensity = ffire;
+                    } else if( ter_memo ) {
+                        // Neighbouring tiles nearly always share a terrain; the
+                        // terrain data can't change during this call.
+                        const ter_id t = sm->get_ter( l );
+                        if( t != memo_ter ) {
+                            memo_ter = t;
+                            memo_heat = t->heat_radiation;
+                        }
+                        heat_intensity = memo_heat;
                     } else {
                         heat_intensity = sm->get_ter( l )->heat_radiation;
                     }
@@ -6742,21 +6763,34 @@ static std::optional<input_event> get_initial_hotkey( const size_t menu_index )
 //    Pair.second is the number of equivalent items per unique tname
 // There are options for optimization here, but the function is hit infrequently
 // enough that optimizing now is not a useful time expenditure.
-static std::vector<std::pair<map_stack::iterator, int>> generate_butcher_stack_display(
+bool &butcher_stack_index_enabled()
+{
+    static bool on = std::getenv( "CATA_NO_BUTCHER_STACK_INDEX" ) == nullptr;
+    return on;
+}
+
+std::vector<std::pair<map_stack::iterator, int>> generate_butcher_stack_display(
             const std::vector<map_stack::iterator> &its )
 {
+    const bool indexed = butcher_stack_index_enabled();
     std::vector<std::pair<map_stack::iterator, int>> result;
     std::vector<std::string> result_strings;
+    std::unordered_map<std::string, size_t> index_of;
     result.reserve( its.size() );
     result_strings.reserve( its.size() );
 
     for( const map_stack::iterator &it : its ) {
         const std::string tname = it->tname();
         size_t s = 0;
-        // Search for the index with a string equivalent to tname
-        for( ; s < result_strings.size(); ++s ) {
-            if( result_strings[s] == tname ) {
-                break;
+        if( indexed ) {
+            // the first row with this name, or a new one
+            s = index_of.emplace( tname, result_strings.size() ).first->second;
+        } else {
+            // Search for the index with a string equivalent to tname
+            for( ; s < result_strings.size(); ++s ) {
+                if( result_strings[s] == tname ) {
+                    break;
+                }
             }
         }
         // If none is found, this is a unique tname so we need to add
@@ -10445,7 +10479,7 @@ point_rel_sm game::update_map( int &x, int &y, bool z_level_changed )
 
     // Make sure map cache is consistent since it may have shifted.
     for( int zlev = -OVERMAP_DEPTH; zlev <= OVERMAP_HEIGHT; ++zlev ) {
-        here.invalidate_map_cache( zlev );
+        invalidate_map_cache_after_shift( here, zlev );
     }
     here.build_map_cache( here.get_abs_sub().z() );
 

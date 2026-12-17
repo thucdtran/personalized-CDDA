@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -38,6 +39,7 @@
 #include "fault.h"
 #include "field_type.h"
 #include "fire_burn.h"
+#include "fire_fuel.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
@@ -64,6 +66,7 @@
 #include "martialarts.h"
 #include "math_parser_diag_value.h"
 #include "material.h"
+#include "name_perf.h"
 #include "messages.h"
 #include "monster.h"
 #include "mtype.h"
@@ -74,6 +77,7 @@
 #include "overmapbuffer.h"
 #include "pickup_fastpath.h"
 #include "pimpl.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "point.h"
 #include "proficiency.h"
@@ -90,6 +94,7 @@
 #include "text_snippets.h"
 #include "trait_group.h"
 #include "translation.h"
+#include "translation_cache.h"
 #include "translations.h"
 #include "trap.h"
 #include "units.h"
@@ -399,6 +404,37 @@ item::~item() = default;
 item &item::operator=( const item & ) = default;
 item &item::operator=( item && ) noexcept = default;
 
+std::uint64_t item_fire_key_epoch = 1;
+
+namespace
+{
+// What fire_fuel.h's inertness depends on, apart from the type's cached burn
+// results.
+bool same_fire_key( const item &a, const item &b )
+{
+    return a.type == b.type && ( a.get_corpse_mon() == nullptr ) == ( b.get_corpse_mon() == nullptr ) &&
+           a.is_craft() == b.is_craft() && a.made_of( phase_id::LIQUID ) == b.made_of( phase_id::LIQUID );
+}
+} // namespace
+
+item_assign_hook &item_assign_hook::operator=( const item_assign_hook &rhs ) noexcept
+{
+    // runs before item's members are assigned: *this still has its old values
+    if( !same_fire_key( static_cast<const item &>( *this ), static_cast<const item &>( rhs ) ) ) {
+        ++item_fire_key_epoch;
+    }
+    return *this;
+}
+
+item_assign_hook &item_assign_hook::operator=( item_assign_hook &&rhs ) noexcept
+{
+    // runs before item's members are moved: rhs still has its values
+    if( !same_fire_key( static_cast<const item &>( *this ), static_cast<const item &>( rhs ) ) ) {
+        ++item_fire_key_epoch;
+    }
+    return *this;
+}
+
 item item::make_corpse( const mtype_id &mt, time_point turn, const std::string &name,
                         const int upgrade_time )
 {
@@ -433,6 +469,8 @@ item &item::convert( const itype_id &new_type, Character *carrier )
 {
     // Carry over relative rot similar to crafting
     const double rel_rot = get_relative_rot();
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
     type = find_type( new_type );
     item_weight_epoch::bump();
     set_relative_rot( rel_rot );
@@ -1599,6 +1637,7 @@ void item::handle_pickup_ownership( Character &c )
             }
             if( !witnesses.empty() ) {
                 set_old_owner( get_owner() );
+                pocket_sum_cache::suspend no_sums;
                 witnesses[0]->witness_thievery( this );
             }
             set_owner( c );
@@ -3517,6 +3556,8 @@ void item::set_mtype( const mtype *const m )
     }
     corpse = m;
     item_weight_epoch::bump();
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
 }
 
 bool item::is_book() const
@@ -5457,9 +5498,70 @@ std::string item::nname( const itype_id &id, unsigned int quantity )
     return t->nname( quantity );
 }
 
+namespace
+{
+// item::tname( id, quantity, segments ) for segments within base_item_name,
+// remembered per type, quantity and segments.  Those segments of a freshly
+// made item print only its type's name, flag prefixes / suffixes and static
+// variables, so the name depends on nothing but the type definitions and the
+// language (tests/names_equivalence_test.cpp checks every type).  Cleared when
+// the language changes and when item types are reloaded.
+struct type_tname_key {
+    itype_id id;
+    unsigned int quantity;
+    int segs;
+    bool operator==( const type_tname_key &o ) const {
+        return id == o.id && quantity == o.quantity && segs == o.segs;
+    }
+};
+struct type_tname_key_hash {
+    size_t operator()( const type_tname_key &k ) const {
+        return std::hash<itype_id>()( k.id ) ^ ( static_cast<size_t>( k.quantity ) << 3 ) ^
+               static_cast<size_t>( k.segs );
+    }
+};
+std::mutex type_tname_mutex;
+int type_tname_language = INVALID_LANGUAGE_VERSION;
+std::unordered_map<type_tname_key, std::string, type_tname_key_hash> type_tname_cache;
+} // namespace
+
+void clear_type_tname_cache()
+{
+    std::lock_guard<std::mutex> lock( type_tname_mutex );
+    type_tname_cache.clear();
+}
+
 std::string item::tname( const itype_id &id, unsigned int quantity,
                          const tname::segment_bitset &segments )
 {
+    if( name_fastpath::enabled && ( segments | tname::base_item_name ) == tname::base_item_name ) {
+        const type_tname_key key{ id, quantity,
+                                  ( segments[tname::segments::CUSTOM_ITEM_PREFIX] ? 1 : 0 ) |
+                                  ( segments[tname::segments::TYPE] ? 2 : 0 ) |
+                                  ( segments[tname::segments::CUSTOM_ITEM_SUFFIX] ? 4 : 0 ) };
+        const int lang = detail::get_current_language_version();
+        {
+            std::lock_guard<std::mutex> lock( type_tname_mutex );
+            if( type_tname_language != lang ) {
+                type_tname_cache.clear();
+                type_tname_language = lang;
+            }
+            const auto it = type_tname_cache.find( key );
+            if( it != type_tname_cache.end() ) {
+                return it->second;
+            }
+        }
+        item item_temp( id );
+        std::string name = item_temp.tname( quantity, segments );
+        std::lock_guard<std::mutex> lock( type_tname_mutex );
+        if( type_tname_language == lang ) {
+            if( type_tname_cache.size() > 100000 ) {
+                type_tname_cache.clear();
+            }
+            type_tname_cache.emplace( key, name );
+        }
+        return name;
+    }
     item item_temp( id );
     return item_temp.tname( quantity, segments );
 }

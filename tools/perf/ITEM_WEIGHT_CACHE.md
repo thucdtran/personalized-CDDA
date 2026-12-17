@@ -22,6 +22,48 @@ Almost all of it is one pattern: putting an item into a pocket asks
 a pocket item by item is therefore O(N²) `weight()` calls. A per-*item* weight
 cache would not remove that sum, so the cache sits on the **pocket**.
 
+## How to reproduce (exact tests and switches)
+
+Equivalence (normal tests, run in the default suite):
+
+```
+./tests/cata_test "[weight_cache]"   # item_weight_cache_each_mutation_invalidates,
+                                     # item_weight_cache_fill_one_by_one,
+                                     # item_weight_cache_random_mutations
+```
+
+Verify mode, every cache hit recomputed (a mismatch is a debugmsg, which fails
+the run):
+
+```
+CATA_ITEM_WEIGHT_CACHE_VERIFY=1 ./tests/cata_test                 # whole suite
+CATA_ITEM_WEIGHT_CACHE_VERIFY=1 ./tests/cata_test perf_aim_scaling
+CATA_ITEM_WEIGHT_CACHE_VERIFY=1 ./tests/cata_test perf_zone_sort_scaling
+```
+
+A/B timing: the default build has the cache on; `CATA_ITEM_WEIGHT_CACHE=0`
+turns it off, so run each scene both ways, interleaved:
+
+```
+./tests/cata_test perf_item_weight_cache_fill            # in-process A/B, no env needed
+./tests/cata_test perf_item_weight_cache_insert_latency  # in-process A/B: p50/p95/p99/max per insert
+./tests/cata_test perf_pickup_scaling   ;  CATA_ITEM_WEIGHT_CACHE=0 ./tests/cata_test perf_pickup_scaling
+./tests/cata_test perf_zone_sort_scaling;  CATA_ITEM_WEIGHT_CACHE=0 ./tests/cata_test perf_zone_sort_scaling
+./tests/cata_test perf_aim_scaling      ;  CATA_ITEM_WEIGHT_CACHE=0 ./tests/cata_test perf_aim_scaling
+./tests/cata_test perf_fields_city      ;  CATA_ITEM_WEIGHT_CACHE=0 ./tests/cata_test perf_fields_city   # digests must match
+```
+
+## With main's pocket sum cache
+
+Main also has `pocket_sum_cache` (commit d3241a76): volume and weight sums per
+pocket, used only inside explicit scopes (`Character::try_add`, one
+`Pickup::do_pickup`) and dropped when each scope starts and ends. The two
+combine. Inside such a scope, `contains_weight()` and `item_weight_modifier()`
+answer from the scoped sums first (they also cover volume). Everywhere else
+(AIM moves, zone sorting, `put_in` from activities, crafting, UI), the
+persistent cache here answers. Both stay exact on their own terms, and an
+append updates both.
+
 ## What is cached
 
 `item_pocket` keeps two mutable cached values, each with a stamp:

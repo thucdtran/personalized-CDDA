@@ -1588,3 +1588,5 @@ compile_commands.txt:
 	@echo 'LINK.c := $(LINK.c)' >> $@
 
 -include ${OBJS:.o=.d}
+# The precompiled header's own dependencies (the headers main-pch.hpp includes).
+-include $(basename $(PCH_P)).d

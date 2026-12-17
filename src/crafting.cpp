@@ -73,6 +73,7 @@
 #include "output.h"
 #include "pimpl.h"
 #include "player_activity.h"
+#include "pocket_sum_cache.h"
 #include "pocket_type.h"
 #include "point.h"
 #include "proficiency.h"
@@ -670,6 +671,50 @@ bool Character::can_start_craft( const recipe *rec, recipe_filter_flags flags,
                this, inv, rec->get_component_filter( flags ), batch_size, craft_flags::start_only );
 }
 
+// the body of Character::crafting_inventory, into any inventory
+static void fill_crafting_inventory( const Character &who, temp_crafting_inventory &inv,
+                                     map *here, const tripoint_bub_ms &inv_pos, int radius, bool clear_path,
+                                     const std::function<bool( const item & )> *keep_map_item )
+{
+    inv.clear();
+    if( radius >= 0 ) {
+        inv.form_from_map( here, inv_pos, radius, &who, clear_path, keep_map_item );
+    }
+
+    std::map<itype_id, int> tmp_liq_list;
+
+    who.visit_items(
+    [&]( const item_location & it ) {
+        // Only roots: a reserved provider takes the container carrying it along.
+        if( !it.has_parent() && craft_reservation::contains_reserved( *it ) ) {
+            return VisitResponse::SKIP;
+        }
+        if( !it->empty_container() ) {
+            // is the non-empty container used for BOIL?
+            if( !it->is_watertight_container() || it->get_quality( qual_BOIL, false ) <= 0 ) {
+                item tmp = item( it->typeId(), it->birthday() );
+                tmp.is_favorite = it->is_favorite;
+                inv.add_item_copy( tmp );
+            }
+            return VisitResponse::NEXT;
+        } else if( it->is_watertight_container() ) {
+            const int count = it->count_by_charges() ? it->charges : 1;
+            tmp_liq_list[it->typeId()] += count;
+        }
+        inv.add_item_copy( *it );
+        return VisitResponse::SKIP;
+    }
+    );
+    inv.replace_liq_container_count( tmp_liq_list, true );
+
+
+    if( who.has_trait( trait_BURROW ) || who.has_trait( trait_BURROWLARGE ) ) {
+        inv.add_pseudo_item( itype_pickaxe );
+        inv.add_pseudo_item( itype_shovel );
+    }
+
+}
+
 const temp_crafting_inventory &Character::crafting_inventory( bool clear_path ) const
 {
     return crafting_inventory( tripoint_bub_ms::zero, PICKUP_RANGE, clear_path );
@@ -701,43 +746,8 @@ const temp_crafting_inventory &Character::crafting_inventory( map *here,
       ) {
         return *crafting_cache.crafting_inventory;
     }
-    crafting_cache.crafting_inventory->clear();
-    if( radius >= 0 ) {
-        crafting_cache.crafting_inventory->form_from_map( here, inv_pos, radius, this, clear_path );
-    }
-
-    std::map<itype_id, int> tmp_liq_list;
-
-    visit_items(
-    [&]( const item_location & it ) {
-        // Only roots: a reserved provider takes the container carrying it along.
-        if( !it.has_parent() && craft_reservation::contains_reserved( *it ) ) {
-            return VisitResponse::SKIP;
-        }
-        if( !it->empty_container() ) {
-            // is the non-empty container used for BOIL?
-            if( !it->is_watertight_container() || it->get_quality( qual_BOIL, false ) <= 0 ) {
-                item tmp = item( it->typeId(), it->birthday() );
-                tmp.is_favorite = it->is_favorite;
-                crafting_cache.crafting_inventory->add_item_copy( tmp );
-            }
-            return VisitResponse::NEXT;
-        } else if( it->is_watertight_container() ) {
-            const int count = it->count_by_charges() ? it->charges : 1;
-            tmp_liq_list[it->typeId()] += count;
-        }
-        crafting_cache.crafting_inventory->add_item_copy( *it );
-        return VisitResponse::SKIP;
-    }
-    );
-    crafting_cache.crafting_inventory->replace_liq_container_count( tmp_liq_list, true );
-
-
-    if( has_trait( trait_BURROW ) || has_trait( trait_BURROWLARGE ) ) {
-        crafting_cache.crafting_inventory->add_pseudo_item( itype_pickaxe );
-        crafting_cache.crafting_inventory->add_pseudo_item( itype_shovel );
-    }
-
+    fill_crafting_inventory( *this, *crafting_cache.crafting_inventory, here, inv_pos, radius,
+                             clear_path, nullptr );
     crafting_cache.valid = true;
     crafting_cache.reservation_generation = reservation_generation;
     crafting_cache.moves = moves;
@@ -745,6 +755,17 @@ const temp_crafting_inventory &Character::crafting_inventory( map *here,
     crafting_cache.position = inv_pos;
     crafting_cache.radius = radius;
     return *crafting_cache.crafting_inventory;
+}
+
+void Character::form_crafting_inventory( temp_crafting_inventory &out, map *here,
+        const tripoint_bub_ms &src_pos, int radius, bool clear_path,
+        const std::function<bool( const item & )> &keep_map_item ) const
+{
+    tripoint_bub_ms inv_pos = src_pos;
+    if( src_pos == tripoint_bub_ms::zero ) {
+        inv_pos = pos_bub( *here );
+    }
+    fill_crafting_inventory( *this, out, here, inv_pos, radius, clear_path, &keep_map_item );
 }
 
 void Character::invalidate_crafting_inventory()
@@ -2366,6 +2387,8 @@ void craft_relocated( const item_location &landed )
     if( crafts.empty() ) {
         return;
     }
+    // sets craft fields directly
+    pocket_sum_cache::suspend no_sums;
 
     for( item_location &craft : crafts ) {
         craft->set_reserved_tile( craft_site_tile( craft ) );

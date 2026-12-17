@@ -5,12 +5,15 @@
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "behavior.h"
 #include "bionics.h"
@@ -110,7 +113,54 @@ static const ter_str_id ter_t_pit( "t_pit" );
 static const ter_str_id ter_t_pit_glass( "t_pit_glass" );
 static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
 
-bool monster_perf::reference_paths = false;
+// Kill switch for A/B runs: CATA_NO_FAST_MONSTER_TURNS=1 takes the original
+// code paths everywhere monster_perf::reference_paths is checked.
+bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" ) != nullptr;
+
+// One map::route search asks get_path_avoid() about the same tile once per
+// neighbour that expands it (route() tests avoid before it looks at the
+// closed set), up to 8 times. The answer can't change during a search: the
+// map, the monster and the creatures don't move while route() runs, and the
+// avoid test (can_move_to, bashing, nearby creatures) reads only those and
+// draws no random numbers. So remember it per tile for the length of one
+// search. Stamped with a generation number, so nothing is cleared between
+// searches.
+static std::vector<tripoint_bub_ms> monster_route( const map &here, const monster &mon,
+        const pathfinding_target &target )
+{
+    if( monster_perf::reference_paths ) {
+        return here.route( mon, target );
+    }
+    constexpr int layer = MAPSIZE_X * MAPSIZE_Y;
+    static std::vector<uint32_t> stamp( static_cast<size_t>( layer ) * OVERMAP_LAYERS, 0 );
+    static std::vector<uint8_t> answer( static_cast<size_t>( layer ) * OVERMAP_LAYERS, 0 );
+    static uint32_t generation = 0;
+    if( ++generation == 0 ) {
+        std::fill( stamp.begin(), stamp.end(), 0 );
+        generation = 1;
+    }
+    const std::function<bool( const tripoint_bub_ms & )> avoid = mon.get_path_avoid();
+    const uint32_t gen = generation;
+    return here.route( mon.pos_bub(), target, mon.get_pathfinding_settings(),
+    [&avoid, gen]( const tripoint_bub_ms & p ) {
+        if( p.x() < 0 || p.x() >= MAPSIZE_X || p.y() < 0 || p.y() >= MAPSIZE_Y ||
+            p.z() < -OVERMAP_DEPTH || p.z() > OVERMAP_HEIGHT ) {
+            return avoid( p );
+        }
+        const size_t i = static_cast<size_t>( p.z() + OVERMAP_DEPTH ) * layer + p.y() * MAPSIZE_X + p.x();
+        if( stamp[i] != gen ) {
+            stamp[i] = gen;
+            answer[i] = avoid( p ) ? 1 : 0;
+        }
+        return answer[i] != 0;
+    } );
+}
+
+std::vector<tripoint_bub_ms> monster_perf::route_to( const monster &mon,
+        const tripoint_bub_ms &dest )
+{
+    return monster_route( get_map(), mon, pathfinding_target::point( dest ) );
+}
 
 bool monster::is_immune_field( const field_type_id &fid ) const
 {
@@ -160,15 +210,32 @@ static bool z_is_valid( int z )
 
 bool monster::will_move_to( map *here, const tripoint_bub_ms &p ) const
 {
-    const std::vector<field_type_id> impassable_field_ids =
-        here->get_impassable_field_type_ids_at( p );
-
-    for( const std::pair<const int_id<field_type>, field_entry> &pair :
-         here->field_at( p ) ) {
-        const field_type_id &fid = pair.first;
-        const field_type &ft = fid.obj();
-        if( ft.block_mtypes.count( type->id ) > 0 ) {
-            return false;
+    std::vector<field_type_id> impassable_field_ids;
+    if( monster_perf::reference_paths ) {
+        impassable_field_ids = here->get_impassable_field_type_ids_at( p );
+        for( const std::pair<const int_id<field_type>, field_entry> &pair :
+             here->field_at( p ) ) {
+            const field_type_id &fid = pair.first;
+            const field_type &ft = fid.obj();
+            if( ft.block_mtypes.count( type->id ) > 0 ) {
+                return false;
+            }
+        }
+    } else {
+        // One pass over the fields instead of two, and the list of impassable
+        // fields (which allocates) only when there is one. Same answers: both
+        // loops only read, and the list is used only below.
+        bool any_impassable = false;
+        for( const std::pair<const int_id<field_type>, field_entry> &pair :
+             here->field_at( p ) ) {
+            const field_type &ft = pair.first.obj();
+            if( !ft.block_mtypes.empty() && ft.block_mtypes.count( type->id ) > 0 ) {
+                return false;
+            }
+            any_impassable = any_impassable || pair.second.get_intensity_level().move_cost < 0;
+        }
+        if( any_impassable ) {
+            impassable_field_ids = here->get_impassable_field_type_ids_at( p );
         }
     }
 
@@ -1221,7 +1288,7 @@ void monster::move()
                   path.back() != local_dest ) ) {
                 // We need a new path
                 if( can_pathfind() ) {
-                    path = here.route( *this, pathfinding_target::point( local_dest ) );
+                    path = monster_route( here, *this, pathfinding_target::point( local_dest ) );
                     if( path.empty() ) {
                         increment_pathfinding_cd();
                     }
@@ -2848,7 +2915,7 @@ bool monster::will_reach( const point_bub_ms &p )
     }
 
     const std::vector<tripoint_bub_ms> path =
-        here.route( *this, pathfinding_target::point( t ) );
+        monster_route( here, *this, pathfinding_target::point( t ) );
     if( path.empty() ) {
         return false;
     }
@@ -2877,7 +2944,7 @@ int monster::turns_to_reach( const point_bub_ms &p )
     const tripoint_bub_ms t = {p, posz()};
     // HACK: This function is a(n old) temporary hack that should soon be removed
     const std::vector<tripoint_bub_ms> path =
-        here.route( *this, pathfinding_target::point( t ) );
+        monster_route( here, *this, pathfinding_target::point( t ) );
     if( path.empty() ) {
         return 999;
     }

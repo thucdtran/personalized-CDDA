@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,7 @@
 #include "ammo_effect.h"
 #include "anatomy.h"
 #include "ascii_art.h"
+#include "background_load.h"
 #include "behavior.h"
 #include "bionics.h"
 #include "bodygraph.h"
@@ -67,6 +69,7 @@
 #include "itype.h"
 #include "json_loader.h"
 #include "loading_ui.h"
+#include "load_cache.h"
 #include "lru_cache.h"
 #include "magic.h"
 #include "magic_enchantment.h"
@@ -534,6 +537,7 @@ void DynamicDataLoader::load_data_from_path( const cata_path &path, const std::s
     // the first loaded mode might provide a vehicle that uses that frame
     // But not the other way round.
 
+    load_cache::note_data_path( src, path );
     std::vector<cata_path> files;
     if( dir_exist( path.get_unrelative_path() ) ) {
         const std::vector<cata_path> dir_files = get_files_from_path( ".json", path, true, true );
@@ -564,6 +568,7 @@ void DynamicDataLoader::load_mod_data_from_path( const cata_path &path, const st
     // the first loaded mode might provide a vehicle that uses that frame
     // But not the other way round.
 
+    load_cache::note_data_path( src, path );
     std::vector<cata_path> files;
     // if give path is a directory
     if( dir_exist( path.get_unrelative_path() ) ) {
@@ -593,6 +598,7 @@ void DynamicDataLoader::load_mod_interaction_files_from_path( const cata_path &p
     cata_assert( !finalized &&
                  "Can't load additional data after finalization.  Must be unloaded first." );
 
+    load_cache::note_data_path( src, path );
     std::vector<mod_id> &loaded_mods = world_generator->active_world->active_mod_order;
     std::multimap<mod_id, cata_path> files;
 
@@ -649,6 +655,7 @@ void DynamicDataLoader::load_all_from_json( const JsonValue &jsin, const std::st
 void DynamicDataLoader::unload_data()
 {
     finalized = false;
+    load_cache::reset();
 
     clear_burn_simulation_cache();
 
@@ -857,6 +864,7 @@ void DynamicDataLoader::finalize_loaded_data()
         stream_cache.reset();
     } );
     stream_cache = std::make_unique<cached_streams>();
+    load_cache::begin_finalize();
 
     const std::vector<named_entry> entries = {{
             { _( "Flags" ), &json_flag::finalize_all },
@@ -979,7 +987,18 @@ void DynamicDataLoader::finalize_loaded_data()
             { _( "Wound Fixes" ), &wound_fix::finalize_all },
             { _( "Zone Types" ), &zone_type::finalize_all },
 #if defined(TILES)
-            { _( "Tileset" ), &load_tileset },
+            {
+                _( "Tileset" ), []()
+                {
+                    // Graphics must be loaded on the main thread; a background data
+                    // load leaves this to the main thread when its result is used.
+                    if( background_load::on_worker() ) {
+                        background_load::defer_tileset_load();
+                    } else {
+                        load_tileset();
+                    }
+                }
+            },
 #endif
             { _( "Math expressions" ), &finalize_conditions },
         }
@@ -988,8 +1007,32 @@ void DynamicDataLoader::finalize_loaded_data()
     run_timed_load_phases( _( "Finalizing" ), entries );
 
     if( !get_option<bool>( "SKIP_VERIFICATION" ) ) {
-        check_consistency();
+        std::vector<std::string> runtime_itypes;
+        if( load_cache::verification_stamp_matches( runtime_itypes ) ) {
+            // The same data, binary and options were verified without errors before.
+            // Verification can create placeholder item types for building ids; make
+            // the same ones so the loaded data matches a verified load.
+            for( const std::string &id : runtime_itypes ) {
+                item_controller->find_template( itype_id( id ) );
+            }
+            DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Verifying skipped: "
+                                       "unchanged since a clean verification";
+        } else {
+            std::set<itype_id> types_before;
+            for( const itype *t : item_controller->all() ) {
+                types_before.insert( t->get_id() );
+            }
+            check_consistency();
+            std::vector<std::string> created;
+            for( const itype *t : item_controller->all() ) {
+                if( !types_before.count( t->get_id() ) ) {
+                    created.push_back( t->get_id().str() );
+                }
+            }
+            load_cache::record_verification( created );
+        }
     }
+    load_cache::end_finalize();
     finalized = true;
 }
 

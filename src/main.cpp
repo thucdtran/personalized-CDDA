@@ -50,6 +50,7 @@
 #include "help.h"
 #include "input.h"
 #include "input_recorder.h"
+#include "load_cache.h"
 #include "main_menu.h"
 #include "mapsharing.h"
 #include "memory_fast.h"
@@ -815,6 +816,8 @@ void load_static_game_data( const cli_opts &cli )
             exit_handler( 0 );
         }
         if( cli.check_mods ) {
+            // Always run the checks, even for data verified before.
+            load_cache::disable_verification_stamp();
             init_colors();
             const std::vector<mod_id> mods( cli.opts.begin(), cli.opts.end() );
             exit( g->check_mod_data( mods ) && !debug_has_error_been_observed() ? 0 : 1 );
@@ -961,6 +964,10 @@ int main( int argc, const char *argv[] )
 
     set_language_from_options();
     rng_set_engine_seed( cli.seed );
+    if( std::getenv( "CATA_LOAD_RNG_TRACE" ) != nullptr ) {
+        // Written by background_load::write_load_digest() (tools/perf/rng-trace-diff.sh).
+        rng_trace_enable( true );
+    }
     game_ui::init_ui();
 
     g = std::make_unique<game>();

@@ -13,6 +13,16 @@
 namespace item_processing_fastpath
 {
 extern bool enabled;
+// Stockpile fast paths, one switch each (also off when `enabled` is off):
+// heat_ter_memo: the heat-radiation scan reuses the last terrain id's
+//   heat_radiation instead of looking the terrain up on every tile.
+//   CATA_NO_HEAT_TER_MEMO=1 turns it off.
+// lazy_watertight: map and vehicle item processing only work out whether an
+//   item sits in a watertight container when the answer can matter (the item
+//   can decay in air, which needs a transform). CATA_NO_LAZY_WATERTIGHT=1
+//   turns it off.
+extern bool heat_ter_memo;
+extern bool lazy_watertight;
 } // namespace item_processing_fastpath
 
 // The original tile-by-tile get_heat_radiation(), kept as the reference the

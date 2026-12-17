@@ -661,6 +661,17 @@ bool item_contents::empty() const
     return true;
 }
 
+bool item_contents::container_and_soft_pockets_empty() const
+{
+    for( const item_pocket &pocket : contents ) {
+        if( ( pocket.is_type( pocket_type::CONTAINER ) || pocket.is_type( pocket_type::E_FILE_STORAGE ) ) &&
+            !pocket.empty() ) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool item_contents::empty_container() const
 {
     if( contents.empty() ) {

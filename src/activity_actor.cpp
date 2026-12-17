@@ -5499,6 +5499,14 @@ bool multi_zone_activity_actor::simulate_turn( player_activity &act, Character &
     bool &missing_items_reported = use_cache ? cache.missing_items_reported :
                                    uncached_missing_items_reported;
 
+    // Requirement checks between work steps change nothing, so they can share
+    // what they found on each stockpile tile. Not for jobs whose site checks mark
+    // items (study, disassembly, reading) or that move items while scanning (fetch).
+    std::optional<zone_perf::requirement_scan_scope> requirement_scan;
+    if( current_activity != ACT_MULTIPLE_STUDY && current_activity != ACT_MULTIPLE_DIS &&
+        current_activity != ACT_MULTIPLE_READ && current_activity != ACT_FETCH_REQUIRED ) {
+        requirement_scan.emplace();
+    }
     for( const tripoint_abs_ms &src : src_sorted ) {
         const tripoint_bub_ms &src_bub = here.get_bub( src );
         if( !check_only ) {
@@ -5555,6 +5563,7 @@ bool multi_zone_activity_actor::simulate_turn( player_activity &act, Character &
         // can_resume_with_internal() in Character::assign_activity()
         std::optional<bool> route_result = multi_activity_actor::route(
                                                you, current_act_copy, src_bub, req_fail_reason, check_only );
+        zone_perf::requirement_scan_scope::invalidate();
         if( !you.activity ) {
             debugmsg( "%s lost its \"%s\" activity while routing to a work spot", you.disp_name(),
                       current_activity.str() );
@@ -5587,7 +5596,9 @@ bool multi_zone_activity_actor::simulate_turn( player_activity &act, Character &
 
         // do the activity!
         if( !check_only ) {
-            if( !multi_activity_do( you, act_info, src, src_bub ) ) {
+            const bool keep_scanning = multi_activity_do( you, act_info, src, src_bub );
+            zone_perf::requirement_scan_scope::invalidate();
+            if( !keep_scanning ) {
                 // if the activity was successful
                 // then a new activity was assigned
                 // and the multi-act is now in the backlog

@@ -7,9 +7,11 @@
 // Each size is timed with the cache on and off (CATA_ITEM_WEIGHT_CACHE=0
 // behaviour) in the same process, and the resulting weights must match.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstddef>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -78,4 +80,87 @@ TEST_CASE( "perf_item_weight_cache_fill", "[.][perf][items][weight_cache]" )
         return ( y1 - y0 ) / ( x1 - x0 );
     };
     printf( "fitted exponent k (ms ~ N^k): cache off %.2f, cache on %.2f\n", k( false ), k( true ) );
+}
+
+namespace
+{
+struct latency_stats {
+    double total_ms = 0;
+    double p50_us = 0;
+    double p95_us = 0;
+    double p99_us = 0;
+    double max_us = 0;
+};
+
+latency_stats summarize_us( std::vector<double> us )
+{
+    latency_stats s;
+    std::sort( us.begin(), us.end() );
+    for( const double v : us ) {
+        s.total_ms += v / 1000.0;
+    }
+    const auto pct = [&us]( double p ) {
+        return us[std::min( us.size() - 1, static_cast<size_t>( p * ( us.size() - 1 ) ) )];
+    };
+    s.p50_us = pct( 0.50 );
+    s.p95_us = pct( 0.95 );
+    s.p99_us = pct( 0.99 );
+    s.max_us = us.back();
+    return s;
+}
+
+// Per-put_in latency while growing a container from `start` to `start + ops`
+// items. If `disturb_every` > 0, every that many inserts an unrelated item
+// elsewhere changes its charges first, which invalidates every cached weight
+// (the worst case for the cache: the next insert re-weighs the whole pocket).
+latency_stats insert_latencies( int start, int ops, int disturb_every )
+{
+    const itype_id kinds[] = { itype_jeans, itype_tshirt, itype_can_beans };
+    item pack( itype_debug_backpack );
+    for( int i = 0; i < start; ++i ) {
+        pack.put_in( item( kinds[i % 3] ), pocket_type::CONTAINER );
+    }
+    item elsewhere( itype_can_beans );
+    std::vector<double> us;
+    us.reserve( ops );
+    for( int i = 0; i < ops; ++i ) {
+        if( disturb_every > 0 && i % disturb_every == 0 ) {
+            elsewhere.charges = elsewhere.charges + 0;
+        }
+        const item it( kinds[i % 3] );
+        const auto t0 = std::chrono::steady_clock::now();
+        pack.put_in( it, pocket_type::CONTAINER );
+        us.push_back( std::chrono::duration<double, std::micro>( std::chrono::steady_clock::now() -
+                      t0 ).count() );
+    }
+    return summarize_us( us );
+}
+} // namespace
+
+// Variance view of the same thing: per-insert p50/p95/p99/max with the cache
+// off and on, 3 interleaved reps each, and the burst case where every 50th
+// insert follows an unrelated change that invalidates all caches.
+TEST_CASE( "perf_item_weight_cache_insert_latency", "[.][perf][items][weight_cache]" )
+{
+    printf( "\nput_in latency into a container already holding 2000 items, 1000 inserts\n" );
+    printf( "%-28s %4s %10s %9s %9s %9s %9s\n", "case", "rep", "total ms", "p50 us", "p95 us",
+            "p99 us", "max us" );
+    for( const int disturb : {
+             0, 50
+         } ) {
+        for( int rep = 0; rep < 3; ++rep ) {
+            for( const bool on : {
+                     false, true
+                 } ) {
+                item_weight_epoch::set_cache_enabled( on );
+                const latency_stats s = insert_latencies( 2000, 1000, disturb );
+                const std::string label = std::string( on ? "cache on" : "cache off" ) +
+                                          ( disturb ? ", invalidate /50" : "" );
+                printf( "%-28s %4d %10.2f %9.1f %9.1f %9.1f %9.1f\n", label.c_str(), rep, s.total_ms,
+                        s.p50_us, s.p95_us, s.p99_us, s.max_us );
+                fflush( stdout );
+            }
+        }
+    }
+    item_weight_epoch::set_cache_enabled( true );
 }

@@ -115,6 +115,8 @@ class item_contents
         bool empty_with_no_mods() const;
         /** Check if contents is empty. Checking only CONTAINER pockets. */
         bool empty_container() const;
+        // true if no CONTAINER or E_FILE_STORAGE pocket holds anything
+        bool container_and_soft_pockets_empty() const;
         /** Check if CONTAINER pockets are all full. */
         bool full( bool allow_bucket ) const;
         /** Check if MAGAZINE pockets are all full. */

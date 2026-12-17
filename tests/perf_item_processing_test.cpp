@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -19,6 +20,8 @@
 #include "coordinates.h"
 #include "field.h"
 #include "game.h"
+#include "options_helpers.h"
+#include "perf.h"
 #include "monster.h"
 #include "rng.h"
 #include "item.h"
@@ -293,6 +296,57 @@ TEST_CASE( "perf_heat_radiation_cost", "[.][perf][items][processing]" )
     per_call( tripoint_bub_ms( 100, 100, 0 ) );
     per_call( tripoint_bub_ms( 52, 54, 0 ) );
     per_call( tripoint_bub_ms( 58, 58, 0 ) );
+}
+
+// The user's case: a burning block (20x20 tiles alight) with food lying on and
+// around it, and a van with food parked next to it; real game turns (fields
+// spread and change, so scene caches are rebuilt every turn).
+// CATA_PERF_FOOD_PER_TILE (default 5) sets the food per tile.
+TEST_CASE( "perf_item_processing_burning_block", "[.][perf][items][processing][fire]" )
+{
+    const int per_tile = std::getenv( "CATA_PERF_FOOD_PER_TILE" ) ?
+                         std::max( 1, std::atoi( std::getenv( "CATA_PERF_FOOD_PER_TILE" ) ) ) : 5;
+    const int turns = std::getenv( "CATA_PERF_FIRE_TURNS" ) ? std::atoi( std::getenv( "CATA_PERF_FIRE_TURNS" ) ) : 150;
+    // CATA_PERF_FIRE_SIDE (default 20): side of the burning square.
+    const int side = std::getenv( "CATA_PERF_FIRE_SIDE" ) ? std::atoi( std::getenv( "CATA_PERF_FIRE_SIDE" ) ) : 20;
+    override_option no_autosave( "AUTOSAVE", "false" );
+    pi_setup();
+    g->ensure_gamemode();
+    g->set_safe_mode( SAFE_MODE_OFF );
+    calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+    map &here = get_map();
+    avatar &u = get_avatar();
+    const tripoint_bub_ms block = u.pos_bub() + tripoint( 12, -side / 2, 0 );
+    for( int dx = -4; dx < side + 4; ++dx ) {
+        for( int dy = -4; dy < side + 4; ++dy ) {
+            const tripoint_bub_ms p = block + tripoint( dx, dy, 0 );
+            for( int i = 0; i < per_tile; ++i ) {
+                here.add_item( p, item( i % 2 ? itype_apple : itype_2x4, calendar::turn ) );
+            }
+            if( dx >= 0 && dx < side && dy >= 0 && dy < side ) {
+                here.add_field( p, field_fd_fire, 2 );
+            }
+        }
+    }
+    vehicle *v = here.add_vehicle( vehicle_prototype_cube_van, block + tripoint( -8, 4, 0 ), 0_degrees, -1,
+                                   veh_spawn_status::PRISTINE );
+    REQUIRE( v != nullptr );
+    for( const vpart_reference &vp : v->get_any_parts( VPFLAG_CARGO ) ) {
+        for( int i = 0; i < 20; ++i ) {
+            v->add_item( here, vp.part(), item( itype_apple, calendar::turn ) );
+        }
+    }
+    here.build_map_cache( 0, true );
+    cata_timer::reset_stats();
+    double total = 0;
+    for( int t = 0; t < turns; ++t ) {
+        u.set_moves( 0 );
+        const auto start = std::chrono::steady_clock::now();
+        g->do_turn();
+        total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
+    }
+    printf( "\nburning block %dx%d, %d food+wood per tile: %.3f ms/turn over %d turns\n%s\n", side, side, per_tile, total / turns,
+            turns, cata_timer::stats_report( 0.0 ).c_str() );
 }
 
 TEST_CASE( "perf_item_processing_scaling", "[.][perf][items][processing]" )

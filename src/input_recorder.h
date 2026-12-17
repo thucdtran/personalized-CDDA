@@ -47,6 +47,8 @@ void enable_replay( const std::string &bundle_dir );
 
 bool recording();
 bool replaying();
+/** Recording or replay was requested for this session (true before the world loads). */
+bool enabled();
 
 /** Called by main_menu::load_game before the save is read. */
 void on_before_load_game( const WORLD &world, const save_t &save );

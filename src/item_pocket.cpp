@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -47,6 +48,7 @@
 #include "output.h"
 #include "path_info.h"
 #include "pickup_fastpath.h"
+#include "pocket_sum_cache.h"
 #include "string_formatter.h"
 #include "subbodypart.h"
 #include "translations.h"
@@ -271,6 +273,151 @@ bool item_pocket::same_contents( const item_pocket &rhs ) const
     } );
 }
 
+namespace pocket_sum_cache
+{
+bool enabled = std::getenv( "CATA_NO_POCKET_SUM_CACHE" ) == nullptr;
+bool verify = std::getenv( "CATA_POCKET_SUM_CACHE_VERIFY" ) != nullptr;
+int verify_failures = 0;
+std::uint64_t epoch = 1;
+const item_pocket *top_level_target = nullptr;
+static int scope_depth = 0;
+static int suspend_depth = 0;
+
+bool active()
+{
+    return enabled && scope_depth > 0 && suspend_depth == 0;
+}
+
+void invalidate_all()
+{
+    ++epoch;
+}
+
+scope::scope()
+{
+    if( scope_depth++ == 0 ) {
+        invalidate_all();
+    }
+}
+
+scope::~scope()
+{
+    if( --scope_depth == 0 ) {
+        invalidate_all();
+    }
+}
+
+suspend::suspend()
+{
+    ++suspend_depth;
+    invalidate_all();
+}
+
+suspend::~suspend()
+{
+    --suspend_depth;
+    invalidate_all();
+}
+
+top_level_insert::top_level_insert( const item_pocket *pocket ) : previous( top_level_target )
+{
+    top_level_target = pocket;
+}
+
+top_level_insert::~top_level_insert()
+{
+    top_level_target = previous;
+}
+} // namespace pocket_sum_cache
+
+namespace
+{
+// For item_pocket functions that change contents in ways the cache doesn't follow:
+// no cached sums while they run, and none survive them.
+using contents_change = pocket_sum_cache::suspend;
+} // namespace
+
+item_pocket::contents_sums item_pocket::compute_sums() const
+{
+    contents_sums s;
+    // the same per-item terms, in the same order, as contents_volume(),
+    // contains_weight() and item_weight_modifier() add up
+    const float multiplier = data->weight_multiplier;
+    for( const item &it : contents ) {
+        const units::mass w = it.weight();
+        s.volume += it.volume();
+        s.weight += w;
+        s.modified_weight += w * multiplier;
+        s.charge_items += it.count_by_charges() ? 1 : 0;
+    }
+    return s;
+}
+
+void item_pocket::verify_sums() const
+{
+    contents_sums fresh = compute_sums();
+    if( fresh.volume != sums_cache.volume || fresh.weight != sums_cache.weight ||
+        fresh.modified_weight != sums_cache.modified_weight ||
+        fresh.charge_items != sums_cache.charge_items ) {
+        ++pocket_sum_cache::verify_failures;
+        debugmsg( "pocket sum cache out of date: volume %d/%d ml, weight %d/%d mg, "
+                  "modified weight %d/%d mg, charge items %d/%d (cached/fresh)",
+                  to_milliliter( sums_cache.volume ), to_milliliter( fresh.volume ),
+                  static_cast<int>( to_milligram( sums_cache.weight ) ),
+                  static_cast<int>( to_milligram( fresh.weight ) ),
+                  static_cast<int>( to_milligram( sums_cache.modified_weight ) ),
+                  static_cast<int>( to_milligram( fresh.modified_weight ) ),
+                  sums_cache.charge_items, fresh.charge_items );
+        fresh.epoch = sums_cache.epoch;
+        sums_cache = fresh;
+    }
+}
+
+const item_pocket::contents_sums *item_pocket::valid_sums() const
+{
+    if( !pocket_sum_cache::active() || sums_cache.epoch != pocket_sum_cache::epoch ) {
+        return nullptr;
+    }
+    if( pocket_sum_cache::verify ) {
+        verify_sums();
+    }
+    return &sums_cache;
+}
+
+const item_pocket::contents_sums *item_pocket::cached_sums() const
+{
+    if( !pocket_sum_cache::active() ) {
+        return nullptr;
+    }
+    if( sums_cache.epoch != pocket_sum_cache::epoch ) {
+        sums_cache = compute_sums();
+        sums_cache.epoch = pocket_sum_cache::epoch;
+        return &sums_cache;
+    }
+    if( pocket_sum_cache::verify ) {
+        verify_sums();
+    }
+    return &sums_cache;
+}
+
+void item_pocket::note_appended( std::list<item>::const_iterator first )
+{
+    if( pocket_sum_cache::top_level_target != this || !pocket_sum_cache::active() ||
+        sums_cache.epoch != pocket_sum_cache::epoch ) {
+        pocket_sum_cache::invalidate_all();
+        return;
+    }
+    // appended at the end: adding their terms in order gives what the full sums give
+    const float multiplier = data->weight_multiplier;
+    for( auto it = first; it != contents.end(); ++it ) {
+        const units::mass w = it->weight();
+        sums_cache.volume += it->volume();
+        sums_cache.weight += w;
+        sums_cache.modified_weight += w * multiplier;
+        sums_cache.charge_items += it->count_by_charges() ? 1 : 0;
+    }
+}
+
 void item_pocket::restack()
 {
     if( contents.size() <= 1 ) {
@@ -289,12 +436,19 @@ void item_pocket::restack()
             }
 
             if( iter->combine( *next ) ) {
+                pocket_sum_cache::invalidate_all();
                 iter = contents.erase( next );
             } else {
                 ++iter;
             }
         }
         return;
+    }
+    // Only charge-counted items combine; with fewer than two the loops below do nothing.
+    if( const contents_sums *sums = valid_sums() ) {
+        if( sums->charge_items < 2 ) {
+            return;
+        }
     }
     for( auto outer_iter = contents.begin(); outer_iter != contents.end(); ++outer_iter ) {
         if( !outer_iter->count_by_charges() ) {
@@ -306,6 +460,7 @@ void item_pocket::restack()
                 continue;
             }
             if( outer_iter->combine( *inner_iter ) ) {
+                pocket_sum_cache::invalidate_all();
                 inner_iter = contents.erase( inner_iter );
                 outer_iter = contents.begin();
             } else {
@@ -334,6 +489,7 @@ item *item_pocket::restack( /*const*/ item *it )
             }
 
             if( iter->combine( *next ) ) {
+                pocket_sum_cache::invalidate_all();
                 // next was placed in iter, check if next was the item that we track
                 if( &( *next ) == ret ) {
                     ret = &( *iter );
@@ -345,6 +501,12 @@ item *item_pocket::restack( /*const*/ item *it )
         }
         return ret;
     }
+    // Only charge-counted items combine; with fewer than two the loops below do nothing.
+    if( const contents_sums *sums = valid_sums() ) {
+        if( sums->charge_items < 2 ) {
+            return ret;
+        }
+    }
     for( auto outer_iter = contents.begin(); outer_iter != contents.end(); ++outer_iter ) {
         if( !outer_iter->count_by_charges() ) {
             continue;
@@ -355,6 +517,7 @@ item *item_pocket::restack( /*const*/ item *it )
                 continue;
             }
             if( outer_iter->combine( *inner_iter ) ) {
+                pocket_sum_cache::invalidate_all();
                 // inner was placed in outer, check if inner was the item that we track
                 if( &( *inner_iter ) == ret ) {
                     ret = &( *outer_iter );
@@ -372,10 +535,11 @@ item *item_pocket::restack( /*const*/ item *it )
 bool item_pocket::has_item_stacks_with( const item &it ) const
 {
     const bool quick_reject = !pickup_fastpath::reference_path;
+    const item::FlagsSetType &it_flags = it.get_flags();
     for( const item &inside : contents ) {
         // stacks_with (no liquid combining) requires equal tags; comparing them first
         // skips the full comparison for the many same-type items that can't stack.
-        if( quick_reject && it.get_flags() != inside.get_flags() ) {
+        if( quick_reject && it_flags != inside.get_flags() ) {
             continue;
         }
         if( it.stacks_with( inside ) ) {
@@ -589,6 +753,7 @@ const item &item_pocket::front() const
 
 void item_pocket::pop_back()
 {
+    contents_change sums_change;
     contents.pop_back();
 }
 
@@ -648,8 +813,14 @@ units::volume item_pocket::item_size_modifier() const
         return 0_ml;
     }
     units::volume total_vol = 0_ml;
-    for( const item &it : contents ) {
-        total_vol += it.volume( is_type( pocket_type::MOD ) );
+    const contents_sums *sums = is_type( pocket_type::MOD ) ? nullptr : cached_sums();
+    if( sums ) {
+        // it.volume( false ) is it.volume(), what the cached sum adds up
+        total_vol = sums->volume;
+    } else {
+        for( const item &it : contents ) {
+            total_vol += it.volume( is_type( pocket_type::MOD ) );
+        }
     }
     total_vol -= data->magazine_well;
     total_vol *= data->volume_multiplier;
@@ -752,6 +923,12 @@ units::mass item_pocket::item_weight_modifier_uncached() const
         return total_mass;
     }
     const bool mod_pocket = is_type( pocket_type::MOD );
+    if( !mod_pocket ) {
+        if( const contents_sums *sums = cached_sums() ) {
+            // the same terms added in the same order (see compute_sums)
+            return sums->modified_weight;
+        }
+    }
     const float multiplier = data->weight_multiplier;
     for( const item &it : contents ) {
         total_mass += it.weight( true, mod_pocket ) * multiplier;
@@ -849,6 +1026,7 @@ itype_id item_pocket::magazine_default() const
 
 int item_pocket::ammo_consume( int qty )
 {
+    contents_change sums_change;
     int need = qty;
     int used = 0;
     std::list<item>::iterator it;
@@ -911,6 +1089,7 @@ std::set<ammotype> item_pocket::ammo_types() const
 
 void item_pocket::casings_handle( const std::function<bool( item & )> &func )
 {
+    contents_change sums_change;
     for( auto it = contents.begin(); it != contents.end(); ) {
         if( it->has_flag( flag_CASING ) ) {
             it->unset_flag( flag_CASING );
@@ -950,6 +1129,7 @@ static void npc_handle_liquid( Character &guy, item &liquid, const item *avoid )
 
 void item_pocket::handle_liquid_or_spill( Character &guy, const item *avoid )
 {
+    contents_change sums_change;
     for( auto iter = contents.begin(); iter != contents.end(); ) {
         if( iter->made_of( phase_id::LIQUID ) ) {
             if( guy.is_npc() ) {
@@ -980,6 +1160,7 @@ void item_pocket::handle_liquid_or_spill( Character &guy, const item *avoid )
 bool item_pocket::use_amount( item_location &parent, const itype_id &it, int &quantity,
                               std::list<item> &used )
 {
+    contents_change sums_change;
     bool used_item = false;
     for( auto a = contents.begin(); a != contents.end() && quantity > 0; ) {
         if( a->use_amount( item_location( parent, &*a ), it, quantity, used ) ) {
@@ -1058,6 +1239,7 @@ std::string item_pocket::translated_sealed_prefix() const
 
 bool item_pocket::detonate( const tripoint_bub_ms &pos, std::vector<item> &drops )
 {
+    contents_change sums_change;
     const auto new_end = std::remove_if( contents.begin(), contents.end(), [&pos, &drops]( item & it ) {
         return it.detonate( pos, drops );
     } );
@@ -1072,6 +1254,7 @@ bool item_pocket::detonate( const tripoint_bub_ms &pos, std::vector<item> &drops
 
 void item_pocket::remove_all_ammo( Character &guy )
 {
+    contents_change sums_change;
     for( auto iter = contents.begin(); iter != contents.end(); ) {
         if( iter->is_irremovable() ) {
             iter++;
@@ -1084,6 +1267,7 @@ void item_pocket::remove_all_ammo( Character &guy )
 
 void item_pocket::remove_all_mods( Character &guy )
 {
+    contents_change sums_change;
     for( auto iter = contents.begin(); iter != contents.end(); ) {
         if( iter->is_toolmod() ) {
             guy.i_add_or_drop( *iter );
@@ -1864,6 +2048,7 @@ bool item_pocket::can_reload_with( const item &ammo, const bool now ) const
 
 std::optional<item> item_pocket::remove_item( const item &it )
 {
+    contents_change sums_change;
     item ret( it );
     const size_t sz = contents.size();
     contents.remove_if( [&it]( const item & rhs ) {
@@ -1879,6 +2064,7 @@ std::optional<item> item_pocket::remove_item( const item &it )
 bool item_pocket::remove_internal( const std::function<bool( item & )> &filter,
                                    int &count, std::list<item> &res )
 {
+    contents_change sums_change;
     for( auto it = contents.begin(); it != contents.end(); ) {
         if( filter( *it ) ) {
             item_weight_epoch::bump();
@@ -1896,6 +2082,7 @@ bool item_pocket::remove_internal( const std::function<bool( item & )> &filter,
 
 std::optional<item> item_pocket::remove_item( const item_location &it )
 {
+    contents_change sums_change;
     if( !it ) {
         return std::nullopt;
     }
@@ -1936,6 +2123,7 @@ static void move_to_parent_pocket_recursive( map &here, const tripoint_bub_ms &p
 
 void item_pocket::overflow( map &here, const tripoint_bub_ms &pos, const item_location &loc )
 {
+    contents_change sums_change;
     if( is_type( pocket_type::MOD ) || is_type( pocket_type::CORPSE ) ||
         is_type( pocket_type::CABLE ) ||
         is_type( pocket_type::E_FILE_STORAGE ) ) {
@@ -2046,6 +2234,7 @@ void item_pocket::overflow( map &here, const tripoint_bub_ms &pos, const item_lo
 void item_pocket::on_pickup( Character &guy, item *avoid )
 {
     if( will_spill() ) {
+        contents_change sums_change;
         while( !empty() ) {
             handle_liquid_or_spill( guy, avoid );
             // can't put down carried container, so spill what's left
@@ -2070,6 +2259,7 @@ bool item_pocket::spill_contents( const tripoint_bub_ms &pos )
 
 bool item_pocket::spill_contents( map *here, const tripoint_bub_ms &pos )
 {
+    contents_change sums_change;
     if( is_type( pocket_type::E_FILE_STORAGE ) ||
         is_type( pocket_type::CORPSE ) || is_type( pocket_type::CABLE ) ) {
         return false;
@@ -2085,6 +2275,7 @@ bool item_pocket::spill_contents( map *here, const tripoint_bub_ms &pos )
 
 void item_pocket::clear_items()
 {
+    contents_change sums_change;
     contents.clear();
 }
 
@@ -2118,6 +2309,7 @@ const item *item_pocket::get_item_with( const std::function<bool( const item & )
 
 void item_pocket::remove_items_if( const std::function<bool( item & )> &filter )
 {
+    contents_change sums_change;
     contents.remove_if( filter );
     on_contents_changed();
 }
@@ -2126,6 +2318,7 @@ void item_pocket::process( map &here, Character *carrier, const tripoint_bub_ms 
                            float insulation,
                            temperature_flag flag, float spoil_multiplier_parent, bool watertight_container )
 {
+    contents_change sums_change;
     for( auto iter = contents.begin(); iter != contents.end(); ) {
         if( iter->process( here, carrier, pos, insulation, flag,
                            // spoil multipliers on pockets are not additive or multiplicative, they choose the best
@@ -2142,6 +2335,7 @@ void item_pocket::process( map &here, Character *carrier, const tripoint_bub_ms 
 void item_pocket::leak( map &here, Character *carrier, const tripoint_bub_ms &pos,
                         item_pocket *pocke )
 {
+    contents_change sums_change;
     std::vector<item *> erases;
     for( auto iter = contents.begin(); iter != contents.end(); ) {
         if( iter->leak( here, carrier, pos, this ) ) {
@@ -2291,6 +2485,7 @@ void item_pocket::add( const item &it, item **ret )
     const uint64_t epoch_inserted = item_weight_epoch::value;
     contents.untracked().push_back( it );
     item *added = &contents.untracked().back();
+    note_appended( std::prev( contents.untracked().end() ) );
     if( ret == nullptr ) {
         restack();
     } else {
@@ -2312,7 +2507,9 @@ void item_pocket::add( const item &it, item **ret )
 
 void item_pocket::add( const item &it, const int copies, std::vector<item *> &added )
 {
-    for( auto iter = contents.insert( contents.end(), copies, it ); iter != contents.end(); iter++ ) {
+    const auto first = contents.insert( contents.end(), copies, it );
+    note_appended( first );
+    for( auto iter = first; iter != contents.end(); iter++ ) {
         added.push_back( &*iter );
     }
     if( bulk_fill_volume ) {
@@ -2336,6 +2533,7 @@ bool item_pocket::can_unload_liquid() const
 int item_pocket::fill_with( const item &contained, Character &guy, int amount,
                             bool allow_unseal, bool ignore_settings )
 {
+    contents_change sums_change;
     int num_contained = 0;
 
     if( !contained.count_by_charges() || amount <= 0 ) {
@@ -2381,6 +2579,7 @@ int item_pocket::fill_with( const item &contained, Character &guy, int amount,
 
 weight_tracked<std::list<item>> &item_pocket::edit_contents()
 {
+    contents_change sums_change;
     return contents;
 }
 
@@ -2404,6 +2603,7 @@ ret_val<item *> item_pocket::insert_item( const item &it,
     item_weight_epoch::bump();
     const uint64_t epoch_inserted = item_weight_epoch::value;
     item *inserted = nullptr;
+    pocket_sum_cache::invalidate_all();
     if( !into_bottom ) {
         contents.untracked().push_front( it );
         inserted = &contents.untracked().front();
@@ -2531,6 +2731,9 @@ units::volume item_pocket::contents_volume() const
     if( bulk_fill_volume ) {
         return *bulk_fill_volume;
     }
+    if( const contents_sums *sums = cached_sums() ) {
+        return sums->volume;
+    }
     units::volume vol = 0_ml;
     for( const item &it : contents ) {
         vol += it.volume();
@@ -2542,6 +2745,9 @@ units::mass item_pocket::contains_weight() const
 {
     if( bulk_fill_weight ) {
         return *bulk_fill_weight;
+    }
+    if( const contents_sums *sums = cached_sums() ) {
+        return sums->weight;
     }
     if( !item_weight_epoch::cache_enabled() ) {
         return contains_weight_uncached();
@@ -2643,6 +2849,7 @@ int item_pocket::best_quality( const quality_id &id ) const
 
 void item_pocket::heat_up()
 {
+    contents_change sums_change;
     for( item &it : contents ) {
         if( it.has_temperature() ) {
             it.heat_up();

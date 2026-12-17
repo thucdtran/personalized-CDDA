@@ -1,5 +1,24 @@
 [
   {
+    "id": "fd_test_blocks_zombie",
+    "type": "field_type",
+    "//": "monster_turns_equivalence_test: a field that blocks one monster type",
+    "intensity_levels": [ { "name": "zombie ward", "sym": "z", "color": "green" } ],
+    "block_mtypes": [ "mon_zombie" ],
+    "priority": 1,
+    "half_life": "0 turns",
+    "display_field": true
+  },
+  {
+    "id": "fd_test_impassable",
+    "type": "field_type",
+    "//": "monster_turns_equivalence_test: a field no one without immunity can enter",
+    "intensity_levels": [ { "name": "force wall", "sym": "#", "color": "white", "move_cost": -1 } ],
+    "priority": 1,
+    "half_life": "0 turns",
+    "display_field": true
+  },
+  {
     "id": "fd_short_halflife",
     "type": "field_type",
     "intensity_levels": [
