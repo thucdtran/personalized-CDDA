@@ -28,6 +28,7 @@ fire_item_burn burn_item_in_fire( item &fuel, fire_data &frd );
 void clear_burn_simulation_cache();
 /** Tests compare cached and uncached results; the game leaves this on. */
 void set_burn_simulation_cache_enabled( bool enabled );
+bool burn_simulation_cache_is_enabled();
 
 /**
  * Kill switch for the fire processing fast paths (fire tiles skip an empty

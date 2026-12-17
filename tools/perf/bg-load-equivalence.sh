@@ -6,7 +6,7 @@
 #
 # The user dir must hold a world (default: the last played one) with a saved character;
 # the curses build is driven through tmux.  The game is started twice with the same
-# --seed: once with CATA_NO_BG_LOAD=1 (serial) and once normally.  Each run waits at
+# --seed: once with CATA_NO_BG_LOAD=1 (serial) and once normally (background).  Each run waits at
 # the main menu (so the background load can finish), loads the first save of the world
 # from the Load tab, and writes CATA_LOAD_DIGEST: a digest of the loaded item types,
 # recipes, requirements, monsters, terrain and furniture, both random number engines
@@ -53,7 +53,7 @@ run() {
 # same cache state (verification skipped, blueprint censuses cached).
 run warmup CATA_NO_BG_LOAD=1
 run serial CATA_NO_BG_LOAD=1
-run background CATA_BG_LOAD=1
+run background
 
 echo "background run: $(grep -o 'Background data load [a-z ]*[:;][^\\n]*' "$OUT/background.log" | head -1)"
 cmp -s <(tail -n +2 "$OUT/serial.rng.save" | cut -d" " -f1,2) <(tail -n +2 "$OUT/background.rng.save" | cut -d" " -f1,2) &&

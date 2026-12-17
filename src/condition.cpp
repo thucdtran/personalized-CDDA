@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cstdint>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -32,6 +33,7 @@
 #include "effect_on_condition.h"
 #include "enum_conversions.h"
 #include "enum_traits.h"
+#include "eoc_fastpath.h"
 #include "faction.h"
 #include "field.h"
 #include "flag.h"
@@ -56,12 +58,14 @@
 #include "mission.h"
 #include "mtype.h"
 #include "mutation.h"
+#include "omdata.h"
 #include "npc.h"
 #include "options.h"
 #include "output.h"
 #include "overmap.h"
 #include "overmap_ui.h"
 #include "overmapbuffer.h"
+#include "overmap_terrain_epoch.h"
 #include "point.h"
 #include "profession.h"
 #include "recipe_groups.h"
@@ -408,8 +412,26 @@ conditional_t::func f_has_any_trait( const JsonObject &jo, std::string_view memb
     for( JsonValue jv : jo.get_array( member ) ) {
         traits_to_check.emplace_back( get_str_or_var( jv, member ) );
     }
-    return [traits_to_check, is_npc]( const_dialogue const & d ) {
+    // Fast path (eoc_fastpath::path::const_ids): constant names are turned into
+    // ids once here instead of on every evaluation; same ids, same order.
+    std::vector<trait_id> const_traits;
+    for( const str_or_var &trait : traits_to_check ) {
+        if( !trait.is_constant() ) {
+            const_traits.clear();
+            break;
+        }
+        const_traits.emplace_back( trait.constant() );
+    }
+    return [traits_to_check, const_traits, is_npc]( const_dialogue const & d ) {
         const_talker const *actor = d.const_actor( is_npc );
+        if( !const_traits.empty() && eoc_fastpath::enabled( eoc_fastpath::path::const_ids ) ) {
+            for( const trait_id &trait : const_traits ) {
+                if( actor->has_trait( trait ) ) {
+                    return true;
+                }
+            }
+            return false;
+        }
         for( const str_or_var &trait : traits_to_check ) {
             if( actor->has_trait( trait_id( trait.evaluate( d ) ) ) ) {
                 return true;
@@ -422,7 +444,15 @@ conditional_t::func f_has_any_trait( const JsonObject &jo, std::string_view memb
 conditional_t::func f_has_trait( const JsonObject &jo, std::string_view member, bool is_npc )
 {
     str_or_var trait_to_check = get_str_or_var( jo.get_member( member ), member, true );
-    return [trait_to_check, is_npc]( const_dialogue const & d ) {
+    // Fast path (eoc_fastpath::path::const_ids): a constant name becomes an id once
+    std::optional<trait_id> const_trait;
+    if( trait_to_check.is_constant() ) {
+        const_trait = trait_id( trait_to_check.constant() );
+    }
+    return [trait_to_check, const_trait, is_npc]( const_dialogue const & d ) {
+        if( const_trait && eoc_fastpath::enabled( eoc_fastpath::path::const_ids ) ) {
+            return d.const_actor( is_npc )->has_trait( *const_trait );
+        }
         return d.const_actor( is_npc )->has_trait( trait_id( trait_to_check.evaluate( d ) ) );
     };
 }
@@ -1115,13 +1145,230 @@ conditional_t::func f_overmap_at_point( const JsonObject &jo, std::string_view m
     };
 }
 
+// Whether oter_no_dir_or_connections( terrain ) equals one string, remembered per
+// terrain type (by its int id) for the life of the condition (the condition and
+// the terrain types are loaded and dropped together).
+class near_om_matcher
+{
+    public:
+        explicit near_om_matcher( std::string loc ) : location( std::move( loc ) ) {}
+        const std::string &name() const {
+            return location;
+        }
+        bool matches( const oter_id &ter ) const {
+            const int i = ter.to_i();
+            if( i < 0 ) {
+                return oter_no_dir_or_connections( ter ) == location;
+            }
+            if( static_cast<size_t>( i ) >= known.size() ) {
+                known.resize( std::max<size_t>( overmap_terrains::get_all().size(), i + 1 ), 0 );
+            }
+            int8_t &k = known[i];
+            if( k == 0 ) {
+                k = oter_no_dir_or_connections( ter ) == location ? 1 : 2;
+            }
+            return k == 1;
+        }
+        // The last answer, for one place and range. A scan's answer depends only on
+        // the terrain in its square (read in a fixed order), and a scan that did not
+        // change overmap_terrain_epoch touched only overmaps that existed already: while
+        // the epoch is unchanged the same scan gives the same answer and would touch
+        // nothing new, so it is not run again.
+        std::optional<bool> remembered( const tripoint_abs_omt &c, int r ) const {
+            if( has_last && last_epoch == overmap_terrain_epoch::value && last_r == r && last_center == c ) {
+                return last_result;
+            }
+            return std::nullopt;
+        }
+        void remember( const tripoint_abs_omt &c, int r, uint64_t epoch_before, bool result ) const {
+            has_last = epoch_before == overmap_terrain_epoch::value;
+            last_center = c;
+            last_r = r;
+            last_epoch = epoch_before;
+            last_result = result;
+        }
+    private:
+        std::string location;
+        // 0 unknown, 1 matches, 2 doesn't
+        mutable std::vector<int8_t> known;
+        mutable bool has_last = false;
+        mutable tripoint_abs_omt last_center;
+        mutable int last_r = 0;
+        mutable uint64_t last_epoch = 0;
+        mutable bool last_result = false;
+};
+
+// The overmap terrain of the square last scanned in full by a near_om_location
+// fast path, recorded during that scan. It is only kept when the scan read every
+// tile (no early match) and overmap_terrain_epoch did not change while it ran, and
+// it is only used while the epoch is still the same: every overmap it read is then
+// still in memory, so the overmap buffer's ter() calls it saves would have had no
+// side effects, and every tile still has the terrain recorded.
+class near_om_snapshot
+{
+    public:
+        bool covers( const tripoint_abs_omt &c, int r ) const {
+            return radius >= r && epoch == overmap_terrain_epoch::value && center == c;
+        }
+        const oter_id &at( const tripoint_abs_omt &p ) const {
+            const int side = 2 * radius + 1;
+            return ter[( p.y() - center.y() + radius ) * side + ( p.x() - center.x() + radius )];
+        }
+        void start( const tripoint_abs_omt &c, int r ) {
+            recording = r >= 0 && r <= max_radius;
+            if( recording ) {
+                rec_center = c;
+                rec_radius = r;
+                rec_epoch = overmap_terrain_epoch::value;
+                const int side = 2 * r + 1;
+                rec.assign( static_cast<size_t>( side ) * side, oter_id() );
+            }
+        }
+        void record( const tripoint_abs_omt &p, const oter_id &t ) {
+            if( recording ) {
+                const int dx = p.x() - rec_center.x();
+                const int dy = p.y() - rec_center.y();
+                if( std::abs( dx ) > rec_radius || std::abs( dy ) > rec_radius || p.z() != rec_center.z() ) {
+                    // a nested scan restarted the recording (cannot happen today)
+                    recording = false;
+                    return;
+                }
+                const int side = 2 * rec_radius + 1;
+                rec[( dy + rec_radius ) * side + ( dx + rec_radius )] = t;
+            }
+        }
+        // the scan read every tile of the square without a match
+        void finish() {
+            if( recording && rec_epoch == overmap_terrain_epoch::value &&
+                !( rec_center == center && rec_radius <= radius &&
+                   epoch == overmap_terrain_epoch::value ) ) {
+                center = rec_center;
+                radius = rec_radius;
+                epoch = rec_epoch;
+                ter.swap( rec );
+            }
+            recording = false;
+        }
+        void abandon() {
+            recording = false;
+        }
+    private:
+        static constexpr int max_radius = 64;
+        tripoint_abs_omt center;
+        int radius = -1;
+        uint64_t epoch = 0;
+        std::vector<oter_id> ter;
+        bool recording = false;
+        tripoint_abs_omt rec_center;
+        int rec_radius = -1;
+        uint64_t rec_epoch = 0;
+        std::vector<oter_id> rec;
+};
+
+near_om_snapshot &the_near_om_snapshot()
+{
+    static near_om_snapshot snap;
+    return snap;
+}
+
+// CATA_EOC_NEAR_OM_VERIFY=1: an answer that came from the memo or the snapshot is
+// recomputed the original way (the per-tile loop of the original code for a plain
+// terrain name) and a mismatch is counted and reported once. Every overmap the
+// recomputation reads exists already (the epoch is unchanged), so it has no side
+// effects on the game.
+bool near_om_verify( const near_om_matcher &matcher, const tripoint_abs_omt &omt_pos, int r,
+                     bool cached, const char *source )
+{
+    eoc_fastpath::near_om_verify_count()++;
+    bool slow = false;
+    for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos, r ) ) {
+        const oter_id &omt_ter = overmap_buffer.ter( curr_pos );
+        overmap_buffer.mapgen_args( omt_pos );
+        if( oter_no_dir_or_connections( omt_ter ) == matcher.name() ) {
+            slow = true;
+            break;
+        }
+    }
+    if( slow != cached ) {
+        static bool reported = false;
+        eoc_fastpath::near_om_mismatch_count()++;
+        if( !reported ) {
+            reported = true;
+            debugmsg( "near_om_location verify: %s answered %s, recomputed %s (location %s, at %s, range %d)",
+                      source, cached ? "true" : "false", slow ? "true" : "false", matcher.name(),
+                      omt_pos.to_string(), r );
+        }
+    }
+    return slow;
+}
+
 conditional_t::func f_near_om_location( const JsonObject &jo, std::string_view member,
                                         bool is_npc )
 {
     str_or_var location = get_str_or_var( jo.get_member( member ), member, true );
     const dbl_or_var range = get_dbl_or_var( jo, "range", false, 1 );
-    return [location, range, is_npc]( const_dialogue const & d ) {
+    // Fast path (eoc_fastpath::path::near_om): a constant location other than the
+    // two FACTION_CAMP keywords only compares each tile's terrain with that string.
+    // It asks the overmap buffer for the same tiles in the same order (ter() can
+    // generate an overmap) and stops at the same tile; the string is resolved once,
+    // mapgen_args (a lookup, and only read for FACTION_CAMP_START) is called once
+    // where the original first calls it, and the answer for each terrain type is
+    // remembered (it depends on the type's id alone).
+    std::shared_ptr<near_om_matcher> matcher;
+    if( location.is_constant() ) {
+        const std::string loc = location.constant();
+        if( loc != "FACTION_CAMP_ANY" && loc != "FACTION_CAMP_START" ) {
+            matcher = std::make_shared<near_om_matcher>( loc );
+        }
+    }
+    return [location, range, is_npc, matcher]( const_dialogue const & d ) {
         const tripoint_abs_omt omt_pos = d.const_actor( is_npc )->pos_abs_omt();
+        if( matcher && eoc_fastpath::enabled( eoc_fastpath::path::near_om ) ) {
+            // the same conversion as passing the double to points_in_radius
+            const int r = static_cast<int>( range.evaluate( d ) );
+            const bool verify = eoc_fastpath::near_om_verify();
+            if( const std::optional<bool> known = matcher->remembered( omt_pos, r ) ) {
+                if( verify ) {
+                    return near_om_verify( *matcher, omt_pos, r, *known, "memo" );
+                }
+                return *known;
+            }
+            const uint64_t epoch_before = overmap_terrain_epoch::value;
+            const bool result = [&]() {
+                near_om_snapshot &snap = the_near_om_snapshot();
+                if( snap.covers( omt_pos, r ) ) {
+                    bool found = false;
+                    for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos, r ) ) {
+                        if( matcher->matches( snap.at( curr_pos ) ) ) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if( verify ) {
+                        return near_om_verify( *matcher, omt_pos, r, found, "snapshot" );
+                    }
+                    return found;
+                }
+                snap.start( omt_pos, r );
+                bool first = true;
+                for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos, r ) ) {
+                    const oter_id &omt_ter = overmap_buffer.ter( curr_pos );
+                    snap.record( curr_pos, omt_ter );
+                    if( first ) {
+                        overmap_buffer.mapgen_args( omt_pos );
+                        first = false;
+                    }
+                    if( matcher->matches( omt_ter ) ) {
+                        snap.abandon();
+                        return true;
+                    }
+                }
+                snap.finish();
+                return false;
+            }();
+            matcher->remember( omt_pos, r, epoch_before, result );
+            return result;
+        }
         for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos,
                 range.evaluate( d ) ) ) {
             const oter_id &omt_ter = overmap_buffer.ter( curr_pos );

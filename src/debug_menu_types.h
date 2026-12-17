@@ -59,6 +59,7 @@ enum class debug_menu_index : int {
     OM_EDITOR,
     BENCHMARK,
     PERF_HOOKS,
+    PERF_SWITCHES,
     OM_TELEPORT,
     OM_TELEPORT_COORDINATES,
     OM_TELEPORT_CITY,

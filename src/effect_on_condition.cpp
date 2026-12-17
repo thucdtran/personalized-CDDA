@@ -1,14 +1,23 @@
 #include "effect_on_condition.h"
+#include "eoc_fastpath.h"
+#include "eoc_profile.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <iterator>
 #include <list>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <ostream>
 #include <queue>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "avatar.h"
 #include "calendar.h"
@@ -348,8 +357,67 @@ void effect_on_conditions::process_reactivate()
                           g->queued_global_effect_on_conditions, d );
 }
 
+namespace
+{
+struct eoc_profile_row {
+    int64_t calls = 0;
+    int64_t passed = 0;
+    int64_t ns = 0;
+};
+std::unordered_map<std::string, eoc_profile_row> &eoc_profile_table()
+{
+    static std::unordered_map<std::string, eoc_profile_row> table;
+    return table;
+}
+} // namespace
+
+bool effect_on_conditions::profile_enabled()
+{
+    static const bool enabled = []() {
+        const char *v = std::getenv( "CATA_EOC_PROFILE" );
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    return enabled;
+}
+
+void effect_on_conditions::profile_reset()
+{
+    eoc_profile_table().clear();
+}
+
+std::string effect_on_conditions::profile_report( size_t max_rows )
+{
+    std::vector<std::pair<std::string, eoc_profile_row>> rows( eoc_profile_table().begin(),
+            eoc_profile_table().end() );
+    std::sort( rows.begin(), rows.end(), []( const auto & a, const auto & b ) {
+        return a.second.ns > b.second.ns;
+    } );
+    std::string out = string_format( "%-58s %9s %8s %10s %9s\n", "EOC (inclusive)", "calls",
+                                     "passed", "total ms", "us/call" );
+    for( size_t i = 0; i < rows.size() && i < max_rows; ++i ) {
+        const eoc_profile_row &r = rows[i].second;
+        out += string_format( "%-58s %9lld %8lld %10.2f %9.2f\n", rows[i].first,
+                              static_cast<long long>( r.calls ), static_cast<long long>( r.passed ),
+                              r.ns / 1e6, r.calls ? r.ns / 1e3 / r.calls : 0.0 );
+    }
+    return out;
+}
+
 bool effect_on_condition::activate( dialogue &d, bool require_callstack_check ) const
 {
+    const bool profiling = effect_on_conditions::profile_enabled();
+    std::chrono::steady_clock::time_point profile_start;
+    if( profiling ) {
+        profile_start = std::chrono::steady_clock::now();
+    }
+    on_out_of_scope profile_end( [&]() {
+        if( profiling ) {
+            eoc_profile_row &r = eoc_profile_table()[id.str()];
+            ++r.calls;
+            r.ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - profile_start ).count();
+        }
+    } );
     const bool tracing = debug_menu::debug_capture::is_eoc_tracing();
     std::chrono::steady_clock::time_point trace_start;
     if( tracing ) {
@@ -370,6 +438,9 @@ bool effect_on_condition::activate( dialogue &d, bool require_callstack_check ) 
     if( !has_condition || condition( d_eoc ) ) {
         true_effect.apply( d_eoc );
         retval = true;
+        if( profiling ) {
+            ++eoc_profile_table()[id.str()].passed;
+        }
     } else if( has_false_effect ) {
         false_effect.apply( d_eoc );
     }
@@ -599,7 +670,42 @@ void eoc_events::notify( const cata::event &e, std::unique_ptr<talker> alpha,
         has_cached = true;
     }
 
+    // Fast path (eoc_fastpath::path::event_ctx): the context depends on the event
+    // alone, so it is built once (on the first EOC, as before) and each EOC's
+    // dialogue copies it, as it copied the one built for it.
+    const bool ctx_once = eoc_fastpath::enabled( eoc_fastpath::path::event_ctx );
+    std::optional<global_variables::impl_t> shared_context;
     for( const effect_on_condition &eoc : event_EOCs[e.type()] ) {
+        if( !alpha && ctx_once ) {
+            static const std::array<std::string, 5> alpha_keys = {{ "avatar_id", "character", "attacker", "killer", "npc" }};
+            npc *alpha_talker = nullptr;
+            for( const std::string &potential_key : alpha_keys ) {
+                cata_variant cv = e.get_variant_or_void( potential_key );
+                if( cv != cata_variant() ) {
+                    character_id potential_id = cv.get<cata_variant_type::character_id>();
+                    if( potential_id.is_valid() ) {
+                        alpha_talker = g->find_npc( potential_id );
+                        break;
+                    }
+                }
+            }
+            if( alpha_talker ) {
+                alpha = get_talker_for( alpha_talker );
+            } else {
+                alpha = get_talker_for( get_avatar() );
+            }
+        }
+        if( ctx_once ) {
+            if( !shared_context ) {
+                shared_context.emplace();
+                for( const auto &val : e.data() ) {
+                    ( *shared_context )[val.first] = diag_value{ val.second };
+                }
+            }
+            dialogue d( alpha->clone(), beta ? beta->clone() : nullptr, {}, *shared_context );
+            eoc.activate( d );
+            continue;
+        }
         if( !alpha ) {
             // try to assign a character for the EOC
             // TODO: refactor event_spec to take consistent inputs

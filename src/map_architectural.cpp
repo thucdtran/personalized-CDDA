@@ -75,10 +75,12 @@ bool map::has_floor_gap_flag( const ter_t &terrain ) const
 
 // CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
 // view for a recast (tools/perf/FOV.md)
+// lightmap.cpp (CATA_PERF_FOV_TRACE)
+extern bool perf_fov_trace;
+
 static bool fov_trace()
 {
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
+    return perf_fov_trace;
 }
 
 void map::set_transparency_cache_dirty( const int zlev )

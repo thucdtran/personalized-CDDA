@@ -224,6 +224,16 @@ bool string_id<dimension_world>::is_valid() const
 {
     return dimension_factory.is_valid( *this );
 }
+void dimension_world::reset()
+{
+    dimension_factory.reset();
+}
+
+void dimension_region_layout::reset()
+{
+    dimension_regions_factory.reset();
+}
+
 void dimension_region_layout::load_dimension_regions( const JsonObject &jo,
         const std::string &src )
 {

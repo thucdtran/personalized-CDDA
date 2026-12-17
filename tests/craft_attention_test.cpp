@@ -3427,6 +3427,12 @@ TEST_CASE( "reserved_tiles_refuse_construction_from_a_record",
 TEST_CASE( "craft_relocation_rekeys_its_schedule_and_site_lock",
            "[craft][attention][reservation][lifecycle]" )
 {
+    // every copy of the craft below gets its own polling wake-up, and the copies it
+    // throws away leave theirs behind; the game drops those lazily, counting each as
+    // stale, and after 32 across the suite a later test logs an error. Leave none
+    on_out_of_scope drop_wakeups( []() {
+        get_item_wakeups().clear();
+    } );
     clear_avatar();
     clear_map();
     avatar &u = get_avatar();

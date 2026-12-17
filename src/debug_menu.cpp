@@ -118,6 +118,7 @@
 #include "overmapbuffer.h"
 #include "path_info.h"
 #include "perf_hooks.h"
+#include "perf_switches.h"
 #include "pathfinding.h"
 #include "pimpl.h"
 #include "point.h"
@@ -254,6 +255,7 @@ std::string enum_to_string<debug_menu::debug_menu_index>( debug_menu::debug_menu
         case debug_menu::debug_menu_index::OM_EDITOR: return "OM_EDITOR";
         case debug_menu::debug_menu_index::BENCHMARK: return "BENCHMARK";
         case debug_menu::debug_menu_index::PERF_HOOKS: return "PERF_HOOKS";
+        case debug_menu::debug_menu_index::PERF_SWITCHES: return "PERF_SWITCHES";
         case debug_menu::debug_menu_index::OM_TELEPORT: return "OM_TELEPORT";
         case debug_menu::debug_menu_index::OM_TELEPORT_COORDINATES: return "OM_TELEPORT_COORDINATES";
         case debug_menu::debug_menu_index::OM_TELEPORT_CITY: return "OM_TELEPORT_CITY";
@@ -1004,6 +1006,7 @@ static int info_uilist()
         { uilist_entry( debug_menu_index::SHOW_MUT_CAT, true, 'm', _( "Show mutation category levels" ) ) },
         { uilist_entry( debug_menu_index::BENCHMARK, true, 'b', _( "Draw benchmark (X seconds)" ) ) },
         { uilist_entry( debug_menu_index::PERF_HOOKS, true, 'j', _( "Profiling hooks (profile window / stall logger)" ) ) },
+        { uilist_entry( debug_menu_index::PERF_SWITCHES, true, 'k', _( "Performance switches (fast paths, caches, threads)" ) ) },
         { uilist_entry( debug_menu_index::HOUR_TIMER, true, 'E', _( "Toggle hour timer" ) ) },
         { uilist_entry( debug_menu_index::TRAIT_GROUP, true, 't', _( "Test trait group" ) ) },
         { uilist_entry( debug_menu_index::DISPLAY_NPC_PATH, true, 'n', _( "Toggle NPC pathfinding on map" ) ) },
@@ -4783,6 +4786,14 @@ const std::vector<debug_action_entry> &all_actions()
                 perf_hooks::debug_menu();
             },
             translate_marker( "Time the turns between start and stop, or log slow turns, to <config>/perf/" ),
+            true
+        },
+        {
+            debug_menu_index::PERF_SWITCHES, translate_marker( "Performance switches" ), "perf switch fast path cache kill env", "Data", []()
+            {
+                perf_switches::debug_menu();
+            },
+            translate_marker( "Show and change the performance switches (CATA_NO_* and friends) for this session" ),
             true
         },
         {

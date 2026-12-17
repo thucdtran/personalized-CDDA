@@ -37,6 +37,10 @@
 
 namespace load_cache
 {
+// read when game data starts loading (perf_switches.cpp)
+bool verification_stamp_enabled = std::getenv( "CATA_NO_VERIFY_STAMP" ) == nullptr;
+bool blueprint_cache_enabled = std::getenv( "CATA_NO_BLUEPRINT_CACHE" ) == nullptr;
+
 namespace
 {
 
@@ -45,8 +49,6 @@ constexpr const char *format_version = "load_cache v1";
 // Number of key directories kept (different mod lists, versions, ...).
 constexpr size_t max_kept_keys = 8;
 
-const bool verification_stamp_enabled = std::getenv( "CATA_NO_VERIFY_STAMP" ) == nullptr;
-const bool blueprint_cache_enabled = std::getenv( "CATA_NO_BLUEPRINT_CACHE" ) == nullptr;
 
 struct state_t {
     std::vector<std::pair<std::string, cata_path>> data_paths;

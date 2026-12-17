@@ -412,6 +412,9 @@ static void check_eocs_from_test_fire( const std::string &mon_id )
 
     Messages::clear_messages();
     CHECK( eoc_total_dmg == firesword.damage_melee( damage_test_fire ) );
+    // the zombie is immobile and stood next to the avatar's spot: later tests
+    // spawning there found the tile taken
+    clear_creatures();
 }
 
 static void check_damage_from_test_fire( const std::vector<itype_id> &armor_items,

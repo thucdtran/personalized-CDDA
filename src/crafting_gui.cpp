@@ -1049,9 +1049,10 @@ void crafting_ui_impl::draw_recipe_info_panel()
         // Batch size for all subsequent calculations
         const int batch_size = get_batch_size();
         float region_w = ImGui::GetContentRegionAvail().x;
-        const int expected_turns = !recp.is_nested() ? crafter->expected_time_to_craft( recp,
-                                   batch_size ) / to_moves<int>( 1_turns ) : 0;
-        const float success = !recp.is_nested() ? 100.f * crafter->recipe_success_chance( recp ) : 0.f;
+        const int expected_turns = !recp.is_nested() ? session_caches.expected_time_to_craft( *crafter,
+                                   recp, batch_size ) / to_moves<int>( 1_turns ) : 0;
+        const float success = !recp.is_nested() ? 100.f * session_caches.recipe_success_chance( *crafter,
+                              recp ) : 0.f;
 
         {
             // Line 2: centered source attribution
@@ -1072,7 +1073,7 @@ void crafting_ui_impl::draw_recipe_info_panel()
                 }
                 if( source_text.empty() && !recp.is_nested() ) {
                     const float success = recp.is_nested() ? 1.f :
-                                          crafter->recipe_success_chance( recp );
+                                          session_caches.recipe_success_chance( *crafter, recp );
                     // Confident phrases for >=60% success, uncertain for <60%
                     size_t idx = std::hash<std::string> {}( recp.ident().str() );
                     if( success >= 0.6f ) {

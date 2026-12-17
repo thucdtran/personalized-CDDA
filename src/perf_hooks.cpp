@@ -56,7 +56,15 @@ struct window_state {
 };
 
 window_state window;
-int stall_ms = 0;
+
+int stall_ms_from_env()
+{
+    const char *v = std::getenv( "CATA_PERF_STALL_MS" );
+    return v != nullptr ? std::max( 0, std::atoi( v ) ) : 0;
+}
+
+// set at startup, so the value is there before init() too (tests, perf_switches)
+int stall_ms = stall_ms_from_env();
 
 // Per-turn bookkeeping.
 uint64_t turn_compute_before = 0;
@@ -234,8 +242,8 @@ std::string close_window()
 
 void init()
 {
-    if( const char *v = std::getenv( "CATA_PERF_STALL_MS" ) ) {
-        stall_ms = std::max( 0, std::atoi( v ) );
+    if( std::getenv( "CATA_PERF_STALL_MS" ) != nullptr ) {
+        stall_ms = stall_ms_from_env();
     }
 #if defined(CATA_PERF_HOOKS_SIGNALS)
     std::signal( SIGUSR1, on_sigusr1 );

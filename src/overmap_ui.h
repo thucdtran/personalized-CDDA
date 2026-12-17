@@ -21,6 +21,10 @@
 
 class ui_adaptor;
 class input_context;
+namespace catacurses
+{
+class window;
+} // namespace catacurses
 
 constexpr int RANDOM_CITY_ENTRY = INT_MIN;
 
@@ -182,6 +186,9 @@ bool map_redraw_needed( const std::string &action, const map_view_state &drawn,
 weather_type_id get_weather_at_point( const tripoint_abs_omt &pos );
 std::tuple<char, nc_color, size_t> get_note_display_info( std::string_view note );
 bool is_generated_omt( const point_abs_omt &omp );
+// the text overmap's map area, as display() draws it into `w`, for benches
+// (tools/perf/OVERMAP_UI.md); OVERMAP_WINDOW_WIDTH/HEIGHT set its size
+void draw_ascii_for_bench( const catacurses::window &w, overmap_draw_data_t &data );
 
 } // namespace overmap_ui
 #endif // CATA_SRC_OVERMAP_UI_H
