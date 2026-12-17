@@ -12,6 +12,7 @@
 #include "craft_reservation.h"
 #include "field.h"
 #include "game.h"
+#include "item.h"
 #include "item_location.h"
 #include "item_wakeup.h"
 #include "mapbuffer.h"
@@ -22,6 +23,7 @@
 #include "point.h"
 #include "submap.h"
 #include "type_id.h"
+#include "visitable.h"
 #include "weather.h"
 
 static const ter_str_id ter_t_grass( "t_grass" );
@@ -137,10 +139,20 @@ void drop_stale_wakeups()
 void clear_items( const int zlevel )
 {
     map &here = get_map();
+    item_wakeup_manager &wakeups = get_item_wakeups();
     const int mapsize = here.getmapsize() * SEEX;
     for( int x = 0; x < mapsize; ++x ) {
         for( int y = 0; y < mapsize; ++y ) {
-            here.i_clear( tripoint_bub_ms{ x, y, zlevel } );
+            const tripoint_bub_ms p{ x, y, zlevel };
+            // the game drops a destroyed item's wake-ups lazily, counting each one
+            // it cannot find; tests destroy whole maps, so drop exactly theirs here
+            for( item &it : here.i_at( p ) ) {
+                it.visit_items( [&wakeups]( const item * node, const item * ) {
+                    wakeups.cancel_all( node->uid().get_value() );
+                    return VisitResponse::NEXT;
+                } );
+            }
+            here.i_clear( p );
         }
     }
 }
