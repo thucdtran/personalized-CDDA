@@ -1237,6 +1237,7 @@ void clear_burn_front()
 namespace fire_fast_paths
 {
 bool enabled = true;
+bool hot_unbreakable = std::getenv( "CATA_NO_HOT_UNBREAKABLE" ) == nullptr;
 } // namespace fire_fast_paths
 
 namespace
@@ -1395,7 +1396,12 @@ float item::burn_amount( fire_data &frd ) const
                 if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
                     return 0.0f;
                 }
-                if( has_flag( flag_UNBREAKABLE ) ) {
+                // UNBREAKABLE is a hot flag: its bit mirrors has_flag() (type,
+                // own and inherited flags), without three set lookups.
+                // CATA_NO_HOT_UNBREAKABLE=1 asks has_flag() instead.
+                if( fire_fast_paths::hot_unbreakable ?
+                    ( combined_hot_flags() & static_cast<uint64_t>( hot_flag_bit::UNBREAKABLE ) ) != 0 :
+                    has_flag( flag_UNBREAKABLE ) ) {
                     return 0.0f;
                 }
                 // simulate_burn()'s cache hit, without looking it up again

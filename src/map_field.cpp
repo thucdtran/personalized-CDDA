@@ -1656,7 +1656,11 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
                 }
                 const fire_item_burn burn = burn_item_in_fire( *fuel, frd );
                 if( !burn.took_burn ) {
-                    ++fuel;
+                    // (in candidate mode the next item is the next candidate:
+                    // advancing the colony iterator would be wasted work)
+                    if( walk_colony ) {
+                        ++fuel;
+                    }
                     continue;
                 }
                 const bool destroyed = burn.destroyed;
@@ -1679,7 +1683,7 @@ void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_
                     }
                     fuel = items_here.erase( fuel );
                     consumed++;
-                } else {
+                } else if( walk_colony ) {
                     ++fuel;
                 }
             }

@@ -18,6 +18,8 @@
 #include "field.h"
 #include "field_perf_probe.h"
 #include "field_type.h"
+#include "fire_burn.h"
+#include "fire_fuel.h"
 #include "game.h"
 #include "item.h"
 #include "map.h"
@@ -53,6 +55,10 @@
 // CATA_PERF_FLAT_ALTERNATE=1       blocks of 10 turns, the bubble's fields in
 //                                  std::maps / field_blocks (flat fields) in turn
 // CATA_PERF_CITY_GAS_ONLY=1        put the fires out after the warm-up (gas only)
+// CATA_PERF_SWITCH_ALTERNATE=name  blocks of 10 turns with the named exact
+//                                  fast path off / on in turn (same printout
+//                                  as CATA_PERF_FLAT_ALTERNATE); names:
+//                                  hot_unbreakable, fuel_summary
 // CATA_PERF_CITY_WHATIF=hot_air    estimate: no hot air is created (whole run)
 // CATA_PERF_CITY_WHATIF=gas        estimate: gas entries skip their processors
 // CATA_PERF_CITY_WHATIF=puffs2     estimate: 2 hot air puffs per fire instead of 5
@@ -328,6 +334,15 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
     const bool reference = std::getenv( "CATA_PERF_FIELD_REFERENCE" ) != nullptr;
     const bool alternate = std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) != nullptr;
     const bool flat_alternate = std::getenv( "CATA_PERF_FLAT_ALTERNATE" ) != nullptr;
+    const char *const switch_name = std::getenv( "CATA_PERF_SWITCH_ALTERNATE" );
+    const bool switch_alternate = switch_name != nullptr;
+    const auto set_switch = [switch_name]( bool on ) {
+        if( std::string( switch_name ) == "hot_unbreakable" ) {
+            fire_fast_paths::hot_unbreakable = on;
+        } else if( std::string( switch_name ) == "fuel_summary" ) {
+            fire_fuel_summary::enabled = on;
+        }
+    };
     std::vector<std::pair<double, double>> fit;
     printf( "\n%-8s %8s %8s %8s %10s %10s %10s %10s %18s\n", "houses", "fire", "entries", "tiles",
             "ms/turn", "cpu med", "max ms", "us/entry", "digest" );
@@ -375,6 +390,9 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
             if( flat_alternate && t % 10 == 0 ) {
                 set_bubble_flat( ( t / 10 ) % 2 == 1 );
             }
+            if( switch_alternate && t % 10 == 0 ) {
+                set_switch( ( t / 10 ) % 2 == 1 );
+            }
             const double c0 = thread_cpu_ms();
             const auto t0 = std::chrono::steady_clock::now();
             here.process_fields();
@@ -382,7 +400,7 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
                           t0 ).count() );
             cpu.push_back( thread_cpu_ms() - c0 );
             ( t % 2 == 0 ? ms_fast : ms_ref ).push_back( cpu.back() );
-            if( flat_alternate ) {
+            if( flat_alternate || switch_alternate ) {
                 ( ( t / 10 ) % 2 == 1 ? ms_flat : ms_map ).push_back( cpu.back() );
             }
             calendar::turn += 1_turns;
@@ -396,16 +414,23 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
         printf( "%-8d %8d %8d %8d %10.3f %10.3f %10.3f %10.3f %18llx\n", houses, fires, c.entries,
                 c.tiles, mean, cpu_med, mx, cpu_med * 1000.0 / std::max( 1, c.entries ),
                 static_cast<unsigned long long>( digest ) );
-        if( flat_alternate ) {
-            set_bubble_flat( true );
-            printf( "  alternating blocks of 10 turns (cpu median): std::map storage %.3f ms, flat fields %.3f ms, flat/map %.3f\n",
-                    median( ms_map ), median( ms_flat ), median( ms_flat ) / median( ms_map ) );
+        if( flat_alternate || switch_alternate ) {
+            if( flat_alternate ) {
+                set_bubble_flat( true );
+            }
+            if( switch_alternate ) {
+                set_switch( true );
+            }
+            printf( "  alternating blocks of 10 turns (cpu median): %s %.3f ms, %s %.3f ms, on/off %.3f\n",
+                    flat_alternate ? "std::map storage" : "switch off", median( ms_map ),
+                    flat_alternate ? "flat fields" : "switch on", median( ms_flat ),
+                    median( ms_flat ) / median( ms_map ) );
             const auto pct = []( std::vector<double> v, double q ) {
                 std::sort( v.begin(), v.end() );
                 return v.empty() ? 0.0 : v[std::min( v.size() - 1, static_cast<size_t>( q * v.size() ) )];
             };
             for( const auto &e : {
-                     std::make_pair( "std::map", &ms_map ), std::make_pair( "flat", &ms_flat )
+                     std::make_pair( flat_alternate ? "std::map" : "off", &ms_map ), std::make_pair( flat_alternate ? "flat" : "on", &ms_flat )
                  } ) {
                 printf( "    %-8s p50 %.3f  p95 %.3f  p99 %.3f  max %.3f ms (%zu turns)\n", e.first,
                         pct( *e.second, 0.5 ), pct( *e.second, 0.95 ), pct( *e.second, 0.99 ),

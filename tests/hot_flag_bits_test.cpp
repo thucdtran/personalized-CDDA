@@ -141,3 +141,42 @@ TEST_CASE( "hot_flag_bits_combined_view_agrees_with_public_has_flag", "[item][fl
     CHECK( it.has_flag( flag_VARSIZE ) == ( ( it.combined_hot_flags() & bit_varsize ) != 0 ) );
     CHECK( it.has_flag( flag_DIRTY ) == ( ( it.combined_hot_flags() & bit_dirty ) != 0 ) );
 }
+
+// item::burn_amount() reads UNBREAKABLE from the hot bits (fire fast path):
+// the bit must agree with has_flag() however the flag arrives.
+TEST_CASE( "hot_flag_bits_unbreakable_agrees_with_has_flag", "[item][flag][fire]" )
+{
+    static constexpr uint64_t bit_unbreakable = static_cast<uint64_t>( hot_flag_bit::UNBREAKABLE );
+    const auto agrees = []( const item & it ) {
+        return it.has_flag( flag_UNBREAKABLE ) == ( ( it.combined_hot_flags() & bit_unbreakable ) != 0 );
+    };
+    // from the type's JSON flags
+    const item from_type( itype_id( "internal_mp3_music" ) );
+    REQUIRE( from_type.has_flag( flag_UNBREAKABLE ) );
+    CHECK( agrees( from_type ) );
+    // set, copied, unset, cleared
+    item it( itype_helmet_army );
+    CHECK( agrees( it ) );
+    it.set_flag( flag_UNBREAKABLE );
+    CHECK( it.has_flag( flag_UNBREAKABLE ) );
+    CHECK( agrees( it ) );
+    const item copy = it;
+    CHECK( agrees( copy ) );
+    it.unset_flag( flag_UNBREAKABLE );
+    CHECK( agrees( it ) );
+    it.set_flag( flag_UNBREAKABLE );
+    it.unset_flags();
+    CHECK( agrees( it ) );
+    // through save and load
+    item saved( itype_helmet_army );
+    saved.set_flag( flag_UNBREAKABLE );
+    std::ostringstream os;
+    JsonOut jsout( os );
+    saved.serialize( jsout );
+    item loaded;
+    JsonValue jv = json_loader::from_string( os.str() );
+    JsonObject jo = jv;
+    loaded.deserialize( jo );
+    CHECK( loaded.has_flag( flag_UNBREAKABLE ) );
+    CHECK( agrees( loaded ) );
+}

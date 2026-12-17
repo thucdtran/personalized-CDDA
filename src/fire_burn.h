@@ -39,6 +39,10 @@ void set_burn_simulation_cache_enabled( bool enabled );
 namespace fire_fast_paths
 {
 extern bool enabled;
+/** burn_amount() reads UNBREAKABLE from the item's hot flag bits (off:
+ * has_flag()); CATA_NO_HOT_UNBREAKABLE=1 at startup turns it off. Exact
+ * either way; tests and perf A/B flip it. */
+extern bool hot_unbreakable;
 } // namespace fire_fast_paths
 
 #endif // CATA_SRC_FIRE_BURN_H
