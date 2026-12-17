@@ -38,6 +38,7 @@
 #include "fault.h"
 #include "field_type.h"
 #include "fire_burn.h"
+#include "fire_fuel.h"
 #include "flag.h"
 #include "flat_set.h"
 #include "game.h"
@@ -397,6 +398,37 @@ item::~item() = default;
 item &item::operator=( const item & ) = default;
 item &item::operator=( item && ) noexcept = default;
 
+std::uint64_t item_fire_key_epoch = 1;
+
+namespace
+{
+// What fire_fuel.h's inertness depends on, apart from the type's cached burn
+// results.
+bool same_fire_key( const item &a, const item &b )
+{
+    return a.type == b.type && ( a.get_corpse_mon() == nullptr ) == ( b.get_corpse_mon() == nullptr ) &&
+           a.is_craft() == b.is_craft() && a.made_of( phase_id::LIQUID ) == b.made_of( phase_id::LIQUID );
+}
+} // namespace
+
+item_assign_hook &item_assign_hook::operator=( const item_assign_hook &rhs ) noexcept
+{
+    // runs before item's members are assigned: *this still has its old values
+    if( !same_fire_key( static_cast<const item &>( *this ), static_cast<const item &>( rhs ) ) ) {
+        ++item_fire_key_epoch;
+    }
+    return *this;
+}
+
+item_assign_hook &item_assign_hook::operator=( item_assign_hook &&rhs ) noexcept
+{
+    // runs before item's members are moved: rhs still has its values
+    if( !same_fire_key( static_cast<const item &>( *this ), static_cast<const item &>( rhs ) ) ) {
+        ++item_fire_key_epoch;
+    }
+    return *this;
+}
+
 item item::make_corpse( const mtype_id &mt, time_point turn, const std::string &name,
                         const int upgrade_time )
 {
@@ -431,6 +463,8 @@ item &item::convert( const itype_id &new_type, Character *carrier )
 {
     // Carry over relative rot similar to crafting
     const double rel_rot = get_relative_rot();
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
     type = find_type( new_type );
     set_relative_rot( rel_rot );
     requires_tags_processing = true; // new type may have "active" flags
@@ -3468,6 +3502,8 @@ void item::set_mtype( const mtype *const m )
         return;
     }
     corpse = m;
+    // fire_fuel.h: the item may stop being inert
+    ++item_fire_key_epoch;
 }
 
 bool item::is_book() const
