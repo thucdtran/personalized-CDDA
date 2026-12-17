@@ -30,7 +30,7 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 | 1 | **NPC AI churn: catch-up moves when NPCs load, followers asleep, assisting or fighting** | #77406 (open, S2, profiled: `npc::move` → `regen_ai_cache` thousands of times), #78989 (open, S2), #67505 (open, S2), #85342, #88869, #85552 | 3 × 3 | open; #77406 "won't fix for 0.H, risky" | NPC crafting and zone jobs only | ✅ `npc_fight_turn` (6.7 ms, p95 15 ms); `npc_catchup_load` and `npc_sleep_turn` proposed |
 | 2 | **Time-compressed activities with switched-on UPS items / heavy crafts near piles** | #47264 (open, S2), #63586 (open, S2: 2 min 40 s against 13 s) | 2 × 3 | open | stockpile waiting and the crafting menu are covered; the craft *activity* with UPS or lifting help is not | proposed `craft_ups_20k_turn` |
 | 3 | **Electronic files: devices with many photos or e-books** | #86566 (open, S2), #89211 (open), #87780 | 2 × 3 | open | none | proposed |
-| 4 | **EOC-heavy mods and EOC spam** | #78723 (open, S2: 3–4 s per tile), #75705, #72781, #74142, #76670 | 2 × 2 | open or stale | `STARTUP.md` covers mod *load*; no per-turn scene with mods | proposed (bench scenes with `--mods`) |
+| 4 | **EOC-heavy mods and EOC spam** | #78723 (open, S2: 3–4 s per tile), #75705, #72781, #74142, #76670 | 2 × 2 | open or stale | now ✅ `bench_eoc` (run with `--mods`) | **measured and fixed exactly in the fork: modded 8-hour wait −34%, one Xedra EOC was 35% of it** ([EOC.md](EOC.md)) |
 | 5 | **Overmap zoomed out: memory leak, slow drawing** | #88328 (open, S2, 6 reactions), #70540, #77341 | 2 × 2 | open | none | proposed (tiles build) |
 | 6 | **Aiming cursor lag (`get_limb_score`, gcc)** | #64765 (open, S2) | 2 × 1 | open | none | proposed |
 | 7 | **Nested containers in bulk (MREs, packaged food) in the bubble** | #50932 (open: 5–10 s on entry, minutes for half a day of crafting) | 1 × 3 | open | stockpile scenes have sealed jars, but no deep nesting | proposed |
@@ -117,9 +117,8 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   batch on an old laptop. **#72781** (MoM Metabolic Hyperefficiency), **#74142** (Xedra
   Tool Maker), **#73186**: per-mod lag spikes, fixed one at a time.
 - UPSTREAM_PERF_TIMELINE.md: with rendering off, EOCs are about 10% of a sleep turn.
-- **Bench, proposed:** `quiet_town_turn` and `wait_8h_wall` with
-  `--mods=magiclysm,mindovermatter,xedra_evolved`, compared with the same scenes without mods.
-  The bench scenes would need to run with a mod list (cata_test takes `--mods`).
+- **Done:** `bench_eoc` (quiet town, 8-hour wait, walking) run with
+  `--mods=magiclysm,mindovermatter,xedra_evolved` and without. Causes, fixes and A/B: [EOC.md](EOC.md).
 
 ### 5. Overmap zoomed out
 

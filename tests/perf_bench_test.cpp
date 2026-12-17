@@ -43,16 +43,19 @@
 #include "coordinates.h"
 #include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
+#include "effect_on_condition.h"
 #include "creature_tracker.h"
 #include "faction.h"
 #include "field.h"
 #include "game.h"
+#include "avatar_action.h"
 #include "inventory_ui.h"
 #include "item.h"
 #include "item_location.h"
 #include "map.h"
 #include "map_helpers.h"
 #include "map_helpers_tests.h"
+#include "map_scale_constants.h"
 #include "mapbuffer.h"
 #include "monster.h"
 #include "mtype.h"
@@ -73,6 +76,12 @@
 #include "temp_crafting_inventory.h"
 #include "type_id.h"
 #include "weather.h"
+
+// older trees (tools/perf/bench.sh builds this file into them) have no per-EOC timing
+#if __has_include("eoc_profile.h")
+#include "eoc_profile.h"
+#define BENCH_HAS_EOC_PROFILE 1
+#endif
 
 static const faction_id faction_your_followers( "your_followers" );
 
@@ -1004,6 +1013,169 @@ TEST_CASE( "bench_load", "[.][bench]" )
         }
         report( "world_load", median( ms ), "ms",
                 "reload the bubble's submaps from a saved world (town, 20k items)" );
+    }
+}
+
+// Effect-on-condition (EOC) cost. Run with and without mods, e.g.
+//   ./tests/cata_test bench_eoc
+//   ./tests/cata_test --mods=magiclysm,mindovermatter,xedra_evolved bench_eoc
+// (tools/perf/EOC.md). The test harness never queues the avatar's recurring EOCs
+// (a new game does, in game::start_game), so every scene queues them first.
+namespace
+{
+void queue_recurring_eocs()
+{
+    avatar &u = get_avatar();
+    effect_on_conditions::clear( u );
+    effect_on_conditions::load_new_character( u );
+}
+
+// CATA_EOC_PROFILE=1: the per-EOC table of the scene just run
+void print_eoc_profile( const char *scene )
+{
+#ifdef BENCH_HAS_EOC_PROFILE
+    if( effect_on_conditions::profile_enabled() ) {
+        printf( "\nEOC profile, %s:\n%s\n", scene, effect_on_conditions::profile_report().c_str() );
+        effect_on_conditions::profile_reset();
+    }
+#else
+    ( void )scene;
+#endif
+}
+
+void reset_eoc_profile()
+{
+#ifdef BENCH_HAS_EOC_PROFILE
+    if( effect_on_conditions::profile_enabled() ) {
+        effect_on_conditions::profile_reset();
+    }
+#endif
+}
+
+int queued_eoc_count()
+{
+    return static_cast<int>( get_avatar().queued_effect_on_conditions.list.size() +
+                             g->queued_global_effect_on_conditions.list.size() );
+}
+} // namespace
+
+TEST_CASE( "bench_eoc", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const char *turns_env = std::getenv( "CATA_BENCH_TURNS" );
+    const int turns = turns_env ? std::max( 1, std::atoi( turns_env ) ) : 60;
+    if( wanted( "eoc_quiet_turn" ) || wanted( "eoc_wait_8h_wall" ) ) {
+        build_town( 8, false );
+        rng_set_engine_seed( 4242 );
+        const int placed = populate( 150 );
+        wall_in_avatar();
+        queue_recurring_eocs();
+        reset_eoc_profile();
+        const std::string label = std::to_string( placed ) + " monsters, " +
+                                  std::to_string( queued_eoc_count() ) + " queued EOCs";
+        if( wanted( "eoc_quiet_turn" ) ) {
+            const std::vector<double> ms = run_turns( 5, std::max( 40, turns ), false );
+            report( "eoc_quiet_turn", median( ms ), "ms per turn", "quiet town, " + label );
+            report_tail( "eoc_quiet_turn", ms, "quiet town with EOCs" );
+            print_eoc_profile( "eoc_quiet_turn" );
+        }
+        if( wanted( "eoc_wait_8h_wall" ) ) {
+            const char *h_env = std::getenv( "CATA_BENCH_WAIT_HOURS" );
+            const int hours = h_env ? std::max( 1, std::atoi( h_env ) ) : 8;
+            avatar &u = get_avatar();
+            u.cancel_activity();
+            u.assign_activity( wait_activity_actor( time_duration::from_hours( hours ) ) );
+            const time_point end_turn = calendar::turn + time_duration::from_hours( hours );
+            int n = 0;
+            std::vector<double> turn_ms;
+            turn_ms.reserve( hours * 3600 + 600 );
+            const bench_clock::time_point t0 = bench_clock::now();
+            while( calendar::turn < end_turn && n < hours * 3600 + 600 ) {
+                u.set_all_parts_hp_to_max();
+                u.set_stored_kcal( u.get_healthy_kcal() );
+                u.set_thirst( 0 );
+                u.set_sleepiness( 0 );
+                if( !u.activity ) {
+                    u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
+                }
+                const bench_clock::time_point tt = bench_clock::now();
+                try {
+                    g->do_turn();
+                } catch( const std::runtime_error & ) {
+                }
+                turn_ms.push_back( ms_since( tt ) );
+                ++n;
+            }
+            const double wall = ms_since( t0 );
+            report( "eoc_wait_8h_wall", wall / 1000.0, "s", std::to_string( hours ) +
+                    " hours of waiting in the quiet town, " + label );
+            report( "eoc_wait_8h_turn", wall / std::max( 1, n ), "ms per turn",
+                    std::to_string( hours ) + " hours of waiting: mean per turn" );
+            report_tail( "eoc_wait_8h_turn", turn_ms, std::to_string( hours ) + " hours of waiting" );
+            print_eoc_profile( "eoc_wait_8h_wall" );
+        }
+    }
+    if( wanted( "eoc_walk_step" ) ) {
+        // walk east over open fields: every step sends avatar_moves, every 24
+        // steps avatar_enters_omt, every 12 a map shift (and mapgen of new ground)
+        const char *s_env = std::getenv( "CATA_BENCH_WALK_STEPS" );
+        const int steps = s_env ? std::max( 1, std::atoi( s_env ) ) : 240;
+        plain_scene();
+        rng_set_engine_seed( 4242 );
+        avatar &u = get_avatar();
+        map &here = get_map();
+        {
+            // open fields all along the route (no river or lake to stop the walk)
+            const tripoint_abs_omt omt0 = u.pos_abs_omt();
+            for( int dx = -MAPSIZE; dx <= steps / SEEX / 2 + MAPSIZE; ++dx ) {
+                for( int dy = -MAPSIZE; dy <= MAPSIZE; ++dy ) {
+                    overmap_buffer.ter_set( tripoint_abs_omt( omt0.x() + dx, omt0.y() + dy, 0 ), oter_field.id() );
+                }
+            }
+        }
+        queue_recurring_eocs();
+        std::vector<double> ms;
+        std::vector<double> shift_ms;
+        const int start_omt_x = u.pos_abs_omt().x();
+        const bench_clock::time_point t0 = bench_clock::now();
+        for( int i = 0; i < steps; ++i ) {
+            keep_avatar_alive();
+            u.cancel_activity();
+            u.set_moves( u.get_speed() );
+            const tripoint_abs_sm sm_before = here.get_abs_sub();
+            // nothing in the way: mapgen puts trees and shrubs in fields, and
+            // wildlife spawns
+            const tripoint_bub_ms dest = u.pos_bub( here ) + tripoint_rel_ms::east;
+            if( here.has_furn( dest ) ) {
+                here.furn_set( dest, furn_str_id::NULL_ID() );
+            }
+            if( !here.passable( dest ) ) {
+                here.ter_set( dest, ter_t_pavement );
+            }
+            if( Creature *c = get_creature_tracker().creature_at<Creature>( dest, true ) ) {
+                if( monster *m = c->as_monster() ) {
+                    g->remove_zombie( *m );
+                }
+            }
+            const bench_clock::time_point tt = bench_clock::now();
+            avatar_action::move( u, here, tripoint_rel_ms::east );
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            const double dt = ms_since( tt );
+            ( here.get_abs_sub() != sm_before ? shift_ms : ms ).push_back( dt );
+        }
+        const double wall = ms_since( t0 );
+        CHECK( u.pos_abs_omt().x() - start_omt_x >= steps / SEEX / 2 - 1 );
+        report( "eoc_walk_wall", wall / 1000.0, "s", std::to_string( steps ) +
+                " steps east over fields (walk + turn)" );
+        report( "eoc_walk_step", median( ms ), "ms per step", "steps without a map shift" );
+        report_tail( "eoc_walk_step", ms, "walk, no shift" );
+        report( "eoc_walk_shift_step", median( shift_ms ), "ms per step",
+                "steps with a map shift (new ground)" );
+        report_tail( "eoc_walk_shift_step", shift_ms, "walk, map shift" );
+        print_eoc_profile( "eoc_walk_step" );
     }
 }
 
