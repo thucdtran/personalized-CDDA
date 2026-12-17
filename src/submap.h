@@ -39,6 +39,14 @@
 class JsonOut;
 class JsonValue;
 class map;
+struct fire_fuel_store;
+
+/**
+ * Item stamps (see submap::item_stamp()): a fresh value from this counter is
+ * written to a tile every time its item colony can be changed. Values are
+ * never reused, so a stamp also tells two submaps apart.
+ */
+extern std::uint64_t submap_item_stamp_counter;
 
 struct spawn_point {
     point_sm_ms pos;
@@ -64,6 +72,8 @@ struct maptile_soa {
     cata::mdarray<furn_id, point_sm_ms>            frn; // Furniture on each square
     cata::mdarray<std::uint8_t, point_sm_ms>       lum; // Num items emitting light on each square
     cata::mdarray<cata::colony<item>, point_sm_ms> itm; // Items on each square
+    // Changes whenever itm on that square may have changed (submap::item_stamp())
+    cata::mdarray<std::uint64_t, point_sm_ms>     itm_stamp;
     cata::mdarray<field, point_sm_ms>              fld; // Field on each square
     cata::mdarray<trap_id, point_sm_ms>            trp; // Trap on each square
     cata::mdarray<int, point_sm_ms>                rad; // Irradiation of each square
@@ -74,7 +84,7 @@ struct maptile_soa {
 class submap
 {
     public:
-        submap() = default;
+        submap();
         submap( submap && ) noexcept( map_is_noexcept );
         ~submap();
 
@@ -88,6 +98,7 @@ class submap
                 std::uninitialized_fill_n( &m->lum[0][0], elements, 0 );
                 std::uninitialized_fill_n( &m->trp[0][0], elements, tr_null );
                 std::uninitialized_fill_n( &m->rad[0][0], elements, 0 );
+                std::uninitialized_fill_n( &m->itm_stamp[0][0], elements, ++submap_item_stamp_counter );
             }
         }
 
@@ -197,13 +208,46 @@ class submap
         void update_lum_rem( const point_sm_ms &p, const item &i );
 
         // TODO: Replace this as it essentially makes itm public
+        // Any non-const access counts as a change of the tile's items (it
+        // renews item_stamp( p )), because the caller may insert or erase.
         cata::colony<item> &get_items( const point_sm_ms &p ) {
             if( is_uniform() ) {
                 cata::colony<item> static noitems;
                 return noitems;
             }
+            m->itm_stamp[p.x()][p.y()] = ++submap_item_stamp_counter;
             return m->itm[p.x()][p.y()];
         }
+
+        /**
+         * The tile's items without renewing its stamp. Only for code that
+         * renews the stamp itself after any insert or erase (the fire's fuel
+         * summary, map_field.cpp). Requires a non-uniform submap.
+         */
+        cata::colony<item> &get_items_unstamped( const point_sm_ms &p ) {
+            return m->itm[p.x()][p.y()];
+        }
+
+        /**
+         * Changes (to a value never used before) whenever the items on this
+         * tile may have been inserted, erased, moved or replaced: every
+         * non-const get_items(), loading, reverting, merging and swapping
+         * tiles. It does not change when an item is modified in place.
+         * 0 for a uniform submap (no items).
+         */
+        std::uint64_t item_stamp( const point_sm_ms &p ) const {
+            return is_uniform() ? 0 : m->itm_stamp[p.x()][p.y()];
+        }
+        void renew_item_stamp( const point_sm_ms &p ) {
+            if( !is_uniform() ) {
+                m->itm_stamp[p.x()][p.y()] = ++submap_item_stamp_counter;
+            }
+        }
+        /** Renews every tile's stamp (after loading or replacing the items wholesale). */
+        void renew_item_stamps();
+
+        /** Per-tile fire fuel summaries (map_field.cpp), allocated on first use. */
+        fire_fuel_store &fire_fuel();
 
         const cata::colony<item> &get_items( const point_sm_ms &p ) const {
             if( is_uniform() ) {
@@ -331,6 +375,8 @@ class submap
         std::map<point_sm_ms, tile_data> ephemeral_data;
         std::map<point_sm_ms, computer> computers;
         std::unique_ptr<maptile_soa> m;
+        // derived from the items, never saved (see fire_fuel())
+        std::unique_ptr<fire_fuel_store> fire_fuel_; // NOLINT(cata-serialize)
         ter_id uniform_ter = t_null;
         int temperature_mod = 0; // delta in F
         // Tracks original terrain for tiles transformed by phase logic
@@ -432,17 +478,17 @@ class maptile_impl
 
         // For map::draw_maptile
         size_t get_item_count() const {
-            return sm->get_items( pos() ).size();
+            return std::as_const( *sm ).get_items( pos() ).size();
         }
 
         // Assumes there is at least one item
         const item &get_uppermost_item() const {
-            return *std::prev( sm->get_items( pos() ).cend() );
+            return *std::prev( std::as_const( *sm ).get_items( pos() ).cend() );
         }
 
         // Gets all items
         const cata::colony<item> &get_items() const {
-            return sm->get_items( pos() );
+            return std::as_const( *sm ).get_items( pos() );
         }
 };
 

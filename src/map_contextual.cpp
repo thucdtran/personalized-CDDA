@@ -350,7 +350,11 @@ bool map::flammable_items_at( const tripoint_bub_ms &p, int threshold )
         return false;
     }
 
-    for( const item &i : i_at( p ) ) {
+    // read through the const submap: i_at() would count as a change of the
+    // tile's items (submap::item_stamp(), the fire's fuel summary)
+    point_sm_ms l;
+    const submap *const current_submap = unsafe_get_submap_at( p, l );
+    for( const item &i : current_submap->get_items( l ) ) {
         if( i.flammable( threshold ) ) {
             return true;
         }

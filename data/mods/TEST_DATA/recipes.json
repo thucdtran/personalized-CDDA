@@ -1,5 +1,18 @@
 [
   {
+    "//": "perf/equivalence scenarios for NPC crafting near stockpiles: long, gated on nearby tool qualities",
+    "type": "recipe",
+    "result": "cudgel",
+    "id_suffix": "test_perf_npc_quality",
+    "activity_level": "LIGHT_EXERCISE",
+    "category": "CC_OTHER",
+    "subcategory": "CSC_OTHER_MATERIALS",
+    "skill_used": "fabrication",
+    "time": "10 d",
+    "qualities": [ { "id": "HAMMER", "level": 1 }, { "id": "CUT", "level": 1 } ],
+    "components": [ [ [ "2x4", 1 ] ] ]
+  },
+  {
     "type": "recipe",
     "activity_level": "MODERATE_EXERCISE",
     "result": "test_soldering_iron",

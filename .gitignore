@@ -255,3 +255,13 @@ Gemfile.lock
 VERSION.txt
 tests/objwin/tiles/pch/tests-pch.hpp.gch
 /Cataclysm-playtest.app
+# tools/perf/pgo-build.sh outputs (profiles, separate object dirs, binaries)
+/.pgo/
+/pgo-*
+/lto-*
+/tests/pgo-*
+/tests/lto-*
+/cataclysm-pgo
+/cataclysm-tiles-pgo
+/cataclysm-lto
+/cataclysm-tiles-lto
