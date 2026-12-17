@@ -120,7 +120,8 @@ It is independent of `CATA_NO_NPC_CRAFT_CACHE` (the other `find_nearby_food` fas
 
 Both pass, and the `[npc_craft_cache]` tests still pass. With `--mods=magiclysm,mindovermatter,xedra_evolved`
 (the user's mods, with more comestibles, traits and enchantments) both sets pass too
-(32 934 assertions).
+(32 934 assertions). Full suite (`./tests/cata_test --rng-seed 1`): 2404 of 2405 test cases
+pass; the one failure is the known upstream `reloadables` test.
 
 ### A/B
 
