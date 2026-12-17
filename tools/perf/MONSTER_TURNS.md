@@ -8,7 +8,8 @@ made faster without changing the game, and what's left.
   it was one callback, the monster's "should I avoid this tile?" test, asked
   again and again about the same tiles within one search. Remembering its
   answer for the length of one search cuts monster time per turn by about
-  40–55% in that scene. The game is identical, random numbers included.
+  30% in that scene (median of 8 runs against a fair baseline, §5). The game
+  is identical, random numbers included.
 - In a quiet town, monster time is spread thin. When the player is in the
   open, most of it is monsters fighting the player (Character pain and wound
   code, not monster code). Changes here are small: medians a little faster,
@@ -158,22 +159,37 @@ unchanged and now also covered by the env switch.
 
 ## 5. Numbers (no profiler)
 
-Main (f9ebf895) against this branch, the same scenes, alternating binaries,
-20 turns per run, mean of 3 runs:
+**Burning city.** Fair baseline: the same tree (main d53595c2 merged) with
+only src/monmove.cpp, src/monster.cpp and src/monster_perf.h reverted to
+main. 8 runs per binary, alternating which goes first, 20 turns per run.
+Median [min–max]:
 
-**Burning city**
+| monsters | ms/turn before | after | monster ms/turn before | after | µs per monster before | after |
+|---|---|---|---|---|---|---|
+| 47 | 36.1 [30.6–40.6] | 35.8 [28.4–42.7] | 4.00 [3.08–4.24] | 2.70 [2.15–4.19] | 85 | 57 |
+| 187 | 47.4 [42.2–54.1] | 42.1 [38.3–48.9] | 11.46 [10.0–13.7] | 8.05 [6.7–10.1] | 61 | 43 |
 
-| monsters | ms/turn before | after | monster ms/turn before | after | change |
-|---|---|---|---|---|---|
-| 47 | 39.5 | 29.5 | 4.79 | 2.01 | −58% |
-| 92 | 41.9 | 32.3 | 6.49 | 3.74 | −42% |
-| 121 | 43.2 | 34.9 | 10.29 | 5.83 | −43% |
-| 187 | 45.3 | 41.0 | 12.50 | 7.42 | −41% |
+- **Where the whole turn goes.** With `CATA_PERF_MT_PHASES=1`, the split is
+  fields ≈ 27–29 ms, monsters 3–11 ms and map caches ≈ 3 ms. Fields are the
+  same code on both sides and swing about ±5 ms between runs, so whole-turn
+  differences at 47 monsters are noise. Only the monster phase moved.
+- **Earlier table corrected.** The first version of this table (commit
+  f304d881) compared against an older main (f9ebf895) with 3 runs. It
+  overstated the saving: whole turn −10 ms and monster time −58% at 47
+  monsters.
+- **Scaling.** Per-monster cost falls as the count grows: there's a fixed
+  per-turn part, such as the first flood and refreshing the pathfinding cache
+  after fields change. Fitted k for monster time between 47 and 187
+  monsters: 0.76 before, 0.79 after.
 
-Whole turns in the burning city are mostly fields and vary by several ms
-from run to run, so the monster column is the reliable one. Fitted k for
-monster time: 0.73 before, 0.98 after. The cut is largest at low counts, so
-the exponent rises; the absolute time is lower at every count.
+**Top costs left at 187 monsters** (perf profile of the after binary, share
+of samples under `monmove`):
+1. **Pathfinding, 54%.** The first evaluation of each tile's avoid test is
+   30%. The straight-line check is 13%, which includes refreshing the
+   pathfinding cache after fields change. A* bookkeeping is the rest.
+2. **Monsters standing in fields (fire), 8.5%** (`map::creature_in_field`).
+3. **Combat and deaths:** monster deaths with item drops 5.6%, special melee
+   attacks 5%, planning 4.8%.
 
 **Quiet town, player in the open** (6 alternating runs, 30 turns, median
 monster ms/turn):
