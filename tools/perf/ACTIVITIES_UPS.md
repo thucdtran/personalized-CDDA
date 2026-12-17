@@ -118,6 +118,13 @@ It is independent of `CATA_NO_NPC_CRAFT_CACHE` (the other `find_nearby_food` fas
 | `nutrient_memo_matches_original_for_every_comestible` | every comestible type in five forms (fresh, COOKED, FROZEN, relative rot 1.6, made from a meat component), for four characters (plain NPC, carnivore + saprophage, vegan, the avatar), all in one scope and then again from the memo: the NPC's nutrients, the default character's nutrients, the stomach volume ratio and `will_eat` (success, code, message) equal the original for every line. Also checks that the variants matter (cooked differs from fresh for over 10 types) and that a scope does nothing while switched off |
 | `nutrient_memo_npc_craft_runs_match_original` | 150 turns of hungry NPCs crafting next to a 600-item pile with 400 mixed food items (apples, bread, beans, cooked and raw meat, some flagged COOKED, some rotten), and of the avatar crafting with hungry helpers: identical NPC states every 25 turns, pile, messages and next random number, memo off vs on |
 
+`nutrient_memo_npc_craft_runs_match_original` uses the determinism harness (seed, reset sounds,
+scent and weather, seed again) and a warm-up run first, as `npc_fetch_and_craft_matches_original`
+does. Without them it failed in a sharded full suite (every 8th test, the residue holding it):
+state left by earlier tests made the two runs differ, and they differed the same way with the
+memo off in both (`CATA_NUTRIENT_MEMO_DET=1` runs both without it). That was the test setup,
+not the memo. With the harness the shard passes both ways.
+
 Both pass, and the `[npc_craft_cache]` tests still pass. With `--mods=magiclysm,mindovermatter,xedra_evolved`
 (the user's mods, with more comestibles, traits and enchantments) both sets pass too
 (32 934 assertions). Full suite (`./tests/cata_test --rng-seed 1`): 2404 of 2405 test cases

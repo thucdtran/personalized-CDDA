@@ -16,6 +16,7 @@ The overmap zoomed out (ASCII overmap tileset, #88328): memory, frame time, the 
 Every kill switch, knob and perf check, its default and whether it can change in a running game (Debug menu → Info → Performance switches): [SWITCHES.md](SWITCHES.md).
 Effect-on-condition cost with EOC-heavy mods (Magiclysm, Mind Over Matter, Xedra Evolved): bench scenes `bench_eoc`, per-EOC timing `CATA_EOC_PROFILE=1`, four exact fast paths (−34% on a modded 8-hour wait): [EOC.md](EOC.md) (kill switches `CATA_NO_EOC_NEAR_OM=1`, `CATA_NO_EOC_CONST_IDS=1`, `CATA_NO_EOC_EVENT_CTX=1`, `CATA_NO_EOC_MATH_ARGS=1`; A/B `tools/perf/eoc-ab.sh`).
 Light and sight on several cores, SIMD, GPU: what is exact, two parallel prototypes (`CATA_LIGHT_THREADS`), measurements: [LIGHTING_PARALLEL.md](LIGHTING_PARALLEL.md).
+NPC AI churn (followers fighting, catching up on load, sleeping): bench scenes, profiles, the NPC route avoid memo and the zone-job light-test hoist, behaviour-changing options: [NPC_AI.md](NPC_AI.md) (kill switches `CATA_NO_NPC_ROUTE_MEMO=1`, `CATA_NO_DARK_PRUNE_HOIST=1`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how

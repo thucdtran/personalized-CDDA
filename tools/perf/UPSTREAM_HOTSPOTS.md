@@ -27,7 +27,7 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 
 | # | hotspot | upstream issues | reach × sev | state upstream | fork coverage | bench |
 |---|---|---|---|---|---|---|
-| 1 | **NPC AI churn: catch-up moves when NPCs load, followers asleep, assisting or fighting** | #77406 (open, S2, profiled: `npc::move` → `regen_ai_cache` thousands of times), #78989 (open, S2), #67505 (open, S2), #85342, #88869, #85552 | 3 × 3 | open; #77406 "won't fix for 0.H, risky" | NPC crafting and zone jobs only | ✅ `npc_fight_turn` (6.7 ms, p95 15 ms); `npc_catchup_load` and `npc_sleep_turn` proposed |
+| 1 | **NPC AI churn: catch-up moves when NPCs load, followers asleep, assisting or fighting** | #77406 (open, S2, profiled: `npc::move` → `regen_ai_cache` thousands of times), #78989 (open, S2), #67505 (open, S2), #85342, #88869, #85552 | 3 × 3 | open; #77406 "won't fix for 0.H, risky" | NPC crafting and zone jobs only | ✅ `npc_fight_turn`, `npc_catchup_load`, `npc_sleep_turn`; route memo −39% fight turn ([NPC_AI.md](NPC_AI.md)) |
 | 3 | **Electronic files: devices with many photos or e-books** | #86566 (open, S2), #89211 (open), #87780 | 2 × 3 | open | [EFILES.md](EFILES.md): file menu redraw 2.7–5.6 s → 0.5 ms, turn with a wielded 5k-e-book laptop 4.3 → 2.0 ms (exact) | ✅ `efile_*` scenes, `perf_efiles_menu` |
 | 2 | **Time-compressed activities with switched-on UPS items / heavy crafts near piles** | #47264 (open, S2), #63586 (open, S2: 2 min 40 s against 13 s) | 2 × 3 | open | stockpile waiting and the crafting menu are covered; the craft *activity* with UPS or lifting help is not | ✅ `craft_ups_20k_turn`, `craft_lift_20k_turn`, `wait_ups_20k_turn`: craft and UPS cheap here (4 s per 4 h craft); the cost is hungry assisting NPCs rescanning the pile, see [ACTIVITIES_UPS.md](ACTIVITIES_UPS.md) |
 | 4 | **EOC-heavy mods and EOC spam** | #78723 (open, S2: 3–4 s per tile), #75705, #72781, #74142, #76670 | 2 × 2 | open or stale | now ✅ `bench_eoc` (run with `--mods`) | **measured and fixed exactly in the fork: modded 8-hour wait −34%, one Xedra EOC was 35% of it** ([EOC.md](EOC.md)) |
@@ -79,7 +79,9 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   going to sleep, or assisting the player.
 - **Bench:** `npc_fight_turn` (added): 6 armed follower NPCs (crowbar wielded, knife and
   sledge carried) and 40 zombies closing in.
-  **Proposed `npc_catchup_load`:** 6 NPCs a few submaps away. Save, unload the bubble,
+  `npc_catchup_load` and `npc_sleep_turn` are now in the bench (adapted: see
+  [NPC_AI.md](NPC_AI.md) §1 for what they do and why the catch-up uses 12 hours).
+  **Originally proposed `npc_catchup_load`:** 6 NPCs a few submaps away. Save, unload the bubble,
   advance `calendar::turn` by 5 days, walk back, and time the first turns after they
   load (`npc::on_load` → `update_body` in 30-minute steps; then the stored moves).
   **Proposed `npc_sleep_turn`:** 6 busy followers when the avatar starts sleeping.

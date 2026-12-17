@@ -41,6 +41,19 @@ inline void ensure_gamemode()
     }
 }
 
+// game::unload_npcs() is private too: the NPCs leave the bubble (on_unload
+// stamps last_updated) without being deleted, the way a map shift drops them.
+struct unload_npcs_tag {
+    using type = void ( game::* )();
+    friend type get_member( unload_npcs_tag );
+};
+template struct member_access<unload_npcs_tag, &game::unload_npcs>;
+
+inline void unload_npcs()
+{
+    ( ( *g ).*get_member( unload_npcs_tag() ) )();
+}
+
 } // namespace bench_compat
 
 #endif // CATA_TESTS_PERF_BENCH_COMPAT_H

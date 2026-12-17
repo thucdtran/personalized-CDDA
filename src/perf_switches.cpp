@@ -23,6 +23,7 @@
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
+#include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
 #include "output.h"
 #include "perf_hooks.h"
@@ -288,6 +289,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_NPC_CRAFT_CACHE", "NPC stockpile scan fast paths",
                    "NPCs next to a stockpile filter items before line of sight, rate food once and remember flags per scan.",
                    npc_craft_cache::enabled, 1, now ),
+        PERF_BOOL( "CATA_NO_NPC_ROUTE_MEMO", "NPC route avoid memo",
+                   "NPC routes remember each tile's avoid answer for one search instead of asking up to 8 times.  The memo lives for one route call.",
+                   npc_ai_perf::memo_avoid, 1, now ),
+        PERF_BOOL( "CATA_NO_DARK_PRUNE_HOIST", "Zone job light test hoist",
+                   "Zone jobs work out the worker's blindness and own light once per location pruning, not once per tile.",
+                   npc_ai_perf::dark_prune_hoist, 1, now ),
         PERF_BOOL( "CATA_ZONE_LEGACY", "Zone legacy paths (all)",
                    "On: the original loot-sorting and zone-query code paths.",
                    zone_perf::legacy, 0, now ),
