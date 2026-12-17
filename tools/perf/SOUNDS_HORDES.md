@@ -228,10 +228,50 @@ now keeps character ids and looks the NPCs up each turn (`g->find_npc`).
   to wander for ~2^31 turns. A cheap guard (ignore sounds outside the map) would be a behaviour
   change for out-of-bounds sounds, so it isn't added.
 
-In-process replays of fire + monsters + horde combinations can still diverge after a scene with
-different contents (`reading_noise_determinism_by_source`). That's state carried between
-scenes in one process. Separate processes replay identically, which is why the full combination
-is compared across processes.
+In-process replays: see the next section for what leaked between scenes (fixed) and what's
+left.
+
+### In-process replay: what leaked between scenes, and what is left
+
+`reading_noise_kill_switches_match` failed its own control in a full-suite run on main (two
+switch-off runs of fire+40 monsters differed at turn 52 in a z=1 hot-air field). Hunting
+with `reading_noise_determinism_by_source` (hidden; `CATA_RN_VERBOSE=1`,
+`CATA_RN_DIFF_DIR=<dir>` dumps the first differing turn's two digests, `CATA_RN_RNG_TRACE`
+traces draws), three leaks in the scene reset were found and fixed in
+`tests/perf_reading_noise_test.cpp`:
+
+- **Light level from the previous scene's weather.** `game::natural_light_level` is memoised
+  until `reset_light_level()`. The reset changed the weather and then built the map caches, so
+  turn 1 had clear daylight (106.8) under a thunderstorm (66.8) or the reverse, and monsters saw
+  differently (first divergence: a dog's `parrot_at_danger` → `sees()`). The reset now calls
+  `g->reset_light_level()` after the weather update. The game does that every turn, so this was
+  harness-only.
+- **Horde iteration order.** `clear_mongroups()` empties the horde maps, but
+  `unordered_map::clear()` keeps the bucket arrays, so `move_hordes`' walk order (who moves
+  first) depended on earlier scenes. The reset now swaps in fresh `horde_map`s.
+- **Cached reachability and map caches.** The avatar outlives scenes, and so does its
+  reachable zone. The tracker treats a zone as current from the sign of a tick that flips on
+  every invalidation (upstream code), so a zone from two invalidations ago looks current. The
+  reset zeroes the avatar's zone, invalidates the tracker, marks every cache on z −2..2 dirty and
+  builds them with the lightmap. (In play, a creature whose zone wasn't touched for exactly two
+  invalidations could be treated as in a stale zone. That's upstream behaviour, so it's only
+  noted.)
+
+After these, every combination (all six sources, and all six with one removed) replays
+identically in-process, including the first run after a different scene, in most processes.
+**What's left:** in some processes, busy scenes with fire and monsters part after ~100 turns.
+Monsters choose different moves (positions and move costs differ) with identical RNG state up
+to that point, so the difference comes from non-RNG state in monster turns. It varies from
+process to process (address randomisation), which suggests something address-dependent in
+monster movement. That's for claude/perf-monster-turns. Reproduce with:
+`CATA_RN_TURNS=150 CATA_RN_DIFF_DIR=/tmp/dd ./tests/cata_test "reading_noise_determinism_by_source"`
+(repeat until /tmp/dd has files).
+
+The equivalence test is therefore built to stay exact under that flakiness. An attempt is
+two switch-off runs (the control) and one switch-on run. It counts only if the control matches.
+A differing control is retried, up to three attempts, and the switch passes only when an attempt
+has all three runs identical turn for turn. Mutation check: a switch that decays scent twice
+fails all three attempts ("SWITCH differs").
 
 ### Also found
 
