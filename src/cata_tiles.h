@@ -1267,12 +1267,74 @@ class cata_tiles
         // Set during draw() when any tile with animated=true is rendered.
         bool has_animated_tiles_ = false;
 
+        // Personal fork (tools/perf/OVERMAP_UI.md): which tile graphic an
+        // overmap terrain or vision level id draws with, remembered while the
+        // same tileset stays loaded. A zoomed-out overmap draws ~500k tiles a
+        // frame from a few hundred ids; with a sparse tileset (ASCIITiles) each
+        // one otherwise repeats the failed lookups, looks_like chain and ASCII
+        // fallback. The answer is a function of the loaded tileset and the key
+        // (id, category, rotation, season) only; no game state is remembered.
+        // Emptied on every tileset load or change.
+        // Kill switch CATA_NO_OM_TILE_CACHE=1; CATA_OM_TILE_CACHE_VERIFY=1
+        // resolves every hit the slow way too and reports a difference.
+        struct om_resolve_entry {
+            enum class kind : uint8_t { found, ascii, none };
+            TILE_CATEGORY category = TILE_CATEGORY::NONE;
+            int rota_in = 0;
+            season_type season = season_type::NUM_SEASONS;
+            kind what = kind::none;
+            // found: the tile find_tile_looks_like returned
+            std::optional<tile_lookup_res> res;
+            // ascii: the fallback tile id it draws instead
+            std::string generic_id;
+            // the rotation after the fallback adjusted it (ascii, none)
+            int rota_out = 0;
+        };
+        std::unordered_map<std::string, std::vector<om_resolve_entry>> om_resolve_cache_;
+        // the tileset the cache was filled from
+        std::weak_ptr<const tileset> om_resolve_tileset_;
+        // season of the frame being drawn (part of the key)
+        season_type om_resolve_season_ = season_type::NUM_SEASONS;
+        // true while draw_om draws with the cache on
+        bool om_resolve_active_ = false;
+        // tests turn it off to compare (the env switches are read in
+        // om_resolve_switches(), cata_tiles.cpp)
+        bool om_resolve_enabled_ = true;
+        mutable int om_resolve_verify_failures_ = 0;
+        // verify mode without the env switch (tests)
+        bool om_resolve_verify_forced_ = false;
+        // check the cache against the bound tileset; true when it may be used
+        // for this frame
+        bool om_resolve_begin_frame();
+        // a remembered entry and what the slow way just resolved disagree
+        void om_resolve_verify( const om_resolve_entry &cached, const om_resolve_entry &slow,
+                                const std::string &id ) const;
+
         pimpl<pixel_minimap> minimap;
 
     public:
         // True if the last draw() rendered any animated tiles.
         bool has_animated_tiles() const {
             return has_animated_tiles_;
+        }
+        void set_om_resolve_cache_enabled( const bool on ) {
+            om_resolve_enabled_ = on;
+            om_resolve_cache_.clear();
+        }
+        void set_om_resolve_verify( const bool on ) {
+            om_resolve_verify_forced_ = on;
+        }
+        // mismatches CATA_OM_TILE_CACHE_VERIFY=1 found so far (tests)
+        int om_resolve_verify_failures() const {
+            return om_resolve_verify_failures_;
+        }
+        // ids remembered by the overmap tile resolution cache (tests, benches)
+        size_t om_resolve_cache_size() const {
+            size_t n = 0;
+            for( const auto &e : om_resolve_cache_ ) {
+                n += e.second.size();
+            }
+            return n;
         }
 
         // True if the minimap rendered critters with blinking beacons.

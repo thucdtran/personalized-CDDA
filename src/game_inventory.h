@@ -159,6 +159,36 @@ drop_locations ebooksave( Character &who, item_location &ereader );
 */
 drop_locations edevice_select( Character &who, item_location &used_edevice, bool browse_equals,
                                bool auto_include_used_edevice, bool unusable_only, efile_action action );
+/** The header stats of the e-file selection menu (memory, charges, time) for the
+* files in `locs`, `to_edevice` being the device the files go to. */
+inventory_selector::header_stats efile_select_stats( Character &who,
+        const item_location &used_edevice, const std::vector<item_location> &target_edevices,
+        const item_location &to_edevice, efile_action action,
+        const std::vector<std::pair<item_location, int>> &locs );
+/** efile_select's header stats as the menu asks for them: several times per
+* redraw. Nothing in the game changes while the menu is open, so with the e-file
+* fast path the stats are computed only when the selection changes (and then
+* inside an efile_fastpath::memo_scope). CATA_NO_EFILE_FASTPATH=1 computes them
+* on every call, as the original code did. */
+class efile_select_stats_cache
+{
+    public:
+        efile_select_stats_cache( Character &who, const item_location &used_edevice,
+                                  const std::vector<item_location> &target_edevices,
+                                  const item_location &to_edevice, efile_action action ) :
+            who( who ), used_edevice( used_edevice ), target_edevices( target_edevices ),
+            to_edevice( to_edevice ), action( action ) {}
+        inventory_selector::header_stats operator()(
+            const std::vector<std::pair<item_location, int>> &locs );
+    private:
+        Character &who;
+        item_location used_edevice;
+        std::vector<item_location> target_edevices;
+        item_location to_edevice;
+        efile_action action;
+        std::vector<std::pair<item_location, int>> cached_locs;
+        std::optional<inventory_selector::header_stats> cached_stats;
+};
 /** Select e-files for read, write, etc. */
 drop_locations efile_select( Character &who, item_location &used_edevice,
                              const std::vector<item_location> &target_edevices, efile_action action, bool from_used_edevice );

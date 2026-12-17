@@ -6696,6 +6696,10 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
     if( fast ) {
         flag_memo.emplace( *this );
     }
+    // the food's default nutrients (will_eat asks for them twice per food, for this NPC and for
+    // the default character) depend only on the item's type and flags for most food, and the
+    // scan changes neither: remember them for the scan (own switch, CATA_NO_NUTRIENT_MEMO=1)
+    const npc_craft_cache::nutrient_memo_scope nutrient_memo;
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
         if( fast && !here.veh_at( p ) ) {
             const map_stack stack = here.i_at( p );

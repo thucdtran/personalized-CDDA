@@ -2186,6 +2186,10 @@ class item : public item_assign_hook
 
         /** returns read-only set of flags of this item (not including flags from item type or gunmods) */
         const FlagsSetType &get_flags() const;
+        // flags this item inherits from its contents (see update_inherited_flags)
+        const FlagsSetType &get_inherited_flags() const {
+            return inherited_tags_cache;
+        }
 
         /** returns read-only set of flags of this item that will add prefixes to this item. */
         const FlagsSetType &get_prefix_flags() const;

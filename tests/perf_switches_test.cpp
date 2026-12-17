@@ -367,7 +367,9 @@ TEST_CASE( "perf_switches_print", "[.][perf_switches_child]" )
 TEST_CASE( "perf_switches_seeded_from_env", "[perf_switches]" )
 {
 #if !defined(__linux__)
-    SKIP( "needs /proc/self/exe to start a child test process" );
+    // No SKIP() before Catch 3.3: warn and pass.
+    WARN( "skipped: needs /proc/self/exe to start a child test process" );
+    return;
 #endif
     const std::string out = "perf_switches_seed.out";
     std::remove( out.c_str() );

@@ -677,6 +677,8 @@ class inventory_selector
         void add_contained_gunmods( Character &you, item &gun );
         bool add_contained_ebooks( item_location &container );
         bool add_contained_efiles( item_location &container );
+        // the fast path of the two above (efile_fastpath)
+        bool add_contained_efiles_fast( item_location &container, const std::vector<item *> &files );
         void add_character_items( Character &character, bool add_efiles = false );
         void add_character_ebooks( Character &character );
         void add_map_items( const tripoint_bub_ms &target, bool add_efiles = false );
