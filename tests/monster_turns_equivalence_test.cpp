@@ -439,7 +439,11 @@ TEST_CASE( "monster_turns_tile_flags_will_move_to_matches", "[monster][perf_equi
         for( size_t fi = 0; fi < furn_ids.size(); ++fi ) {
             const tripoint_bub_ms p = base + point( static_cast<int>( ti ), static_cast<int>( fi ) + 2 );
             here.ter_set( p, ter_ids[ti] );
-            here.furn_set( p, furn_ids[fi] );
+            // furniture can't stand on open air (furn_set refuses it with an error), so
+            // that column keeps none, as it always ended up
+            if( !here.is_open_air( p ) ) {
+                here.furn_set( p, furn_ids[fi] );
+            }
             tiles.push_back( p );
         }
     }
