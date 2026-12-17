@@ -1,0 +1,766 @@
+diff --git a/tests/perf_scenarios_test.cpp b/tests/perf_scenarios_test.cpp
+index 7fc3a70f..27dece78 100644
+--- a/tests/perf_scenarios_test.cpp
++++ b/tests/perf_scenarios_test.cpp
+@@ -31,11 +31,11 @@
+ #include "crafting_gui_helpers.h"
+ #include "field.h"
+ #include "fire.h"
++#include "before_compat.h"
+ #include "game.h"
+ #include "inventory_ui.h"
+ #include "item.h"
+ #include "item_location.h"
+-#include "item_lookup_reference.h"
+ #include "item_pocket.h"
+ #include "item_wakeup.h"
+ #include "map.h"
+@@ -49,7 +49,6 @@
+ #include "recipe.h"
+ #include "recipe_dictionary.h"
+ #include "rng.h"
+-#include "save_accel.h"
+ #include "skill.h"
+ #include "temp_crafting_inventory.h"
+ #include "point.h"
+@@ -141,19 +140,8 @@ void print_row( const turn_stats &s )
+ 
+ void write_timer_report( const std::string &label )
+ {
+-    const char *pct = std::getenv( "CATA_PERF_MIN_PCT" );
+-    const std::string report = cata_timer::stats_report( pct ? std::atof( pct ) : 1.0 );
+-    if( const char *dir = std::getenv( "CATA_PERF_REPORT_DIR" ) ) {
+-        std::string fname = label;
+-        std::replace_if( fname.begin(), fname.end(), []( char c ) {
+-            return !( std::isalnum( static_cast<unsigned char>( c ) ) || c == '-' || c == '_' );
+-        }, '_' );
+-        std::ofstream out( std::string( dir ) + "/" + fname + ".txt" );
+-        out << label << "\n\n" << report;
+-    }
+-    if( std::getenv( "CATA_PERF_VERBOSE" ) ) {
+-        printf( "--- cata_timer breakdown: %s ---\n%s\n", label.c_str(), report.c_str() );
+-    }
++    // BEFORE build: no cata_timer stats
++    ( void )label;
+ }
+ 
+ // Drive the real game loop until the avatar's activity ends (or max_turns).
+@@ -195,7 +183,7 @@ std::vector<double> run_game_turns_until_idle( int max_turns, bool &finished )
+ // gamemode->per_turn() and the test harness never starts a game.
+ void setup_world()
+ {
+-    g->ensure_gamemode();
++    before_compat::ensure_gamemode();
+     clear_avatar();
+     clear_map_without_vision();
+     clear_vehicles();
+@@ -279,7 +267,7 @@ turn_stats run_pulp( const std::string &label, int corpses, const itype_id &weap
+     u.assign_activity( pulp_activity_actor( here.get_abs( pile ) ) );
+ 
+     const std::string full_label = string_format( "%s [%d on pile]", label, pile_items );
+-    cata_timer::reset_stats();
++    ( void )0; // BEFORE build: no cata_timer stats
+     bool finished = false;
+     const std::vector<double> ms = run_game_turns_until_idle( max_turns, finished );
+     write_timer_report( full_label );
+@@ -338,7 +326,7 @@ TEST_CASE( "perf_idle_turn_baseline", "[.][perf]" )
+         avatar &u = get_avatar();
+         place_corpses( u.pos_bub() + tripoint::east, n );
+         u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
+-        cata_timer::reset_stats();
++        ( void )0; // BEFORE build: no cata_timer stats
+         bool finished = false;
+         const std::string label = string_format( "wait %d turns next to %d corpses", turns, n );
+         const std::vector<double> ms = run_game_turns_until_idle( turns + 5, finished );
+@@ -579,8 +567,7 @@ void learn_all_recipes( avatar &u )
+ // question walks all items) for before/after numbers from one binary.
+ void apply_crafting_switches()
+ {
+-    const char *v = std::getenv( "CATA_PERF_NO_QUALITY_INDEX" );
+-    temp_crafting_inventory::quality_index_enabled() = !( v && *v && *v != '0' );
++    // BEFORE build: no quality index exists; nothing to switch
+ }
+ 
+ // What the crafting menu computes when switching to a tab.
+@@ -850,7 +837,7 @@ turn_stats run_base_scene( const base_scene &sc, int max_turns )
+ 
+     u.assign_activity( pulp_activity_actor( here.get_abs( pile ) ) );
+     const std::string label = string_format( "%s [%d on pile]", sc.label, pile_items );
+-    cata_timer::reset_stats();
++    ( void )0; // BEFORE build: no cata_timer stats
+     bool finished = false;
+     const std::vector<double> ms = run_game_turns_until_idle( max_turns, finished );
+     write_timer_report( label );
+@@ -897,99 +884,7 @@ TEST_CASE( "perf_base_pulp_composite", "[.][perf][pulp][base]" )
+     }
+ }
+ 
+-// Autosave runs at most every AUTOSAVE_MINUTES real minutes (default 5) and
+-// stalls the game while it writes. How does one save scale with stuff around?
+-TEST_CASE( "perf_save_cost", "[.][perf][save]" )
+-{
+-    printf( "\n%-44s %10s %10s %10s\n", "scene", "save 1 ms", "save 2 ms", "save 3 ms" );
+-    for( int items : { 0, 20000, 60000 } ) {
+-        base_scene sc;
+-        sc.label = string_format( "%d items over base + stashes", items );
+-        sc.base_items = items / 2;
+-        sc.stashes = 8;
+-        sc.stash_items = items / 16;
+-        sc.scattered = 15;
+-        sc.remote_corpses = 100;
+-        override_option no_autosave( "AUTOSAVE", "false" );
+-        run_base_scene( sc, 1 );
+-        double t[3];
+-        for( double &v : t ) {
+-            const auto start = std::chrono::steady_clock::now();
+-            g->save();
+-            v = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
+-        }
+-        printf( "%-44s %10.1f %10.1f %10.1f\n", sc.label.c_str(), t[0], t[1], t[2] );
+-        fflush( stdout );
+-    }
+-}
+-
+-// The autosave case: game turns pass between saves, so every submap in the
+-// reality bubble really changed (turn_last_touched at least) and must be
+-// written. Reports the accelerated save (save_accel.h) against the reference
+-// path (both kill switches off) on the same scene, plus how many files the
+-// accelerated save skipped as unchanged.
+-TEST_CASE( "perf_save_cycle", "[.][perf][save]" )
+-{
+-    printf( "\n%-34s %8s %11s %11s %9s %13s %13s\n", "scene", "items", "ref ms", "accel ms",
+-            "speedup", "quads w/skip", "omaps w/skip" );
+-    std::vector<int> totals = { 0, 20000, 60000, 120000 };
+-    if( const char *v = std::getenv( "CATA_PERF_SAVE_TOTALS" ) ) {
+-        totals = { std::max( 0, std::atoi( v ) ) };
+-    }
+-    std::vector<std::pair<double, double>> ref_pts;
+-    std::vector<std::pair<double, double>> acc_pts;
+-    for( int items : totals ) {
+-        base_scene sc;
+-        sc.label = "base + stashes";
+-        sc.base_items = items / 2;
+-        sc.stashes = 8;
+-        sc.stash_items = items / 16;
+-        sc.scattered = 15;
+-        sc.remote_corpses = 100;
+-        override_option no_autosave( "AUTOSAVE", "false" );
+-        run_base_scene( sc, 1 );
+-        g->save(); // settle: first save writes everything once
+-        auto cycle = [&]( bool accel ) {
+-            save_accel::set_skip_unchanged( accel );
+-            save_accel::set_parallel_compress( accel );
+-            double total = 0;
+-            const int reps = 3;
+-            for( int i = 0; i < reps; ++i ) {
+-                bool finished = false;
+-                get_avatar().assign_activity( wait_activity_actor( 5_turns ) );
+-                run_game_turns_until_idle( 10, finished );
+-                save_accel::reset_counters();
+-                const auto start = std::chrono::steady_clock::now();
+-                g->save();
+-                total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+-                         start ).count();
+-            }
+-            return total / reps;
+-        };
+-        const double ref = cycle( false );
+-        const double acc = cycle( true );
+-        const save_accel::counters q = save_accel::quad_counters();
+-        const save_accel::counters o = save_accel::overmap_counters();
+-        save_accel::set_skip_unchanged( true );
+-        save_accel::set_parallel_compress( true );
+-        printf( "%-34s %8d %11.1f %11.1f %8.2fx %6d/%-6d %6d/%-6d  cache entries %zu\n",
+-                sc.label.c_str(), items, ref, acc, ref / std::max( acc, 0.001 ), q.written, q.skipped,
+-                o.written, o.skipped, MAPBUFFER.save_cache_size() );
+-        fflush( stdout );
+-        if( items > 0 ) {
+-            ref_pts.emplace_back( items, ref );
+-            acc_pts.emplace_back( items, acc );
+-        }
+-    }
+-    if( ref_pts.size() >= 2 ) {
+-        printf( "fitted k (time ~ N^k, N>0): reference %.2f, accelerated %.2f\n",
+-                fit_exponent( ref_pts ), fit_exponent( acc_pts ) );
+-    }
+-}
+-
+-// Same number of items, laid out differently: does the cost follow the item
+-// count, the per-tile count, or the number of tiles? And how do the per-turn
+-// systems that walk tile items (fire, here) react to each layout?
++// (save tests omitted in the BEFORE build: save_accel does not exist there)
+ TEST_CASE( "perf_item_layout_matrix", "[.][perf][items][layout]" )
+ {
+     struct layout {
+@@ -1339,415 +1234,3 @@ TEST_CASE( "perf_crafting_menu_ops", "[.][perf][items][crafting]" )
+ // number of turns, CATA_PERF_GAS_INDOOR=1 puts the block under a roof,
+ // CATA_PERF_GAS_ONLY=1 replaces the fire with hot air (gas spread alone),
+ // CATA_PERF_FIELD_REFERENCE=1 times the original field code (kill switch),
+-// CATA_PERF_FIELD_ALTERNATE=1 alternates original and fast turn by turn.
+-TEST_CASE( "perf_gas_spread", "[.][perf][fire][gas]" )
+-{
+-    static const field_type_str_id field_fd_smoke( "fd_smoke" );
+-    static const ter_str_id ter_t_floor( "t_floor" );
+-    static const ter_str_id ter_t_concrete_roof( "t_concrete_roof" );
+-    override_option no_autosave( "AUTOSAVE", "false" );
+-    std::vector<int> sides = { 20, 40, 60, 80 };
+-    if( const char *v = std::getenv( "CATA_PERF_GAS_SIDES" ) ) {
+-        sides.clear();
+-        std::string s( v );
+-        size_t pos = 0;
+-        while( pos < s.size() ) {
+-            const size_t comma = s.find( ',', pos );
+-            sides.push_back( std::atoi( s.substr( pos, comma - pos ).c_str() ) );
+-            pos = comma == std::string::npos ? s.size() : comma + 1;
+-        }
+-    }
+-    const bool indoor = std::getenv( "CATA_PERF_GAS_INDOOR" ) != nullptr;
+-    // CATA_PERF_GAS_ONLY=1: no fire, hot air and smoke on every tile instead
+-    const bool gas_only = std::getenv( "CATA_PERF_GAS_ONLY" ) != nullptr;
+-    // CATA_PERF_FIELD_REFERENCE=1: run the original (pre-fast-path) field code
+-    set_field_fast_paths_enabled( std::getenv( "CATA_PERF_FIELD_REFERENCE" ) == nullptr );
+-    static const field_type_str_id field_fd_hot_air3( "fd_hot_air3" );
+-    const int turns = std::getenv( "CATA_PERF_FIRE_TURNS" ) ?
+-                      std::atoi( std::getenv( "CATA_PERF_FIRE_TURNS" ) ) : 50;
+-    printf( "\n%-34s %10s %10s %10s %10s %18s\n", "scene", "field tiles", "fields ms", "fields max",
+-            "ms/ktile", "digest" );
+-    std::vector<std::pair<double, double>> fit;
+-    for( const int side : sides ) {
+-        setup_world();
+-        calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+-        avatar &u = get_avatar();
+-        map &here = get_map();
+-        const tripoint_bub_ms c = u.pos_bub();
+-        const tripoint_bub_ms block = c + tripoint( -side / 2, -side / 2, 0 );
+-        for( int dx = -4; dx < side + 4; ++dx ) {
+-            for( int dy = -4; dy < side + 4; ++dy ) {
+-                const tripoint_bub_ms p = block + tripoint( dx, dy, 0 );
+-                if( !here.inbounds( p ) || p == c ) {
+-                    continue;
+-                }
+-                if( indoor ) {
+-                    here.ter_set( p, ter_t_floor );
+-                    here.ter_set( p + tripoint::above, ter_t_concrete_roof );
+-                }
+-                here.add_field( p, field_fd_smoke, 3 );
+-                if( gas_only ) {
+-                    here.add_field( p, field_fd_hot_air3, 3 );
+-                    here.add_field( p + tripoint::above, field_fd_hot_air3, 3 );
+-                } else if( dx >= 0 && dy >= 0 && dx < side && dy < side ) {
+-                    here.add_item( p, item( itype_2x4 ) );
+-                    here.add_item( p, item( itype_2x4 ) );
+-                    here.add_field( p, field_fd_fire, 2 );
+-                }
+-            }
+-        }
+-        here.build_map_cache( 0, true );
+-        rng_set_engine_seed( 4242 );
+-        std::vector<double> ms;
+-        // CATA_PERF_FIELD_ALTERNATE=1: odd turns on the original code, even
+-        // turns on the fast path, over the same scene (both give the same
+-        // fields), so load on the machine hits both alike
+-        // (=2: fast on odd turns instead, to check the split has no bias)
+-        const bool alternate = std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) != nullptr;
+-        const int fast_parity = alternate &&
+-                                std::atoi( std::getenv( "CATA_PERF_FIELD_ALTERNATE" ) ) == 2 ? 1 : 0;
+-        std::vector<double> ms_ref;
+-        std::vector<double> ms_fast;
+-        for( int t = 0; t < turns; ++t ) {
+-            if( alternate ) {
+-                set_field_fast_paths_enabled( t % 2 == fast_parity );
+-            }
+-            const auto t0 = std::chrono::steady_clock::now();
+-            here.process_fields();
+-            ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+-                          t0 ).count() );
+-            if( t >= 6 ) {
+-                ( t % 2 == fast_parity ? ms_fast : ms_ref ).push_back( ms.back() );
+-            }
+-            calendar::turn += 1_turns;
+-        }
+-        if( alternate ) {
+-            const double ref_sum = std::accumulate( ms_ref.begin(), ms_ref.end(), 0.0 );
+-            const double fast_sum = std::accumulate( ms_fast.begin(), ms_fast.end(), 0.0 );
+-            printf( "  alternating turns: reference %.3f ms, fast %.3f ms, fast/reference %.3f\n",
+-                    ref_sum / ms_ref.size(), fast_sum / ms_fast.size(), fast_sum / ref_sum );
+-            set_field_fast_paths_enabled( true );
+-        }
+-        uint64_t h = 1469598103934665603ULL;
+-        const auto mix = [&h]( uint64_t v ) {
+-            h ^= v;
+-            h *= 1099511628211ULL;
+-        };
+-        int field_tiles = 0;
+-        for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+-            for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
+-                bool any = false;
+-                for( const auto &fe : here.field_at( p ) ) {
+-                    any = true;
+-                    mix( static_cast<uint64_t>( p.x() * 1000 + p.y() * 10 + z ) );
+-                    mix( static_cast<uint64_t>( fe.first.to_i() ) );
+-                    mix( static_cast<uint64_t>( fe.second.get_field_intensity() ) );
+-                    mix( static_cast<uint64_t>( to_turns<int>( fe.second.get_field_age() ) ) );
+-                }
+-                field_tiles += any;
+-            }
+-        }
+-        mix( static_cast<uint64_t>( rng( 0, 1 << 30 ) ) );
+-        // skip the first turns: newborn fields are not processed yet
+-        const size_t skip = std::min<size_t>( 5, ms.size() / 2 );
+-        const double mean = std::accumulate( ms.begin() + skip, ms.end(), 0.0 ) / ( ms.size() - skip );
+-        const double mx = *std::max_element( ms.begin(), ms.end() );
+-        fit.emplace_back( std::log( static_cast<double>( side * side ) ), std::log( mean ) );
+-        const std::string label = string_format( "%s %s %dx%d + smoke", indoor ? "indoor" : "outdoor",
+-                                  gas_only ? "hot air" : "fire", side, side );
+-        printf( "%-34s %10d %10.3f %10.3f %10.3f %18llx\n", label.c_str(), field_tiles, mean, mx,
+-                mean * 1000.0 / std::max( 1, field_tiles ), static_cast<unsigned long long>( h ) );
+-        fflush( stdout );
+-    }
+-    if( fit.size() >= 2 ) {
+-        double mx = 0;
+-        double my = 0;
+-        for( const auto &p : fit ) {
+-            mx += p.first;
+-            my += p.second;
+-        }
+-        mx /= fit.size();
+-        my /= fit.size();
+-        double sxy = 0;
+-        double sxx = 0;
+-        for( const auto &p : fit ) {
+-            sxy += ( p.first - mx ) * ( p.second - my );
+-            sxx += ( p.first - mx ) * ( p.first - mx );
+-        }
+-        printf( "fitted exponent k (fields ms ~ burning tiles^k): %.2f\n", sxy / sxx );
+-    }
+-    set_field_fast_paths_enabled( true );
+-}
+-
+-namespace
+-{
+-
+-const itype_id itype_backpack_lk( "backpack" );
+-const itype_id itype_shotgun_d_lk( "shotgun_d" );
+-const itype_id itype_barrel_small_lk( "barrel_small" );
+-const itype_id itype_stock_none_lk( "stock_none" );
+-const itype_id itype_belt223_lk( "belt223" );
+-const itype_id itype_water_clean_lk( "water_clean" );
+-
+-// One item of a burning base, cycling through the shapes that make weight()
+-// and the other per-item lookups take their different paths.
+-item base_item( int n )
+-{
+-    const itype_id loose[] = { itype_2x4, itype_rock, itype_crowbar, itype_jeans, itype_tshirt,
+-                               itype_socks, itype_can_beans, itype_scrap, itype_glass_shard
+-                             };
+-    switch( n % 6 ) {
+-        case 0: {
+-            // a packed backpack: nested containers, a sealed liquid
+-            item pack( itype_backpack_lk );
+-            pack.put_in( item( itype_jeans ), pocket_type::CONTAINER );
+-            pack.put_in( item( itype_can_beans ), pocket_type::CONTAINER );
+-            item bottle( itype_bottle_plastic );
+-            bottle.put_in( item( itype_water_clean_lk, calendar::turn, 2 ), pocket_type::CONTAINER );
+-            pack.put_in( bottle, pocket_type::CONTAINER );
+-            return pack;
+-        }
+-        case 1: {
+-            item gun( itype_shotgun_d_lk );
+-            if( n % 12 == 1 ) {
+-                gun.put_in( item( itype_stock_none_lk ), pocket_type::MOD );
+-                gun.put_in( item( itype_barrel_small_lk ), pocket_type::MOD );
+-            }
+-            return gun;
+-        }
+-        case 2: {
+-            item belt( itype_belt223_lk );
+-            belt.ammo_set( belt.ammo_default() );
+-            return belt;
+-        }
+-        default:
+-            return item( loose[n % 9] );
+-    }
+-}
+-
+-void place_base( const tripoint_bub_ms &corner, int w, int h, int per_tile, bool burning,
+-                 int corpse_every )
+-{
+-    map &here = get_map();
+-    int n = 0;
+-    for( int dx = 0; dx < w; ++dx ) {
+-        for( int dy = 0; dy < h; ++dy ) {
+-            const tripoint_bub_ms p = corner + tripoint( dx, dy, 0 );
+-            for( int i = 0; i < per_tile; ++i ) {
+-                here.add_item( p, base_item( n++ ) );
+-            }
+-            if( corpse_every > 0 && ( dx * h + dy ) % corpse_every == 0 ) {
+-                place_corpses( p, 1, true );
+-            }
+-            if( burning ) {
+-                here.add_field( p, field_fd_fire, 2 );
+-            }
+-        }
+-    }
+-}
+-
+-} // namespace
+-
+-// A burning base: a 20x20 block alight over packed backpacks, guns (some
+-// sawn-off), full ammo belts, loose clutter and zombie corpses, next to an
+-// unburnt 20x20 stockpile of the same. Reports full-turn cost while waiting,
+-// and the cost of the repeated per-item lookups this profile is about.
+-// CATA_PERF_BASE_PER_TILE (default 6) items per tile, CATA_PERF_BASE_TURNS (50).
+-TEST_CASE( "perf_burning_base_lookups", "[.][perf][fire][lookups]" )
+-{
+-    override_option no_autosave( "AUTOSAVE", "false" );
+-    const int per_tile = std::getenv( "CATA_PERF_BASE_PER_TILE" ) ?
+-                         std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_PER_TILE" ) ) ) : 6;
+-    const int turns = std::getenv( "CATA_PERF_BASE_TURNS" ) ?
+-                      std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_TURNS" ) ) ) : 50;
+-    setup_world();
+-    calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+-    avatar &u = get_avatar();
+-    map &here = get_map();
+-    const tripoint_bub_ms c = u.pos_bub();
+-    const tripoint_bub_ms fire_corner = c + tripoint( 12, -10, 0 );
+-    const tripoint_bub_ms stock_corner = c + tripoint( -32, -10, 0 );
+-    place_base( fire_corner, 20, 20, per_tile, true, 4 );
+-    place_base( stock_corner, 20, 20, per_tile, false, 4 );
+-    here.build_map_cache( 0, true );
+-
+-    // lookup microbenchmarks over every top-level item of both blocks
+-    std::vector<item *> all;
+-    for( const tripoint_bub_ms &corner : { fire_corner, stock_corner } ) {
+-        for( int dx = 0; dx < 20; ++dx ) {
+-            for( int dy = 0; dy < 20; ++dy ) {
+-                for( item &it : here.i_at( corner + tripoint( dx, dy, 0 ) ) ) {
+-                    all.push_back( &it );
+-                }
+-            }
+-        }
+-    }
+-    // Each lookup timed on the reference (original) and fast paths in the same
+-    // process over the same items, interleaved, best of 7 rounds of 10 passes.
+-    const auto time_pass = [&]( const std::function<int64_t( const item & )> &f, int64_t &sink ) {
+-        const auto t0 = std::chrono::steady_clock::now();
+-        for( int r = 0; r < 10; ++r ) {
+-            for( const item *it : all ) {
+-                sink += f( *it );
+-            }
+-        }
+-        return std::chrono::duration<double, std::micro>( std::chrono::steady_clock::now() -
+-                t0 ).count() / 10;
+-    };
+-    const auto bench = [&]( const char *name, const std::function<int64_t( const item & )> &f ) {
+-        double best[2] = { 1e300, 1e300 };
+-        int64_t sums[2] = { 0, 0 };
+-        for( int round = 0; round < 7; ++round ) {
+-            for( int mode = 0; mode < 2; ++mode ) {
+-                item_lookup_reference::scope sc( mode == 0 );
+-                int64_t sink = 0;
+-                best[mode] = std::min( best[mode], time_pass( f, sink ) );
+-                sums[mode] = sink;
+-            }
+-        }
+-        printf( "%-20s ref %9.1f us/pass %7.1f ns/item | fast %9.1f us/pass %7.1f ns/item | x%.2f %s\n",
+-                name, best[0], best[0] * 1000.0 / all.size(), best[1], best[1] * 1000.0 / all.size(),
+-                best[0] / best[1], sums[0] == sums[1] ? "same" : "DIFFERENT" );
+-    };
+-    printf( "\n%zu top-level items, %d per tile\n", all.size(), per_tile );
+-    bench( "weight(true)", []( const item & it ) {
+-        return static_cast<int64_t>( to_milligram( it.weight() ) );
+-    } );
+-    bench( "weight(false)", []( const item & it ) {
+-        return static_cast<int64_t>( to_milligram( it.weight( false ) ) );
+-    } );
+-    bench( "get_var(gun_heat)", []( const item & it ) {
+-        return static_cast<int64_t>( it.get_var( "gun_heat", 0.0 ) );
+-    } );
+-    bench( "processing_speed", []( const item & it ) {
+-        return static_cast<int64_t>( it.processing_speed() );
+-    } );
+-    bench( "has_temperature", []( const item & it ) {
+-        return static_cast<int64_t>( it.has_temperature() );
+-    } );
+-
+-    // burn_amount + apply_burn (burn path per item per turn) on copies of the
+-    // items, grouped by whether the item's type can hold container items
+-    {
+-        std::vector<item> copies[2];
+-        for( const item *it : all ) {
+-            copies[0].push_back( *it );
+-            copies[1].push_back( *it );
+-        }
+-        double best[2] = { 1e300, 1e300 };
+-        for( int round = 0; round < 7; ++round ) {
+-            for( int mode = 0; mode < 2; ++mode ) {
+-                item_lookup_reference::scope sc( mode == 0 );
+-                rng_set_engine_seed( 99 );
+-                const auto t0 = std::chrono::steady_clock::now();
+-                for( item &it : copies[mode] ) {
+-                    fire_data frd( 2, false );
+-                    if( it.burn_amount( frd ) > 0 ) {
+-                        // a tiny burn: heats contents, almost never adds burnt
+-                        it.apply_burn( 0.0001f );
+-                    }
+-                }
+-                best[mode] = std::min( best[mode], std::chrono::duration<double, std::micro>(
+-                                           std::chrono::steady_clock::now() - t0 ).count() );
+-            }
+-        }
+-        printf( "%-20s ref %9.1f us/pass %7.1f ns/item | fast %9.1f us/pass %7.1f ns/item | x%.2f\n",
+-                "burn_amount+apply", best[0], best[0] * 1000.0 / all.size(), best[1],
+-                best[1] * 1000.0 / all.size(), best[0] / best[1] );
+-    }
+-
+-    // effect flag queries (Creature::has_effect_with_flag -> effect_type lookup)
+-    // on an avatar carrying a dozen effects
+-    {
+-        const char *effs[] = { "bleed", "debugged", "intensified", "max_effected", "drunk", "high",
+-                               "pkill1", "took_prozac", "cold", "hot", "wet", "bandaged"
+-                             };
+-        for( const char *e : effs ) {
+-            const efftype_id id( e );
+-            if( id.is_valid() ) {
+-                u.add_effect( id, 1_hours );
+-            }
+-        }
+-        const flag_id flags[] = { flag_id( "GRAB" ), flag_id( "GRAB_FILTER" ), flag_id( "LEVITATION" ),
+-                                  flag_id( "INVISIBLE" ), flag_id( "BLIND" ), flag_id( "CANNOT_MOVE" )
+-                                };
+-        double best[2] = { 1e300, 1e300 };
+-        int hits[2] = { 0, 0 };
+-        const int calls = 200000;
+-        for( int round = 0; round < 7; ++round ) {
+-            for( int mode = 0; mode < 2; ++mode ) {
+-                item_lookup_reference::scope sc( mode == 0 );
+-                int hit = 0;
+-                const auto t0 = std::chrono::steady_clock::now();
+-                for( int i = 0; i < calls; ++i ) {
+-                    hit += u.has_effect_with_flag( flags[i % 6] ) ? 1 : 0;
+-                }
+-                best[mode] = std::min( best[mode], std::chrono::duration<double, std::nano>(
+-                                           std::chrono::steady_clock::now() - t0 ).count() / calls );
+-                hits[mode] = hit;
+-            }
+-        }
+-        printf( "has_effect_with_flag (%zu effects) ref %.1f ns/call | fast %.1f ns/call | x%.2f %s\n",
+-                u.get_effects().size(), best[0], best[1], best[0] / best[1],
+-                hits[0] == hits[1] ? "same" : "DIFFERENT" );
+-        u.clear_effects();
+-    }
+-
+-    // CATA_PERF_LOOKUP_REFERENCE=1 runs the turns on the reference paths
+-    item_lookup_reference::scope turns_mode( std::getenv( "CATA_PERF_LOOKUP_REFERENCE" ) != nullptr );
+-    u.assign_activity( wait_activity_actor( time_duration::from_turns( turns ) ) );
+-    bool finished = false;
+-    const std::vector<double> ms = run_game_turns_until_idle( turns + 5, finished );
+-    const turn_stats s = summarize( "burning base", ms, finished );
+-    printf( "burning base (%d/tile, %s paths): turns %d mean %.3f ms p50 %.3f max %.3f\n", per_tile,
+-            item_lookup_reference::use_reference ? "reference" : "fast", s.turns, s.mean_ms, s.p50_ms,
+-            s.max_ms );
+-    fflush( stdout );
+-}
+-
+-
+-// process_fields() over the burning base on the reference and the fast lookup
+-// paths, alternating, each from a freshly built scene with the same RNG seed.
+-// Prints best-of-3 mean ms per process_fields() call for each path. (The end
+-// state is not compared here: scenes built in one process are not identical,
+-// see perf_fire_over_items. Exactness is covered by the [lookup] tests.)
+-// CATA_PERF_BASE_PER_TILE (default 20), CATA_PERF_BASE_TURNS (default 60).
+-TEST_CASE( "perf_burning_base_fields_ab", "[.][perf][fire][lookups]" )
+-{
+-    override_option no_autosave( "AUTOSAVE", "false" );
+-    const int per_tile = std::getenv( "CATA_PERF_BASE_PER_TILE" ) ?
+-                         std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_PER_TILE" ) ) ) : 20;
+-    const int turns = std::getenv( "CATA_PERF_BASE_TURNS" ) ?
+-                      std::max( 1, std::atoi( std::getenv( "CATA_PERF_BASE_TURNS" ) ) ) : 60;
+-    double best[2] = { 1e300, 1e300 };
+-    // CATA_PERF_AB_FAST_FIRST=1 runs the fast path first in each round
+-    const bool fast_first = std::getenv( "CATA_PERF_AB_FAST_FIRST" ) != nullptr;
+-    for( int round = 0; round < 3; ++round ) {
+-        for( int step = 0; step < 2; ++step ) {
+-            const int mode = fast_first ? 1 - step : step;
+-            item_lookup_reference::scope sc( mode == 0 );
+-            rng_set_engine_seed( 777 );
+-            setup_world();
+-            calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+-            map &here = get_map();
+-            const tripoint_bub_ms fire_corner = get_avatar().pos_bub() + tripoint( 12, -10, 0 );
+-            place_base( fire_corner, 20, 20, per_tile, true, 4 );
+-            here.build_map_cache( 0, true );
+-            rng_set_engine_seed( 12345 );
+-            double total = 0;
+-            for( int t = 0; t < turns; ++t ) {
+-                const auto t0 = std::chrono::steady_clock::now();
+-                here.process_fields();
+-                total += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+-                         t0 ).count();
+-                calendar::turn += 1_turns;
+-            }
+-            best[mode] = std::min( best[mode], total / turns );
+-            printf( "round %d %-9s %8.3f ms/process_fields\n", round, mode == 0 ? "reference" : "fast",
+-                    total / turns );
+-            fflush( stdout );
+-        }
+-    }
+-    printf( "process_fields, burning base %d/tile: reference %.3f ms, fast %.3f ms, x%.2f\n",
+-            per_tile, best[0], best[1], best[0] / best[1] );
+-}
+diff --git a/tests/perf_aim_test.cpp b/tests/perf_aim_test.cpp
+index fab4341f..c8d64e6a 100644
+--- a/tests/perf_aim_test.cpp
++++ b/tests/perf_aim_test.cpp
+@@ -25,7 +25,6 @@
+ #include "avatar.h"
+ #include "cata_catch.h"
+ #include "coordinates.h"
+-#include "display_stack_key.h"
+ #include "game.h"
+ #include "inventory_ui.h"
+ #include "item.h"
+@@ -290,8 +289,8 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
+     const std::vector<int> ns = probe_sizes();
+     // CATA_PERF_AIM_REFERENCE=1 times the original code paths (kill switches off)
+     const bool reference = std::getenv( "CATA_PERF_AIM_REFERENCE" ) != nullptr;
+-    display_stacking::use_keys = !reference;
+-    item_tab_data::use_name_index = !reference;
++    // BEFORE build: no kill switches exist
++    ( void )reference;
+     printf( "\nAIM / examine / V-list probes (k = fitted exponent)%s\n",
+             reference ? " -- REFERENCE (original) code paths" : "" );
+ 
+@@ -462,6 +461,4 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
+             print_probe( *p );
+         }
+     }
+-    display_stacking::use_keys = true;
+-    item_tab_data::use_name_index = true;
+ }
+diff --git a/tests/perf_zones_test.cpp b/tests/perf_zones_test.cpp
+index 147fe29d..3b834f34 100644
+--- a/tests/perf_zones_test.cpp
++++ b/tests/perf_zones_test.cpp
+@@ -32,7 +32,12 @@
+ #include "point.h"
+ #include "type_id.h"
+ #include "zone_base_fixture.h"
+-#include "zone_perf.h"
++
++// BEFORE build: zone_perf does not exist; a stand-in flag keeps the test text
++namespace zone_perf
++{
++static bool legacy = false;
++} // namespace zone_perf
+ 
+ namespace
+ {
+diff --git a/tests/crowded_tile_perf_test.cpp b/tests/crowded_tile_perf_test.cpp
+index d0dd4e03..dab6e9b2 100644
+--- a/tests/crowded_tile_perf_test.cpp
++++ b/tests/crowded_tile_perf_test.cpp
+@@ -38,6 +38,9 @@ static const itype_id itype_welding_rod_steel( "welding_rod_steel" );
+ 
+ static const mtype_id mon_zombie( "mon_zombie" );
+ 
++// BEFORE build: map::add_items_batch does not exist; stand-in flag
++static bool before_add_items_batch_enabled = false;
++
+ namespace
+ {
+ 
+@@ -170,11 +173,11 @@ TEST_CASE( "crowded_tile_spawn_items_batch", "[.][perf][crowded_tile]" )
+     const tripoint_bub_ms pile( 61, 60, 0 );
+     const int k = 200;
+     printf( "\nspawn_items of %d rods onto a tile holding N items, per item\n", k );
+-    const bool was_enabled = map::add_items_batch_enabled;
++    const bool was_enabled = before_add_items_batch_enabled;
+     for( bool enabled : {
+              false, true
+          } ) {
+-        map::add_items_batch_enabled = enabled;
++        before_add_items_batch_enabled = enabled;
+         std::vector<std::pair<double, double>> pts;
+         for( int n : {
+                  250, 1000, 3800
+@@ -193,7 +196,7 @@ TEST_CASE( "crowded_tile_spawn_items_batch", "[.][perf][crowded_tile]" )
+     for( bool enabled : {
+              false, true
+          } ) {
+-        map::add_items_batch_enabled = enabled;
++        before_add_items_batch_enabled = enabled;
+         std::vector<std::pair<double, double>> pts;
+         for( int n : {
+                  250, 1000, 3800
+@@ -208,18 +211,18 @@ TEST_CASE( "crowded_tile_spawn_items_batch", "[.][perf][crowded_tile]" )
+         }
+         print_points( enabled ? "  memo on" : "  memo off (old path)", pts );
+     }
+-    map::add_items_batch_enabled = was_enabled;
++    before_add_items_batch_enabled = was_enabled;
+ }
+ 
+ // What every data load spends computing blueprint requirements
+ // (recipe finalize -> get_changed_ids_from_update), memo off and on.
+ TEST_CASE( "crowded_tile_blueprint_scan", "[.][perf][crowded_tile]" )
+ {
+-    const bool was_enabled = map::add_items_batch_enabled;
++    const bool was_enabled = before_add_items_batch_enabled;
+     for( bool enabled : {
+              false, true
+          } ) {
+-        map::add_items_batch_enabled = enabled;
++        before_add_items_batch_enabled = enabled;
+         std::vector<std::pair<double, std::string>> t;
+         for( const auto &[id, rec] : recipe_dict ) {
+             if( !rec.is_blueprint() ) {
+@@ -241,5 +244,5 @@ TEST_CASE( "crowded_tile_blueprint_scan", "[.][perf][crowded_tile]" )
+             printf( "%10.1f ms %s\n", t[i].first, t[i].second.c_str() );
+         }
+     }
+-    map::add_items_batch_enabled = was_enabled;
++    before_add_items_batch_enabled = was_enabled;
+ }
+diff --git a/tests/perf_npc_crafting_test.cpp b/tests/perf_npc_crafting_test.cpp
+index cd35778d..5a8b44c3 100644
+--- a/tests/perf_npc_crafting_test.cpp
++++ b/tests/perf_npc_crafting_test.cpp
+@@ -45,6 +45,7 @@
+ #include "clzones.h"
+ #include "coordinates.h"
+ #include "faction.h"
++#include "before_compat.h"
+ #include "game.h"
+ #include "game_constants.h"
+ #include "item.h"
+@@ -136,7 +137,7 @@ double mean( const std::vector<double> &v )
+ 
+ void setup_scene()
+ {
+-    g->ensure_gamemode();
++    before_compat::ensure_gamemode();
+     clear_avatar();
+     clear_map_without_vision();
+     clear_vehicles();
+diff --git a/tests/zone_base_fixture.cpp b/tests/zone_base_fixture.cpp
+index 876d1ee7..e412c00c 100644
+--- a/tests/zone_base_fixture.cpp
++++ b/tests/zone_base_fixture.cpp
+@@ -6,6 +6,7 @@
+ #include "avatar.h"
+ #include "calendar.h"
+ #include "clzones.h"
++#include "before_compat.h"
+ #include "game.h"
+ #include "item.h"
+ #include "map.h"
+@@ -70,7 +71,7 @@ const std::vector<const char *> item_mix = {
+ 
+ layout build( int zones, int items, bool sortable, bool carts )
+ {
+-    g->ensure_gamemode();
++    before_compat::ensure_gamemode();
+     clear_avatar();
+     clear_map_without_vision();
+     clear_vehicles();

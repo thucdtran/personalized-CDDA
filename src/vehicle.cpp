@@ -85,6 +85,7 @@
 #include "units_utility.h"
 #include "value_ptr.h"
 #include "veh_type.h"
+#include "vehicle_perf.h"
 #include "vehicle_part_location.h"
 #include "vehicle_selector.h"
 #include "weather.h"
@@ -3132,6 +3133,18 @@ int vehicle::avail_linkable_part( const point_rel_ms &pt, bool to_ports ) const
 
 bool vehicle::has_part( const std::string &flag, bool enabled ) const
 {
+    if( vehicle_perf::flag_bits ) {
+        // the bitflag mirrors the string flag (vpart_info::finalize); same scan
+        if( const std::optional<vpart_bitflags> bit = vpart_bitflag_of( flag ) ) {
+            for( const vpart_reference &vpr : get_all_parts() ) {
+                if( !vpr.part().removed && ( !enabled || vpr.part().enabled ) && !vpr.part().is_broken() &&
+                    vpr.part().info().has_flag( *bit ) ) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
     for( const vpart_reference &vpr : get_all_parts() ) {
         if( !vpr.part().removed && ( !enabled || vpr.part().enabled ) && !vpr.part().is_broken() &&
             vpr.part().info().has_flag( flag ) ) {
@@ -3144,6 +3157,36 @@ bool vehicle::has_part( const std::string &flag, bool enabled ) const
 tiny_bitset vehicle::has_parts( const std::vector<std::string> &flags, bool enabled ) const
 {
     tiny_bitset ret = tiny_bitset( flags.size() );
+    if( vehicle_perf::flag_bits ) {
+        // the bitflags mirror the string flags (vpart_info::finalize): the same
+        // scan and early exit, testing bits instead of looking up strings
+        std::vector<vpart_bitflags> bits;
+        bits.reserve( flags.size() );
+        for( const std::string &flag : flags ) {
+            const std::optional<vpart_bitflags> bit = vpart_bitflag_of( flag );
+            if( !bit ) {
+                break;
+            }
+            bits.push_back( *bit );
+        }
+        if( bits.size() == flags.size() ) {
+            for( const vpart_reference &vpr : get_all_parts() ) {
+                vehicle_part &part = vpr.part();
+                if( !part.removed && ( !enabled || part.enabled ) && !part.is_broken() ) {
+                    const vpart_info &info = part.info();
+                    for( size_t i = 0; i < bits.size(); i++ ) {
+                        if( info.has_flag( bits[i] ) ) {
+                            ret.set( i );
+                        }
+                    }
+                    if( ret.all() ) {
+                        return ret;
+                    }
+                }
+            }
+            return ret;
+        }
+    }
     for( const vpart_reference &vpr : get_all_parts() ) {
         vehicle_part &part = vpr.part();
         if( !part.removed && ( !enabled || part.enabled ) && !part.is_broken() ) {
@@ -6343,10 +6386,15 @@ void vehicle::idle( map &here, bool on_map )
     }
 
     // Notify player about status of all turrets if they're at controls
-    bool player_at_controls = !get_parts_at( player_character.pos_abs(), "CONTROLS",
-                              part_status_flag::working ).empty();
+    // (only the turrets read it, and the lookup has no side effects)
+    const std::vector<vehicle_part *> turret_parts = turrets();
+    bool player_at_controls = false;
+    if( !vehicle_perf::lazy_controls || !turret_parts.empty() ) {
+        player_at_controls = !get_parts_at( player_character.pos_abs(), "CONTROLS",
+                                            part_status_flag::working ).empty();
+    }
 
-    for( vehicle_part *turret : turrets() ) {
+    for( vehicle_part *turret : turret_parts ) {
         item_location base = turret_query( *turret ).base();
         // Notify player about status of a turret if they're on the same tile
         if( player_at_controls || player_character.pos_abs( ) == base.pos_abs() ) {

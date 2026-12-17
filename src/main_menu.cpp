@@ -1090,14 +1090,22 @@ bool main_menu::load_game( std::string const &worldname, save_t const &savegame 
     world_generator->save_last_world_info();
     world_generator->set_active_world( world );
 
+    using clock = std::chrono::steady_clock;
+    const clock::time_point setup_start = clock::now();
     try {
         g->setup();
     } catch( const std::exception &err ) {
         debugmsg( "Error: %s", err.what() );
         return false;
     }
+    const clock::time_point save_start = clock::now();
 
-    if( g->load( savegame ) ) {
+    const bool loaded = g->load( savegame );
+    DebugLog( D_INFO, D_MAIN ) << "Load phase timings: world load: game data (setup) " <<
+                               std::chrono::duration_cast<std::chrono::milliseconds>( save_start - setup_start ).count() <<
+                               " ms, save " << std::chrono::duration_cast<std::chrono::milliseconds>( clock::now() -
+                                       save_start ).count() << " ms";
+    if( loaded ) {
         cleanup.cancel();
         return true;
     }

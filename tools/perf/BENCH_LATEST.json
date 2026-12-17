@@ -1,0 +1,434 @@
+{
+ "base": {
+  "ref": "825a9cf7",
+  "desc": "825a9cf7 Perf scenarios: real zombie corpses, composite base scene, save cost"
+ },
+ "head": {
+  "ref": "f9ebf895",
+  "desc": "f9ebf895 Drop REACHABILITY_PARALLEL: slower than the fast serial tile test now o"
+ },
+ "reps": 3,
+ "host": "Linux x86_64, 4 cpus",
+ "datasets": [
+  {
+   "id": "burning_city_turn",
+   "label": "burning town, 8x8 houses, no monsters",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 13.8805,
+   "head": 11.4148,
+   "spread": 0.5137,
+   "change_pct": -17.8,
+   "regression": false,
+   "base_runs": [
+    13.441,
+    14.4685,
+    13.8805
+   ],
+   "head_runs": [
+    11.574,
+    11.4148,
+    11.3575
+   ]
+  },
+  {
+   "id": "city_turn",
+   "label": "burning town + 200 monsters",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 32.7276,
+   "head": 21.1536,
+   "spread": 1.2382,
+   "change_pct": -35.4,
+   "regression": false,
+   "base_runs": [
+    31.0056,
+    33.482,
+    32.7276
+   ],
+   "head_runs": [
+    21.1536,
+    22.1326,
+    20.3769
+   ]
+  },
+  {
+   "id": "fight_turn",
+   "label": "avatar surrounded by 8 zombies, 60 more around",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 12.5503,
+   "head": 5.8459,
+   "spread": 0.1117,
+   "change_pct": -53.4,
+   "regression": false,
+   "base_runs": [
+    12.521,
+    12.5503,
+    12.6449
+   ],
+   "head_runs": [
+    6.0548,
+    5.8315,
+    5.8459
+   ]
+  },
+  {
+   "id": "quiet_town_turn",
+   "label": "quiet town, 150 monsters",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 2.9568,
+   "head": 2.5335,
+   "spread": 0.1656,
+   "change_pct": -14.3,
+   "regression": false,
+   "base_runs": [
+    2.9568,
+    3.1534,
+    2.8223
+   ],
+   "head_runs": [
+    2.5199,
+    2.5335,
+    2.8168
+   ]
+  },
+  {
+   "id": "wait_8h_wall",
+   "label": "8 hours of waiting in the quiet town (wall time)",
+   "unit": "s",
+   "set": "turns",
+   "base": 24.0257,
+   "head": 20.3866,
+   "spread": 3.5972,
+   "change_pct": -15.1,
+   "regression": false,
+   "base_runs": [
+    20.2376,
+    27.432,
+    24.0257
+   ],
+   "head_runs": [
+    18.8783,
+    21.5783,
+    20.3866
+   ]
+  },
+  {
+   "id": "wait_8h_turn",
+   "label": "8 hours of waiting: mean per turn",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 0.8342,
+   "head": 0.7079,
+   "spread": 0.1249,
+   "change_pct": -15.1,
+   "regression": false,
+   "base_runs": [
+    0.7027,
+    0.9525,
+    0.8342
+   ],
+   "head_runs": [
+    0.6555,
+    0.7492,
+    0.7079
+   ]
+  },
+  {
+   "id": "pulp_200_wall",
+   "label": "pulp a pile of 200 killed zombies, start to finish",
+   "unit": "s",
+   "set": "turns",
+   "base": 0.0655,
+   "head": 0.0582,
+   "spread": 0.0083,
+   "change_pct": -11.1,
+   "regression": false,
+   "base_runs": [
+    0.0596,
+    0.0762,
+    0.0655
+   ],
+   "head_runs": [
+    0.0582,
+    0.0625,
+    0.0566
+   ]
+  },
+  {
+   "id": "pulp_200_turns",
+   "label": "pulp 200 corpses: game turns taken",
+   "unit": "turns",
+   "set": "turns",
+   "base": 802.0,
+   "head": 802.0,
+   "spread": 0.0,
+   "change_pct": 0.0,
+   "regression": false,
+   "base_runs": [
+    802.0,
+    802.0,
+    802.0
+   ],
+   "head_runs": [
+    802.0,
+    802.0,
+    802.0
+   ]
+  },
+  {
+   "id": "npc_hungry_20k_turn",
+   "label": "8 hungry NPCs crafting next to a 20k stockpile (mean)",
+   "unit": "ms per turn",
+   "set": "turns",
+   "base": 23.3147,
+   "head": 12.4333,
+   "spread": 1.9631,
+   "change_pct": -46.7,
+   "regression": false,
+   "base_runs": [
+    24.5072,
+    20.5811,
+    23.3147
+   ],
+   "head_runs": [
+    13.2522,
+    12.3787,
+    12.4333
+   ]
+  },
+  {
+   "id": "craft_menu_open",
+   "label": "crafting menu open (FOOD tab), 16k salt nearby",
+   "unit": "ms",
+   "set": "menus",
+   "base": 116.8752,
+   "head": 59.7455,
+   "spread": 8.6066,
+   "change_pct": -48.9,
+   "regression": false,
+   "base_runs": [
+    116.8752,
+    105.1976,
+    122.4108
+   ],
+   "head_runs": [
+    64.4606,
+    59.7455,
+    52.5095
+   ]
+  },
+  {
+   "id": "craft_menu_tab",
+   "label": "crafting menu tab switch, 16k salt nearby",
+   "unit": "ms",
+   "set": "menus",
+   "base": 10.3292,
+   "head": 9.6784,
+   "spread": 0.9041,
+   "change_pct": -6.3,
+   "regression": false,
+   "base_runs": [
+    10.3292,
+    9.1626,
+    10.9707
+   ],
+   "head_runs": [
+    10.4354,
+    9.6784,
+    9.3698
+   ]
+  },
+  {
+   "id": "craft_menu_filter_key",
+   "label": "crafting menu filter, one keypress, 16k salt nearby",
+   "unit": "ms",
+   "set": "menus",
+   "base": 22.1823,
+   "head": 27.5038,
+   "spread": 3.4127,
+   "change_pct": 24.0,
+   "regression": false,
+   "base_runs": [
+    22.1823,
+    19.49,
+    26.3153
+   ],
+   "head_runs": [
+    29.2129,
+    27.5038,
+    22.5733
+   ]
+  },
+  {
+   "id": "aim_tile_16k",
+   "label": "AIM open one tile, 16k items of 10 kinds",
+   "unit": "ms",
+   "set": "menus",
+   "base": 163.4629,
+   "head": 12.3361,
+   "spread": 9.6178,
+   "change_pct": -92.5,
+   "regression": false,
+   "base_runs": [
+    163.4629,
+    161.2218,
+    180.4573
+   ],
+   "head_runs": [
+    14.2189,
+    12.3361,
+    12.3065
+   ]
+  },
+  {
+   "id": "aim_sort_16k",
+   "label": "AIM 's' sort by name, 16k items of 10 kinds",
+   "unit": "ms",
+   "set": "menus",
+   "base": 168.6496,
+   "head": 12.5677,
+   "spread": 9.2383,
+   "change_pct": -92.5,
+   "regression": false,
+   "base_runs": [
+    163.0689,
+    168.6496,
+    181.5456
+   ],
+   "head_runs": [
+    13.8869,
+    12.5677,
+    12.2115
+   ]
+  },
+  {
+   "id": "aim_9tiles_16k",
+   "label": "AIM open all 9 tiles, 16k items of 10 kinds",
+   "unit": "ms",
+   "set": "menus",
+   "base": 31.9018,
+   "head": 16.4818,
+   "spread": 1.8163,
+   "change_pct": -48.3,
+   "regression": false,
+   "base_runs": [
+    31.9018,
+    30.8917,
+    33.9583
+   ],
+   "head_runs": [
+    18.3112,
+    16.4818,
+    14.6785
+   ]
+  },
+  {
+   "id": "examine_16k",
+   "label": "examine a container holding 16k identical items",
+   "unit": "ms",
+   "set": "menus",
+   "base": 17.0091,
+   "head": 22.7413,
+   "spread": 1.2445,
+   "change_pct": 33.7,
+   "regression": true,
+   "base_runs": [
+    16.4679,
+    18.9568,
+    17.0091
+   ],
+   "head_runs": [
+    21.5307,
+    22.7413,
+    23.8118
+   ]
+  },
+  {
+   "id": "pickup_16k_identical",
+   "label": "pickup menu, 16k identical items on one tile",
+   "unit": "ms",
+   "set": "menus",
+   "base": 8.2982,
+   "head": 10.1268,
+   "spread": 0.4476,
+   "change_pct": 22.0,
+   "regression": true,
+   "base_runs": [
+    8.1603,
+    8.9452,
+    8.2982
+   ],
+   "head_runs": [
+    9.5331,
+    10.1268,
+    10.4283
+   ]
+  },
+  {
+   "id": "pickup_16k_distinct",
+   "label": "pickup menu, 16k distinct items on one tile",
+   "unit": "ms",
+   "set": "menus",
+   "base": 63771.5447,
+   "head": 49.8955,
+   "spread": 918.9467,
+   "change_pct": -99.9,
+   "regression": false,
+   "base_runs": [
+    62280.4489,
+    64118.3424,
+    63771.5447
+   ],
+   "head_runs": [
+    47.5849,
+    49.8955,
+    51.03
+   ]
+  },
+  {
+   "id": "data_load",
+   "label": "game data load (whole cata_test start-up, no tests run)",
+   "unit": "s",
+   "set": "load",
+   "base": 20.041,
+   "head": 14.539,
+   "spread": 0.612,
+   "change_pct": -27.5,
+   "regression": false,
+   "base_runs": [
+    20.041,
+    20.176,
+    19.889
+   ],
+   "head_runs": [
+    14.539,
+    13.765,
+    14.989
+   ]
+  },
+  {
+   "id": "world_load",
+   "label": "reload the bubble's submaps from a saved world (town, 20k items)",
+   "unit": "ms",
+   "set": "load",
+   "base": 248.7226,
+   "head": 269.4341,
+   "spread": 6.8067,
+   "change_pct": 8.3,
+   "regression": true,
+   "base_runs": [
+    257.9373,
+    246.9711,
+    248.7226
+   ],
+   "head_runs": [
+    270.2661,
+    256.6526,
+    269.4341
+   ]
+  }
+ ]
+}

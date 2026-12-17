@@ -1,6 +1,9 @@
 // Equivalence checks for data-loading speedups: each test compares a faster
 // loading path against the slower computation it replaced, on the loaded data.
 
+#include <algorithm>
+#include <cstdlib>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -13,6 +16,7 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "condition.h"
+#include "debug.h"
 #include "dialogue_helpers.h"
 #include "flexbuffer_json.h"
 #include "iexamine_actors.h"
@@ -20,20 +24,31 @@
 #include "item_factory.h"
 #include "itype.h"
 #include "json_loader.h"
+#include "load_cache.h"
 #include "mapdata.h"
 #include "mapgen_functions.h"
 #include "mapgen_parameter.h"
+#include "mapgendata.h"
+#include "options.h"
+#include "path_info.h"
+#include "cata_utility.h"
+#include "filesystem.h"
 #include "recipe.h"
 #include "recipe_dictionary.h"
 #include "rng.h"
 #include "type_id.h"
 
-// get_changed_ids_from_update() skips mapgen pieces that only place items.  Run every
-// blueprint with every parameter set the blueprint uses both ways, from the same RNG
-// state, and require the same terrain and furniture census.
+// get_changed_ids_from_update() runs mapgen in census mode: it skips pieces that only
+// place items, doesn't evaluate parameter defaults whose values are given, and takes
+// the only entry of single-entry nested lists without a random draw.  Run every
+// blueprint with every parameter set it uses both ways, from the same RNG state, and
+// require the same terrain and furniture census.  Census runs that still draw random
+// numbers make a genuinely random choice; a normal run draws more numbers before it,
+// so those are only counted, not compared.
 TEST_CASE( "blueprint_census_ignores_item_pieces", "[mapgen][recipe][load_equivalence]" )
 {
     int compared = 0;
+    int random = 0;
     for( const auto &p : recipe_dict ) {
         const recipe &r = p.second;
         if( !r.is_blueprint() || r.get_blueprint().is_empty() ) {
@@ -54,8 +69,13 @@ TEST_CASE( "blueprint_census_ignores_item_pieces", "[mapgen][recipe][load_equiva
                 const auto with_items = get_changed_ids_from_update( r.get_blueprint(), args,
                                         ter_str_id( "t_dirt" ).id(), true );
                 rng_set_engine_seed( seed );
+                const rng_state_snapshot before = rng_snapshot_state();
                 const auto without_items = get_changed_ids_from_update( r.get_blueprint(), args,
                                            ter_str_id( "t_dirt" ).id(), false );
+                if( !( rng_snapshot_state() == before ) ) {
+                    ++random;
+                    continue;
+                }
                 CHECK( with_items.first == without_items.first );
                 CHECK( with_items.second == without_items.second );
                 ++compared;
@@ -63,6 +83,7 @@ TEST_CASE( "blueprint_census_ignores_item_pieces", "[mapgen][recipe][load_equiva
         }
     }
     CHECK( compared > 100 );
+    WARN( "census compared with full mapgen: " << compared << ", random: " << random );
 }
 
 // Item_factory::finalize_item_blacklist() now removes the recipes for blacklisted and
@@ -238,4 +259,188 @@ TEST_CASE( "value_or_var_alternatives_resolve_as_before", "[dialogue][load_equiv
         CHECK( fails_to_read<dur_vov>( R"({"not_a_var": "x"})" ) );
         CHECK( fails_to_read<dur_vov>( R"("not a duration")" ) );
     }
+}
+
+namespace
+{
+
+template<typename T>
+bool same_lists( const std::vector<std::vector<T>> &a, const std::vector<std::vector<T>> &b )
+{
+    return a == b;
+}
+
+} // namespace
+
+// Faction camp blueprint requirements come from a terrain/furniture census that is
+// cached between runs (load_cache).  Every requirement set loaded must equal one built
+// from a fresh census, and every cached census must equal a fresh one.  Run this twice
+// with the same --user-dir: the second run loads the census from the cache.
+TEST_CASE( "blueprint_census_cache_matches_fresh", "[recipe][load_equivalence]" )
+{
+    REQUIRE( load_cache::current_key().has_value() );
+    const std::map<std::string, load_cache::ter_furn_census> on_disk = load_cache::read_census_file();
+    int compared_reqs = 0;
+    int compared_cached = 0;
+    int random = 0;
+    for( const auto &p : recipe_dict ) {
+        const recipe &r = p.second;
+        if( !r.is_blueprint() || r.get_blueprint().is_empty() ) {
+            continue;
+        }
+        for( const auto &[args, loaded] : r.blueprint_build_reqs().reqs_by_parameters ) {
+            CAPTURE( r.ident().str(), load_cache::census_key( r.get_blueprint(), args ) );
+            const rng_state_snapshot before = rng_snapshot_state();
+            const load_cache::ter_furn_census fresh = get_changed_ids_from_update( r.get_blueprint(), args );
+            if( !( rng_snapshot_state() == before ) ) {
+                // Depends on the random draw; never cached, recomputed on every load.
+                CHECK( on_disk.count( load_cache::census_key( r.get_blueprint(), args ) ) == 0 );
+                ++random;
+                continue;
+            }
+            const auto cached = on_disk.find( load_cache::census_key( r.get_blueprint(), args ) );
+            if( cached != on_disk.end() ) {
+                CHECK( cached->second == fresh );
+                ++compared_cached;
+            }
+            ++compared_reqs;
+        }
+    }
+    CHECK( compared_reqs > 100 );
+    // Written at the end of the first load with this data, read on later ones.
+    if( std::getenv( "CATA_NO_BLUEPRINT_CACHE" ) == nullptr ) {
+        CHECK( compared_cached > 100 );
+    }
+    WARN( "blueprint parameter sets compared: " << compared_reqs << ", against cache: " <<
+          compared_cached << ", random (not cached): " << random );
+}
+
+namespace
+{
+
+template<typename T>
+void describe_lists( const std::vector<std::vector<T>> &lists, std::string &out )
+{
+    for( const std::vector<T> &alternatives : lists ) {
+        out += "[";
+        for( const T &c : alternatives ) {
+            out += c.to_string() + ";";
+        }
+        out += "]";
+    }
+}
+
+} // namespace
+
+// Digest of the final requirements of every blueprint whose census drew no random
+// numbers.  Must be the same on a cold run, a warm run (census from the cache) and a
+// run with CATA_NO_BLUEPRINT_CACHE=1; compare the printed values.
+TEST_CASE( "blueprint_requirements_digest", "[recipe][load_equivalence]" )
+{
+    std::vector<std::string> lines;
+    for( const auto &p : recipe_dict ) {
+        const recipe &r = p.second;
+        if( !r.is_blueprint() || r.get_blueprint().is_empty() ) {
+            continue;
+        }
+        for( const auto &[args, reqs] : r.blueprint_build_reqs().reqs_by_parameters ) {
+            const rng_state_snapshot before = rng_snapshot_state();
+            get_changed_ids_from_update( r.get_blueprint(), args );
+            if( !( rng_snapshot_state() == before ) ) {
+                continue;
+            }
+            std::string line = r.ident().str() + " " + load_cache::census_key( r.get_blueprint(), args ) +
+                               " t" + std::to_string( reqs.time );
+            for( const auto &[skill, level] : reqs.skills ) {
+                line += " " + skill.str() + "=" + std::to_string( level );
+            }
+            for( const auto &[req, n] : reqs.raw_reqs ) {
+                line += " " + req.str() + "*" + std::to_string( n );
+            }
+            describe_lists( reqs.consolidated_reqs.get_tools(), line );
+            describe_lists( reqs.consolidated_reqs.get_qualities(), line );
+            describe_lists( reqs.consolidated_reqs.get_components(), line );
+            lines.push_back( line );
+        }
+    }
+    std::sort( lines.begin(), lines.end() );
+    std::string all;
+    for( const std::string &l : lines ) {
+        all += l + "\n";
+    }
+    CHECK( lines.size() > 100 );
+    WARN( "blueprint requirements digest: " << lines.size() << " sets, " <<
+          std::hash<std::string>()( all ) );
+}
+
+// The cache key must change whenever an input of the load changes, and come back when
+// the change is undone.
+TEST_CASE( "load_cache_key_tracks_inputs", "[load_equivalence]" )
+{
+    const std::optional<std::string> k0 = load_cache::compute_key_now();
+    REQUIRE( k0.has_value() );
+    CHECK( load_cache::compute_key_now() == k0 );
+
+    SECTION( "options" ) {
+        options_manager::cOpt &opt = get_options().get_option( "SKIP_VERIFICATION" );
+        const std::string old_value = opt.getValue( true );
+        opt.setValue( old_value == "true" ? "false" : "true" );
+        CHECK( load_cache::compute_key_now() != k0 );
+        opt.setValue( old_value );
+        CHECK( load_cache::compute_key_now() == k0 );
+    }
+
+    SECTION( "data files" ) {
+        const cata_path dir = PATH_INFO::user_dir_path() / "load_cache_key_test";
+        REQUIRE( assure_dir_exist( dir ) );
+        const cata_path file = dir / "a.json";
+        write_to_file( file, []( std::ostream & os ) {
+            os << "[]";
+        } );
+        load_cache::note_data_path( "test", dir );
+        const std::optional<std::string> k1 = load_cache::compute_key_now();
+        CHECK( k1 != k0 );
+        write_to_file( file, []( std::ostream & os ) {
+            os << "[ ]";
+        } );
+        const std::optional<std::string> k2 = load_cache::compute_key_now();
+        CHECK( k2 != k1 );
+        write_to_file( file, []( std::ostream & os ) {
+            os << "[]";
+        } );
+        CHECK( load_cache::compute_key_now() == k1 );
+        write_to_file( dir / "b.txt", []( std::ostream & os ) {
+            os << "x";
+        } );
+        CHECK( load_cache::compute_key_now() != k1 );
+        load_cache::pop_data_path_for_testing();
+        CHECK( load_cache::compute_key_now() == k0 );
+        remove_file( dir / "a.json" );
+        remove_file( dir / "b.txt" );
+    }
+}
+
+// After a load without errors the verification stamp exists, so the next load with the
+// same inputs skips verification.  Item types created by verification are recreated on
+// a skip; the count printed here must be the same on a cold and a warm run.
+TEST_CASE( "verification_stamp_recorded_after_clean_load", "[load_equivalence]" )
+{
+    if( debug_has_error_been_observed() ) {
+        WARN( "errors were reported during this run; no stamp is recorded" );
+        return;
+    }
+    if( std::getenv( "CATA_NO_VERIFY_STAMP" ) != nullptr ) {
+        return;
+    }
+    std::vector<std::string> runtime_itypes;
+    CHECK( load_cache::verification_stamp_matches( runtime_itypes ) );
+    for( const std::string &id : runtime_itypes ) {
+        CHECK( item::type_is_defined( itype_id( id ) ) );
+    }
+    std::set<std::string> ids;
+    for( const itype *t : item_controller->all() ) {
+        ids.insert( t->get_id().str() );
+    }
+    WARN( "item types loaded: " << ids.size() << ", recreated after skipping verification: " <<
+          runtime_itypes.size() );
 }

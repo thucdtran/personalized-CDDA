@@ -3,6 +3,7 @@
 Background and upstream history: [UPSTREAM_PERF_TIMELINE.md](UPSTREAM_PERF_TIMELINE.md).
 Slow world loading, and what `--noverify` skips: [STARTUP.md](STARTUP.md).
 Repeated per-item lookups (item weight, effect flags), what changed and options: [LOOKUPS.md](LOOKUPS.md).
+Item names, recipe names and name filters (AIM, crafting search): [NAMES.md](NAMES.md).
 Fields in a burning city (gas, hot air, decay, the field loop): breakdown and ranked options: [FIELDS_STRATEGY.md](FIELDS_STRATEGY.md).
 Parallel or GPU work that cannot change the game (ranked candidates; the reachability-mask prototype, measured and dropped): [PARALLEL_NEUTRAL.md](PARALLEL_NEUTRAL.md).
 Monster reachability zones: which consumers depend on the flood's order, the exact faster tile test, the behaviour change that would unlock more: [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md).
@@ -507,3 +508,79 @@ results is used. `--verify` builds the optimized `cata_test` and runs the
 instrumented one, which has normal codegen) and the optimized build. It
 requires the per-turn digest files (`CATA_DET_OUT`) to be byte-identical,
 then runs `[perf_equivalence]`.
+
+### NPC crafting next to a stockpile (`tests/perf_npc_crafting_test.cpp`)
+
+```bash
+./tests/cata_test "[npc_craft]"
+```
+
+```bash
+CATA_PERF_NPC_NS=20000 CATA_PERF_NPC_KS=8 CATA_PERF_NPC_HUNGRY=1 ./tests/cata_test "perf_npc_craft_turns"
+```
+
+K follower NPCs (default 0, 1, 2, 4, 8) each craft through the zone multi-activity next to an
+N-item stockpile (default 1k, 5k, 20k). Each line gives ms per game turn.
+
+| test | what it times |
+|---|---|
+| `perf_npc_craft_turns` | tools in the pile |
+| `perf_npc_craft_fetch` | knives in a loot zone 12 tiles away: plan, walk, fetch, craft |
+| `perf_craft_with_helpers` | the avatar crafting with K helpers |
+| `perf_npc_craft_probes` | single calls: `multi_activity_can_do`, NPC crafting inventory, `requirements_map` |
+| `perf_craft_start_and_batch` (`[crafting]`) | the avatar's `make_craft` and the batch-time figures |
+
+Settings:
+- `CATA_PERF_NPC_HUNGRY=1` leaves the NPCs' stomachs empty. A hungry NPC re-scans every item
+  within 6 tiles for food, which costs far more than the crafting.
+- `CATA_PERF_NPC_TURNS` sets how many turns are timed.
+- `CATA_PERF_NPC_DEBUG=1` prints what each NPC is doing.
+
+Before/after numbers against the fork base and the remaining breakdown:
+[BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). The scripts that produced them are in
+[benchmark/](benchmark/), and `bucket_profile.py` groups a folded profile into buckets.
+
+## 8. Guard against slowdowns: `bench.sh`
+
+One command builds two commits and compares them on fixed scenes:
+
+```bash
+tools/perf/bench.sh --base 825a9cf7 --head f9ebf895 --reps 3 --set turns,menus,load \
+    --md bench.md --json bench.json
+```
+
+- `--base` and `--head` take commits. Each is built in its own cached git worktree under
+  `~/.cache/cata-bench` (or `--cache DIR`), with the same flags: `RELEASE=1 TILES=0 BACKTRACE=1
+  LOCALIZE=0 CCACHE=1 TESTS=1 RUNTESTS=0` plus frame pointers. `--head` can also be a directory
+  holding a checkout, which is built in place. Without `--head`, this checkout is the head.
+- Worktrees are reused across runs. When a worktree's commit changes, its objects are wiped,
+  because the `.d` files list only the precompiled header.
+- The scenes come from this checkout. `tests/perf_bench_test.cpp` and
+  `tests/perf_bench_compat.h` are copied into both trees, so an old commit runs the same scenes
+  as the new one. To keep the bench file compiling on old commits, use only long-standing game
+  APIs in it, and add a shim to the compat header when one is missing.
+- Other `*_test.cpp` files are left out of the cached worktrees to shorten builds.
+- Each rep runs base and head alternately and prints a markdown table: scene, base, head,
+  change, spread. The spread is the larger half-range of the two sides. A row is marked
+  REGRESSION when head is slower by more than twice the spread and by more than 3%. `--json`
+  writes one dataset per scene (id, label, unit, base, head, plus the runs).
+- `--set` picks scene groups, and `--only id1,id2` picks single scenes.
+  - **turns:** burning city; city with 200 monsters; fight; quiet town; 8 hours of waiting
+    (wall time and ms per turn); pulping 200 corpses (wall time and turns); hungry NPCs at a
+    20k stockpile.
+  - **menus:** crafting menu open, tab and filter keypress; AIM tile, 's' sort and 9 tiles at
+    16k; examine; pickup menu at 16k identical and distinct.
+  - **load:** game data load (the whole `cata_test` start-up), and reloading the bubble from a
+    saved world.
+- `--build-only` just builds.
+
+Run a scene by hand: `CATA_BENCH_ONLY=pulp_200_wall ./tests/cata_test bench_turns`. Each
+result is one `BENCH|id|value|unit|label` line.
+
+**Linux:** needs git, make, g++ or clang++, python3, and optionally ccache. A first run builds
+two trees: about 40 minutes each on 4 cores, much less with a warm ccache.
+
+**macOS:** the TILES=0 (curses) build works with Apple clang. Install the Xcode command line
+tools, plus `brew install ccache` (optional), then run the same command. The script uses only
+bash 3.2 features and no GNU-only options. It leaves out `-mno-omit-leaf-frame-pointer` on
+macOS. Close other apps while it runs.
