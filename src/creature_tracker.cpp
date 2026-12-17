@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
 #include <limits>
 #include <ostream>
 #include <string>
@@ -38,6 +42,14 @@ static const efftype_id effect_ridden( "ridden" );
 bool reachability_sky_shortcut = false;
 // How many floods took the open-sky path (for tests).
 int reachability_sky_shortcut_floods = 0;
+// The flood's tile test reads terrain and furniture straight from the
+// submaps, with their flags from tables (see fast_flood_predicate); same
+// values as the per-tile map calls. false: the original calls. Kill switch
+// for A/B: CATA_NO_FAST_REACHABILITY=1.
+bool reachability_fast_predicate = std::getenv( "CATA_NO_FAST_REACHABILITY" ) == nullptr;
+// Floods run and their total time, for perf tests (perf_reachability).
+int reachability_floods = 0;
+long long reachability_flood_ns = 0;
 
 namespace
 {
@@ -58,6 +70,114 @@ open_sky_memo sky_memo;
 
 namespace
 {
+
+/**
+ * creature_tracker::flood_fill_zone's tile test, computing the same values
+ * as the original lambda (kept as `predicate` there) with less work per tile:
+ *  - the submap of each 12x12 cell is fetched once per flood, through the
+ *    same public map::maptile_at() the original calls per tile;
+ *  - terrain and furniture ids are read from the submap, and what the test
+ *    needs of their types (null terrain, movecost != 0, NO_FLOOR or
+ *    GOES_DOWN; furniture movecost >= 0) comes from tables indexed by id,
+ *    built from the same ter_t / furn_t fields;
+ *  - "transparent without fields" comes from the level cache bitset, which
+ *    is what map::is_transparent_wo_fields() returns.
+ * Nothing changes the map during a flood, so per-flood memos are exact.
+ * Only valid for a map whose every in-range tile is inbounds (the reality
+ * bubble); the caller checks.
+ */
+class fast_flood_predicate
+{
+    public:
+        explicit fast_flood_predicate( map &here ) : here( here ) {
+            build_tables();
+        }
+
+        bool operator()( const tripoint_bub_ms &loc, int direction ) {
+            if( direction == 0 ) {
+                return cache( loc.z() ).transparent_cache_wo_fields[loc.x()][loc.y()] ||
+                       here.passable( loc );
+            }
+            if( direction == 1 ) {
+                const tile t = tile_at( loc );
+                if( ter_bits[t.ter] & ter_null ) {
+                    return false;
+                }
+                return passable_down( t, t.ter, loc );
+            }
+            if( direction == -1 ) {
+                const tile up = tile_at( loc + tripoint::above );
+                if( ter_bits[up.ter] & ter_null ) {
+                    return false;
+                }
+                // the original reads the upper tile's terrain for "down" too
+                return passable_down( tile_at( loc ), up.ter, loc );
+            }
+            return false;
+        }
+
+    private:
+        struct tile {
+            int ter;
+            int furn;
+        };
+        static constexpr uint8_t ter_null = 1;
+        static constexpr uint8_t ter_moves = 2;
+        static constexpr uint8_t ter_gap = 4;
+
+        map &here;
+        std::array<const level_cache *, OVERMAP_LAYERS> caches{};
+        std::array<std::array<std::array<const submap *, MAPSIZE>, MAPSIZE>, OVERMAP_LAYERS> submaps{};
+        // per ter_id / furn_id; shared by all floods, rebuilt when the type count changes
+        static std::vector<uint8_t> ter_bits;
+        static std::vector<uint8_t> furn_moves;
+
+        static void build_tables() {
+            if( ter_bits.size() != ter_t::count() ) {
+                ter_bits.assign( ter_t::count(), 0 );
+                for( size_t i = 0; i < ter_bits.size(); ++i ) {
+                    const ter_t &t = ter_id( static_cast<int>( i ) ).obj();
+                    ter_bits[i] = ( t.id.is_null() ? ter_null : 0 ) | ( t.movecost != 0 ? ter_moves : 0 ) |
+                                  ( t.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
+                                    t.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) ? ter_gap : 0 );
+                }
+            }
+            if( furn_moves.size() != furn_t::count() ) {
+                furn_moves.assign( furn_t::count(), 0 );
+                for( size_t i = 0; i < furn_moves.size(); ++i ) {
+                    furn_moves[i] = furn_id( static_cast<int>( i ) ).obj().movecost >= 0;
+                }
+            }
+        }
+
+        const level_cache &cache( int z ) {
+            const level_cache *&c = caches[z + OVERMAP_DEPTH];
+            if( c == nullptr ) {
+                c = &here.get_cache_ref( z );
+            }
+            return *c;
+        }
+
+        tile tile_at( const tripoint_bub_ms &p ) {
+            const submap *&sm = submaps[p.z() + OVERMAP_DEPTH][p.x() / SEEX][p.y() / SEEY];
+            if( sm == nullptr ) {
+                sm = here.maptile_at( p ).wrapped_submap();
+            }
+            const point_sm_ms l( p.x() % SEEX, p.y() % SEEY );
+            return { sm->get_ter( l ).to_i(), sm->get_furn( l ).to_i() };
+        }
+
+        // check_location_passable_down( mt, ter ) of the original
+        bool passable_down( const tile &mt, int ter, const tripoint_bub_ms &loc ) {
+            const uint8_t bits = ter_bits[ter];
+            return ( ( ( bits & ter_moves ) && furn_moves[mt.furn] ) ||
+                     cache( loc.z() ).transparent_cache_wo_fields[loc.x()][loc.y()] ) &&
+                   ( bits & ter_gap );
+        }
+};
+
+std::vector<uint8_t> fast_flood_predicate::ter_bits;
+std::vector<uint8_t> fast_flood_predicate::furn_moves;
 
 /**
  * The same span fill as ff::flood_fill_visit_10_connected, except that the
@@ -623,6 +743,15 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         return;
     }
 
+    struct flood_timer {
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~flood_timer() {
+            ++reachability_floods;
+            reachability_flood_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - t0 ).count();
+        }
+    } timer;
+
     map &here = get_map();
 
     // The visitor below asks creature_at() about every tile the flood reaches
@@ -767,35 +896,47 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         }
     };
 
-    int sky_bottom = OVERMAP_HEIGHT;
-    if( reachability_sky_shortcut && origin.posz() < OVERMAP_HEIGHT ) {
-        if( !sky_memo.valid || sky_memo.epoch != reachability_epoch || sky_memo.where != &here ||
-            sky_memo.origin != here.get_abs_sub() ) {
-            sky_memo.bottom = open_sky_bottom( predicate );
-            sky_memo.valid = true;
-            sky_memo.epoch = reachability_epoch;
-            sky_memo.where = &here;
-            sky_memo.origin = here.get_abs_sub();
+    const auto run_flood = [&]( auto pred ) {
+        int sky_bottom = OVERMAP_HEIGHT;
+        if( reachability_sky_shortcut && origin.posz() < OVERMAP_HEIGHT ) {
+            if( !sky_memo.valid || sky_memo.epoch != reachability_epoch || sky_memo.where != &here ||
+                sky_memo.origin != here.get_abs_sub() ) {
+                sky_memo.bottom = open_sky_bottom( pred );
+                sky_memo.valid = true;
+                sky_memo.epoch = reachability_epoch;
+                sky_memo.where = &here;
+                sky_memo.origin = here.get_abs_sub();
+            }
+            sky_bottom = sky_memo.bottom;
         }
-        sky_bottom = sky_memo.bottom;
-    }
-    if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
-        ff::flood_fill_visit_10_connected( origin.pos_bub(), predicate, visitor );
-    } else {
-        ++reachability_sky_shortcut_floods;
-        flood_fill_10_connected_open_sky( origin.pos_bub(), predicate, visitor, sky_bottom,
-        [&]() {
-            // Every tile of the sky levels is visited; only occupied ones matter.
-            for( int z = sky_bottom; z <= OVERMAP_HEIGHT - 1; ++z ) {
-                for( int y = 0; y < MAPSIZE_Y; ++y ) {
-                    for( int x = 0; x < MAPSIZE_X; ++x ) {
-                        if( occupied[z + OVERMAP_DEPTH][x][y] ) {
-                            visitor( tripoint_bub_ms( x, y, z ) );
+        if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
+            ff::flood_fill_visit_10_connected( origin.pos_bub(), pred, visitor );
+        } else {
+            ++reachability_sky_shortcut_floods;
+            flood_fill_10_connected_open_sky( origin.pos_bub(), pred, visitor, sky_bottom,
+            [&]() {
+                // Every tile of the sky levels is visited; only occupied ones matter.
+                for( int z = sky_bottom; z <= OVERMAP_HEIGHT - 1; ++z ) {
+                    for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                        for( int x = 0; x < MAPSIZE_X; ++x ) {
+                            if( occupied[z + OVERMAP_DEPTH][x][y] ) {
+                                visitor( tripoint_bub_ms( x, y, z ) );
+                            }
                         }
                     }
                 }
-            }
-        } );
+            } );
+        }
+    };
+    // every tile the fill can ask about is inbounds on the reality bubble;
+    // anywhere else, the original per-tile calls
+    if( reachability_fast_predicate &&
+        here.inbounds( tripoint_bub_ms( MAPSIZE_X - 1, MAPSIZE_Y - 1, OVERMAP_HEIGHT ) ) &&
+        here.inbounds( tripoint_bub_ms( 0, 0, -OVERMAP_DEPTH ) ) ) {
+        fast_flood_predicate fast( here );
+        run_flood( std::ref( fast ) );
+    } else {
+        run_flood( predicate );
     }
     if( zone_number_ == std::numeric_limits<int>::max() ) {
         zone_number_ = 1;

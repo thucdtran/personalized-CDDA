@@ -300,6 +300,8 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
     const auto run_section = [only]( int s ) {
         return only == nullptr || std::atoi( only ) == s;
     };
+    // CATA_PERF_AIM_SKIP_DISTINCT=1 skips the distinct piles (slow on the reference paths)
+    const bool skip_distinct = std::getenv( "CATA_PERF_AIM_SKIP_DISTINCT" ) != nullptr;
 
     // 1. AIM: one tile with N items; open, sort, filter, move one item.
     for( pile_kind k : {
@@ -311,6 +313,9 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
         probe move{ string_format( "AIM move 1 item + refresh, %s", kind_name( k ) ), {} };
         if( !run_section( 1 ) ) {
             break;
+        }
+        if( skip_distinct && k == pile_kind::distinct ) {
+            continue;
         }
         for( int n : ns ) {
             setup_world();
@@ -361,6 +366,9 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
                      pile_kind::rods, pile_kind::distinct
                  } ) {
                 const bool d = k == pile_kind::distinct;
+                if( skip_distinct && d ) {
+                    continue;
+                }
                 {
                     setup_world();
                     fill_around( k, n );
@@ -425,6 +433,9 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
                      pile_kind::rods, pile_kind::distinct
                  } ) {
                 const bool d = k == pile_kind::distinct;
+                if( skip_distinct && d ) {
+                    continue;
+                }
                 setup_world();
                 item_location bag = container_on_ground( k, n );
                 ( d ? exam_d : exam ).points.emplace_back( n, time_per_call( [&]() {
@@ -442,6 +453,9 @@ TEST_CASE( "perf_aim_scaling", "[.][perf][aim]" )
             for( pile_kind k : {
                      pile_kind::rods, pile_kind::distinct, pile_kind::kinds10
                  } ) {
+                if( skip_distinct && k == pile_kind::distinct ) {
+                    continue;
+                }
                 setup_world();
                 fill_around( k, n );
                 probe &p = k == pile_kind::rods ? vlist : k == pile_kind::distinct ? vlist_d : vlist_k;

@@ -4,6 +4,7 @@
 // original code path (kill switch off) and the new one, and requires identical
 // output: same rows, same order, same names, counts, volumes and items.
 
+#include <algorithm>
 #include <cstddef>
 #include <list>
 #include <string>
@@ -165,13 +166,25 @@ item corpus_item( int i )
     }
 }
 
-std::vector<item> corpus( int n )
+// runs == false: interleaved, so equal items are rarely adjacent.
+// runs == true: grouped by variant, so equal items come in runs that end and
+// resume (the grouping code takes runs of matching neighbours first).
+std::vector<item> corpus( int n, bool runs = false )
 {
+    std::vector<int> order;
+    order.reserve( n );
+    for( int i = 0; i < n; ++i ) {
+        order.push_back( ( i * 7 ) % n );
+    }
+    if( runs ) {
+        std::stable_sort( order.begin(), order.end(), []( int a, int b ) {
+            return a % 23 < b % 23;
+        } );
+    }
     std::vector<item> ret;
     ret.reserve( n );
-    for( int i = 0; i < n; ++i ) {
-        // interleave so equal items are not adjacent
-        ret.push_back( corpus_item( ( i * 7 ) % n ) );
+    for( const int i : order ) {
+        ret.push_back( corpus_item( i ) );
     }
     return ret;
 }
@@ -269,10 +282,12 @@ TEST_CASE( "display_stack_key_is_shared_by_items_that_display_stack", "[item][ad
 
 TEST_CASE( "aim_i_stacked_matches_reference", "[advanced_inv]" )
 {
+    const bool runs = GENERATE( false, true );
+    INFO( ( runs ? "runs" : "interleaved" ) );
     reset_world();
     map &here = get_map();
     const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
-    for( item &it : corpus( 23 * 9 ) ) {
+    for( item &it : corpus( 23 * 9, runs ) ) {
         here.add_item( p, it );
     }
     advanced_inventory advinv;
@@ -286,11 +301,13 @@ TEST_CASE( "aim_i_stacked_matches_reference", "[advanced_inv]" )
 
 TEST_CASE( "aim_item_list_to_stack_matches_reference", "[advanced_inv]" )
 {
+    const bool runs = GENERATE( false, true );
+    INFO( ( runs ? "runs" : "interleaved" ) );
     reset_world();
     map &here = get_map();
     const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
     item &bag = here.add_item( p, item( itype_debug_backpack ) );
-    for( item &it : corpus( 23 * 9 ) ) {
+    for( item &it : corpus( 23 * 9, runs ) ) {
         REQUIRE( bag.put_in( it, pocket_type::CONTAINER ).success() );
     }
     const item_location parent( map_cursor( here.get_abs( p ) ), &bag );
@@ -310,11 +327,13 @@ TEST_CASE( "aim_item_list_to_stack_matches_reference", "[advanced_inv]" )
 
 TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
 {
+    const bool runs = GENERATE( false, true );
+    INFO( ( runs ? "runs" : "interleaved" ) );
     const int n = 23 * 8;
     SECTION( "one tile" ) {
         reset_world();
         map &here = get_map();
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             here.add_item( get_avatar().pos_bub() + tripoint::east, it );
         }
         advanced_inventory advinv;
@@ -338,7 +357,7 @@ TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
         reset_world();
         map &here = get_map();
         int i = 0;
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             here.add_item( get_avatar().pos_bub() + tripoint( i % 3 - 1, ( i / 3 ) % 3 - 1, 0 ), it );
             ++i;
         }
@@ -352,7 +371,7 @@ TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
         map &here = get_map();
         const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
         item &bag = here.add_item( p, item( itype_debug_backpack ) );
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             REQUIRE( bag.put_in( it, pocket_type::CONTAINER ).success() );
         }
         advanced_inventory advinv;
@@ -367,7 +386,7 @@ TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
         reset_world();
         avatar &u = get_avatar();
         u.worn.wear_item( u, item( itype_debug_backpack ), false, false );
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             u.i_add( it );
         }
         advanced_inventory advinv;
@@ -394,7 +413,7 @@ TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
         while( !cargo.empty() ) {
             cargo.erase( cargo.begin() );
         }
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             veh->add_item( here, veh->part( cargo_idx ), it );
         }
         g->place_player( veh->bub_part_pos( here, cargo_idx ) );
@@ -410,10 +429,12 @@ TEST_CASE( "aim_listing_same_with_and_without_stack_keys", "[advanced_inv]" )
 
 TEST_CASE( "surroundings_item_list_same_with_and_without_name_index", "[advanced_inv][ui]" )
 {
+    const bool runs = GENERATE( false, true );
+    INFO( ( runs ? "runs" : "interleaved" ) );
     reset_world();
     map &here = get_map();
     int i = 0;
-    for( item &it : corpus( 23 * 12 ) ) {
+    for( item &it : corpus( 23 * 12, runs ) ) {
         here.add_item( get_avatar().pos_bub() + tripoint( i % 7 - 3, ( i / 7 ) % 7 - 3, 0 ), it );
         ++i;
     }
@@ -534,13 +555,15 @@ void compare_menus( const Build &build, size_t min_entries )
 
 TEST_CASE( "inventory_menus_same_with_and_without_stack_keys", "[inventory][advanced_inv]" )
 {
+    const bool runs = GENERATE( false, true );
+    INFO( ( runs ? "runs" : "interleaved" ) );
     const int n = 23 * 8;
     SECTION( "examine a container" ) {
         reset_world();
         map &here = get_map();
         const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
         item &bag = here.add_item( p, item( itype_debug_backpack ) );
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             REQUIRE( bag.put_in( it, pocket_type::CONTAINER ).success() );
         }
         item_location loc( map_cursor( here.get_abs( p ) ), &bag );
@@ -554,7 +577,7 @@ TEST_CASE( "inventory_menus_same_with_and_without_stack_keys", "[inventory][adva
         reset_world();
         map &here = get_map();
         int i = 0;
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             here.add_item( get_avatar().pos_bub() + tripoint( i % 3 - 1, ( i / 3 ) % 3 - 1, 0 ), it );
             ++i;
         }
@@ -573,7 +596,7 @@ TEST_CASE( "inventory_menus_same_with_and_without_stack_keys", "[inventory][adva
         reset_world();
         avatar &u = get_avatar();
         u.worn.wear_item( u, item( itype_debug_backpack ), false, false );
-        for( item &it : corpus( n ) ) {
+        for( item &it : corpus( n, runs ) ) {
             u.i_add( it );
         }
         compare_menus( [&]() {

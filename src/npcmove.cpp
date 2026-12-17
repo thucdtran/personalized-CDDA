@@ -86,6 +86,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npc_craft_cache.h"
 #include "npc_arbitration.h"
 #include "npc_attack.h"
 #include "npc_decision_category.h"
@@ -125,6 +126,8 @@
 #include "vpart_range.h"
 
 enum class side : int;
+
+bool npc_craft_cache::enabled = std::getenv( "CATA_NO_NPC_CRAFT_CACHE" ) == nullptr;
 
 static const activity_id ACT_CAMP_MEAL( "ACT_CAMP_MEAL" );
 static const activity_id ACT_CLOSE_TILE( "ACT_CLOSE_TILE" );
@@ -6612,7 +6615,13 @@ std::vector<npc::scored_water_source> npc::find_nearby_water_sources() const
 {
     std::vector<scored_water_source> results;
     const map &here = get_map();
+    // fast path: the terrain test is pure and cheap; line of sight is not, and is only needed
+    // where there is water (same answers, same order)
+    const bool fast = npc_craft_cache::enabled;
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
+        if( fast && !is_allowed_water_source( here.ter( p ).obj() ) ) {
+            continue;
+        }
         if( is_no_go_position( here.get_abs( p ) ) ) {
             continue;
         }
@@ -6662,7 +6671,38 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
         return w > 0.0f && will_eat( it ).success();
     };
 
+    // fast path: fitting.accept() is a pure test of the item; testing it before building the
+    // item_location, and skipping line of sight on tiles with no accepted item and no vehicle
+    // (nothing there could be added), gives the same results in the same order
+    const bool fast = npc_craft_cache::enabled;
+    const auto accepted = [&fitting]( const item & it ) {
+        return fitting.accept( it );
+    };
+    // fast path: the same tests as score_item, in the same order, rating the food once (rate_food
+    // is a pure function of the NPC and the item) for both the test and the result
+    const auto add_if_wanted = [&]( const item_location & loc, const bool accepted_already ) {
+        const item &it = *loc;
+        if( !( accepted_already || fitting.accept( it ) ) || !may_take( loc ) ) {
+            return;
+        }
+        const float w = rate_food( *this, it, want_hunger, want_quench );
+        if( w > 0.0f && will_eat( it ).success() ) {
+            results.push_back( { loc, w } );
+        }
+    };
+    // nothing in this scan changes the NPC, so its has_flag answers (asked per food by can_eat
+    // and will_eat) can be remembered for the scan
+    std::optional<npc_craft_cache::flag_memo_scope> flag_memo;
+    if( fast ) {
+        flag_memo.emplace( *this );
+    }
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
+        if( fast && !here.veh_at( p ) ) {
+            const map_stack stack = here.i_at( p );
+            if( std::none_of( stack.begin(), stack.end(), accepted ) ) {
+                continue;
+            }
+        }
         if( is_no_go_position( here.get_abs( p ) ) ) {
             continue;
         }
@@ -6676,6 +6716,12 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
         // Ground items (need sees_some_items for visibility gate).
         if( here.sees_some_items( p, *this ) ) {
             for( item &it : here.i_at( p ) ) {
+                if( fast ) {
+                    if( fitting.accept( it ) ) {
+                        add_if_wanted( item_location( map_cursor( p ), &it ), true );
+                    }
+                    continue;
+                }
                 item_location loc( map_cursor( p ), &it );
                 if( score_item( loc ) ) {
                     results.push_back( { loc, rate_food( *this, it, want_hunger, want_quench ) } );
@@ -6698,7 +6744,9 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
             item_location loc( vehicle_cursor( cargo->vehicle(),
                                                static_cast<ptrdiff_t>( cargo->part_index() ) ),
                                &it );
-            if( score_item( loc ) ) {
+            if( fast ) {
+                add_if_wanted( loc, false );
+            } else if( score_item( loc ) ) {
                 results.push_back( { loc, rate_food( *this, it, want_hunger, want_quench ) } );
             }
         }
@@ -6727,7 +6775,19 @@ std::vector<npc::scored_item> npc::find_nearby_warm_clothing()
         may_use_source( loc, take_kind::whole );
     };
 
+    // fast path, as in find_nearby_food: get_warmth() > 0 is a pure test of the item and the
+    // first one score_clothing makes
+    const bool fast = npc_craft_cache::enabled;
+    const auto warm = []( const item & it ) {
+        return it.get_warmth() > 0;
+    };
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
+        if( fast && !here.veh_at( p ) ) {
+            const map_stack stack = here.i_at( p );
+            if( std::none_of( stack.begin(), stack.end(), warm ) ) {
+                continue;
+            }
+        }
         if( is_no_go_position( here.get_abs( p ) ) ) {
             continue;
         }
@@ -6741,6 +6801,9 @@ std::vector<npc::scored_item> npc::find_nearby_warm_clothing()
         // Ground items.
         if( here.sees_some_items( p, *this ) ) {
             for( item &it : here.i_at( p ) ) {
+                if( fast && !warm( it ) ) {
+                    continue;
+                }
                 item_location loc( map_cursor( p ), &it );
                 if( score_clothing( loc ) ) {
                     results.push_back( { loc, static_cast<float>( it.get_warmth() ) } );
