@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -190,6 +191,9 @@ struct run_result {
     double monmove_ms = 0;
     // ms per turn in each of turn_phases()
     std::vector<double> phase_ms;
+    // each timed turn: whole turn, and monmove within it
+    std::vector<double> turn_each;
+    std::vector<double> mon_each;
 };
 
 run_result run_scene( const std::string &scene, int n, int turns, bool reference )
@@ -225,12 +229,17 @@ run_result run_scene( const std::string &scene, int n, int turns, bool reference
         u.set_moves( 0 );
         u.set_all_parts_hp_to_max();
         u.set_stamina( u.get_stamina_max() );
+        const uint64_t mon_before = cata_timer::compute_time_us_path( { "Game Turn", "monmove" } );
         const auto t0 = std::chrono::steady_clock::now();
         try {
             g->do_turn();
         } catch( const std::runtime_error & ) {
         }
-        total += ms_since( t0 );
+        const double ms = ms_since( t0 );
+        total += ms;
+        r.turn_each.push_back( ms );
+        r.mon_each.push_back( static_cast<double>( cata_timer::compute_time_us_path( { "Game Turn", "monmove" } ) -
+                              mon_before ) / 1000.0 );
     }
     r.turn_ms = total / turns;
     r.monmove_ms = static_cast<double>( cata_timer::compute_time_us_path( { "Game Turn", "monmove" } ) )
@@ -316,5 +325,105 @@ TEST_CASE( "perf_monster_turns", "[.][perf][monsters]" )
             printf( "; fast: turn %.2f, monmove %.2f", fit_k( fast_turn_pts ), fit_k( fast_mon_pts ) );
         }
         printf( "\n" );
+    }
+}
+
+namespace
+{
+
+double percentile( std::vector<double> v, double q )
+{
+    if( v.empty() ) {
+        return 0;
+    }
+    std::sort( v.begin(), v.end() );
+    const size_t i = std::min( v.size() - 1, static_cast<size_t>( q * static_cast<double>( v.size() ) ) );
+    return v[i];
+}
+
+double mean( const std::vector<double> &v )
+{
+    double sum = 0;
+    for( const double x : v ) {
+        sum += x;
+    }
+    return v.empty() ? 0 : sum / static_cast<double>( v.size() );
+}
+
+// fast == false: the original code for the path being compared
+void set_compared_path( const std::string &which, bool fast )
+{
+    if( which == "all" ) {
+        monster_perf::reference_paths = !fast;
+        return;
+    }
+    for( int i = 0; i < static_cast<int>( monster_perf::fast::num ); ++i ) {
+        const monster_perf::fast f = static_cast<monster_perf::fast>( i );
+        if( which == monster_perf::name( f ) ) {
+            monster_perf::set( f, fast );
+            return;
+        }
+    }
+    FAIL( "unknown fast path " << which );
+}
+
+void print_distribution( const char *label, const std::vector<double> &v,
+                         const std::vector<double> &rep_means )
+{
+    double lo = 0;
+    double hi = 0;
+    if( !rep_means.empty() ) {
+        lo = *std::min_element( rep_means.begin(), rep_means.end() );
+        hi = *std::max_element( rep_means.begin(), rep_means.end() );
+    }
+    printf( "    %-14s mean %7.3f  p50 %7.3f  p95 %7.3f  p99 %7.3f  max %7.3f   rep means %.3f..%.3f\n",
+            label, mean( v ), percentile( v, 0.50 ), percentile( v, 0.95 ), percentile( v, 0.99 ),
+            percentile( v, 1.0 ), lo, hi );
+}
+
+} // namespace
+
+// Interleaved same-process A/B of one fast path (or all of them) against the
+// original code, with the per-turn distribution.
+//   CATA_PERF_MT_AB_PATH=all|tile_flags|...   what to compare (default all)
+//   CATA_PERF_MT_REPS=3                      runs per side, alternating order
+// Other env as perf_monster_turns.
+TEST_CASE( "perf_monster_turns_ab", "[.][perf][monsters]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int turns = env_int( "CATA_PERF_MT_TURNS", 20 );
+    const int reps = env_int( "CATA_PERF_MT_REPS", 3 );
+    const char *path_env = std::getenv( "CATA_PERF_MT_AB_PATH" );
+    const std::string path = path_env ? path_env : "all";
+    for( const std::string &scene : env_list( "CATA_PERF_MT_SCENES", "burning,quiet,town" ) ) {
+        for( const std::string &count : env_list( "CATA_PERF_MT_COUNTS", "50,150,300" ) ) {
+            const int n = std::atoi( count.c_str() );
+            std::vector<double> turn[2];
+            std::vector<double> mon[2];
+            std::vector<double> turn_means[2];
+            std::vector<double> mon_means[2];
+            int monsters = 0;
+            for( int r = 0; r < reps; ++r ) {
+                for( int k = 0; k < 2; ++k ) {
+                    // alternate which side runs first
+                    const int side = ( k + r ) % 2;
+                    set_compared_path( path, side == 1 );
+                    const run_result res = run_scene( scene, n, turns, monster_perf::reference_paths );
+                    set_compared_path( path, true );
+                    monsters = res.monsters;
+                    turn[side].insert( turn[side].end(), res.turn_each.begin(), res.turn_each.end() );
+                    mon[side].insert( mon[side].end(), res.mon_each.begin(), res.mon_each.end() );
+                    turn_means[side].push_back( mean( res.turn_each ) );
+                    mon_means[side].push_back( mean( res.mon_each ) );
+                }
+            }
+            printf( "\n%s, %d monsters, path %s, %d reps x %d turns per side (ms per turn)\n",
+                    scene.c_str(), monsters, path.c_str(), reps, turns );
+            print_distribution( "turn original", turn[0], turn_means[0] );
+            print_distribution( "turn fast", turn[1], turn_means[1] );
+            print_distribution( "mon original", mon[0], mon_means[0] );
+            print_distribution( "mon fast", mon[1], mon_means[1] );
+            fflush( stdout );
+        }
     }
 }
