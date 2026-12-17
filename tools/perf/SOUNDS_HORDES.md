@@ -178,6 +178,9 @@ runs: `process_sounds` 100 monsters 12.1 → 2.6 µs, everything 25.7 → 15.8 �
 fire, smoke and so on outside don't burn out faster in the rain as the code clearly intends. Fixing
 it (`field_entry &cur`) changes the simulation.
 
+**Decision (user, 2026-12-17):** rain field ageing stays as upstream has it. The bug is left
+unfixed and behaviour doesn't change. The exact skip above is kept.
+
 ### Equivalence
 
 `tests/reading_noise_equivalence_test.cpp`, `reading_noise_kill_switches_match`
