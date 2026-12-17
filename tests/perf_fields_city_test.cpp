@@ -19,6 +19,7 @@
 #include "field_perf_probe.h"
 #include "field_type.h"
 #include "fire_burn.h"
+#include "fire_fuel.h"
 #include "game.h"
 #include "item.h"
 #include "map.h"
@@ -57,7 +58,7 @@
 // CATA_PERF_SWITCH_ALTERNATE=name  blocks of 10 turns with the named exact
 //                                  fast path off / on in turn (same printout
 //                                  as CATA_PERF_FLAT_ALTERNATE); names:
-//                                  hot_unbreakable
+//                                  hot_unbreakable, fuel_summary
 // CATA_PERF_CITY_WHATIF=hot_air    estimate: no hot air is created (whole run)
 // CATA_PERF_CITY_WHATIF=gas        estimate: gas entries skip their processors
 // CATA_PERF_CITY_WHATIF=puffs2     estimate: 2 hot air puffs per fire instead of 5
@@ -338,6 +339,8 @@ TEST_CASE( "perf_fields_city", "[.][perf][fields]" )
     const auto set_switch = [switch_name]( bool on ) {
         if( std::string( switch_name ) == "hot_unbreakable" ) {
             fire_fast_paths::hot_unbreakable = on;
+        } else if( std::string( switch_name ) == "fuel_summary" ) {
+            fire_fuel_summary::enabled = on;
         }
     };
     std::vector<std::pair<double, double>> fit;
