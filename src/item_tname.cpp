@@ -43,6 +43,7 @@
 #include "text_snippets.h"
 #include "translation.h"
 #include "translation_cache.h"
+#include "toolkit.h"
 #include "translations.h"
 #include "type_id.h"
 #include "units.h"
@@ -139,10 +140,18 @@ std::string overheat_symbol( item const &it, unsigned int /* quantity */,
 std::string pre_asterisk( item const &it, unsigned int /* quantity */,
                           segment_bitset const &/* segments */ )
 {
-    if( it.is_favorite && get_option<std::string>( "ASTERISK_POSITION" ) == "prefix" ) {
-        return _( "* " ); // Display asterisk for favorite items, before item's name
+    if( get_option<std::string>( "ASTERISK_POSITION" ) != "prefix" ) {
+        return {};
     }
-    return {};
+    std::string ret;
+    if( it.is_favorite ) {
+        ret += _( "* " ); // Display asterisk for favorite items, before item's name
+    }
+    if( toolkit::has_toolkit( it ) ) {
+        //~ Mark for an item that is part of a toolkit, before its name
+        ret += _( "[T] " );
+    }
+    return ret;
 }
 
 std::string durability( item const &it, unsigned int /* quantity */,
@@ -680,10 +689,18 @@ std::string sealed( item const &it, unsigned int /* quantity */,
 std::string post_asterisk( item const &it, unsigned int /* quantity */,
                            segment_bitset const &/* segments */ )
 {
-    if( it.is_favorite && get_option<std::string>( "ASTERISK_POSITION" ) == "suffix" ) {
-        return _( " *" );
+    if( get_option<std::string>( "ASTERISK_POSITION" ) != "suffix" ) {
+        return {};
     }
-    return {};
+    std::string ret;
+    if( toolkit::has_toolkit( it ) ) {
+        //~ Mark for an item that is part of a toolkit, after its name
+        ret += _( " [T]" );
+    }
+    if( it.is_favorite ) {
+        ret += _( " *" );
+    }
+    return ret;
 }
 
 std::string weapon_mods( item const &it, unsigned int /* quantity */,

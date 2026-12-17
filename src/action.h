@@ -274,6 +274,8 @@ enum action_id : int {
     ACTION_HELP,
     /** Display Diary window*/
     ACTION_DIARY,
+    /** Personal fork: tool qualities on you and in your toolkits */
+    ACTION_TOOLKITS,
     /** Open body status menu **/
     ACTION_BODYSTATUS,
     /** Display main menu */

@@ -181,6 +181,8 @@ enum class iteminfo_parts : size_t {
 
     QUALITIES,
     QUALITIES_CONTAINED,
+    // Personal fork: "Versus ...: NEW x" line from toolkit comparisons
+    QUALITIES_TOOLKIT,
     ACTIONS,
 
     DESCRIPTION,

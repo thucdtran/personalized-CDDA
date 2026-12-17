@@ -92,6 +92,7 @@
 #include "string_formatter.h"
 #include "timed_event.h"
 #include "translation.h"
+#include "toolkit.h"
 #include "translations.h"
 #include "ui_manager.h"
 #include "uilist.h"
@@ -3005,6 +3006,10 @@ bool game::do_regular_action( action_id &act, avatar &player_character,
 
         case ACTION_DIARY:
             diary::show_diary_ui( u.get_avatar_diary() );
+            break;
+
+        case ACTION_TOOLKITS:
+            toolkit::show_screen( u );
             break;
 
         case ACTION_FACTIONS:
