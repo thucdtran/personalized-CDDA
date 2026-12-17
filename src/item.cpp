@@ -1621,15 +1621,18 @@ void item::on_pickup( Character &p, const item_location &self )
         handle_pickup_ownership( p );
     }
 
-    contents.on_pickup( p, this );
-
-    p.flag_encumbrance();
     if( self && !pickup_fastpath::reference_path ) {
         // Same location form_loc_recursive would build, without searching p's inventory.
+        contents.on_pickup( p, self );
+        p.flag_encumbrance();
         p.on_item_acquire( self );
-    } else {
-        p.on_item_acquire( item_location::form_loc_recursive( p, *this ) );
+        return;
     }
+
+    contents.on_pickup( p, item_location::form_loc_recursive( p, *this ) );
+
+    p.flag_encumbrance();
+    p.on_item_acquire( item_location::form_loc_recursive( p, *this ) );
 }
 
 void item::update_inherited_flags()

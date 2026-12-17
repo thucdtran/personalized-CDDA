@@ -2020,7 +2020,7 @@ class item : public item_assign_hook
          *          If c is the player, liquids will be handled, otherwise they will be spilled.
          * @return If the item is now empty.
          */
-        bool spill_contents( Character &c );
+        bool spill_contents( Character &c, const item_location &parent_container = item_location::nowhere );
         /**
          * Unloads the item's contents.
          * @param pos Position to dump the contents on.
@@ -2028,7 +2028,8 @@ class item : public item_assign_hook
          */
         bool spill_contents( const tripoint_bub_ms &pos );
         bool spill_contents( map *here, const tripoint_bub_ms &pos );
-        bool spill_open_pockets( Character &guy, const item *avoid = nullptr );
+        bool spill_open_pockets( Character &guy,
+                                 const item_location &parent_container = item_location::nowhere );
         /** Spill items that don't fit in the container. */
         void overflow( map &here, const tripoint_bub_ms &pos,
                        const item_location &loc = item_location::nowhere );
@@ -2756,7 +2757,8 @@ class item : public item_assign_hook
          * in the container if the player cancels spilling. Removing liquid from
          * a magazine requires unload logic.
          */
-        void handle_liquid_or_spill( Character &guy, const item *avoid = nullptr );
+        void handle_liquid_or_spill( Character &guy,
+                                     const item_location &parent_container = item_location::nowhere );
 
         /**
          * Check if sufficient ammo is loaded for given number of uses
