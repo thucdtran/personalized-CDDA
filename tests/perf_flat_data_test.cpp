@@ -25,6 +25,7 @@
 #include "field.h"
 #include "field_type.h"
 #include "fire.h"
+#include "fire_fuel.h"
 #include "game.h"
 #include "item.h"
 #include "level_cache.h"
@@ -1475,17 +1476,40 @@ TEST_CASE( "perf_flat_fuel_summary", "[.][perf][flat]" )
             }
         }
         rng_set_engine_seed( 777 );
+        fire_fuel_summary::stats = fire_fuel_summary::counters();
         for( int t = 0; t < 10; ++t ) {
             here.process_fields();
             calendar::turn += 1_turns;
         }
         std::vector<double> pf;
+        // the fire fuel summary off and on, alternating turns (both leave
+        // the same state, so this is one scene measured both ways)
+        std::vector<double> pf_off;
+        std::vector<double> pf_on;
+        const bool summary_was = fire_fuel_summary::enabled;
         for( int t = 0; t < turns; ++t ) {
             const double c0 = thread_cpu_ms();
             here.process_fields();
             pf.push_back( thread_cpu_ms() - c0 );
             calendar::turn += 1_turns;
         }
+        // blocks of 10 turns: the original walk renews every burning tile's
+        // item stamp (i_at()), so the first turn of an "on" block rebuilds
+        // every summary; it is left out
+        for( int t = 0; t < 4 * turns; ++t ) {
+            const bool on = ( t / 10 ) % 2 == 1;
+            fire_fuel_summary::enabled = on;
+            const double c0 = thread_cpu_ms();
+            here.process_fields();
+            const double ms = thread_cpu_ms() - c0;
+            if( !on ) {
+                pf_off.push_back( ms );
+            } else if( t % 10 != 0 ) {
+                pf_on.push_back( ms );
+            }
+            calendar::turn += 1_turns;
+        }
+        fire_fuel_summary::enabled = summary_was;
         // the burning tiles and their items now
         std::vector<tripoint_bub_ms> burning;
         size_t items = 0;
@@ -1554,6 +1578,13 @@ TEST_CASE( "perf_flat_fuel_summary", "[.][perf][flat]" )
         printf( "\nfuel summary, %d inert items added per burning tile (%d added): %zu burning tiles, %zu items on them, %zu not inert\n",
                 k, added, burning.size(), items, candidates );
         printf( "  process_fields with fire: %.2f ms/turn (cpu median of %d)\n", median( pf ), turns );
+        printf( "  alternating blocks of 10 turns, process_fields cpu median: summary off %.2f ms, on %.2f ms\n",
+                median( pf_off ), median( pf_on ) );
+        printf( "  fire fuel summary (CATA_NO_FIRE_FUEL_SUMMARY %s): reused %llu, rebuilt %llu, items skipped %llu\n",
+                fire_fuel_summary::enabled ? "unset" : "set",
+                static_cast<unsigned long long>( fire_fuel_summary::stats.reused ),
+                static_cast<unsigned long long>( fire_fuel_summary::stats.rebuilt ),
+                static_cast<unsigned long long>( fire_fuel_summary::stats.items_skipped ) );
         printf( "  walk every item (today):   %.3f ms\n", median( walk ) );
         printf( "  build summary (all tiles): %.3f ms   (a game rebuilds only tiles whose items changed)\n",
                 median( build ) );
