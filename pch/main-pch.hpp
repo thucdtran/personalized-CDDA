@@ -82,6 +82,10 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+// Included before flexbuffers on purpose: base.h reaches this project header
+// from a system include path, and gcc -MMD then drops every later dependency
+// from .d files (so header edits never rebuilt anything).
+#include "cata_flatbuffers_assert.h"
 #include <flatbuffers/flexbuffers.h>
 #include <fmt/format.h>
 #include <fmt/printf.h>
