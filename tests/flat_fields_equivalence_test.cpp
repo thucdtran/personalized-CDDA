@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
 #include <cstdint>
 #include <cstdio>
 #include <map>
@@ -274,7 +276,10 @@ void build_scene_inner( scene kind )
         get_weather().set_nextweather( calendar::turn );
         get_weather().update_weather();
         avatar &u = get_avatar();
-        g->place_player( c );
+        // setpos(), not g->place_player(): placing the avatar this far from
+        // the bubble's centre can shift the map, pulling in submaps from
+        // outside the cleared area with whatever earlier tests left there
+        u.setpos( here, c, false );
         u.set_moves( 0 );
         for( int i = 0; i < 4; ++i ) {
             spawn_test_monster( i % 2 ? "mon_zombie" : "mon_dog", c + tripoint( 2 + i, -1 + i % 2, 0 ) );
@@ -328,6 +333,25 @@ int stale_terrain_facts()
     return stale;
 }
 
+// CATA_FLAT_TEST_TRACE=<prefix>: every measured run writes its world-RNG
+// draws (with callers) to <prefix>.<n>, n = 1, 2, ... in run order, in the
+// format tools/perf/rng-trace-diff.sh reads (as [determinism]'s traces).
+int trace_run_counter = 0;
+
+void write_trace( const std::string &file )
+{
+    std::ofstream o( file );
+    o << "base " << rng_trace_base_offset() << "\n";
+    for( const rng_trace_entry &e : rng_trace() ) {
+        o << e.turn << " " << e.state;
+        for( const std::ptrdiff_t fr : e.frames ) {
+            o << " " << std::hex << fr << std::dec;
+        }
+        o << "\n";
+    }
+    rng_trace().clear();
+}
+
 std::vector<turn_state> run_scene( scene kind, bool flat, int turns, int roundtrip_at = -1 )
 {
     rng_set_engine_seed( 777 );
@@ -337,7 +361,12 @@ std::vector<turn_state> run_scene( scene kind, bool flat, int turns, int roundtr
     set_bubble_flat( flat );
     map &here = get_map();
     std::vector<turn_state> states;
+    const char *trace_prefix = std::getenv( "CATA_FLAT_TEST_TRACE" );
     rng_set_engine_seed( 4321 );
+    if( trace_prefix ) {
+        rng_trace().clear();
+        rng_trace_enable( true );
+    }
     for( int t = 0; t < turns; ++t ) {
         if( t == roundtrip_at ) {
             save_load_roundtrip();
@@ -363,6 +392,10 @@ std::vector<turn_state> run_scene( scene kind, bool flat, int turns, int roundtr
         if( flat ) {
             CHECK( stale_terrain_facts() == 0 );
         }
+    }
+    if( trace_prefix ) {
+        rng_trace_enable( false );
+        write_trace( std::string( trace_prefix ) + "." + std::to_string( ++trace_run_counter ) );
     }
     set_bubble_flat( true );
     CHECK( flat_fields_check::mismatches == 0 );
