@@ -110,8 +110,9 @@ child_result run_child( const std::string &exe, const std::filesystem::path &use
                             " load_cache_error_child_report > '" + log.string() + "' 2>&1";
     CAPTURE( cmd );
     // The child exits with 1: an error was logged while it loaded the data.
-    static_cast<void>( std::system( cmd.c_str() ) );
+    const int status = std::system( cmd.c_str() );
     child_result r;
+    CAPTURE( status );
     r.log = read_file( log );
     std::istringstream in( read_file( out ) );
     std::string line;
