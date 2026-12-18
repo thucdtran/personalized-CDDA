@@ -265,6 +265,23 @@ What changed (each with a switch, default on, in the perf switches menu):
 | C | The worker's held error messages pop up as soon as it finishes, while the player is still at the menu: same messages, same order, nothing suppressed. | `CATA_NO_BG_LOAD_EARLY_ERRORS` |
 | D | Tiles: the worker also parses the tileset(s) and decodes and bakes the atlas images (up to 384 MB of surfaces); only creating the textures is left for the main thread. | `CATA_NO_BG_LOAD_TILESET` |
 | E | Back at the menu from a game the background load starts again, and the menu's sound effects use the cosmetic random engine while a result waits. | `CATA_NO_BG_LOAD_AGAIN`, `CATA_NO_BG_LOAD_COSMETIC_SOUNDS` |
+| F | Load error pop-ups only on the first load after the load inputs change (below). | `CATA_NO_LOAD_ERRORS_ONCE` |
+
+**F, load error pop-ups once.** The pop-ups for errors in the game data (loading and
+verification, foreground or background load, including the errors the verification
+stamp reports again) show only on the first load with a given load cache key: mods,
+data files, the game binary, options. The load cache key directory then holds
+`errors_shown.json`; later loads with the same key write the errors to debug.log as
+always, plus "Load errors: N pop-up(s) not shown, shown before for the same data".
+Errors during play always pop up. While a load runs its pop-ups are collected
+(`debug_error_record::deferred_prompts`) and shown when it ends, so in a foreground
+load they now come after the loading screen instead of interrupting it; same
+messages, same order. Tests are unaffected: test mode never shows pop-ups, and
+capture and `debug_has_error_been_observed()` are unchanged. Switch:
+`CATA_NO_LOAD_ERRORS_ONCE` (off: the pop-ups on every load, shown as before).
+Checked in the curses game with a fixture mod with two data errors: first load 2
+pop-ups, second load none (and the log line), for the foreground and the background
+load.
 
 **Why the second load was a foreground load (E).** The menu already restarted the
 background load after a game: `main_menu::init_strings()` reloads the core data

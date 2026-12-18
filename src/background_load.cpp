@@ -16,6 +16,7 @@
 #include "cached_options.h"
 #include "calendar.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "game.h"
 #include "init.h"
 #include "input_recorder.h"
@@ -271,8 +272,16 @@ void report_held( const char *log_heading )
         s.held_log_stream.str( std::string() );
     }
     DebugLog( D_INFO, D_MAIN ) << log_heading << log_text;
+    // As at the end of a load in the foreground: pop-ups once per load inputs.
+    std::optional<debug_error_record::deferred_prompts> popups;
+    if( load_cache::load_error_popups_once ) {
+        popups.emplace();
+    }
     for( const held_message &m : messages ) {
         realDebugmsg( m.filename.c_str(), m.line.c_str(), m.funcname.c_str(), m.text );
+    }
+    if( popups ) {
+        load_cache::finish_load_error_popups( *popups, s.key );
     }
 }
 

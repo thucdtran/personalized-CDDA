@@ -30,7 +30,11 @@
 #include "avatar.h"
 #include "background_load.h"
 #include "cata_catch.h"
+#include "cata_scope_helpers.h"
+#include "debug.h"
+#include "debug_error_record.h"
 #include "load_cache.h"
+#include "path_info.h"
 #include "profession.h"
 #include "scenario.h"
 #include "skill.h"
@@ -259,4 +263,39 @@ TEST_CASE( "verification_stamp_replays_errors", "[load_equivalence][load_cache]"
     }
 
     std::filesystem::remove_all( user_dir );
+}
+
+// Load error pop-ups once per load inputs (CATA_NO_LOAD_ERRORS_ONCE): a load shows its
+// error pop-ups only if none were shown before for its load cache key.  The errors
+// themselves are unaffected: tests capture them and see them observed as before
+// (test mode shows no pop-ups, so nothing is ever collected).
+TEST_CASE( "load_error_popups_once_per_key", "[load_cache]" )
+{
+    const std::string key = "load_error_popups_once_test_key";
+    const std::filesystem::path dir = ( PATH_INFO::config_dir_path() / "load_cache" /
+                                        key ).get_unrelative_path();
+    std::filesystem::remove_all( dir );
+    restore_on_out_of_scope restore( load_cache::load_error_popups_once );
+    load_cache::load_error_popups_once = true;
+
+    CHECK( load_cache::load_error_popups_due( key ) );
+    CHECK( load_cache::load_error_popups_due( std::nullopt ) );
+    load_cache::note_load_error_popups_shown( key );
+    CHECK( load_cache::load_error_popups_shown( key ) );
+    CHECK_FALSE( load_cache::load_error_popups_due( key ) );
+    CHECK( load_cache::load_error_popups_due( std::string( "another_key" ) ) );
+    load_cache::load_error_popups_once = false;
+    CHECK( load_cache::load_error_popups_due( key ) );
+    load_cache::load_error_popups_once = true;
+
+    {
+        debug_error_record::deferred_prompts popups;
+        const std::string captured = capture_debugmsg_during( []() {
+            debugmsg( "load_error_popups_once_test_message" );
+        } );
+        CHECK( captured.find( "load_error_popups_once_test_message" ) != std::string::npos );
+        CHECK( popups.empty() );
+        load_cache::finish_load_error_popups( popups, key );
+    }
+    std::filesystem::remove_all( dir );
 }

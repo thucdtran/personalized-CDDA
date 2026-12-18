@@ -70,6 +70,7 @@ namespace load_cache
 extern bool verification_stamp_enabled;
 extern bool blueprint_cache_enabled;
 extern bool stamp_error_replay_enabled;
+extern bool load_error_popups_once;
 } // namespace load_cache
 
 namespace perf_switches
@@ -448,6 +449,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_STAMP_ERROR_REPLAY", "Load: stamp loads with errors",
                    "Write the verification stamp even when the load reported errors, and report verification's errors again when the stamp skips it.  Off: no stamp after a load with errors.  Applies the next time game data loads.",
                    load_cache::stamp_error_replay_enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_LOAD_ERRORS_ONCE", "Load: error pop-ups once",
+                   "The pop-ups for errors in the game data (loading and verification) show only on the first load after mods, data files, the game or options change; later loads write them to debug.log only.  Errors during play always pop up.  Off: the pop-ups on every load.  Applies the next time game data loads.",
+                   load_cache::load_error_popups_once, 1, next_load ),
         // --- profiling ----------------------------------------------------------------------------
         flip( PERF_INT( "CATA_PERF_STALL_MS", "Stall logger threshold (ms)",
                             "Log every turn slower than this to <config>/perf/ (0: off).  Also under Profiling hooks.",
