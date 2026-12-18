@@ -39,6 +39,10 @@ Usage: tools/perf/pgo-build.sh [options] [-- extra make arguments]
                           tests match the reference build exactly.
   --tests                 Also build the optimized cata_test (for benchmarking).
   --keep-profile          Keep .pgo/<compiler>/ (raw + merged profile) afterwards.
+  --mods LIST             With --train tests: run the training scenes with these mods
+                          loaded (comma-separated mod ids, as in a world's mods.json,
+                          without dda), plus the mod EOC scene. No playing needed;
+                          the scenes build the big piles, fires and fights themselves.
   -h, --help              This help.
 
 Extra make arguments after -- are passed to every make call (e.g. -- SOUND=0).
@@ -54,6 +58,7 @@ JOBS=""
 VERIFY=0
 FINAL_TESTS=0
 KEEP=0
+TRAIN_MODS=""
 EXTRA_MAKE=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -67,6 +72,8 @@ while [ $# -gt 0 ]; do
         --verify) VERIFY=1; FINAL_TESTS=1 ;;
         --tests) FINAL_TESTS=1 ;;
         --keep-profile) KEEP=1 ;;
+        --mods) shift; TRAIN_MODS="${1:?--mods needs a comma-separated list}" ;;
+        --mods=*) TRAIN_MODS="${1#--mods=}" ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_MAKE=("$@"); break ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -328,12 +335,19 @@ if [ "${TRAIN}" = tests ]; then
         "|perf_monster_scaling"
         "|perf_curses_hit_frame"
     )
+    MOD_ARGS=()
+    if [ -n "${TRAIN_MODS}" ]; then
+        MOD_ARGS=("--mods=${TRAIN_MODS}")
+        # the mods' own scripted events, as they run while you play
+        TRAIN_RUNS+=("|bench_eoc")
+        echo "  training with mods: ${TRAIN_MODS}"
+    fi
     for run in "${TRAIN_RUNS[@]}"; do
         envs="${run%%|*}"; filter="${run#*|}"
         t1=$(now)
         printf '  %-32s ' "${filter}"
         # shellcheck disable=SC2086 # envs is a list of VAR=value words
-        if env ${envs} "tests/${GEN}cata_test" --user-dir "${TRAIN_USERDIR}/" "${filter}" \
+        if env ${envs} "tests/${GEN}cata_test" --user-dir "${TRAIN_USERDIR}/" ${MOD_ARGS[@]+"${MOD_ARGS[@]}"} "${filter}" \
                 >"${PGO_DIR}/train-$(echo "${filter}" | tr -c 'A-Za-z0-9_\n' _).log" 2>&1; then
             echo "ok   $(fmt_secs $(( $(now) - t1 )))"
         else
