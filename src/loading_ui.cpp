@@ -1,11 +1,13 @@
 #include "loading_ui.h"
 
+#include <chrono>
 #include <optional>
 #include <vector>
 
 #include "background_load.h"
 
 #include "cached_options.h"
+#include "debug.h"
 #include "input.h"
 #include "options.h"
 #include "output.h"
@@ -269,8 +271,12 @@ static void update_state( const std::string &context, const std::string &step )
             resize();
         } );
 
+        using setup_clock = std::chrono::steady_clock;
+        const setup_clock::time_point t0 = setup_clock::now();
+        const bool adopted = adopted_screen.has_value();
         const screen_choice choice = adopted_screen ? *adopted_screen : choose_screen();
         adopted_screen.reset();
+        const setup_clock::time_point t1 = setup_clock::now();
 #ifdef TILES
         gLUI->tip = choice.tip;
         gLUI->chosen_load_img = choice.image;
@@ -278,6 +284,7 @@ static void update_state( const std::string &context, const std::string &step )
                                                gLUI->chosen_load_img.generic_u8string() ).c_str() );
         gLUI->img_w = surf->w;
         gLUI->img_h = surf->h;
+        const setup_clock::time_point t2 = setup_clock::now();
         if( !renderer_should_abort_frame() ) {
             // Skip the upload when recovery is queued: it would invalidate the
             // texture. The splash stays absent for this load rather than uploading
@@ -285,7 +292,18 @@ static void update_state( const std::string &context, const std::string &step )
             gLUI->splash = CreateTextureFromSurface( get_sdl_renderer(), surf );
         }
         layout();
+        const auto ms = []( setup_clock::time_point a, setup_clock::time_point b ) {
+            return static_cast<long long>( std::chrono::duration_cast<std::chrono::milliseconds>
+                                           ( b - a ).count() );
+        };
+        DebugLog( D_INFO, D_MAIN ) << "Load phase timings: loading screen for \"" << context <<
+                                   "\": choose " << ms( t0, t1 ) << " ms" << ( adopted ? " (adopted)" : "" ) <<
+                                   ", image " << ms( t1, t2 ) << " ms (" << gLUI->img_w << "x" << gLUI->img_h <<
+                                   "), texture " << ms( t2, setup_clock::now() ) << " ms";
 #else
+        ( void ) t0;
+        ( void ) t1;
+        ( void ) adopted;
         std::string splash = choice.title_path;
         if( get_option<bool>( "ENABLE_ASCII_TITLE" ) ) {
             splash = read_whole_file( splash ).value_or( _( "Cataclysm: Dark Days Ahead" ) );
