@@ -16,6 +16,13 @@ class fungal_effects
 
         void spread_fungus( const tripoint_bub_ms &p );
         void spread_fungus_one_tile( const tripoint_bub_ms &p, int growth );
+
+        /** External option FUNGAL_TERRAIN_SPREAD (default true). When false, nothing turns
+         *  terrain or furniture fungal at runtime; mapgen-placed fungal terrain is untouched. */
+        static bool terrain_spread_enabled();
+        /** External option FUNGAL_SPAWNING (default true). When false, fungus creates no new
+         *  fungal monsters at runtime (spores, blossoms, walls, hedgerows, tendrils). */
+        static bool spawning_enabled();
 };
 
 #endif // CATA_SRC_FUNGAL_EFFECTS_H
