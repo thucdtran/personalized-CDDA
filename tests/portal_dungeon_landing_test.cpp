@@ -9,6 +9,8 @@
 //   PORTAL_DUNGEON_TRIALS   number of landings (default 300)
 //   PORTAL_DUNGEON_SEED     base seed (default 20261218)
 //   PORTAL_DUNGEON_CSV      if set, write one CSV row per landing to this path
+//   PORTAL_DUNGEON_FIRST    first trial index to run (default 0), to replay one landing
+//   PORTAL_DUNGEON_DUMP     if set, print the z=0 map around every bad landing
 
 #include <cstdlib>
 #include <filesystem>
@@ -107,6 +109,33 @@ bool connected( const map &here, const tripoint_bub_ms &start, int &region )
     return escapes;
 }
 
+void dump_map( const tripoint_abs_ms &centre )
+{
+    map here;
+    here.load( project_to<coords::sm>( centre ) - point( HALF_MAPSIZE, HALF_MAPSIZE ), false );
+    const tripoint_bub_ms c = here.get_bub( centre );
+    for( int y = 0; y < MAPSIZE_Y; y++ ) {
+        std::string line;
+        for( int x = 0; x < MAPSIZE_X; x++ ) {
+            const tripoint_bub_ms p( x, y, c.z() );
+            char ch = '?';
+            if( p.xy() == c.xy() ) {
+                ch = '@';
+            } else if( here.tr_at( p ).id == tr_portal_dungeon_teleporter ) {
+                ch = 'T';
+            } else if( !here.has_floor( p ) ) {
+                ch = ' ';
+            } else if( !here.passable( p ) ) {
+                ch = here.has_furn( p ) && here.ter( p ).obj().movecost > 0 ? '+' : '#';
+            } else {
+                ch = '.';
+            }
+            line += ch;
+        }
+        printf( "[portal_dungeon] map %s\n", line.c_str() );
+    }
+}
+
 landing_result classify()
 {
     landing_result r;
@@ -191,6 +220,9 @@ void leave_dungeon()
 TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
 {
     const int trials = env_int( "PORTAL_DUNGEON_TRIALS", 300 );
+    const int first = env_int( "PORTAL_DUNGEON_FIRST", 0 );
+    const bool dump = std::getenv( "PORTAL_DUNGEON_DUMP" ) != nullptr;
+    tripoint_abs_omt site;
     const int base_seed = env_int( "PORTAL_DUNGEON_SEED", 20261218 );
     constexpr int per_site = 10;
     const char *csv_path = std::getenv( "PORTAL_DUNGEON_CSV" );
@@ -206,22 +238,27 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
     map &here = get_map();
     avatar &u = get_avatar();
 
-    for( int trial = 0; trial < trials; trial++ ) {
-        if( trial % per_site == 0 ) {
+    for( int trial = first; trial < first + trials; trial++ ) {
+        if( trial % per_site == 0 || trial == first ) {
             // New site: a different overmap position, a third of them right at
             // an overmap edge or corner.
-            rng_set_engine_seed( base_seed + 100000 + trial );
+            const int site_trial = trial - trial % per_site;
+            rng_set_engine_seed( base_seed + 100000 + site_trial );
             const auto coord = []( bool edge ) {
                 const int om = rng( -1, 1 );
                 const int local = edge ? random_entry( std::vector<int> { 0, 1, OMAPX - 2, OMAPX - 1 } ) :
                                   rng( 2, OMAPX - 3 );
                 return om * OMAPX + local;
             };
-            const bool edge = trial % ( per_site * 3 ) == 0;
-            const tripoint_abs_omt site( coord( edge ), coord( edge || one_in( 3 ) ), 0 );
-            leave_dungeon();
-            g->place_player_overmap( site );
+            const bool edge = site_trial % ( per_site * 3 ) == 0;
+            const int sx = coord( edge );
+            site = tripoint_abs_omt( sx, coord( edge || one_in( 3 ) ), 0 );
         }
+        // Every landing starts from the same reality bubble around its site, so
+        // a given trial index lands identically whatever earlier trials did.
+        leave_dungeon();
+        here.vertical_shift( 0 );
+        g->place_player_overmap( site );
         const unsigned int seed = base_seed + trial;
         rng_set_engine_seed( seed );
         clear_avatar();
@@ -264,6 +301,9 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
             printf( "[portal_dungeon] BAD trial=%d seed=%u trap=%d start=%s end=%s class=%s ter=%s region=%d dbg=%s\n",
                     trial, seed, via_trap ? 1 : 0, start_abs.to_string().c_str(), r.end.to_string().c_str(), r.cls.c_str(),
                     r.ter.c_str(), r.region, dbg.c_str() );
+            if( dump ) {
+                dump_map( r.end );
+            }
         }
         if( csv.is_open() ) {
             std::string d = dbg;
@@ -279,7 +319,8 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
     leave_dungeon();
     here.vertical_shift( 0 );
 
-    printf( "[portal_dungeon] %d landings, %d bad (%.2f%%), %d with debugmsg\n", trials, bad,
+    printf( "[portal_dungeon] trials %d..%d: %d landings, %d bad (%.2f%%), %d with debugmsg\n", first,
+            first + trials - 1, trials, bad,
             trials ? 100.0 * bad / trials : 0.0, debugmsgs );
     for( const auto &kv : counts ) {
         printf( "[portal_dungeon]   %-14s %d\n", kv.first.c_str(), kv.second );
