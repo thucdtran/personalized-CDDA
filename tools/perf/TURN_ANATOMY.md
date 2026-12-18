@@ -473,6 +473,33 @@ non-census object when you flip to `OP_CENSUS=1`. That happened here and only
 here. Build once with `CCACHE_NODIRECT=1`, or check that
 `nm obj/monmove.o | grep op_census` is not empty.
 
+### Output format (for tools and pages)
+
+**`<scene>.json`** has these top-level keys:
+
+- `scene`, `turns`, `platform`, `instructions_available`.
+- `time_ns`, `instructions`: everything counted. `turn_time_ns`, `turn_instructions`: inside `do_turn` only.
+- `op_descriptions`, `stage_descriptions`: one line per name.
+- `totals`: op → count over the scene.
+- `stages`: a list of `{stage, entries, time_ns, instructions, ops: {op: count}}`. Stages are exclusive: nested stages are not included in their parent.
+- `per_turn`:
+  - `columns`: `turn`, `time_ns`, `instructions`, then `t:<stage>` (time per stage), then one column per op.
+  - `rows`: one per turn. Long scenes merge `turns_per_row` turns per row, at most 2,000 rows.
+- `monsters`:
+  - `monster_turns`;
+  - `per_monster_turn`: `{metric: {p50, p95, p99, max, mean}}` for `time_ns`, `instructions`, `work_ops` and every op;
+  - `top`: the 10 most expensive monster turns, each with species, turn, time, instructions, state and ops;
+  - `species`: per species, turns, time, instructions, ops and number of special attacks.
+- `commands`: a list of `{command, turns, time_ns, instructions, totals, stages}`, one per command scope.
+
+**`<scene>.csv`** has the columns
+`scope,stage,operation,count,time_ns,instructions`. `scope` is `scene` or
+`command:<name>`. A `(stage)` row carries the stage's entries, time and
+instructions.
+
+[`census/all_scenes.csv`](census/all_scenes.csv) holds every scene in one
+file, with `scene` and `turns` columns added.
+
 ### Mac (arm64, clang, tiles)
 
 1. Build your usual tiles game and tests with `OP_CENSUS=1` added:
@@ -507,4 +534,5 @@ here. Build once with `CCACHE_NODIRECT=1`, or check that
   - `map_sees_cached` are LRU hits.
   - `reach_query` is every zone lookup; `reach_flood` / `reach_tile` are floods actually run.
 - **Wall-clock-dependent work** (the 100 ms key-polling during activities, redraw throttling) doesn't happen in tests. In a real game it adds `draw` time that varies run to run, but not game results.
+- **Equivalence tag set** (normal build): all 299 test cases pass with `[op_census]` included. The run still reports "error logged during tests", from four `cache_verify` / overmap messages. The base commit 93347141 logs the same four messages. In one run, the base also failed `eoc_fastpath_equivalence_test.cpp:537/546` (fast ≠ original), which this branch passed. That test looks flaky.
 - **Crash seen once:** the modded census run of `census_commands` (C library allocator) aborted with "corrupted double-linked list" at process exit, after all output was written. It looks like a use-after-free on teardown that snmalloc tolerates. Not investigated.
