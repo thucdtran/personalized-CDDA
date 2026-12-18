@@ -450,6 +450,38 @@ bool service_mode2_upload_interrupt( const atlas_upload_interrupt interrupt,
     return recovered;
 }
 
+std::optional<tileset_prepare_request> cata_tiles::prepare_request( const std::string &tileset_id,
+        const bool terrain ) const
+{
+    const renderer_texture_generations gens = renderer_coordinator.texture_generations();
+    // load_tileset() would keep the bound tileset
+    if( tileset_ptr && tileset_ptr->get_tileset_id() == tileset_id
+        && tileset_ptr->get_renderer_instance_generation_at_upload() == gens.instance
+        && tileset_ptr->get_gpu_textures_generation_at_upload() == gens.textures
+        && tileset_ptr->get_memory_map_mode_at_upload() == memory_map_mode
+        && tileset_ptr->get_filter_fingerprint_at_upload()
+        == compute_tileset_filter_fingerprint( memory_map_mode ) ) {
+        return std::nullopt;
+    }
+    tileset_prepare_request r;
+    r.tileset_id = tileset_id;
+    r.terrain = terrain;
+    r.memory_map_mode = memory_map_mode;
+    r.filter_fingerprint = compute_tileset_filter_fingerprint( memory_map_mode );
+    // or take it from the cache
+    if( cache.has_fresh( tileset_cache_key{ tileset_id, memory_map_mode, r.filter_fingerprint },
+                         gens.instance, gens.textures ) ) {
+        return std::nullopt;
+    }
+    // Bake only if the renderer can tell what an upload would do now; the load
+    // checks it still does.
+    if( GetRendererMaxTextureSize( renderer, &r.max_tex_w, &r.max_tex_h ) ) {
+        r.software = IsRendererSoftware( renderer );
+        r.plan = resolve_atlas_bake_plan( memory_map_mode );
+    }
+    return r;
+}
+
 void cata_tiles::load_tileset( const std::string &tileset_id, const bool precheck,
                                const bool force, const bool pump_events, const bool terrain )
 {
@@ -4981,14 +5013,54 @@ std::shared_ptr<const tileset> tileset_cache::load_tileset( const std::string &t
         }
     }
 
+    // Work prepared ahead for this load (background_load.h): parsed already, and
+    // atlases baked if the renderer still answers as it did then.
+    std::shared_ptr<prepared_tileset> prep;
+    if( !precheck ) {
+        for( auto it = prepared_.begin(); it != prepared_.end(); ++it ) {
+            const tileset_prepare_request &r = ( *it )->request;
+            if( r.tileset_id == tileset_id && r.terrain == terrain &&
+                r.memory_map_mode == memory_map_mode && r.filter_fingerprint == key.filter_fingerprint ) {
+                prep = *it;
+                prepared_.erase( it );
+                break;
+            }
+        }
+    }
+
     // Build the candidate in isolation and publish only on a fully successful
     // upload, so an interrupted load never replaces the live bundle in the
     // cache or in any consumer.
-    std::shared_ptr<tileset> candidate = std::make_shared<tileset>();
+    std::shared_ptr<tileset> candidate = prep ? prep->ts : std::make_shared<tileset>();
     loader loader( *candidate, renderer, memory_map_mode, key.filter_fingerprint );
-    const atlas_upload_interrupt interrupt =
-        loader.load( tileset_id, precheck, pump_events, terrain,
-                     current_renderer_instance_gen, current_gpu_textures_gen, poll, quarantine );
+    atlas_upload_interrupt interrupt = atlas_upload_interrupt::none;
+    if( prep ) {
+        // What parsing would have put there (the caller cleared it).
+        tileset_mutation_overlay_ordering = prep->overlay_ordering;
+        const std::optional<atlas_bake_plan> plan = resolve_atlas_bake_plan( memory_map_mode );
+        if( !plan ) {
+            interrupt = atlas_upload_interrupt::shader_boundary_lost;
+        } else {
+            int max_tex_w = 0;
+            int max_tex_h = 0;
+            const bool limits_known = GetRendererMaxTextureSize( renderer, &max_tex_w, &max_tex_h );
+            const std::optional<atlas_bake_plan> &baked_plan = prep->request.plan;
+            const bool bakes_valid = limits_known && baked_plan &&
+                                     max_tex_w == prep->request.max_tex_w && max_tex_h == prep->request.max_tex_h &&
+                                     IsRendererSoftware( renderer ) == prep->request.software &&
+                                     bake_plan_summary( *baked_plan ) == bake_plan_summary( *plan );
+            interrupt = loader::upload_atlases( *candidate, renderer, memory_map_mode,
+                                                key.filter_fingerprint, *plan, candidate->get_atlas_descriptors(),
+                                                current_renderer_instance_gen, current_gpu_textures_gen, pump_events, poll,
+                                                quarantine, bakes_valid ? &prep->baked : nullptr );
+        }
+        // The baked surfaces are no longer needed (a retry after an interrupt
+        // parses and decodes again).
+        prep.reset();
+    } else {
+        interrupt = loader.load( tileset_id, precheck, pump_events, terrain,
+                                 current_renderer_instance_gen, current_gpu_textures_gen, poll, quarantine );
+    }
     if( interrupt != atlas_upload_interrupt::none ) {
         if( out_interrupt ) {
             *out_interrupt = interrupt;
@@ -5000,6 +5072,58 @@ std::shared_ptr<const tileset> tileset_cache::load_tileset( const std::string &t
     // load() recorded the generations on the bundle during upload.
     track_bundle( key, candidate );
     return candidate;
+}
+
+bool tileset_cache::has_fresh( const tileset_cache_key &key,
+                               const uint64_t current_renderer_instance_gen, const uint64_t current_gpu_textures_gen ) const
+{
+    // as load_tileset() decides, for a load that is not a precheck
+    const std::shared_ptr<tileset> fresh = find_fresh_cached( key, current_renderer_instance_gen,
+                                           current_gpu_textures_gen );
+    return fresh && !fresh->get_tileset_id().empty();
+}
+
+std::shared_ptr<prepared_tileset> tileset_cache::prepare( const tileset_prepare_request &req,
+        uint64_t &budget_bytes )
+{
+    std::shared_ptr<prepared_tileset> prep = std::make_shared<prepared_tileset>();
+    prep->request = req;
+    prep->ts = std::make_shared<tileset>();
+    // parsing and baking need no renderer
+    static const SDL_Renderer_Ptr no_renderer;
+    std::vector<SDL_Surface_Ptr> decoded;
+    loader l( *prep->ts, no_renderer, req.memory_map_mode, req.filter_fingerprint );
+    l.overlay_ordering_target = &prep->overlay_ordering;
+    l.decoded_out = &decoded;
+    l.parse( req.tileset_id, /*precheck=*/false, /*pump_events=*/false, req.terrain );
+    const std::vector<atlas_replay_descriptor> &descriptors = prep->ts->get_atlas_descriptors();
+    prep->baked.resize( descriptors.size() );
+    if( !req.plan || decoded.size() != descriptors.size() ) {
+        return prep;
+    }
+    l.set_bake_plan( *req.plan );
+    for( size_t i = 0; i < descriptors.size(); ++i ) {
+        const uint64_t bytes = l.baked_bytes_estimate( decoded[i]->w, decoded[i]->h );
+        if( bytes > budget_bytes ) {
+            // over the budget: the main thread decodes and bakes this one itself
+            continue;
+        }
+        budget_bytes -= bytes;
+        prep->baked_bytes += bytes;
+        prep->baked[i] = l.bake_atlas( descriptors[i], std::move( decoded[i] ),
+                                       loader::chunk_limits( descriptors[i], req.max_tex_w, req.max_tex_h, req.software ) );
+    }
+    return prep;
+}
+
+void tileset_cache::offer_prepared( std::vector<std::shared_ptr<prepared_tileset>> prepared )
+{
+    prepared_ = std::move( prepared );
+}
+
+void tileset_cache::drop_prepared()
+{
+    prepared_.clear();
 }
 
 void tileset_cache::release_live_atlases()

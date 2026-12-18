@@ -1000,10 +1000,12 @@ void DynamicDataLoader::finalize_loaded_data()
             {
                 _( "Tileset" ), []()
                 {
-                    // Graphics must be loaded on the main thread; a background data
-                    // load leaves this to the main thread when its result is used.
+                    // Textures must be created on the main thread; a background data
+                    // load parses the tileset and bakes its images here and leaves the
+                    // textures to the main thread when its result is used.
                     if( background_load::on_worker() ) {
                         background_load::defer_tileset_load();
+                        background_load::prepare_tileset_on_worker();
                     } else {
                         load_tileset();
                     }

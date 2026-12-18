@@ -61,6 +61,7 @@ extern bool enabled;
 extern bool browse_while_loading;
 extern bool progress_screen;
 extern bool early_messages;
+extern bool prepare_tileset;
 } // namespace background_load
 namespace load_cache
 {
@@ -427,6 +428,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_EARLY_ERRORS", "Background load: report errors when done",
                    "The background load's error messages (mod data errors) pop up as soon as it finishes, while the main menu is still open: the same messages in the same order.  Off: they pop up after a save is picked.  Applies now.",
                    background_load::early_messages, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_TILESET", "Background load: prepare the tileset",
+                   "The background load also parses the tileset and decodes and bakes its images (up to 384 MB), leaving only the texture upload for after a save is picked.  Off: the whole tileset load happens then.  Tiles builds only.  Applies the next time the main menu opens.",
+                   background_load::prepare_tileset, 1, next_load ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

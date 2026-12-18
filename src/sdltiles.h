@@ -51,6 +51,28 @@ extern int fontwidth;
 // may be displayed. Actually, this is supposed to be called from init.cpp,
 // and only from there.
 void load_tileset();
+
+/**
+ * The tileset loads of a background data load (background_load.h), prepared ahead.
+ * load_tileset() needs the renderer only to create textures; the rest (parsing the
+ * tilesets, decoding and baking their atlas images) can run on the worker.
+ *  - tileset_prefetch_plan(): main thread, when the worker starts: the loads
+ *    load_tileset() would do now (none for tilesets already bound or cached, or
+ *    without tiles).
+ *  - tileset_prefetch_run(): worker; throws what a load would throw.
+ *  - tileset_prefetch_offer(): main thread, before load_tileset(); then
+ *    tileset_prefetch_drop() afterwards.  A load uses its prepared work only if it is
+ *    for the same tileset with the same settings, and the bakes only if the renderer
+ *    still answers as it did; otherwise it does that part itself, as before.
+ */
+struct tileset_prefetch;
+std::shared_ptr<tileset_prefetch> tileset_prefetch_plan();
+void tileset_prefetch_run( tileset_prefetch &prefetch );
+void tileset_prefetch_offer( tileset_prefetch &prefetch );
+void tileset_prefetch_drop();
+/** "N tilesets, M of K atlases baked, B MB" for the log. */
+std::string tileset_prefetch_summary( const tileset_prefetch &prefetch );
+
 void rescale_tileset( int size );
 bool save_screenshot( const std::string &file_path );
 void toggle_fullscreen_window();

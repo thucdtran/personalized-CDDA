@@ -7099,6 +7099,86 @@ void load_tileset()
     }
 }
 
+struct tileset_prefetch {
+    std::vector<tileset_prepare_request> requests;
+    std::vector<std::shared_ptr<prepared_tileset>> prepared;
+};
+
+std::shared_ptr<tileset_prefetch> tileset_prefetch_plan()
+{
+    std::shared_ptr<tileset_prefetch> p = std::make_shared<tileset_prefetch>();
+    if( !tilecontext || !use_tiles ) {
+        return p;
+    }
+    // what load_tileset() loads, in its order
+    const auto add = [&]( const auto &ctx, const std::string &id,
+    bool terrain ) {
+        if( !ctx ) {
+            return;
+        }
+        std::optional<tileset_prepare_request> r = ctx->prepare_request( id, terrain );
+        if( !r ) {
+            return;
+        }
+        for( const tileset_prepare_request &earlier : p->requests ) {
+            if( earlier.tileset_id == r->tileset_id && earlier.terrain == r->terrain &&
+                earlier.memory_map_mode == r->memory_map_mode &&
+                earlier.filter_fingerprint == r->filter_fingerprint ) {
+                // the later load takes it from the cache
+                return;
+            }
+        }
+        p->requests.push_back( *r );
+    };
+    add( closetilecontext, get_option<std::string>( "TILES" ), false );
+    if( use_far_tiles ) {
+        add( fartilecontext, get_option<std::string>( "DISTANT_TILES" ), false );
+    }
+    add( portrait_tilecontext, get_option<std::string>( "PORTRAIT_TILES" ), false );
+    if( overmap_tilecontext ) {
+        add( overmap_tilecontext, get_option<std::string>( "OVERMAP_TILES" ), true );
+    }
+    return p;
+}
+
+void tileset_prefetch_run( tileset_prefetch &prefetch )
+{
+    // Baked surfaces wait in memory until the player picks a save: keep them bounded
+    // (atlases over the budget are baked on the main thread as before).
+    uint64_t budget = static_cast<uint64_t>( 384 ) * 1024 * 1024;
+    prefetch.prepared.clear();
+    for( const tileset_prepare_request &r : prefetch.requests ) {
+        prefetch.prepared.push_back( tileset_cache::prepare( r, budget ) );
+    }
+}
+
+void tileset_prefetch_offer( tileset_prefetch &prefetch )
+{
+    ts_cache.offer_prepared( std::move( prefetch.prepared ) );
+    prefetch.prepared.clear();
+}
+
+void tileset_prefetch_drop()
+{
+    ts_cache.drop_prepared();
+}
+
+std::string tileset_prefetch_summary( const tileset_prefetch &prefetch )
+{
+    size_t atlases = 0;
+    size_t baked = 0;
+    uint64_t bytes = 0;
+    for( const std::shared_ptr<prepared_tileset> &p : prefetch.prepared ) {
+        atlases += p->baked.size();
+        for( const std::optional<baked_atlas> &b : p->baked ) {
+            baked += b ? 1 : 0;
+        }
+        bytes += p->baked_bytes;
+    }
+    return string_format( "%zu tilesets, %zu of %zu atlases baked, %llu MB", prefetch.prepared.size(),
+                          baked, atlases, static_cast<unsigned long long>( bytes >> 20 ) );
+}
+
 //Ends the terminal, destroy everything
 void catacurses::endwin()
 {

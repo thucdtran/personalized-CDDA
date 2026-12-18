@@ -1,6 +1,7 @@
 #include "background_load.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
@@ -46,6 +47,7 @@ bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
 bool browse_while_loading = std::getenv( "CATA_NO_BG_LOAD_BROWSE" ) == nullptr;
 bool progress_screen = std::getenv( "CATA_NO_BG_LOAD_PROGRESS" ) == nullptr;
 bool early_messages = std::getenv( "CATA_NO_BG_LOAD_EARLY_ERRORS" ) == nullptr;
+bool prepare_tileset = std::getenv( "CATA_NO_BG_LOAD_TILESET" ) == nullptr;
 std::atomic<bool> worker_alive_flag{ false };
 
 namespace
@@ -59,6 +61,9 @@ struct held_message {
     std::string funcname;
     std::string text;
 };
+
+// While set (on the worker), held debugmsgs go here instead.
+thread_local std::vector<held_message> *tl_divert = nullptr;
 
 struct state_t {
     std::thread worker;
@@ -75,6 +80,12 @@ struct state_t {
     std::string unusable_reason;
     std::optional<std::string> key;
     bool tileset_deferred = false;
+#if defined(TILES)
+    // The tileset loads prepared on the worker (sdltiles.h): planned on the main
+    // thread at start, run by the worker at the Tileset phase.
+    std::shared_ptr<tileset_prefetch> tileset_work;
+    bool tileset_prepared = false;
+#endif
     // The held messages and log were reported when the worker finished.
     bool reported = false;
     std::mutex held_mutex;
@@ -150,6 +161,10 @@ void start( WORLD *world )
     s.worker_done = false;
     s.reported = false;
     drop_held();
+#if defined(TILES)
+    s.tileset_prepared = false;
+    s.tileset_work = prepare_tileset ? tileset_prefetch_plan() : nullptr;
+#endif
     loading_ui::background_load_started();
     // game::setup() runs with the world active; so does the worker.
     world_generator->set_active_world( world );
@@ -269,6 +284,9 @@ bool take_prepared( const WORLD *world )
     loading_ui::background_load_finished( reason.empty() );
     if( !reason.empty() ) {
         drop_held();
+#if defined(TILES)
+        s.tileset_work.reset();
+#endif
         DebugLog( D_INFO, D_MAIN ) << "Background data load not used: " << reason;
         return false;
     }
@@ -280,8 +298,19 @@ bool take_prepared( const WORLD *world )
     }
 #if defined(TILES)
     if( s.tileset_deferred ) {
+        const std::string prepared = s.tileset_prepared && s.tileset_work ?
+                                     tileset_prefetch_summary( *s.tileset_work ) : "nothing prepared";
+        if( s.tileset_prepared && s.tileset_work ) {
+            tileset_prefetch_offer( *s.tileset_work );
+        }
+        const auto tileset_start = std::chrono::steady_clock::now();
         load_tileset();
+        tileset_prefetch_drop();
+        DebugLog( D_INFO, D_MAIN ) << "Deferred tileset load: " <<
+                                   std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() -
+                                           tileset_start ).count() << " ms (worker prepared: " << prepared << ")";
     }
+    s.tileset_work.reset();
 #endif
     return true;
 }
@@ -289,6 +318,10 @@ bool take_prepared( const WORLD *world )
 void hold_debugmsg( const char *filename, const char *line, const char *funcname,
                     const std::string &text )
 {
+    if( tl_divert != nullptr ) {
+        tl_divert->push_back( { filename, line, funcname, text } );
+        return;
+    }
     state_t &s = state();
     std::lock_guard<std::mutex> lock( s.held_mutex );
     s.held_messages.push_back( { filename, line, funcname, text } );
@@ -320,6 +353,35 @@ bool watching_rng()
 void defer_tileset_load()
 {
     state().tileset_deferred = true;
+}
+
+void prepare_tileset_on_worker()
+{
+#if defined(TILES)
+    state_t &s = state();
+    if( !tl_on_worker || !s.tileset_work ) {
+        return;
+    }
+    // A load that reports errors is left to the main thread, which reports them
+    // where it always has (after the held messages).
+    std::vector<held_message> diverted;
+    tl_divert = &diverted;
+    bool failed = false;
+    try {
+        tileset_prefetch_run( *s.tileset_work );
+    } catch( const std::exception &e ) {
+        failed = true;
+        held_log() << "\nTileset not prepared on the worker: " << e.what();
+    } catch( ... ) {
+        failed = true;
+    }
+    tl_divert = nullptr;
+    if( failed || !diverted.empty() ) {
+        s.tileset_work.reset();
+        return;
+    }
+    s.tileset_prepared = true;
+#endif
 }
 
 namespace

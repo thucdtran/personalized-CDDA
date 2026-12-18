@@ -18,7 +18,8 @@ struct WORLD;
  * worker's result is pending discards it).  Anything not safe off the main thread is
  * kept off it: no UI or input pumping (loading screens are skipped; any other UI call
  * discards the result), debug messages and log lines are held and replayed on the main
- * thread when the result is used, and the tileset is loaded on the main thread then.
+ * thread when the result is used, and the tileset's textures are created on the main
+ * thread then (the worker parses it and decodes its images: prepare_tileset).
  * The main menu waits for the worker before anything that reads the game data or
  * changes what the load depends on (world, mods, options); browsing the Load tab's
  * worlds and characters does not wait (browse_while_loading).  The few structures both
@@ -105,6 +106,13 @@ void note_main_thread_rng_draw();
 bool watching_rng();
 /** Tileset loading was skipped on the worker; do it when the result is taken. */
 void defer_tileset_load();
+// Kill switch (CATA_NO_BG_LOAD_TILESET): the worker also parses the tilesets and
+// decodes and bakes their atlas images (sdltiles.h tileset_prefetch), so only creating
+// the textures is left for the main thread when the result is used.  Off: the main
+// thread loads the whole tileset then.
+extern bool prepare_tileset;
+/** Worker, at the Tileset phase: do the tileset work that needs no renderer. */
+void prepare_tileset_on_worker();
 
 /**
  * If CATA_LOAD_DIGEST names a file, append a digest of the loaded game data, the

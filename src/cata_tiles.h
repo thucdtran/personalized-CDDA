@@ -599,6 +599,25 @@ class tileset
 // the "color_pixel_custom" memory map mode.
 uint64_t compute_tileset_filter_fingerprint( const std::string &memory_map_mode );
 
+// What a tileset load would need that the renderer must answer, asked on the main
+// thread so that the rest (parsing the tileset's JSON, decoding and baking its atlas
+// images) can be done ahead on the background data load's worker (background_load.h,
+// sdltiles.h tileset_prefetch).  Only creating the textures is then left for the main
+// thread.  Without a plan the atlases are parsed but not baked.
+struct tileset_prepare_request {
+    std::string tileset_id;
+    bool terrain = false;
+    std::string memory_map_mode;
+    uint64_t filter_fingerprint = 0;
+    std::optional<atlas_bake_plan> plan;
+    // the renderer's texture limits, as GetRendererMaxTextureSize() reports them
+    int max_tex_w = 0;
+    int max_tex_h = 0;
+    bool software = false;
+};
+// The prepared work (tileset_loader.h).
+struct prepared_tileset;
+
 struct tileset_cache_key {
     std::string tileset_id;
     std::string memory_preset;
@@ -644,14 +663,30 @@ class tileset_cache
                 uint64_t renderer_instance_gen, uint64_t gpu_textures_gen,
                 const atlas_upload_poll &poll, atlas_replay_quarantine &quarantine );
 
+        /**
+         * Parse @p req's tileset and decode and bake its atlases (while @p budget_bytes,
+         * reduced by what the baked surfaces take, allows) without a renderer; safe off
+         * the main thread.  Throws on the errors a load would throw.
+         */
+        static std::shared_ptr<prepared_tileset> prepare( const tileset_prepare_request &req,
+                uint64_t &budget_bytes );
+        /** Let the next loads of these tilesets use the prepared work (main thread). */
+        void offer_prepared( std::vector<std::shared_ptr<prepared_tileset>> prepared );
+        /** Forget prepared work that no load used. */
+        void drop_prepared();
+        /** Whether a load of @p key would be answered from the cache. */
+        bool has_fresh( const tileset_cache_key &key, uint64_t current_renderer_instance_gen,
+                        uint64_t current_gpu_textures_gen ) const;
+
         // True if any live uploaded bundle fails bundle_needs_repair against
         // applied mode and fingerprint and shader availability. Also visits
         // superseded entries: their holders still draw them.
         bool any_live_bundle_needs_repair( const std::string &applied_mode,
                                            uint64_t applied_fingerprint,
                                            bool shader_variants_available ) const;
-    private:
+        // Parses, bakes and uploads one tileset (tileset_loader.h).
         class loader;
+    private:
         friend struct renderer_recovery_test_support;
 
         // return the latest live bundle at the key that no later publish superseded,
@@ -683,6 +718,8 @@ class tileset_cache
         // the one collection behind lookup, release and replay
         // equal keys may repeat
         std::vector<live_entry> live_;
+        // offered by offer_prepared(), used by at most one load each
+        std::vector<std::shared_ptr<prepared_tileset>> prepared_;
 };
 
 
@@ -1352,6 +1389,13 @@ class cata_tiles
         void set_draw_cache_dirty();
 
         std::string memory_map_mode = "color_pixel_sepia";
+
+        /**
+         * What load_tileset( @p tileset_id, ..., @p terrain ) would need prepared, or
+         * nothing if it would not load (already bound or cached).  Main thread.
+         */
+        std::optional<tileset_prepare_request> prepare_request( const std::string &tileset_id,
+                bool terrain ) const;
 };
 
 // The overmap tile cache's switches (CATA_NO_OM_TILE_CACHE, CATA_OM_TILE_CACHE_VERIFY),
