@@ -37,6 +37,7 @@
 #include "recipe_dictionary.h"
 #include "reconcile_walk.h"
 #include "save_accel.h"
+#include "save_e.h"
 #include "scent_map.h"
 #include "sound_fire_memo.h"
 #include "stacking_fastpath.h"
@@ -442,6 +443,23 @@ std::vector<entry> build()
         as( role::tuning, flip( PERF_INT( "CATA_SAVE_THREADS", "Save: compression threads",
                             "Threads compressing on save, main thread included (0: hardware default, up to 16).",
                             save_accel::thread_setting(), save_accel::set_threads, 0, 0, 64, now ), "2" ) ),
+        PERF_BOOL( "CATA_NO_LOAD_ACTUALIZE_FASTPATH", "Map load: per-tile steps from the submap",
+                   "Loading submaps into the map (save load, map shifts) reads each tile from its submap and skips per-tile steps (funnels, plants, fruit, sap, radiation, cosmetic fields, phase change) that would return at once.  Same results.",
+                   save_e::actualize_fastpath, 1, now ),
+        PERF_BOOL( "CATA_NO_OVERMAP_LOAD_FASTPATH", "Overmap load: map data summaries per run",
+                   "Reading an overmap from the save stores each tile's map data summary directly, looked up once per run of identical terrain, instead of through absolute coordinates per tile.  Same results.",
+                   save_e::overmap_load_fastpath, 1, now ),
+        PERF_BOOL( "CATA_NO_OVERMAP_SAVE_FASTPATH", "Overmap save: summaries read in place",
+                   "Writing an overmap reads each tile's map data summary in place instead of copying a pointer per tile.  Same file.",
+                   save_e::overmap_save_fastpath, 1, now ),
+        PERF_BOOL( "CATA_NO_OVERMAP_SAVE_SPLIT", "Overmap save: terrain on a worker",
+                   "Writing an overmap writes its terrain layers and map data summaries on a worker thread while the main thread writes the rest, then joins them in the original order.  Same file.",
+                   save_e::overmap_save_split, 1, now ),
+        // batch E: experimental, off until played with Verify caches (save_e.h: default_on)
+        flip( PERF_BOOL_FN( "CATA_SAVE_E_MISSING", "Known-missing submaps (experimental)",
+                            "Remembers which map quads are not on disk (and, for compressed worlds, which quads each region file holds), so walking into new ground or generating a building does not open the save files again for every submap.  Dropped when a quad is written, the world or dimension changes, or this is changed.  CATA_SAVE_E_MISSING=1 turns it on.",
+                            save_e::missing_cache_enabled(), save_e::set_missing_cache, save_e::default_on, flushed ),
+              save_e::flip_value() ),
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),

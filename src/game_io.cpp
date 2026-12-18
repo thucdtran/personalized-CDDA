@@ -501,20 +501,29 @@ bool game::load( const save_t &name )
     on_out_of_scope log_save_timings( [&save_timings]() {
         DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Save" << save_timings;
     } );
+    // Time spent drawing the loading screen between the steps (not in any step).
+    long long screen_us = 0;
+    const auto us_since = []( std::chrono::steady_clock::time_point t ) {
+        return static_cast<long long>( std::chrono::duration_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now() - t ).count() );
+    };
     for( const named_entry &e : entries ) {
+        const std::chrono::steady_clock::time_point shown = std::chrono::steady_clock::now();
         loading_ui::show( _( "Loading the save…" ), e.first );
+        screen_us += us_since( shown );
         const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         e.second();
-        save_timings += string_format( "\n    %lld ms  %s", static_cast<long long>(
-                                           std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                   std::chrono::steady_clock::now() - start ).count() ), e.first );
+        save_timings += string_format( "\n    %lld ms  %s", us_since( start ) / 1000, e.first );
         if( abort ) {
             loading_ui::done();
             return false;
         }
     }
 
+    const std::chrono::steady_clock::time_point closing = std::chrono::steady_clock::now();
     loading_ui::done();
+    screen_us += us_since( closing );
+    save_timings += string_format( "\n    %lld ms  (loading screen, between the steps)", screen_us / 1000 );
     return true;
 }
 

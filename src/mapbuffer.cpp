@@ -1,6 +1,7 @@
 #include "mapbuffer.h"
 
 #include <chrono>
+#include <cstdio>
 #include <deque>
 #include <cstddef>
 #include <exception>
@@ -34,6 +35,7 @@
 #include "point.h"
 #include "popup.h"
 #include "save_accel.h"
+#include "save_e.h"
 #include "std_hash_fs_path.h"
 #include "string_formatter.h"
 #include "submap.h"
@@ -68,6 +70,180 @@ void mapbuffer::clear()
 {
     submaps.clear();
     quad_hashes.clear();
+    forget_disk_index();
+}
+
+// --- Known-missing cache (save_e.h, tools/perf/SAVE_E.md) ------------------------------------
+
+void mapbuffer::forget_disk_index()
+{
+    disk_index.missing.clear();
+    disk_index.regions.clear();
+    disk_index.world = nullptr;
+    disk_index.world_name.clear();
+    disk_index.dimension.clear();
+}
+
+void mapbuffer::check_disk_index_context()
+{
+    // Where quads are read from (PATH_INFO::current_dimension_save_path(): the
+    // world's folder and the dimension) and how: the answers hold only for these.
+    const WORLD *world = world_generator->active_world;
+    const bool compressed = world->has_compression_enabled();
+    const dimension_id &dimension = g->get_dimension_prefix();
+    if( world != disk_index.world || compressed != disk_index.compressed ||
+        dimension.str() != disk_index.dimension || world->world_name != disk_index.world_name ) {
+        disk_index.missing.clear();
+        disk_index.regions.clear();
+        disk_index.world = world;
+        disk_index.world_name = world->world_name;
+        disk_index.dimension = dimension.str();
+        disk_index.compressed = compressed;
+    }
+}
+
+bool mapbuffer::quad_on_disk_slow( const tripoint_abs_omt &om_addr )
+{
+    const cata_path dirname = find_dirname( om_addr );
+    const std::string file_name = quad_file_name( om_addr );
+    if( world_generator->active_world->has_compression_enabled() ) {
+        cata_path zzip_name = dirname;
+        zzip_name += zzip_suffix;
+        if( !file_exist( zzip_name ) ) {
+            return false;
+        }
+        std::optional<zzip> z = zzip::load( zzip_name.get_unrelative_path(),
+                                            ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() );
+        return z && z->has_file( std::filesystem::u8path( file_name ) );
+    }
+    return file_exist( dirname / file_name );
+}
+
+bool mapbuffer::known_not_on_disk( const tripoint_abs_omt &om_addr )
+{
+    if( !save_e::missing_cache_enabled() ) {
+        return false;
+    }
+    save_e::missing_stats().asked++;
+    check_disk_index_context();
+    bool missing = disk_index.missing.count( om_addr ) != 0;
+    if( !missing ) {
+        const auto it = disk_index.regions.find( project_to<coords::seg>( om_addr ) );
+        if( it != disk_index.regions.end() ) {
+            missing = !it->second || it->second->count( om_addr ) == 0;
+        }
+    }
+    if( !missing ) {
+        return false;
+    }
+    if( cache_verify::on() ) {
+        bool on_disk = false;
+        cache_verify::check( [&]() {
+            cache_verify::checked();
+            on_disk = quad_on_disk_slow( om_addr );
+            if( on_disk ) {
+                cache_verify::mismatch( "known-missing submaps", "quad",
+                                        string_format( "%s: cache says not on disk, the disk has it; read from disk",
+                                                om_addr.to_string() ) );
+            }
+        } );
+        if( on_disk ) {
+            forget_on_disk( om_addr );
+            return false;
+        }
+    }
+    save_e::missing_stats().answered_from_cache++;
+    return true;
+}
+
+void mapbuffer::note_not_on_disk( const tripoint_abs_omt &om_addr )
+{
+    save_e::missing_stats().found_missing++;
+    if( !save_e::missing_cache_enabled() ) {
+        return;
+    }
+    check_disk_index_context();
+    disk_index.missing.insert( om_addr );
+}
+
+// Quad files are named by quad_file_name(); a name that does not read back to
+// the same name is not one a lookup asks for.
+static void add_quad_name( std::unordered_set<tripoint_abs_omt> &quads, const std::string &name )
+{
+    int x = 0;
+    int y = 0;
+    int z = 0;
+    if( std::sscanf( name.c_str(), "%d.%d.%d.map", &x, &y, &z ) == 3 ) {
+        const tripoint_abs_omt quad( x, y, z );
+        if( quad_file_name( quad ) == name ) {
+            quads.insert( quad );
+        }
+    }
+}
+
+void mapbuffer::note_region( const tripoint_abs_omt &om_addr, const zzip *z )
+{
+    if( !save_e::missing_cache_enabled() ) {
+        return;
+    }
+    check_disk_index_context();
+    const tripoint_abs_seg seg = project_to<coords::seg>( om_addr );
+    if( disk_index.regions.count( seg ) != 0 ) {
+        return;
+    }
+    std::optional<std::unordered_set<tripoint_abs_omt>> &entries = disk_index.regions[seg];
+    if( z != nullptr ) {
+        entries.emplace();
+        for( const std::filesystem::path &entry : z->get_entries() ) {
+            add_quad_name( *entries, entry.generic_u8string() );
+        }
+    }
+    save_e::missing_stats().regions_indexed++;
+}
+
+void mapbuffer::note_region_dir( const tripoint_abs_omt &om_addr, const cata_path &dirname )
+{
+    if( !save_e::missing_cache_enabled() ) {
+        return;
+    }
+    check_disk_index_context();
+    const tripoint_abs_seg seg = project_to<coords::seg>( om_addr );
+    if( disk_index.regions.count( seg ) != 0 ) {
+        return;
+    }
+    // What the directory holds now: a quad file is in it exactly when
+    // file_exist( dirname / quad_file_name() ) would say so.
+    std::optional<std::unordered_set<tripoint_abs_omt>> entries;
+    std::error_code ec;
+    const std::filesystem::path dir = dirname.get_unrelative_path();
+    const std::filesystem::file_type type = std::filesystem::status( dir, ec ).type();
+    if( type == std::filesystem::file_type::directory ) {
+        entries.emplace();
+        std::filesystem::directory_iterator it( dir, ec );
+        if( ec ) {
+            return;
+        }
+        for( ; it != std::filesystem::directory_iterator(); it.increment( ec ) ) {
+            if( ec ) {
+                // a listing cut short says nothing: remember nothing
+                return;
+            }
+            add_quad_name( *entries, it->path().filename().generic_u8string() );
+        }
+    } else if( type != std::filesystem::file_type::not_found ) {
+        // there but not a directory, or cannot tell: remember nothing
+        return;
+    }
+    disk_index.regions[seg] = std::move( entries );
+    save_e::missing_stats().regions_indexed++;
+}
+
+void mapbuffer::forget_on_disk( const tripoint_abs_omt &om_addr )
+{
+    // Whether or not the cache is on: answers from before a switch-off must
+    // not survive a write made while it was off (set_missing_cache also drops all).
+    disk_index.missing.erase( om_addr );
+    disk_index.regions.erase( project_to<coords::seg>( om_addr ) );
 }
 
 void mapbuffer::clear_outside_reality_bubble()
@@ -156,20 +332,40 @@ bool mapbuffer::submap_exists_approx( const tripoint_abs_sm &p )
     if( iter == submaps.end() ) {
         try {
             const tripoint_abs_omt om_addr = project_to<coords::omt>( p );
+            if( known_not_on_disk( om_addr ) ) {
+                return false;
+            }
             const cata_path dirname = find_dirname( om_addr );
             std::string file_name = quad_file_name( om_addr );
 
             if( world_generator->active_world->has_compression_enabled() ) {
                 cata_path zzip_name = dirname;
                 zzip_name += zzip_suffix;
+                save_e::missing_stats().stats++;
                 if( !file_exist( zzip_name ) ) {
+                    note_region( om_addr, nullptr );
+                    note_not_on_disk( om_addr );
                     return false;
                 }
+                save_e::missing_stats().zzip_loads++;
                 std::optional<zzip> z = zzip::load( zzip_name.get_unrelative_path(),
                                                     ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() );
-                return z && z->has_file( std::filesystem::u8path( file_name ) );
+                if( z ) {
+                    note_region( om_addr, &*z );
+                }
+                const bool has = z && z->has_file( std::filesystem::u8path( file_name ) );
+                if( z && !has ) {
+                    note_not_on_disk( om_addr );
+                }
+                return has;
             } else {
-                return file_exist( dirname / file_name );
+                save_e::missing_stats().stats++;
+                const bool has = file_exist( dirname / file_name );
+                if( !has ) {
+                    note_region_dir( om_addr, dirname );
+                    note_not_on_disk( om_addr );
+                }
+                return has;
             }
         } catch( const std::exception &err ) {
             debugmsg( "Failed to load submap %s: %s", p.to_string(), err.what() );
@@ -286,6 +482,7 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
     std::map<std::string, std::optional<zzip>> &zzips )
 {
     quad_job job;
+    job.om_addr = om_addr;
     job.dirname = dirname;
     job.filename = filename;
 
@@ -442,6 +639,7 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
 void mapbuffer::commit_quad( quad_job &job )
 {
     save_accel::quad_counters().written++;
+    forget_on_disk( job.om_addr );
     const std::string key = job.filename.generic_u8string();
     std::optional<zzip> z;
     cata_path zzip_name = job.dirname;
@@ -650,6 +848,7 @@ void mapbuffer::save_quad(
 
     std::string s = std::move( stringout ).str();
 
+    forget_on_disk( om_addr );
     if( z ) {
         z->add_file( filename.get_relative_path().filename(), s );
     } else {
@@ -682,6 +881,10 @@ submap *mapbuffer::unserialize_submaps( const tripoint_abs_sm &p )
 {
     // Map the tripoint to the submap quad that stores it.
     const tripoint_abs_omt om_addr = project_to<coords::omt>( p );
+    if( known_not_on_disk( om_addr ) ) {
+        // The disk would say what it said before: no file, nothing read.
+        return nullptr;
+    }
     const cata_path dirname = find_dirname( om_addr );
     std::string file_name = quad_file_name( om_addr );
     std::filesystem::path file_name_path = std::filesystem::u8path( file_name );
@@ -692,17 +895,23 @@ submap *mapbuffer::unserialize_submaps( const tripoint_abs_sm &p )
         {
             cata_path zzip_name = dirname;
             zzip_name += zzip_suffix;
+            save_e::missing_stats().stats++;
             if( !file_exist( zzip_name ) ) {
+                note_region( om_addr, nullptr );
+                note_not_on_disk( om_addr );
                 return false;
             }
 
+            save_e::missing_stats().zzip_loads++;
             std::optional<zzip> z = zzip::load( zzip_name.get_unrelative_path(),
                                                 ( PATH_INFO::world_base_save_path() / "maps.dict" ).get_unrelative_path() );
             if( !z ) {
                 debugmsg( _fmt( "Failed to load submaps from {0}, could not open zzip.", zzip_name ) );
                 return false;
             }
+            note_region( om_addr, &*z );
             if( !z->has_file( file_name_path ) ) {
+                note_not_on_disk( om_addr );
                 return false;
             }
             std::vector<std::byte> contents = z->get_file( file_name_path );
@@ -722,7 +931,14 @@ submap *mapbuffer::unserialize_submaps( const tripoint_abs_sm &p )
             return true;
         } else
         {
-            return read_from_file_optional_json( quad_path, [this]( const JsonValue & jsin ) {
+            // read_from_file_optional_json, with the existence test split out
+            save_e::missing_stats().stats++;
+            if( !file_exist( quad_path.get_unrelative_path() ) ) {
+                note_region_dir( om_addr, dirname );
+                note_not_on_disk( om_addr );
+                return false;
+            }
+            return read_from_file_json( quad_path, [this]( const JsonValue & jsin ) {
                 deserialize( jsin );
             } );
         }

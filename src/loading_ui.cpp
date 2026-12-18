@@ -1,5 +1,6 @@
 #include "loading_ui.h"
 
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -7,6 +8,7 @@
 #include "background_load.h"
 
 #include "cached_options.h"
+#include "debug.h"
 #include "input.h"
 #include "options.h"
 #include "output.h"
@@ -302,6 +304,9 @@ static void update_state( const std::string &context, const std::string &step,
             resize();
         } );
 
+        using setup_clock = std::chrono::steady_clock;
+        const setup_clock::time_point t0 = setup_clock::now();
+        const bool adopted = !use_shown_choice && adopted_screen.has_value();
         // A progress screen for a background load shows the worker's choice (none
         // yet: no image or tip); choosing here would draw random numbers.
         const screen_choice choice = use_shown_choice ? shown_choice.value_or( screen_choice() ) :
@@ -309,6 +314,7 @@ static void update_state( const std::string &context, const std::string &step,
         if( !use_shown_choice ) {
             adopted_screen.reset();
         }
+        const setup_clock::time_point t1 = setup_clock::now();
 #ifdef TILES
         gLUI->tip = choice.tip;
         gLUI->chosen_load_img = choice.image;
@@ -318,6 +324,7 @@ static void update_state( const std::string &context, const std::string &step,
         }
         gLUI->img_w = surf ? surf->w : 0;
         gLUI->img_h = surf ? surf->h : 0;
+        const setup_clock::time_point t2 = setup_clock::now();
         if( surf && !renderer_should_abort_frame() ) {
             // Skip the upload when recovery is queued: it would invalidate the
             // texture. The splash stays absent for this load rather than uploading
@@ -325,7 +332,18 @@ static void update_state( const std::string &context, const std::string &step,
             gLUI->splash = CreateTextureFromSurface( get_sdl_renderer(), surf );
         }
         layout();
+        const auto ms = []( setup_clock::time_point a, setup_clock::time_point b ) {
+            return static_cast<long long>( std::chrono::duration_cast<std::chrono::milliseconds>
+                                           ( b - a ).count() );
+        };
+        DebugLog( D_INFO, D_MAIN ) << "Load phase timings: loading screen for \"" << context <<
+                                   "\": choose " << ms( t0, t1 ) << " ms" << ( adopted ? " (adopted)" : "" ) <<
+                                   ", image " << ms( t1, t2 ) << " ms (" << gLUI->img_w << "x" << gLUI->img_h <<
+                                   "), texture " << ms( t2, setup_clock::now() ) << " ms";
 #else
+        ( void ) t0;
+        ( void ) t1;
+        ( void ) adopted;
         std::string splash = choice.title_path.empty() ? PATH_INFO::title( get_holiday_from_time() ) :
                              choice.title_path;
         if( get_option<bool>( "ENABLE_ASCII_TITLE" ) ) {
