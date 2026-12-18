@@ -3,7 +3,7 @@
 // without touching the player's own files: copy the world into a separate
 // user dir and run, e.g.
 // CATA_PROBE_TURNS=n: time n game turns where the save stands (see below).
-//   CATA_PROBE_WORLD=Keyesport ./tests/cata_test --user-dir=../probe_ud/ \
+//   CATA_PROBE_WORLD=Keyesport ./tests/cata_test --user-dir=../probe_ud/
 //       --mods=<the world's mods> '[real_save_probe]'
 // CATA_PROBE_FASTPATHS=0 turns every runtime fast path off before loading.
 // CATA_PROBE_SMASH_TRIES (default 20): smashes per bashable neighbour.
