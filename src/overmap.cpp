@@ -3780,6 +3780,36 @@ void overmap::open( overmap_special_batch &enabled_specials )
     generate( neighbors, enabled_specials );
 }
 
+void overmap::reload_view()
+{
+    for( map_layer &l : layer ) {
+        l.visible.fill( om_vision_level::unseen );
+        l.explored.fill( false );
+        l.notes.clear();
+        l.extras.clear();
+    }
+    // The file under the save's name belongs to another character now.
+    saved_view_hash.reset();
+    const cata_path plrfilename = overmapbuffer::player_filename( loc );
+    read_from_file_optional( plrfilename, [this, &plrfilename]( std::istream & is ) {
+        unserialize_view( plrfilename, is );
+    } );
+}
+
+std::string overmap::terrain_json() const
+{
+    std::ostringstream out;
+    serialize( out );
+    return out.str();
+}
+
+std::string overmap::view_json() const
+{
+    std::ostringstream out;
+    serialize_view( out );
+    return out.str();
+}
+
 // Note: this may throw io errors from std::ofstream
 void overmap::save() const
 {

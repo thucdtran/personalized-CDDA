@@ -21,6 +21,7 @@
 #include "init.h"
 #include "input_recorder.h"
 #include "keep_data.h"
+#include "keep_world.h"
 #include "load_cache.h"
 #include "loading_ui.h"
 #include "mod_manager.h"
@@ -153,6 +154,8 @@ namespace
 
 void start( WORLD *world )
 {
+    // The worker unloads the game data first: kept submaps hold items of it.
+    keep_world::release( "a background load starts" );
     state_t &s = state();
     s.world = world;
     s.loaded = false;

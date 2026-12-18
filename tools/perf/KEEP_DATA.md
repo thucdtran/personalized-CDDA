@@ -147,3 +147,104 @@ hashing every data file) takes 50-70 ms; the reset 5-7 ms.
   the data simply loads fresh (never the other way round: a matching key means the
   same inputs).
 - Memory: the held data stays allocated at the main menu (as during play).
+
+# Keeping the world's maps between games (batch E, experimental)
+
+`CATA_KEEP_WORLD=1` ("Keep world maps between games (experimental)"), needs
+`CATA_KEEP_DATA=1`. Verify: `CATA_KEEP_WORLD_VERIFY=1`. Code: `src/keep_world.{h,cpp}`;
+test: `tests/keep_world_test.cpp` (`[keep_world]`).
+
+## What is kept
+
+After **save and quit** (`QUIT_SAVED`, data held), `turn_handler::cleanup_at_end()`
+no longer clears `overmap_buffer` and `MAPBUFFER`. `game::setup()` →
+`keep_world::at_setup()` uses them when the next game is in the same world on kept
+game data; they are exactly what the save just wrote, so the load finds them in
+memory instead of reading and parsing the overmap and map files again.
+
+## What is reset
+
+- Each overmap's **view** belongs to the character (`#<name>.seen.x.y`: seen and
+  explored tiles, notes, map extras): `overmap::reload_view()` clears it and, once
+  the new character's save id is known (`game::load`, after "Character save"), reads
+  that character's file, as `overmap::open()` does for an overmap read from disk.
+  The view's save hash is dropped, so the next save writes the file.
+- The **overmap global state** (unique specials placed, highway intersections,
+  regions) is cleared; the load reads it from the dimension data as before.
+- A character in **another dimension**: the kept maps are dropped (the global state
+  the character's load read is kept).
+- The buffers are dropped (cleared) before anything unloads the game data (their
+  items point at the loaded item types): `DynamicDataLoader::unload_data()` on the
+  main thread, and the main menu's background load start (its worker unloads).
+  Also when the next game is in another world, the data was loaded again, or the
+  switch is off.
+
+- **NPCs and basecamps hold pointers into per-game lists** (an NPC's faction and
+  missions; a camp's companions), which `game::setup()` clears and the load makes
+  anew. A kept overmap with NPCs or camps is therefore dropped from the buffer (read
+  again from disk when used, as before), and if a kept submap holds a basecamp
+  nothing is kept. (Found in the timed run: with the NPCs kept, drawing one walked a
+  freed faction's relationship map and the game hung at 100% CPU.)
+
+## Verify
+
+When kept buffers are used, every kept overmap is read again from disk into a scratch
+`overmap` and every kept submap into a scratch `mapbuffer`; their serializations are
+compared (`cache_verify::mismatch( "keep world", "overmap" | "submap", ... )`).
+Submaps whose quad is not on disk (all-uniform quads are not saved) are counted and
+skipped: they are generated again on use either way.
+
+Findings: an overmap's city tiles are an unordered set, written in hash order, so a
+kept overmap and the same overmap read back serialize in a different order; the
+compare is therefore order-insensitive (sorted tokens). With that, 0 mismatches in
+the test (4 overmaps, 204 submaps compared; 2820 submaps of all-uniform quads are not
+on disk) and in the timed runs.
+
+With magiclysm, mindovermatter and xedra_evolved: an item's `uid` is given anew
+whenever it is read from disk (20293 read back where the kept item still has 19003),
+so the compare ignores uid values. This is also a real difference: kept items keep
+the last game's uids while `game::setup()` starts the counter at 1 again, so a new
+item can later get a uid a kept item has. Nothing found that relies on uids being
+unique across a map yet, but it is a risk of this switch.
+
+## Equivalence
+
+`keep_world_switch_matches_fresh_loads`: two characters (and an NPC) in one world;
+from the same files, A → B → A with kept maps and with every map read from disk give
+the same map, items, fields, monsters, avatar and overmap views. Reading an overmap
+from disk draws random numbers (`city::city` and `radio_tower` pick names the save
+then overwrites); a kept overmap is not read, so where one is kept the random state
+after the load differs and monsters spawned on load stand elsewhere. In the test (and
+the timed worlds) every overmap holds NPCs and is read again, so even that matches.
+
+With the three mods, reading submaps from disk also draws random numbers, so B's
+monsters spawned on load differ there too (the test then checks everything but
+their positions).
+
+**Open finding:** with the three mods, the test's child process (characters made,
+saved, loaded and saved again in one process, data loaded fresh each game) crashes
+at exit, in the static destructor of the `start_location` factory (heap state
+corrupted earlier). It happens with `CATA_KEEP_WORLD` and `CATA_KEEP_DATA` both off
+too (the test's `CATA_KEEP_WORLD_NO_KEEP_DATA`, `CATA_KEEP_WORLD_ONLY_FRESH`,
+`CATA_KEEP_WORLD_SKIP_VERIFY`), so it is not this switch's code; whether base shows
+it with the same flow was not checked (the flow needs this test). Without mods it
+exits cleanly. Worth a run under AddressSanitizer.
+
+## Measured
+
+Same harness as above (3 reps, interleaved, 2 s at the menu), p50 / p95 / max s:
+
+| step | before | keep data | keep data + keep world |
+|---|---|---|---|
+| load B (same world), default mods | 1.83 / 2.22 / 2.27 | 0.34 / 0.36 / 0.37 | 0.32 / 0.32 / 0.33 |
+| switch A→B total, default mods | 4.43 / 4.60 / 4.62 | 2.69 / 2.72 / 2.72 | 2.63 / 2.69 / 2.69 |
+| load B (same world), 3 mods | 3.11 / 3.18 / 3.18 | 0.32 / 0.36 / 0.36 | 0.32 / 0.36 / 0.37 |
+| switch A→B total, 3 mods | 5.88 / 5.89 / 5.89 | 2.77 / 2.79 / 2.79 | 2.77 / 2.82 / 2.82 |
+
+**No gain beyond keeping the data**, within the spread. With kept data a same-world
+load B takes ~0.3 s, of which reading the save's overmaps and submaps is a small
+part: the one overmap of these worlds holds NPCs and is read again anyway, and the
+~200 submaps of the bubble read in tens of ms. Keeping the world maps is not worth
+its risk as it stands; it would pay off only with many overmaps loaded and no NPCs
+in them, or if the NPCs were made per-game-safe (their faction and mission pointers
+resolved again after the load).

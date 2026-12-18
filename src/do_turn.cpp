@@ -37,6 +37,7 @@
 #include "explosion.h"
 #include "field.h"
 #include "game.h"
+#include "keep_world.h"
 #include "game_constants.h"
 #include "gamemode.h"
 #include "help.h"
@@ -221,8 +222,11 @@ bool cleanup_at_end()
 
     zone_manager::get_manager().clear();
 
-    MAPBUFFER.clear();
-    overmap_buffer.clear();
+    // Saved and quit: the next game in this world may use them (keep_world.h).
+    if( !keep_world::keep_at_game_end() ) {
+        MAPBUFFER.clear();
+        overmap_buffer.clear();
+    }
 
 #if defined(__ANDROID__)
     quick_shortcuts_map.clear();

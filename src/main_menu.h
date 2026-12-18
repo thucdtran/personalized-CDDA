@@ -24,6 +24,8 @@ class main_menu
 
         static std::string queued_world_to_load;
         static std::string queued_save_id_to_load;
+        /** Tests: load @p save of the active world, as the Load tab does after setup. */
+        static bool load_save_for_testing( const save_t &save );
     private:
         // ASCII art that says "Cataclysm Dark Days Ahead"
         std::vector<std::string> mmenu_title;

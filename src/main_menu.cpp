@@ -1179,6 +1179,11 @@ bool main_menu::new_character_tab()
     return false;
 }
 
+bool main_menu::load_save_for_testing( const save_t &save )
+{
+    return g->load( save );
+}
+
 bool main_menu::load_game( std::string const &worldname, save_t const &savegame )
 {
     avatar &pc = get_avatar();

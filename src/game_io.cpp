@@ -59,6 +59,7 @@
 #include "input.h"
 #include "item.h"
 #include "json.h"
+#include "keep_world.h"
 #include "loading_ui.h"
 #include "magic_enchantment.h"
 #include "main_menu.h"
@@ -366,6 +367,8 @@ bool game::load( const save_t &name )
                             unserialize( is, save_file_path );
                         } );
                     }
+                    // Kept overmaps get this character's view (keep_world.h).
+                    keep_world::after_character_loaded();
                 }
             },
             {

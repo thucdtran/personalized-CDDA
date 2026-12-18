@@ -144,6 +144,7 @@
 #include "iuse_actor.h"
 #include "json.h"
 #include "keep_data.h"
+#include "keep_world.h"
 #include "kill_tracker.h"
 #include "level_cache.h"
 #include "lightmap.h"
@@ -737,6 +738,8 @@ void game::setup()
         keep_data::after_fresh_load();
         keep_data::note_loaded();
     }
+    // The last game's overmaps and submaps, if kept for this world (keep_world.h).
+    keep_world::at_setup();
     // Panel manager needs JSON data to be loaded before init
     panel_manager::get_manager().init();
 

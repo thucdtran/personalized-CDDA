@@ -455,6 +455,21 @@ class overmap
         void populate( overmap_special_batch &enabled_specials );
         void populate();
 
+        /**
+         * Forget the player's view (seen and explored tiles, notes, map extras) and
+         * read the current player's view file (keep_world.h: the overmap stays loaded
+         * while another character of the world is loaded).
+         */
+        void reload_view();
+        /** The terrain file's JSON (keep_world verify). */
+        std::string terrain_json() const;
+        /** The view file's JSON (keep_world verify). */
+        std::string view_json() const;
+        /** Read this overmap's files (keep_world verify; it must exist on disk). */
+        void open_existing_for_verify() {
+            overmap_special_batch none( loc );
+            open( none );
+        }
         const point_abs_om &pos() const {
             return loc;
         }

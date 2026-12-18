@@ -293,6 +293,24 @@ void overmapbuffer::reset()
     last_requested_overmap = nullptr;
 }
 
+std::vector<overmap *> overmapbuffer::loaded_overmaps()
+{
+    std::vector<overmap *> out;
+    out.reserve( overmaps.size() );
+    for( auto &[p, om] : overmaps ) {
+        out.push_back( om.get() );
+    }
+    return out;
+}
+
+void overmapbuffer::drop_overmap( const point_abs_om &p )
+{
+    if( last_requested_overmap != nullptr && last_requested_overmap->pos() == p ) {
+        last_requested_overmap = nullptr;
+    }
+    overmaps.erase( p );
+}
+
 void overmapbuffer::clear()
 {
     overmaps.clear();

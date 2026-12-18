@@ -22,6 +22,7 @@
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
 #include "keep_data.h"
+#include "keep_world.h"
 #include "light_parallel.h"
 #include "map.h"
 #include "map_shift_caches.h"
@@ -472,6 +473,12 @@ std::vector<entry> build()
         as( role::check, PERF_BOOL( "CATA_KEEP_DATA_VERIFY", "Verify kept game data",
                    "Check: where the kept data would be used, take a digest of it (every generic factory's ids, the other registries, item/recipe/monster/terrain contents), load fresh instead and compare; differences go to debug.log (keep data).  The game runs on the fresh data.  Applies the next time a game starts.",
                    keep_data::verify_own, 0, next_load ) ),
+        as( role::debug, PERF_BOOL( "CATA_KEEP_WORLD", "Keep world maps between games (experimental)",
+                   "Experimental, off by default, needs Keep game data.  After save and quit, the loaded overmaps and submaps stay in memory; the next game in the same world (same dimension, kept game data) uses them instead of reading them from disk.  Each overmap's view (seen tiles, notes) is read again for the new character.  Applies the next time a game ends and starts.",
+                   keep_world::enabled, 0, next_load ) ),
+        as( role::check, PERF_BOOL( "CATA_KEEP_WORLD_VERIFY", "Verify kept world maps",
+                   "Check: when kept overmaps and submaps are used, read each one again from disk and compare the two serializations; differences go to debug.log (keep world).  Applies the next time a game starts.",
+                   keep_world::verify_own, 0, next_load ) ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

@@ -222,6 +222,10 @@ class overmapbuffer
          */
         void reset();
         void clear();
+        /** The overmaps loaded now (keep_world.h). */
+        std::vector<overmap *> loaded_overmaps();
+        /** Forget a loaded overmap: the next use reads it from disk again (keep_world.h). */
+        void drop_overmap( const point_abs_om &p );
         void create_custom_overmap( const point_abs_om &, overmap_special_batch &specials );
 
         /**

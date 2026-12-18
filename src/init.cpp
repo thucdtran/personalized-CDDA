@@ -70,6 +70,7 @@
 #include "itype.h"
 #include "json_loader.h"
 #include "keep_data.h"
+#include "keep_world.h"
 #include "loading_ui.h"
 #include "load_cache.h"
 #include "lru_cache.h"
@@ -657,6 +658,11 @@ void DynamicDataLoader::load_all_from_json( const JsonValue &jsin, const std::st
 
 void DynamicDataLoader::unload_data()
 {
+    // Kept submaps hold items of the data about to go (keep_world.h).  (A background
+    // load releases them on the main thread before its worker starts.)
+    if( !background_load::on_worker() ) {
+        keep_world::release( "the game data is unloaded" );
+    }
     finalized = false;
     player_difficulty::data_unloaded();
     // Registries that were not reset before: loading a world with fewer mods kept
