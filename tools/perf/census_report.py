@@ -189,7 +189,7 @@ CALLGRIND_MAP = [
     ('field_submap', r'^map::process_fields_in_submap\('),
     ('scent_update', r'^scent_map::update\(coords::'),
     ('sound_event', r'^sounds::sound\(coords::coord_point_ob<.*, sounds::sound_t, std::__cxx11::basic_string<'),
-    ('sound_heard_check', r'^monster::hear_sound\('),
+    ('sound_heard_check', r'^monster::hear_sound\(.*bool\)$'),
     ('npc_move', r'^npc::move\(\)$'),
     ('npc_ai_cache', r'^npc::regen_ai_cache\(\)$'),
     ('eoc_activate', r'^effect_on_condition::activate\(dialogue&, bool\) const$'),

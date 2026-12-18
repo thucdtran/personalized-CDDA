@@ -2150,6 +2150,8 @@ void census_run_commands( const std::string &scene, bool town )
         rng_set_engine_seed( 4242 );
         populate( 150 );
         wall_in_avatar();
+        // the room is roofed: a headlamp, so crafting and reading have light
+        u.worn.wear_item( u, ups_powered( itype_wearable_light_on, true ), false, false );
     } else {
         plain_scene();
         rng_set_engine_seed( 4242 );
@@ -2307,7 +2309,9 @@ void census_run_commands( const std::string &scene, bool town )
 TEST_CASE( "census_commands", "[.][census]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
-    census_run_commands( "commands_plain", false );
+    if( std::getenv( "CATA_CENSUS_TOWN_ONLY" ) == nullptr ) {
+        census_run_commands( "commands_plain", false );
+    }
     if( std::getenv( "CATA_CENSUS_PLAIN_ONLY" ) == nullptr ) {
         census_run_commands( "commands_town", true );
     }
