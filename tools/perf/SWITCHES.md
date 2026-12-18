@@ -382,10 +382,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 86 entries in a console build (92 with TILES): 74 change in a
-running game (68 "now" + 6 "cache flushed"; 77 with TILES), 3 apply at the next
+**Totals:** 87 entries in a console build (93 with TILES): 75 change in a
+running game (69 "now" + 6 "cache flushed"; 78 with TILES), 3 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 73 are checked by the mid-run flip test
+changeable ones are code-only knobs. 74 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered
