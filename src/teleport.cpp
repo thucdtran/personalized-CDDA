@@ -568,13 +568,32 @@ std::optional<tripoint_bub_ms> teleport::find_safe_floor( const map &here,
         region_open.push_back( open );
         return open;
     };
+    // Fallback if no open region is in range: the nearest tile of the biggest
+    // walkable region seen, which still beats staying inside a wall.
+    std::optional<tripoint_bub_ms> best;
+    std::vector<int> region_size;
+    int best_size = 0;
     for( const tripoint_bub_ms &p : closest_points_first( target, max_radius ) ) {
         // The target tile itself only needs to be walkable: whoever asked for it
         // may already be standing there, possibly on a trap they arrived by.
         const bool ok = p == target ? walkable( p ) : standable( p );
-        if( p.z() == target.z() && ok && region_is_open( p ) ) {
+        if( p.z() != target.z() || !ok ) {
+            continue;
+        }
+        if( region_is_open( p ) ) {
             return p;
         }
+        const int id = region[index( p )];
+        if( region_size.size() <= static_cast<size_t>( id ) ) {
+            region_size.resize( id + 1, -1 );
+        }
+        if( region_size[id] < 0 ) {
+            region_size[id] = static_cast<int>( std::count( region.begin(), region.end(), id ) );
+        }
+        if( region_size[id] > best_size ) {
+            best_size = region_size[id];
+            best = p;
+        }
     }
-    return std::nullopt;
+    return best;
 }

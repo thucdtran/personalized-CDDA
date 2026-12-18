@@ -44,6 +44,7 @@ static const dimension_id dimension_portal_storm_dungeon_dimension(
     "portal_storm_dungeon_dimension" );
 static const effect_on_condition_id effect_on_condition_EOC_PORTAL_STORM_DUNGEON(
     "EOC_PORTAL_STORM_DUNGEON" );
+static const ter_str_id ter_t_floor( "t_floor" );
 static const ter_str_id ter_t_open_air( "t_open_air" );
 static const trap_str_id tr_portal_dungeon_teleporter( "tr_portal_dungeon_teleporter" );
 
@@ -202,7 +203,13 @@ tripoint_bub_ms pick_start( map &here, int x, int y, int z )
             }
         }
     }
-    return tripoint_bub_ms( x, y, 0 );
+    // No building or basement here: put a floor under the avatar so upper-floor
+    // and underground starts still get tested (only the position matters to
+    // the arrival code).
+    const tripoint_bub_ms c( x, y, z );
+    here.ter_set( c, ter_t_floor );
+    here.furn_set( c, furn_str_id::NULL_ID() );
+    return c;
 }
 
 void leave_dungeon()

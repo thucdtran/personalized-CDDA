@@ -7066,7 +7066,7 @@ talk_effect_fun_t::func f_teleport( const JsonObject &jo, std::string_view membe
             const std::optional<tripoint_bub_ms> spot = teleport::find_safe_floor( search_map,
                     search_map.get_bub( target_pos ), safe_floor_radius );
             if( !spot ) {
-                debugmsg( "No safe floor within %d tiles of %s", safe_floor_radius, target_pos.to_string() );
+                // Nothing walkable at all in range: leave the creature where it is.
                 return;
             }
             const tripoint_abs_ms spot_abs = search_map.get_abs( *spot );
