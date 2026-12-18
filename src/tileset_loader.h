@@ -2,7 +2,12 @@
 #ifndef CATA_SRC_TILESET_LOADER_H
 #define CATA_SRC_TILESET_LOADER_H
 
+#include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,8 +22,38 @@ class JsonObject;
 class cata_path;
 template <typename T> struct weighted_int_list;
 
+// One chunk of an atlas image, baked: the 32-bit copy the opaque bounds were scanned
+// from, and each color-filter variant the bake plan names (null when the variant
+// uses the 32-bit copy as it is, or is skipped).  What create_textures_from_tile_atlas
+// makes textures from.
+struct baked_atlas_chunk {
+    point pos;
+    std::vector<SDL_Rect> opaque_bounds;
+    SDL_Surface_Ptr scan;
+    std::array<SDL_Surface_Ptr, 6> filtered;
+};
+
+struct baked_atlas {
+    int tile_atlas_width = 0;
+    std::vector<baked_atlas_chunk> chunks;
+};
+
+// A tileset load's work done ahead without a renderer (tileset_cache::prepare()).
+struct prepared_tileset {
+    tileset_prepare_request request;
+    // parsed: tile ids, layers and atlas descriptors; no textures
+    std::shared_ptr<tileset> ts;
+    // what parsing it put in tileset_mutation_overlay_ordering (from empty)
+    std::map<std::string, int> overlay_ordering;
+    // per atlas descriptor, in order; nothing where it was not baked
+    std::vector<std::optional<baked_atlas>> baked;
+    uint64_t baked_bytes = 0;
+};
+
 class tileset_cache::loader
 {
+        // prepare() sets the parse outputs and calls the bake steps
+        friend class tileset_cache;
     public:
         // Destination vectors for the six color-filter variants. Lets the
         // texture-creation path target candidate vectors instead of the live
@@ -60,6 +95,11 @@ class tileset_cache::loader
 
         int tile_atlas_width = 0;
 
+        // Where parsing puts the tileset's overlay ordering.
+        std::map<std::string, int> *overlay_ordering_target = nullptr;
+        // If set, parsing keeps each atlas image it decodes here (one per descriptor).
+        std::vector<SDL_Surface_Ptr> *decoded_out = nullptr;
+
         // Wrap a freshly created atlas texture in a shared handle whose
         // deleter skips SDL_DestroyTexture while abandon_gate is set.
         static std::shared_ptr<SDL_Texture> make_gated_atlas_texture(
@@ -73,6 +113,23 @@ class tileset_cache::loader
         void create_textures_from_tile_atlas( const SDL_Surface_Ptr &tile_atlas, const point &offset,
                                               const tile_value_targets &targets,
                                               const atlas_replay_quarantine::gate &abandon_gate );
+        // The CPU half of create_textures_from_tile_atlas: no renderer needed.
+        baked_atlas_chunk bake_chunk( const SDL_Surface_Ptr &tile_atlas, const point &offset ) const;
+        // The texture half.
+        void upload_baked_chunk( const baked_atlas_chunk &chunk, const tile_value_targets &targets,
+                                 const atlas_replay_quarantine::gate &abandon_gate );
+        // Load an atlas image as an upload does (decoded, color-keyed).
+        static SDL_Surface_Ptr decode_atlas( const atlas_replay_descriptor &desc,
+                                             SDL_Surface_Ptr decoded = nullptr );
+        // Every chunk of @p tile_atlas, as upload_one_atlas() visits them; stops at
+        // the first interrupt @p fn returns.
+        static atlas_upload_interrupt for_each_chunk( const SDL_Surface_Ptr &tile_atlas,
+                const atlas_replay_descriptor &desc, const std::pair<int, int> &limits,
+                const std::function<atlas_upload_interrupt( const SDL_Surface_Ptr &, const point & )> &fn );
+        // Upload an atlas baked by prepare(), as upload_one_atlas() would.
+        atlas_upload_interrupt upload_baked_atlas( const atlas_replay_descriptor &desc,
+                const baked_atlas &baked, const tile_value_targets &targets, bool pump_events,
+                const atlas_replay_quarantine::gate &abandon_gate, const atlas_upload_poll &poll );
 
         void process_variations_after_loading( weighted_int_list<std::vector<int>> &v ) const;
 
@@ -130,6 +187,22 @@ class tileset_cache::loader
         // interrupt the candidate textures move into *quarantine and the reason
         // is returned without committing to ts. The generations are recorded on
         // the uploaded bundle for the cache staleness check.
+        // The parse pass of load(): tileset JSON, mod tilesets, layering; atlas
+        // descriptors recorded, no GPU work.  Returns true if it stopped after a
+        // precheck's metadata.
+        bool parse( const std::string &tileset_id, bool precheck, bool pump_events, bool terrain );
+        // Decode, split and bake one atlas without a renderer (tileset_cache::prepare()).
+        baked_atlas bake_atlas( const atlas_replay_descriptor &desc, SDL_Surface_Ptr decoded,
+                                const std::pair<int, int> &limits );
+        // The chunk size an upload splits an atlas into, from the renderer's limits.
+        static std::pair<int, int> chunk_limits( const atlas_replay_descriptor &desc,
+                int max_tex_w, int max_tex_h, bool software );
+        void set_bake_plan( const atlas_bake_plan &plan ) {
+            bake_plan = plan;
+        }
+        // Bytes the baked surfaces of an atlas of this size take under the bake plan.
+        uint64_t baked_bytes_estimate( int w, int h ) const;
+
         atlas_upload_interrupt load( const std::string &tileset_id, bool precheck,
                                      bool pump_events = false, bool terrain = false,
                                      uint64_t renderer_instance_generation = 0,
@@ -156,7 +229,8 @@ class tileset_cache::loader
                 uint64_t gpu_textures_generation,
                 bool pump_events,
                 const atlas_upload_poll &poll = {},
-                atlas_replay_quarantine *quarantine = nullptr );
+                atlas_replay_quarantine *quarantine = nullptr,
+                const std::vector<std::optional<baked_atlas>> *prebaked = nullptr );
 };
 
 #endif // CATA_SRC_TILESET_LOADER_H

@@ -41,6 +41,7 @@ namespace load_cache
 bool verification_stamp_enabled = std::getenv( "CATA_NO_VERIFY_STAMP" ) == nullptr;
 bool blueprint_cache_enabled = std::getenv( "CATA_NO_BLUEPRINT_CACHE" ) == nullptr;
 bool stamp_error_replay_enabled = std::getenv( "CATA_NO_STAMP_ERROR_REPLAY" ) == nullptr;
+bool load_error_popups_once = std::getenv( "CATA_NO_LOAD_ERRORS_ONCE" ) == nullptr;
 
 namespace
 {
@@ -507,6 +508,44 @@ void record_verification( const std::vector<std::string> &runtime_itypes,
         jsout.end_array();
         jsout.end_object();
     } );
+}
+
+bool load_error_popups_due( const std::optional<std::string> &key )
+{
+    return !load_error_popups_once || !key || !load_error_popups_shown( *key );
+}
+
+bool load_error_popups_shown( const std::string &key )
+{
+    return file_exist( key_dir( key ) / "errors_shown.json" );
+}
+
+void note_load_error_popups_shown( const std::string &key )
+{
+    write_key_file( key, "errors_shown.json", [&]( JsonOut & jsout ) {
+        jsout.start_object();
+        jsout.member( "key", key );
+        jsout.end_object();
+    } );
+}
+
+void finish_load_error_popups( debug_error_record::deferred_prompts &prompts,
+                               const std::optional<std::string> &key )
+{
+    prompts.stop();
+    if( prompts.empty() ) {
+        return;
+    }
+    if( !load_error_popups_due( key ) ) {
+        DebugLog( D_INFO, D_MAIN ) << "Load errors: " << prompts.size() <<
+                                   " pop-up(s) not shown, shown before for the same data (in this log above; CATA_NO_LOAD_ERRORS_ONCE shows them every time)";
+        prompts.drop();
+        return;
+    }
+    prompts.show();
+    if( key ) {
+        note_load_error_popups_shown( *key );
+    }
 }
 
 std::string census_key( const update_mapgen_id &id, const mapgen_arguments &args )

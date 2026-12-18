@@ -401,6 +401,20 @@ item::item( const recipe *rec, int qty, item &component )
 
 item::item( const item & ) = default;
 item::item( item && ) noexcept = default;
+
+// The defaulted copy constructor copies the members in declaration order:
+// components, then contents (the pockets' items, then the additional pockets),
+// then uid_. Each copied item draws its uid after everything inside it.
+void item::renumber_uids_as_copied()
+{
+    for( item_components::type_vector_pair &tvp : components ) {
+        for( item &it : tvp.second ) {
+            it.renumber_uids_as_copied();
+        }
+    }
+    contents.renumber_uids_as_copied();
+    uid_ = item_uid( generate_next_item_uid() );
+}
 item::~item() = default;
 item &item::operator=( const item & ) = default;
 item &item::operator=( item && ) noexcept = default;

@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "background_load.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -57,6 +58,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 
@@ -316,6 +318,24 @@ static options_manager::cOpt::COPT_VALUE_TYPE get_value_type( const std::string 
 }
 
 //add hidden external option with value
+// While a background data load runs at the main menu (background_load.h), the worker
+// can add external options and the main thread can look options up (and import world
+// defaults) at the same time; the tables are locked then.  Elements stay where they
+// are when a table grows, so a returned reference stays valid after unlocking.
+static std::mutex &options_table_mutex()
+{
+    static std::mutex m;
+    return m;
+}
+
+static std::unique_lock<std::mutex> lock_options_table()
+{
+    if( background_load::worker_alive() ) {
+        return std::unique_lock<std::mutex>( options_table_mutex() );
+    }
+    return std::unique_lock<std::mutex>();
+}
+
 void options_manager::add_external( const std::string &sNameIn, const std::string &sPageIn,
                                     const std::string &sType )
 {
@@ -352,6 +372,7 @@ void options_manager::add_external( const std::string &sNameIn, const std::strin
     }
 
     thisOpt.hide = COPT_ALWAYS_HIDE;
+    const std::unique_lock<std::mutex> lock = lock_options_table();
     options[sNameIn] = thisOpt;
 }
 
@@ -4386,33 +4407,43 @@ void options_manager::load()
 
 bool options_manager::has_option( const std::string &name ) const
 {
+    const std::unique_lock<std::mutex> lock = lock_options_table();
     return options.count( name );
 }
 
 options_manager::cOpt &options_manager::get_option( const std::string &name )
 {
-    std::unordered_map<std::string, cOpt>::iterator opt = options.find( name );
-    if( opt == options.end() ) {
-        debugmsg( "requested non-existing option %s", name );
-        static cOpt nullopt;
-        return nullopt;
-    }
-    if( !world_options.has_value() ) {
-        // Global options contains the default for new worlds, which is good enough here.
-        return opt->second;
-    }
-    std::unordered_map<std::string, cOpt>::iterator wopt = ( *world_options )->find( name );
-    if( wopt == ( *world_options )->end() ) {
-        if( opt->second.getPage() != "world_default" ) {
-            // Requested a non-world option, deliver it.
-            return opt->second;
+    cOpt *found = nullptr;
+    {
+        const std::unique_lock<std::mutex> lock = lock_options_table();
+        std::unordered_map<std::string, cOpt>::iterator opt = options.find( name );
+        if( opt == options.end() ) {
+            found = nullptr;
+        } else if( !world_options.has_value() ) {
+            // Global options contains the default for new worlds, which is good enough here.
+            found = &opt->second;
+        } else {
+            std::unordered_map<std::string, cOpt>::iterator wopt = ( *world_options )->find( name );
+            if( wopt != ( *world_options )->end() ) {
+                found = &wopt->second;
+            } else if( opt->second.getPage() != "world_default" ) {
+                // Requested a non-world option, deliver it.
+                found = &opt->second;
+            } else {
+                // May be a new option and an old world - import default from global options.
+                cOpt &new_world_option = ( **world_options )[name];
+                new_world_option = opt->second;
+                found = &new_world_option;
+            }
         }
-        // May be a new option and an old world - import default from global options.
-        cOpt &new_world_option = ( **world_options )[name];
-        new_world_option = opt->second;
-        return new_world_option;
     }
-    return wopt->second;
+    if( found != nullptr ) {
+        return *found;
+    }
+    // Outside the lock: the message may open a pop-up, which reads options.
+    debugmsg( "requested non-existing option %s", name );
+    static cOpt nullopt;
+    return nullopt;
 }
 
 options_manager::options_container options_manager::get_raw_options()

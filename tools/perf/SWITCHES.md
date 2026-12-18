@@ -287,6 +287,7 @@ their caches below.
 | `CATA_NO_ITEM_FASTPATH=1` | on | Per-turn item processing fast paths ([ITEM_PROCESSING_RESULTS.md](ITEM_PROCESSING_RESULTS.md)) | `map_items.cpp` `item_processing_fastpath::enabled`, startup; per use | now |
 | `CATA_NO_HEAT_TER_MEMO=1` | on | Heat scan reuses the last terrain's heat | `item_processing_fastpath::heat_ter_memo`, startup; per scan | now (memo lives for one scan) |
 | `CATA_NO_LAZY_WATERTIGHT=1` | on | Watertight container check only when it can matter | `item_processing_fastpath::lazy_watertight`, startup; per item | now |
+| `CATA_NO_NESTED_LOAD_FASTPATH=1` | on | Loading items moves saved contents into their pockets (no deep copy per nesting level), asks `item::length()` once in `is_compatible`, and skips the all-item-types scan of an ammo pocket's capacity when the rounds' own type settles it ([NESTED_CONTAINERS.md](NESTED_CONTAINERS.md)) | `nested_load_fastpath::enabled` (`item_pocket.cpp`), startup; per item loaded | now (same items either way) |
 | `CATA_NO_ADD_ITEMS_BATCH=1` | on | `map::add_items` in one pass | `map::add_items_batch_enabled`, startup; per call | now |
 | `CATA_RECONCILE_FULL_WALK=1` | fast | Wakeup reconcile walk visits only items with work | `map_items.cpp` `reconcile_fast_walk`, startup; per walk | now |
 | `CATA_ITEM_WEIGHT_CACHE=0` | on | `item::weight()` cached by epoch ([ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md)) | `item_pocket.cpp`, function-local static on first use; per call | **flushed**: `set_cache_enabled` bumps the weight epoch, every cached weight is stale |
@@ -360,10 +361,17 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_SAVE_NO_PARALLEL=1` | on | Map files compressed on several threads | same | now |
 | `CATA_SAVE_THREADS=N` | 0 (hardware, ≤16) | Compression threads, main included | same | now (range 0-64) |
 | `CATA_NO_BG_LOAD=1` | on | Main menu loads the last world's data in the background | `background_load.cpp` `background_load::enabled`, startup; when the main menu starts a load | **next load**. Was `const` |
+| `CATA_NO_BG_LOAD_BROWSE=1` | on | While the background load runs, the Load tab opens and browses worlds and characters without waiting; the menu waits only when a save is picked, or for new games, settings, the world tab, help and the tutorial ([STARTUP.md](STARTUP.md)) | `background_load.cpp` `browse_while_loading`, startup; per main menu action | now |
+| `CATA_NO_BG_LOAD_PROGRESS=1` | on | When the menu has to wait for the background load, the loading screen shows the worker's current step (its image and tip too). Off: a static "Please wait" pop-up | `background_load.cpp` `progress_screen`, startup; per wait | now |
+| `CATA_NO_BG_LOAD_EARLY_ERRORS=1` | on | The background load's held error messages are reported as soon as it finishes, at the main menu (same messages, same order). Off: after a save is picked | `background_load.cpp` `early_messages`, startup; main menu loop | now |
+| `CATA_NO_BG_LOAD_TILESET=1` | on | The background load also parses the tileset(s) and decodes and bakes the atlas images (up to 384 MB of baked surfaces), leaving only the texture upload on the main thread after a save is picked ([STARTUP.md](STARTUP.md)). Tiles builds only | `background_load.cpp` `prepare_tileset`, startup; when the main menu starts a load | **next load** |
+| `CATA_NO_BG_LOAD_AGAIN=1` | on | Back at the main menu from a game, the background load starts again, so a second load in the same run is as quick as the first. Off: only the first main menu of a run starts one ([STARTUP.md](STARTUP.md)) | `background_load.cpp` `again_after_game`, startup; when the main menu opens | **next load** |
+| `CATA_NO_BG_LOAD_COSMETIC_SOUNDS=1` | on | While a background load's result waits at the main menu, menu sound effects choose their variant with the cosmetic random engine. Off: the world engine, and a draw from it on the main thread discards the background load (with sound on, a cursor move at the menu made the next load a foreground one) | `background_load.cpp` `cosmetic_menu_sounds`, startup; `sdlsound.cpp` per sound (sound builds) | now |
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
 | `CATA_NO_BLUEPRINT_CACHE=1` | on | Reuse parsed mapgen blueprints | same | **next load**. Was `const` |
 | `CATA_NO_STAMP_ERROR_REPLAY=1` | on | Write the verification stamp (and blueprint census) after loads that reported errors; a load using the stamp reports verification's errors again ([STARTUP.md](STARTUP.md)). Off: the old rule, no stamp after any error, and stamps written after loads with errors are not used | `load_cache.cpp` `stamp_error_replay_enabled`, startup; when verification would run | **next load** |
 | `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1` | on | Building the achievement watchers on load or game start: event sets read in place, each event transformation computed once per call instead of once per statistic using it ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)) | `event_statistics.cpp` `achievements_load::fastpath`, startup; per `init_watchers` call and per statistic value | now: the remembered transformations live only inside one `init_watchers` call |
+| `CATA_NO_LOAD_ERRORS_ONCE=1` | on | Pop-ups for game data errors (loading and verification, foreground or background load) show only on the first load with a given load cache key (mods, data files, binary, options); later loads log them to debug.log only. Errors during play always pop up. Tests are unaffected (test mode shows no pop-ups; capture and `debug_has_error_been_observed()` as before) ([STARTUP.md](STARTUP.md)) | `load_cache.cpp` `load_error_popups_once`, startup; at the end of each data load; marker `errors_shown.json` in the key directory | **next load** |
 
 ### Profiling and tooling
 
@@ -383,10 +391,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 87 entries in a console build (94 with TILES): 75 change in a
-running game (69 "now" + 6 "cache flushed"; 79 with TILES), 3 apply at the next
+**Totals:** 95 entries in a console build (102 with TILES): 80 change in a
+running game (74 "now" + 6 "cache flushed"; 84 with TILES), 6 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 74 are checked by the mid-run flip test
+changeable ones are code-only knobs. 79 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered

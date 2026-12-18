@@ -179,16 +179,22 @@ first, or anything else that could change the data, and it loads as before.
 What the player sees and the random numbers are the same as loading in order:
 
 * The worker runs exactly the code `game::setup()` runs, from the same random state.
-  The menu draws no random numbers; if anything on the main thread draws one while
-  the result is pending, the result is thrown away. The worker still makes the
-  loading screen's random choices (title art, tip, image), and the next loading
+  The menu draws no random numbers from the world engine (its sound effects use
+  the cosmetic one while a result is pending); if anything on the main thread draws
+  one while the result is pending, the result is thrown away. The worker still makes
+  the loading screen's random choices (title art, tip, image), and the next loading
   screen reuses them, as the foreground load's screen would still be open.
-* The menu waits for the worker before acting on anything but cursor movement
-  (Enter, hotkeys, Escape, ...), showing "Please wait while the world data loads".
+* The menu waits for the worker only before something that needs the game data or
+  changes what the load depends on: picking a save, a new game, settings, the world
+  tab, help, the tutorial. Browsing the Load tab's worlds and characters doesn't
+  wait. While it waits it shows the loading screen with the worker's current step.
+  (See "Load cadence" below.)
 * Nothing UI-related runs on the worker. Loading screens and input pumping are
   skipped; any other UI (a popup or redraw) marks the result unusable. Error
-  messages and log lines are held and shown or written when the result is used.
-  The tileset (tiles builds) is loaded on the main thread then.
+  messages and log lines are held and shown or written as soon as the worker
+  finishes (at the menu), or when the result is used. The worker parses the tileset
+  and bakes its images (tiles builds); only the textures are created on the main
+  thread when the result is used.
 * Not used for `--record`/`--replay` (the recording seeds the RNG just before
   the load) or with `--world` (no menu).
 
@@ -242,6 +248,131 @@ terrain and furniture, the random engines after the data and after the save, the
 avatar, and the full sequence of random draws. Identical with the load cache
 (496 draws) and without it (verification on the worker, 2,073,910 draws).
 
+## Load cadence at the main menu
+
+With 15 mods the background load takes about 9 s (mod JSON ~2 s, finalizing ~4 s,
+verification ~3 s on the first start, skipped later). Before these changes the menu
+blocked on it as soon as the player did anything but move the cursor, with a still
+"Please wait" pop-up; the held mod errors popped up only after a save was picked,
+followed by a tileset load on the main thread (~0.6 s) and the save (~0.5-0.9 s).
+
+What changed (each with a switch, default on, in the perf switches menu):
+
+| | change | switch |
+|---|---|---|
+| A | The Load tab opens and lists worlds and characters at once; the menu waits only when a save is picked, or for a new game, settings, the world tab, help or the tutorial. The options table and the string_id intern table are locked while the worker runs (both threads touch them). | `CATA_NO_BG_LOAD_BROWSE` |
+| B | When the menu has to wait, it shows the normal loading screen with the worker's current step (pack names, finalizing phases), image and tip, and keeps pumping window events. | `CATA_NO_BG_LOAD_PROGRESS` |
+| C | The worker's held error messages pop up as soon as it finishes, while the player is still at the menu: same messages, same order, nothing suppressed. | `CATA_NO_BG_LOAD_EARLY_ERRORS` |
+| D | Tiles: the worker also parses the tileset(s) and decodes and bakes the atlas images (up to 384 MB of surfaces); only creating the textures is left for the main thread. | `CATA_NO_BG_LOAD_TILESET` |
+| E | Back at the menu from a game the background load starts again, and the menu's sound effects use the cosmetic random engine while a result waits. | `CATA_NO_BG_LOAD_AGAIN`, `CATA_NO_BG_LOAD_COSMETIC_SOUNDS` |
+| F | Load error pop-ups only on the first load after the load inputs change (below). | `CATA_NO_LOAD_ERRORS_ONCE` |
+
+**F, load error pop-ups once.** The pop-ups for errors in the game data (loading and
+verification, foreground or background load, including the errors the verification
+stamp reports again) show only on the first load with a given load cache key: mods,
+data files, the game binary, options. The load cache key directory then holds
+`errors_shown.json`; later loads with the same key write the errors to debug.log as
+always, plus "Load errors: N pop-up(s) not shown, shown before for the same data".
+Errors during play always pop up. While a load runs its pop-ups are collected
+(`debug_error_record::deferred_prompts`) and shown when it ends, so in a foreground
+load they now come after the loading screen instead of interrupting it; same
+messages, same order. Tests are unaffected: test mode never shows pop-ups, and
+capture and `debug_has_error_been_observed()` are unchanged. Switch:
+`CATA_NO_LOAD_ERRORS_ONCE` (off: the pop-ups on every load, shown as before).
+Checked in the curses game with a fixture mod with two data errors: first load 2
+pop-ups, second load none (and the log line), for the foreground and the background
+load.
+
+**Why the second load was a foreground load (E).** The menu already restarted the
+background load after a game: `main_menu::init_strings()` reloads the core data
+whenever the menu opens, so the old `is_data_finalized()` check never stopped it
+(curses runs show "Background data load used" for the second load before and after).
+What most likely threw it away in a sound build (the macOS tiles build) is the menu's
+own sound effects: each cursor or
+tab move plays `menu_move`, whose variant was picked with the *world* random engine,
+and any world draw on the main thread while a result waits discards it ("Background
+data load not used: random numbers were drawn on the main thread meanwhile" in
+debug.log; that line confirms it on the player's machine). The variant of a menu
+sound is cosmetic, so while a result waits it now
+comes from the cosmetic engine. (Not reproducible here: the container builds without
+an audio device. The rule is tested: `ui_draws_cosmetic()` is on exactly while a
+result waits.) `CATA_NO_BG_LOAD_AGAIN` now says what it means: off, only the first
+menu of a run starts a background load.
+
+**Exactness.** Same code, same random state, as before. `tools/perf/bg-load-cadence.sh`
+writes `CATA_LOAD_DIGEST` (item types, recipes, requirements, monsters, terrain,
+furniture, both random engines, the avatar) after the data and after the save, for a
+first and a second load in one run: old and new runs give identical digests (one
+exception below, explained). In the test suite,
+`background_load_matches_foreground` loads in a child process in the foreground and
+twice on a worker from the same random state, with a fixture mod with load errors:
+same digest, same messages in the same order (all when the worker finishes, or all
+when the result is used with C off), and the waiting thread saw the worker's steps.
+`tileset_prepared_ahead_matches_upload` (tiles builds) checks the tileset work done
+ahead against the upload's, pixel for pixel, whole and split into chunks.
+
+### Measured
+
+Curses build, this container (4 cores), a 15-mod world (DDA, no_npc_food,
+Magiclysm, MoM, Xedra Evolved, DinoMod, MMA, megafauna, my_sweet_cataclysm,
+Tamable_Wildlife, desertpack, bionic professions, railroads, extra_mut_scens,
+generic_guns), warm load cache, small save. `tools/perf/bg-load-cadence.sh
+./cataclysm <userdir> 3`: interleaved old/new runs, each a first and a second load
+in one run (save and quit in between); medians of 3 with [min-max]. *Old* is all the
+new switches off; times are from the key press to the screen change (tmux polling,
+50 ms).
+
+Enter on the Load tab 1 s after the menu appears (the worker has ~7 s to go):
+
+| | old | new |
+|---|---|---|
+| Enter on the Load tab → character list | 7002 ms [6950-7061] | 8 ms [8-9] |
+| Enter on the save → first game frame | 575 ms [551-619] | 7478 ms [7441-7544] |
+| second load: Enter → character list | 8 ms [8-10] | 8 ms [8-9] |
+| second load: Enter on the save → first frame | 7902 ms [7876-8309] | 7308 ms [7064-7334] |
+
+After 12 s on the menu (the worker done):
+
+| | old | new |
+|---|---|---|
+| Enter on the Load tab → character list | 8 ms [8-4034] | 8 ms [8-9] |
+| Enter on the save → first game frame | 547 ms [539-550] | 543 ms [540-558] |
+| second load: Enter → character list | 9 ms | 9 ms |
+| second load: Enter on the save → first frame | 8102 ms [8076-10274] | 547 ms [542-556] |
+
+* A, B: if the player is quicker than the worker, the wait doesn't go away, it moves
+  to after the save is picked, and shows the steps; the menu and the character list
+  respond at once meanwhile (Enter to game 7.6 s old, 7.5 s new at 1 s).
+* E: back from a game, the second load is a foreground one with the old switches
+  (8.1 s) and 0.55 s with the background load restarted. (In the curses build with
+  `CATA_NO_BG_LOAD_AGAIN` off as "old": see above for what made it a foreground load
+  in the sound build.)
+* Digests: identical across the runs of each set, old and new, first and second
+  load; the one exception (old1 of the 12 s set, the first start after the rebuild)
+  differs only in the random engines, because it verified the data (no stamp yet).
+  The script now warms up first.
+* An earlier set before the explicit E switch (both variants restarting after a
+  game, 12 runs) also gave identical digests throughout.
+
+**D, tileset (tiles build).** Not measurable end to end here (no GPU, no input for
+the tiles build), so the main-thread work is timed piece by piece:
+`tests/cata_test "[tileset_prefetch_bench]"` with `CATA_TILESET_BENCH_DIR` set to a
+tileset and `SDL_VIDEO_DRIVER=offscreen` (texture creation on SDL's software
+renderer, from the surfaces a 16384 px hardware renderer gets). Synthetic tilesets
+from `tools/perf/synth-tileset.py` (32 px sprites, 512 px wide atlases); medians of 3:
+
+| tileset | main thread before | after | worker (prepare) |
+|---|---|---|---|
+| 4 atlases, 8.4 Mpx (all fit the budget, 192 MB) | 883 ms (parse 167, decode and bake 661, textures 55) | 53 ms | 662 ms |
+| 12 atlases, 25 Mpx, about UltiCa's size (8 of 12 within 384 MB) | 2677 ms (parse 535, decode and bake 1984, textures 158) | 829 ms | 1534 ms |
+
+Before, parsing decoded every atlas once to size it and the upload decoded it again;
+the worker keeps the first decode. Atlases over the budget are decoded and baked on
+the main thread as before. On the player's machine `debug.log` has a line per load:
+"Deferred tileset load: N ms (worker prepared: T tilesets, A of B atlases baked, M
+MB)" and the "atlas upload: ... prebaked=A/B ms=N" line.
+
+
 ## `--noverify`: what it skips, and is it safe?
 
 `--noverify` (or Options → Debug → *Skip verification step during loading*)
@@ -285,6 +416,25 @@ launcher script, or set the debug option above, which persists).
     --user-dir=/tmp/ud/ "months_and_days_over_time" 2>&1 | \
     grep -E "pack load time|Load phase|^    [0-9]+ ms"
 ```
+
+Load cadence at the main menu (curses build, a user dir with one world and a saved
+character; `MENU_DELAY` is the time on the menu before Enter, default 1 s):
+
+```bash
+MENU_DELAY=1 tools/perf/bg-load-cadence.sh ./cataclysm <userdir> 3
+MENU_DELAY=12 tools/perf/bg-load-cadence.sh ./cataclysm <userdir> 3
+```
+
+Tileset work before and after the worker prepares it (tiles build):
+
+```bash
+tools/perf/synth-tileset.py /tmp/synth 12 2048
+SDL_VIDEO_DRIVER=offscreen CATA_TILESET_BENCH_DIR=/tmp/synth \
+    ./tests/cata_test "[tileset_prefetch_bench]"
+```
+
+The background load's tests are tagged `[background_load]` (and
+`tileset_prepared_ahead_matches_upload` in tiles builds).
 
 The equivalence tests for these changes are tagged `[load_equivalence]`:
 
