@@ -25,6 +25,8 @@
 #include "field.h"
 #include "game.h"
 #include "item.h"
+#include "line.h"
+#include "memory_fast.h"
 #include "item_location.h"
 #include "map.h"
 #include "mapdata.h"
@@ -135,6 +137,23 @@ TEST_CASE( "real_save_probe", "[.][real_save_probe]" )
                                           ot_match_type::type, true );
             REQUIRE( !dest.is_invalid() );
             g->place_player_overmap( dest );
+            printf( "probe: moved to %s\n", dest.to_string().c_str() );
+        }
+        // where the world's NPCs are, nearest first (diagnostics for a bubble
+        // with fewer NPCs than expected)
+        {
+            std::vector<shared_ptr_fast<npc>> all = overmap_buffer.get_overmap_npcs();
+            const tripoint_abs_omt here_omt = u.pos_abs_omt();
+            std::sort( all.begin(), all.end(), [&here_omt]( const shared_ptr_fast<npc> &a,
+            const shared_ptr_fast<npc> &b ) {
+                return rl_dist( a->pos_abs_omt(), here_omt ) < rl_dist( b->pos_abs_omt(), here_omt );
+            } );
+            printf( "probe: %zu overmap NPCs; avatar at omt %s\n", all.size(), here_omt.to_string().c_str() );
+            for( size_t i = 0; i < std::min<size_t>( all.size(), 6 ); ++i ) {
+                printf( "probe:   %s at omt %s (%d away)%s%s\n", all[i]->get_name().c_str(),
+                        all[i]->pos_abs_omt().to_string().c_str(), rl_dist( all[i]->pos_abs_omt(), here_omt ),
+                        all[i]->is_active() ? " active" : "", all[i]->has_companion_mission() ? " on mission" : "" );
+            }
         }
         int npcs_in_bubble = 0;
         for( const npc &guy : g->all_npcs() ) {
