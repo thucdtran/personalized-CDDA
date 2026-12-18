@@ -114,7 +114,19 @@ Earlier iterations, kept for the record: a first fix judged "sealed" only
 inside the current reality bubble and let one 904-tile sealed room through;
 it now judges on a map centred on the landing spot.
 
-EQUIV_PLACEHOLDER
+## Equivalence tag set
+
+`[eoc_fastpath],[perf_equivalence],[flat_fields],[determinism],[load_equivalence],[scent],[npc_craft_cache],[lookup],[fire],[names],[zones],[light],[vision],[weight],[perf_switches],[nutrient_memo],[load_cache],[stats],[cache_verify],[random_actions]`,
+run alone on an idle machine:
+
+| Build | Test cases | Assertions | Errors logged |
+| --- | --- | --- | --- |
+| `8b425d19` (before) | 298 passed | 496134 passed | 3 cache_verify mismatches (EOC near-OMT memo, item weight modifier, transparency rebuild), "evac_center placed more than once", 1 basecamp duplicate |
+| this branch (after) | 298 passed | 496153 passed | the same 3 cache_verify mismatches and the evac_center one |
+
+Both runs exit 1 only because of those logged errors, which predate this
+change and appear in both. The assertion counts differ slightly because the
+run's default random seed differs between invocations.
 
 ## Rerunning on the Mac
 
