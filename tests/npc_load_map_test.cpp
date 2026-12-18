@@ -64,6 +64,6 @@ TEST_CASE( "npc_load_does_not_look_at_an_unloaded_map", "[npc][save]" )
     const std::string reading = capture_debugmsg_during( [&]() {
         loaded.deserialize( json_loader::from_string( os.str() ).get_object() );
     } );
-    CHECK( reading.empty() );
+    CHECK( reading == std::string() );
     CHECK_FALSE( Character::reading_npc_from_save );
 }
