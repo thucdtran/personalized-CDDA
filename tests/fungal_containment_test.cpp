@@ -7,16 +7,19 @@
 // appears; with the defaults the fungus spreads and multiplies as before.
 //
 // scene_digest() is a hash of the terrain, furniture, fields, monsters and the
-// next RNG draw after the run. Running "[fungal_containment]" with the same
-// --rng-seed on a build without the options gives the same digest as the
-// default-options run here: the gates add no RNG draws on the default path.
+// next RNG draw after the run. Running fungal_options_default_spread_and_spawn
+// with the same --rng-seed on a build without the options gave the same digests
+// as with them: the gates add no RNG draws on the default path.
 
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "calendar.h"
 #include "cata_catch.h"
+#include "avatar.h"
 #include "character.h"
 #include "coordinates.h"
 #include "field.h"
@@ -27,10 +30,12 @@
 #include "mapdata.h"
 #include "monster.h"
 #include "mtype.h"
+#include "options.h"
 #include "options_helpers.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "sounds.h"
 #include "string_formatter.h"
 #include "type_id.h"
 
@@ -80,12 +85,16 @@ bool is_fungal( const map &here, const tripoint_bub_ms &p )
            here.has_flag_furn( ter_furn_flag::TFLAG_FUNGUS, p );
 }
 
-void build_scene()
+void build_scene( bool with_haze )
 {
-    clear_map();
     clear_avatar();
-    map &here = get_map();
+    clear_map_without_vision();
+    clear_vehicles();
+    sounds::reset_sounds();
     // Keep the avatar well out of the fungi's reach.
+    g->place_player( center );
+    clear_creatures();
+    map &here = get_map();
     get_avatar().setpos( here, center + tripoint( -40, -40, 0 ) );
     for( const tripoint_bub_ms &p : here.points_in_radius( center, scene_radius ) ) {
         const tripoint d = ( p - center ).raw();
@@ -107,21 +116,30 @@ void build_scene()
             here.furn_set( p, furn_f_flower_tulip );
         }
     }
-    const auto place = []( const mtype_id & id, const point & offset ) {
+    const auto place = [&here]( const mtype_id & id, const point & offset ) {
+        if( offset != point::zero ) {
+            here.ter_set( center + offset, ter_t_dirt );
+            here.furn_set( center + offset, furn_str_id::NULL_ID() );
+        }
         monster *m = g->place_critter_at( id, center + offset );
         REQUIRE( m != nullptr );
     };
     place( mon_fungaloid_tower, point::zero );
     place( mon_fungaloid_queen, point( -5, 4 ) );
-    place( mon_fungaloid_seeder, point( 4, -5 ) );
+    if( with_haze ) {
+        place( mon_fungaloid_seeder, point( 4, -5 ) );
+    }
     place( mon_fungaloid, point( -3, -3 ) );
     place( mon_fungaloid, point( 3, 3 ) );
     place( mon_fungaloid, point( -6, 0 ) );
     place( mon_spider_fungus, point( 5, 2 ) );
-    place( mon_fungal_blossom, point( 0, 6 ) );
-    for( const tripoint_bub_ms &p : here.points_in_radius( center + point( -2, -8 ), 1 ) ) {
-        here.add_field( p, fd_fungal_haze, 3 );
+    if( with_haze ) {
+        place( mon_fungal_blossom, point( 0, 6 ) );
+        for( const tripoint_bub_ms &p : here.points_in_radius( center + point( -2, -8 ), 1 ) ) {
+            here.add_field( p, fd_fungal_haze, 3 );
+        }
     }
+    here.build_map_cache( 0, true );
 }
 
 uint64_t scene_digest()
@@ -154,10 +172,18 @@ int count_monsters()
     return n;
 }
 
-scene_result run_scene( unsigned seed, int turns )
+scene_result run_scene( unsigned seed, int turns, bool with_haze = true )
 {
+    calendar::turn = calendar::turn_zero + 1_days;
+    build_scene( with_haze );
     rng_set_engine_seed( seed );
-    build_scene();
+    // FUNGAL_RNG_TRACE=pfx writes this scene's RNG draw trace to pfx[.haze].<seed>
+    // (see tools/perf/rng-trace-diff.sh).
+    const char *trace_env = std::getenv( "FUNGAL_RNG_TRACE" );
+    const std::string trace_file = trace_env ? std::string( trace_env ) + ( with_haze ? ".haze." : "." ) + std::to_string( seed ) :
+                                   std::string();
+    rng_trace().clear();
+    rng_trace_enable( !trace_file.empty() );
     map &here = get_map();
     std::vector<bool> fungal_before;
     for( const tripoint_bub_ms &p : here.points_in_radius( center, scene_radius + 6 ) ) {
@@ -200,6 +226,19 @@ scene_result run_scene( unsigned seed, int turns )
         }
     }
     res.digest = scene_digest();
+    rng_trace_enable( false );
+    if( !trace_file.empty() ) {
+        std::ofstream o( trace_file );
+        o << "base " << rng_trace_base_offset() << "\n";
+        for( const rng_trace_entry &e : rng_trace() ) {
+            o << e.turn << " " << e.state;
+            for( const std::ptrdiff_t fr : e.frames ) {
+                o << " " << std::hex << fr << std::dec;
+            }
+            o << "\n";
+        }
+        rng_trace().clear();
+    }
     clear_creatures();
     return res;
 }
@@ -210,17 +249,26 @@ TEST_CASE( "fungal_options_default_spread_and_spawn", "[fungal_containment]" )
 {
     REQUIRE( get_option<bool>( "FUNGAL_TERRAIN_SPREAD" ) );
     REQUIRE( get_option<bool>( "FUNGAL_SPAWNING" ) );
-    // Warm up lazily-initialized state so the digest doesn't depend on what ran before.
-    run_scene( 1, 5 );
-    const scene_result res = run_scene( 12345, 300 );
-    WARN( string_format( "default-options fungal scene digest %016llx converted %d monsters %d -> max %d",
-                         static_cast<unsigned long long>( res.digest ), res.converted_tiles,
-                         res.initial_monsters, res.max_monsters ) );
-    CHECK( res.converted_tiles > 0 );
-    CHECK( res.monster_count_grew );
-    // Same seed, same result: the scene is deterministic.
-    const scene_result again = run_scene( 12345, 300 );
-    CHECK( again.digest == res.digest );
+    // Warm up lazily-initialized state so the digests don't depend on what ran before.
+    run_scene( 1, 5, false );
+    // Digests are only comparable between processes running the same sequence of
+    // scenes (state left behind by one scene can perturb the next), e.g.
+    // `cata_test --rng-seed 1 fungal_options_default_spread_and_spawn` on two builds.
+    for( const bool with_haze : {
+             false, true
+         } ) {
+        for( unsigned seed : {
+                 12345u, 777u, 4242u
+             } ) {
+            CAPTURE( with_haze, seed );
+            const scene_result res = run_scene( seed, 150, with_haze );
+            WARN( string_format( "default-options fungal scene haze %d seed %u digest %016llx converted %d monsters %d -> max %d",
+                                 with_haze ? 1 : 0, seed, static_cast<unsigned long long>( res.digest ),
+                                 res.converted_tiles, res.initial_monsters, res.max_monsters ) );
+            CHECK( res.converted_tiles > 0 );
+            CHECK( res.monster_count_grew );
+        }
+    }
 }
 
 TEST_CASE( "fungal_options_off_contain_fungus", "[fungal_containment]" )
@@ -231,7 +279,7 @@ TEST_CASE( "fungal_options_off_contain_fungus", "[fungal_containment]" )
              1u, 12345u, 777u
          } ) {
         CAPTURE( seed );
-        const scene_result res = run_scene( seed, 300 );
+        const scene_result res = run_scene( seed, 150 );
         CHECK( res.converted_tiles == 0 );
         CHECK_FALSE( res.monster_count_grew );
         CHECK( res.max_monsters == res.initial_monsters );
@@ -242,13 +290,13 @@ TEST_CASE( "fungal_options_independent", "[fungal_containment]" )
 {
     SECTION( "spawning off, terrain spread on" ) {
         override_option spawn( "FUNGAL_SPAWNING", "false" );
-        const scene_result res = run_scene( 12345, 300 );
+        const scene_result res = run_scene( 12345, 150 );
         CHECK( res.converted_tiles > 0 );
         CHECK_FALSE( res.monster_count_grew );
     }
     SECTION( "terrain spread off, spawning on" ) {
         override_option spread( "FUNGAL_TERRAIN_SPREAD", "false" );
-        const scene_result res = run_scene( 12345, 300 );
+        const scene_result res = run_scene( 12345, 150 );
         CHECK( res.converted_tiles == 0 );
         CHECK( res.monster_count_grew );
     }

@@ -21,6 +21,7 @@
 #include "mapdata.h"
 #include "messages.h"
 #include "monster.h"
+#include "options.h"
 #include "mtype.h"
 #include "point.h"
 #include "rng.h"
@@ -57,6 +58,16 @@ static const ter_str_id ter_t_tree_fungal_young( "t_tree_fungal_young" );
 
 static const trait_id trait_TAIL_CATTLE( "TAIL_CATTLE" );
 static const trait_id trait_THRESH_MYCUS( "THRESH_MYCUS" );
+
+bool fungal_effects::terrain_spread_enabled()
+{
+    return get_option<bool>( "FUNGAL_TERRAIN_SPREAD" );
+}
+
+bool fungal_effects::spawning_enabled()
+{
+    return get_option<bool>( "FUNGAL_SPAWNING" );
+}
 
 void fungal_effects::fungalize( const tripoint_bub_ms &p, Creature *origin, double spore_chance )
 {
@@ -104,7 +115,9 @@ void fungal_effects::fungalize( const tripoint_bub_ms &p, Creature *origin, doub
             add_msg( m_warning, _( "You're covered in tiny spores!" ) );
         }
     } else if( g->num_creatures() < 250 && x_in_y( spore_chance, 1.0 ) ) { // Spawn a spore
-        if( monster *const spore = g->place_critter_at( mon_spore, p ) ) {
+        if( !spawning_enabled() ) {
+            // The spore roll still happens (same RNG draws), it just spawns nothing.
+        } else if( monster *const spore = g->place_critter_at( mon_spore, p ) ) {
             monster *origin_mon = dynamic_cast<monster *>( origin );
             if( origin_mon != nullptr ) {
                 spore->make_ally( *origin_mon );
@@ -113,7 +126,7 @@ void fungal_effects::fungalize( const tripoint_bub_ms &p, Creature *origin, doub
                 spore->friendly = 1000;
             }
         }
-    } else {
+    } else if( terrain_spread_enabled() ) {
         spread_fungus( p );
     }
 }
@@ -189,7 +202,7 @@ void fungal_effects::spread_fungus_one_tile( const tripoint_bub_ms &p, const int
             if( here.get_field_intensity( p, fd_fungal_haze ) != 0 ) {
                 if( x_in_y( growth * 10, 800 ) ) { // young trees are vulnerable
                     here.ter_set( p, ter_t_fungus );
-                    if( g->place_critter_at( mon_fungal_blossom, p ) ) {
+                    if( spawning_enabled() && g->place_critter_at( mon_fungal_blossom, p ) ) {
                         add_msg_if_player_sees( p, m_warning, _( "The young tree blooms forth into a fungal blossom!" ) );
                     }
                 } else if( x_in_y( growth * 10, 400 ) ) {
@@ -205,7 +218,7 @@ void fungal_effects::spread_fungus_one_tile( const tripoint_bub_ms &p, const int
             if( here.get_field_intensity( p, fd_fungal_haze ) != 0 ) {
                 if( x_in_y( growth * 10, 100 ) ) {
                     here.ter_set( p, ter_t_fungus );
-                    if( g->place_critter_at( mon_fungal_blossom, p ) ) {
+                    if( spawning_enabled() && g->place_critter_at( mon_fungal_blossom, p ) ) {
                         add_msg_if_player_sees( p, m_warning, _( "The tree blooms forth into a fungal blossom!" ) );
                     }
                 } else if( x_in_y( growth * 10, 600 ) ) {
