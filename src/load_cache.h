@@ -66,6 +66,24 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
 void record_verification( const std::vector<std::string> &runtime_itypes,
                           const debug_error_record::recorder &errors );
 
+/**
+ * Load error pop-ups once (CATA_NO_LOAD_ERRORS_ONCE: every time).  The debugmsg
+ * pop-ups of a data load (its errors and the errors replayed with the verification
+ * stamp) are collected while it runs (debug_error_record::deferred_prompts, only while
+ * the switch is on) and shown when it ends only if they were not shown before for the
+ * same key; the key directory then records that they were (errors_shown.json).  The
+ * errors are logged every time; errors during play are not affected.
+ */
+extern bool load_error_popups_once;
+bool load_error_popups_shown( const std::string &key );
+/** Record that the load error pop-ups were shown for @p key. */
+void note_load_error_popups_shown( const std::string &key );
+/** Whether a load with @p key shows its error pop-ups (switch off, no key, or first). */
+bool load_error_popups_due( const std::optional<std::string> &key );
+/** At the end of a load: show @p prompts, or drop them if shown before for @p key. */
+void finish_load_error_popups( debug_error_record::deferred_prompts &prompts,
+                               const std::optional<std::string> &key );
+
 std::optional<ter_furn_census> find_census( const update_mapgen_id &id,
         const mapgen_arguments &args );
 void store_census( const update_mapgen_id &id, const mapgen_arguments &args,

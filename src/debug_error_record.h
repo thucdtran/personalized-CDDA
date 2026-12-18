@@ -44,6 +44,41 @@ class recorder
         bool unreplayable = false;
 };
 
+/**
+ * While alive on the thread that created it, the debugmsg pop-ups that thread would
+ * show are collected instead (everything else about a debugmsg is unchanged: it is
+ * logged, recorded, counted, captured in tests).  show() shows them, in order, as
+ * they would have been; drop() forgets them.  Whatever is left is shown when it goes
+ * out of scope.  An inner one while another is alive collects nothing.
+ */
+class deferred_prompts
+{
+    public:
+        deferred_prompts();
+        ~deferred_prompts();
+        deferred_prompts( const deferred_prompts & ) = delete;
+        deferred_prompts &operator=( const deferred_prompts & ) = delete;
+
+        /** Stop collecting (later pop-ups show at once). */
+        void stop();
+        bool empty() const {
+            return prompts.empty();
+        }
+        size_t size() const {
+            return prompts.size();
+        }
+        void show();
+        void drop();
+
+        struct prompt {
+            debugmsg_entry msg;
+            bool forced = false;
+        };
+        std::vector<prompt> prompts;
+    private:
+        bool active = false;
+};
+
 /** Report @p entries again, in order, exactly as realDebugmsg() did the first time. */
 void replay( const std::vector<debugmsg_entry> &entries );
 

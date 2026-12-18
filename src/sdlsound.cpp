@@ -31,6 +31,7 @@
 #include "options.h"
 #include "path_info.h"
 #include "rng.h"
+#include "background_load.h"
 #include "sdl_wrappers.h"
 #include "sound_backend.h"
 #include "sounds.h"
@@ -645,6 +646,11 @@ static const sound_effect *find_random_effect( const std::string &id, const std:
                                             is_night );
     if( !iter ) {
         return nullptr;
+    }
+    if( !iter->empty() && background_load::ui_draws_cosmetic() ) {
+        // At the main menu while a background data load's result is pending: a draw
+        // from the world engine would discard it.  Which variant plays is cosmetic.
+        return &( *iter )[rng_cosmetic( 0, static_cast<int>( iter->size() ) - 1 )];
     }
 
     return &random_entry_ref( *iter );

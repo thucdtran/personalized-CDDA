@@ -1,6 +1,7 @@
 #include "background_load.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include "cached_options.h"
 #include "calendar.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "game.h"
 #include "init.h"
 #include "input_recorder.h"
@@ -43,6 +45,13 @@ namespace background_load
 {
 // read when the main menu starts a background load (perf_switches.cpp)
 bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
+bool browse_while_loading = std::getenv( "CATA_NO_BG_LOAD_BROWSE" ) == nullptr;
+bool progress_screen = std::getenv( "CATA_NO_BG_LOAD_PROGRESS" ) == nullptr;
+bool early_messages = std::getenv( "CATA_NO_BG_LOAD_EARLY_ERRORS" ) == nullptr;
+bool prepare_tileset = std::getenv( "CATA_NO_BG_LOAD_TILESET" ) == nullptr;
+bool again_after_game = std::getenv( "CATA_NO_BG_LOAD_AGAIN" ) == nullptr;
+bool cosmetic_menu_sounds = std::getenv( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS" ) == nullptr;
+std::atomic<bool> worker_alive_flag{ false };
 
 namespace
 {
@@ -56,12 +65,17 @@ struct held_message {
     std::string text;
 };
 
+// While set (on the worker), held debugmsgs go here instead.
+thread_local std::vector<held_message> *tl_divert = nullptr;
+
 struct state_t {
     std::thread worker;
     // Set when a worker was started, cleared when its result is taken or dropped.
     std::atomic<bool> pending{ false };
     std::atomic<bool> unusable{ false };
     std::atomic<bool> main_rng_drawn{ false };
+    // Set by the worker as its last action.
+    std::atomic<bool> worker_done{ false };
     const WORLD *world = nullptr;
     // Written by the worker, read after join.
     bool loaded = false;
@@ -69,6 +83,14 @@ struct state_t {
     std::string unusable_reason;
     std::optional<std::string> key;
     bool tileset_deferred = false;
+#if defined(TILES)
+    // The tileset loads prepared on the worker (sdltiles.h): planned on the main
+    // thread at start, run by the worker at the Tileset phase.
+    std::shared_ptr<tileset_prefetch> tileset_work;
+    bool tileset_prepared = false;
+#endif
+    // The held messages and log were reported when the worker finished.
+    bool reported = false;
     std::mutex held_mutex;
     std::vector<held_message> held_messages;
     std::ostringstream held_log_stream;
@@ -98,6 +120,7 @@ void run_worker()
         s.failure = "unknown exception";
     }
     tl_on_worker = false;
+    s.worker_done = true;
 }
 
 void join()
@@ -106,6 +129,7 @@ void join()
     if( s.worker.joinable() ) {
         s.worker.join();
     }
+    worker_alive_flag = false;
 }
 
 void drop_held()
@@ -123,23 +147,12 @@ bool on_worker()
     return tl_on_worker;
 }
 
-void start_for_last_world()
+namespace
+{
+
+void start( WORLD *world )
 {
     state_t &s = state();
-    if( !enabled || test_mode || input_recorder::enabled() || s.pending ||
-        DynamicDataLoader::get_instance().is_data_finalized() ) {
-        return;
-    }
-    WORLD *world = world_generator->get_world( world_generator->last_world_name );
-    if( world == nullptr || world->world_saves.empty() ) {
-        return;
-    }
-    for( const mod_id &m : world->active_mod_order ) {
-        if( !m.is_valid() ) {
-            // Loading would ask the player what to do about the missing mod.
-            return;
-        }
-    }
     s.world = world;
     s.loaded = false;
     s.failure.clear();
@@ -148,11 +161,84 @@ void start_for_last_world()
     s.tileset_deferred = false;
     s.unusable = false;
     s.main_rng_drawn = false;
+    s.worker_done = false;
+    s.reported = false;
     drop_held();
+#if defined(TILES)
+    s.tileset_prepared = false;
+    s.tileset_work = prepare_tileset ? tileset_prefetch_plan() : nullptr;
+#endif
+    loading_ui::background_load_started();
     // game::setup() runs with the world active; so does the worker.
     world_generator->set_active_world( world );
     s.pending = true;
+    worker_alive_flag = true;
     s.worker = std::thread( run_worker );
+}
+
+} // namespace
+
+namespace
+{
+// game::setup() ran in this run: the main menu is opening back from a game.
+bool game_set_up = false;
+} // namespace
+
+void note_game_setup()
+{
+    game_set_up = true;
+}
+
+std::string start_refusal( const WORLD *world, const bool after_game )
+{
+    if( !enabled ) {
+        return "switched off";
+    }
+    if( input_recorder::enabled() ) {
+        return "recording or replaying input";
+    }
+    if( state().pending ) {
+        return "a result is pending";
+    }
+    if( after_game && !again_after_game ) {
+        return "back from a game (CATA_NO_BG_LOAD_AGAIN)";
+    }
+    if( world == nullptr || world->world_saves.empty() ) {
+        return "no world with saves";
+    }
+    for( const mod_id &m : world->active_mod_order ) {
+        if( !m.is_valid() ) {
+            // Loading would ask the player what to do about the missing mod.
+            return "a mod is missing";
+        }
+    }
+    return std::string();
+}
+
+void start_for_last_world()
+{
+    if( test_mode ) {
+        return;
+    }
+    // No last-played world (a first start with worlds copied in, or it was deleted):
+    // get_world() would report an error.
+    const std::string &last = world_generator->last_world_name;
+    WORLD *world = world_generator->has_world( last ) ? world_generator->get_world( last ) : nullptr;
+    const std::string refusal = start_refusal( world, game_set_up );
+    if( !refusal.empty() ) {
+        DebugLog( D_INFO, D_MAIN ) << "Background data load not started: " << refusal;
+        return;
+    }
+    start( world );
+}
+
+bool start_for_testing( WORLD *world )
+{
+    if( state().pending || world == nullptr ) {
+        return false;
+    }
+    start( world );
+    return true;
 }
 
 void wait()
@@ -163,6 +249,58 @@ void wait()
 bool running()
 {
     return state().worker.joinable();
+}
+
+bool finished()
+{
+    return state().worker_done.load();
+}
+
+namespace
+{
+
+// Write the worker's held log lines, then report its held messages, in order.
+void report_held( const char *log_heading )
+{
+    state_t &s = state();
+    std::vector<held_message> messages;
+    std::string log_text;
+    {
+        std::lock_guard<std::mutex> lock( s.held_mutex );
+        messages.swap( s.held_messages );
+        log_text = s.held_log_stream.str();
+        s.held_log_stream.str( std::string() );
+    }
+    DebugLog( D_INFO, D_MAIN ) << log_heading << log_text;
+    // As at the end of a load in the foreground: pop-ups once per load inputs.
+    std::optional<debug_error_record::deferred_prompts> popups;
+    if( load_cache::load_error_popups_once ) {
+        popups.emplace();
+    }
+    for( const held_message &m : messages ) {
+        realDebugmsg( m.filename.c_str(), m.line.c_str(), m.funcname.c_str(), m.text );
+    }
+    if( popups ) {
+        load_cache::finish_load_error_popups( *popups, s.key );
+    }
+}
+
+} // namespace
+
+bool report_if_finished()
+{
+    state_t &s = state();
+    if( !early_messages || !s.pending || s.reported || !s.worker_done ) {
+        return false;
+    }
+    join();
+    if( !s.loaded || s.unusable ) {
+        // Not usable: take_prepared() discards it and the foreground load reports.
+        return false;
+    }
+    s.reported = true;
+    report_held( "Background data load finished; its log follows:" );
+    return true;
 }
 
 bool take_prepared( const WORLD *world )
@@ -191,25 +329,33 @@ bool take_prepared( const WORLD *world )
     loading_ui::background_load_finished( reason.empty() );
     if( !reason.empty() ) {
         drop_held();
+#if defined(TILES)
+        s.tileset_work.reset();
+#endif
         DebugLog( D_INFO, D_MAIN ) << "Background data load not used: " << reason;
         return false;
     }
-    std::vector<held_message> messages;
-    std::string log_text;
-    {
-        std::lock_guard<std::mutex> lock( s.held_mutex );
-        messages.swap( s.held_messages );
-        log_text = s.held_log_stream.str();
-        s.held_log_stream.str( std::string() );
-    }
-    DebugLog( D_INFO, D_MAIN ) << "Background data load used; its log follows:" << log_text;
-    for( const held_message &m : messages ) {
-        realDebugmsg( m.filename.c_str(), m.line.c_str(), m.funcname.c_str(), m.text );
+    if( s.reported ) {
+        DebugLog( D_INFO, D_MAIN ) <<
+                                   "Background data load used (its log and messages were reported when it finished)";
+    } else {
+        report_held( "Background data load used; its log follows:" );
     }
 #if defined(TILES)
     if( s.tileset_deferred ) {
+        const std::string prepared = s.tileset_prepared && s.tileset_work ?
+                                     tileset_prefetch_summary( *s.tileset_work ) : "nothing prepared";
+        if( s.tileset_prepared && s.tileset_work ) {
+            tileset_prefetch_offer( *s.tileset_work );
+        }
+        const auto tileset_start = std::chrono::steady_clock::now();
         load_tileset();
+        tileset_prefetch_drop();
+        DebugLog( D_INFO, D_MAIN ) << "Deferred tileset load: " <<
+                                   std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() -
+                                           tileset_start ).count() << " ms (worker prepared: " << prepared << ")";
     }
+    s.tileset_work.reset();
 #endif
     return true;
 }
@@ -217,6 +363,10 @@ bool take_prepared( const WORLD *world )
 void hold_debugmsg( const char *filename, const char *line, const char *funcname,
                     const std::string &text )
 {
+    if( tl_divert != nullptr ) {
+        tl_divert->push_back( { filename, line, funcname, text } );
+        return;
+    }
     state_t &s = state();
     std::lock_guard<std::mutex> lock( s.held_mutex );
     s.held_messages.push_back( { filename, line, funcname, text } );
@@ -245,9 +395,43 @@ bool watching_rng()
     return state().pending.load( std::memory_order_relaxed );
 }
 
+bool ui_draws_cosmetic()
+{
+    return cosmetic_menu_sounds && watching_rng() && !on_worker();
+}
+
 void defer_tileset_load()
 {
     state().tileset_deferred = true;
+}
+
+void prepare_tileset_on_worker()
+{
+#if defined(TILES)
+    state_t &s = state();
+    if( !tl_on_worker || !s.tileset_work ) {
+        return;
+    }
+    // A load that reports errors is left to the main thread, which reports them
+    // where it always has (after the held messages).
+    std::vector<held_message> diverted;
+    tl_divert = &diverted;
+    bool failed = false;
+    try {
+        tileset_prefetch_run( *s.tileset_work );
+    } catch( const std::exception &e ) {
+        failed = true;
+        held_log() << "\nTileset not prepared on the worker: " << e.what();
+    } catch( ... ) {
+        failed = true;
+    }
+    tl_divert = nullptr;
+    if( failed || !diverted.empty() ) {
+        s.tileset_work.reset();
+        return;
+    }
+    s.tileset_prepared = true;
+#endif
 }
 
 namespace

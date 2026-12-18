@@ -360,10 +360,17 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_SAVE_NO_PARALLEL=1` | on | Map files compressed on several threads | same | now |
 | `CATA_SAVE_THREADS=N` | 0 (hardware, ≤16) | Compression threads, main included | same | now (range 0-64) |
 | `CATA_NO_BG_LOAD=1` | on | Main menu loads the last world's data in the background | `background_load.cpp` `background_load::enabled`, startup; when the main menu starts a load | **next load**. Was `const` |
+| `CATA_NO_BG_LOAD_BROWSE=1` | on | While the background load runs, the Load tab opens and browses worlds and characters without waiting; the menu waits only when a save is picked, or for new games, settings, the world tab, help and the tutorial ([STARTUP.md](STARTUP.md)) | `background_load.cpp` `browse_while_loading`, startup; per main menu action | now |
+| `CATA_NO_BG_LOAD_PROGRESS=1` | on | When the menu has to wait for the background load, the loading screen shows the worker's current step (its image and tip too). Off: a static "Please wait" pop-up | `background_load.cpp` `progress_screen`, startup; per wait | now |
+| `CATA_NO_BG_LOAD_EARLY_ERRORS=1` | on | The background load's held error messages are reported as soon as it finishes, at the main menu (same messages, same order). Off: after a save is picked | `background_load.cpp` `early_messages`, startup; main menu loop | now |
+| `CATA_NO_BG_LOAD_TILESET=1` | on | The background load also parses the tileset(s) and decodes and bakes the atlas images (up to 384 MB of baked surfaces), leaving only the texture upload on the main thread after a save is picked ([STARTUP.md](STARTUP.md)). Tiles builds only | `background_load.cpp` `prepare_tileset`, startup; when the main menu starts a load | **next load** |
+| `CATA_NO_BG_LOAD_AGAIN=1` | on | Back at the main menu from a game, the background load starts again, so a second load in the same run is as quick as the first. Off: only the first main menu of a run starts one ([STARTUP.md](STARTUP.md)) | `background_load.cpp` `again_after_game`, startup; when the main menu opens | **next load** |
+| `CATA_NO_BG_LOAD_COSMETIC_SOUNDS=1` | on | While a background load's result waits at the main menu, menu sound effects choose their variant with the cosmetic random engine. Off: the world engine, and a draw from it on the main thread discards the background load (with sound on, a cursor move at the menu made the next load a foreground one) | `background_load.cpp` `cosmetic_menu_sounds`, startup; `sdlsound.cpp` per sound (sound builds) | now |
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
 | `CATA_NO_BLUEPRINT_CACHE=1` | on | Reuse parsed mapgen blueprints | same | **next load**. Was `const` |
 | `CATA_NO_STAMP_ERROR_REPLAY=1` | on | Write the verification stamp (and blueprint census) after loads that reported errors; a load using the stamp reports verification's errors again ([STARTUP.md](STARTUP.md)). Off: the old rule, no stamp after any error, and stamps written after loads with errors are not used | `load_cache.cpp` `stamp_error_replay_enabled`, startup; when verification would run | **next load** |
 | `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1` | on | Building the achievement watchers on load or game start: event sets read in place, each event transformation computed once per call instead of once per statistic using it ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)) | `event_statistics.cpp` `achievements_load::fastpath`, startup; per `init_watchers` call and per statistic value | now: the remembered transformations live only inside one `init_watchers` call |
+| `CATA_NO_LOAD_ERRORS_ONCE=1` | on | Pop-ups for game data errors (loading and verification, foreground or background load) show only on the first load with a given load cache key (mods, data files, binary, options); later loads log them to debug.log only. Errors during play always pop up. Tests are unaffected (test mode shows no pop-ups; capture and `debug_has_error_been_observed()` as before) ([STARTUP.md](STARTUP.md)) | `load_cache.cpp` `load_error_popups_once`, startup; at the end of each data load; marker `errors_shown.json` in the key directory | **next load** |
 
 ### Profiling and tooling
 
@@ -383,10 +390,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 87 entries in a console build (94 with TILES): 75 change in a
-running game (69 "now" + 6 "cache flushed"; 79 with TILES), 3 apply at the next
+**Totals:** 94 entries in a console build (101 with TILES): 79 change in a
+running game (73 "now" + 6 "cache flushed"; 83 with TILES), 6 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 74 are checked by the mid-run flip test
+changeable ones are code-only knobs. 78 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered

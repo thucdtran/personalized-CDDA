@@ -544,6 +544,7 @@ namespace
 // debug_error_record: per thread, so a recording on the background loading thread
 // sees only that thread's errors.
 thread_local debug_error_record::recorder *tl_recorder = nullptr;
+thread_local debug_error_record::deferred_prompts *tl_deferred_prompts = nullptr;
 thread_local uint64_t tl_error_count = 0;
 // Set while realDebugmsg() logs its own D_ERROR line (already counted and recorded).
 thread_local bool tl_in_debugmsg = false;
@@ -561,6 +562,48 @@ recorder::recorder()
 recorder::~recorder()
 {
     tl_recorder = nullptr;
+}
+
+deferred_prompts::deferred_prompts()
+{
+    if( tl_deferred_prompts == nullptr ) {
+        tl_deferred_prompts = this;
+        active = true;
+    }
+}
+
+deferred_prompts::~deferred_prompts()
+{
+    show();
+}
+
+void deferred_prompts::stop()
+{
+    if( active ) {
+        tl_deferred_prompts = nullptr;
+        active = false;
+    }
+}
+
+void deferred_prompts::show()
+{
+    stop();
+    std::vector<prompt> shown;
+    shown.swap( prompts );
+    for( const prompt &p : shown ) {
+        if( !catacurses::stdscr ) {
+            buffered_prompts().push_back( { p.msg.filename, p.msg.line, p.msg.funcname, p.msg.text, p.forced } );
+            continue;
+        }
+        debug_error_prompt( p.msg.filename.c_str(), p.msg.line.c_str(), p.msg.funcname.c_str(),
+                            p.msg.text.c_str(), p.forced );
+    }
+}
+
+void deferred_prompts::drop()
+{
+    stop();
+    prompts.clear();
 }
 
 void replay( const std::vector<debugmsg_entry> &entries )
@@ -630,6 +673,18 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
 
     // Show excessive repetition prompt once per excessive set
     bool excess_repetition = rep_folder.repeat_count == repetition_folder::repetition_threshold;
+
+    if( tl_deferred_prompts != nullptr ) {
+        // Shown (or not) when the data load ends (load_cache: load error pop-ups once).
+        tl_deferred_prompts->prompts.push_back( { { filename, line, funcname, text }, false } );
+        if( excess_repetition ) {
+            std::string rep_err =
+                "Excessive error repetition detected.  Please file a bug report at https://github.com/CleverRaven/Cataclysm-DDA/issues\n            "
+                + text;
+            tl_deferred_prompts->prompts.push_back( { { filename, line, funcname, rep_err }, true } );
+        }
+        return;
+    }
 
     if( !catacurses::stdscr ) {
         buffered_prompts().push_back( {filename, line, funcname, text, false } );
