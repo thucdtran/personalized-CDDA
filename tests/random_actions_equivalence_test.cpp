@@ -211,6 +211,46 @@ void mix_character( fnv &f, const Character &c )
     f.mix( w ? w->typeId().str() : std::string( "-" ) );
 }
 
+// The state behind the digest, as text (one fact per line), to show what
+// differs when two runs part.
+void describe_item( std::vector<std::string> &out, const std::string &where, const item &it,
+                    int depth = 0 )
+{
+    std::string sealed;
+    for( const item_pocket *p : it.get_container_pockets() ) {
+        sealed += p->sealed() ? "S" : "-";
+    }
+    out.push_back( string_format( "%s %s%s charges %d damage %d burnt %d rot %d temp %.2f weight %d mg pockets %s",
+                                  where, std::string( depth * 2, ' ' ), it.typeId().str(), it.charges, it.damage(), it.burnt,
+                                  to_turns<int>( it.get_rot() ), units::to_kelvin( it.temperature ),
+                                  static_cast<int>( to_milligram( it.weight() ) ), sealed ) );
+    for( const item *c : it.all_items_top() ) {
+        describe_item( out, where, *c, depth + 1 );
+    }
+}
+
+std::vector<std::string> describe_world()
+{
+    std::vector<std::string> out;
+    for( Character *c : std::vector<Character *> { &get_avatar() } ) {
+        out.push_back( string_format( "avatar at %s hp %d moves %d stamina %d kcal %d activity %s effects %s",
+                                      c->pos_abs().to_string(), c->get_hp(), c->get_moves(), c->get_stamina(),
+                                      c->get_stored_kcal(), c->activity ? c->activity.id().str() : "-", effects_str( *c ) ) );
+        for( const item_location &it : c->top_items_loc() ) {
+            describe_item( out, "avatar carries", *it );
+        }
+    }
+    map &here = get_map();
+    for( int z = -1; z <= 1; ++z ) {
+        for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
+            for( const item &i : here.i_at( p ) ) {
+                describe_item( out, "item at " + p.to_string(), i );
+            }
+        }
+    }
+    return out;
+}
+
 struct step_digest {
     std::string action;
     uint64_t rng = 0;
@@ -690,7 +730,8 @@ struct actions {
 };
 
 std::vector<step_digest> run( unsigned int seed, int steps, run_mode mode,
-                              const entry *except = nullptr, int stop_after = -1 )
+                              const entry *except = nullptr, int stop_after = -1,
+                              std::vector<std::string> *final_state = nullptr )
 {
     perf_switches::reset_all();
     set_fast_paths( mode != run_mode::slow, except );
@@ -702,6 +743,9 @@ std::vector<step_digest> run( unsigned int seed, int steps, run_mode mode,
     rng_set_engine_seed( seed );
     g->ensure_gamemode();
     clear_avatar();
+    // what the last run ate (clear_avatar() keeps it): eating the same food
+    // again soon changes how it is taken
+    get_avatar().consumption_history.clear();
     // every run starts from the same map position (walking may have shifted it)
     map &here = get_map();
     if( here.get_abs_sub() != tripoint_abs_sm( 0, 0, 0 ) ) {
@@ -710,9 +754,11 @@ std::vector<step_digest> run( unsigned int seed, int steps, run_mode mode,
         }
         here.load( tripoint_abs_sm( 0, 0, 0 ), true );
     }
+    // NPCs first: a dying NPC drops what it carries (what the last run left
+    // it) on the map, which is cleared after
+    clear_npcs();
     clear_map_without_vision( -1, 1 );
     clear_vehicles();
-    clear_npcs();
     set_time( calendar::turn_zero + 30_days + 10_hours );
     // the middle of the centre submap: walking stays inside it, so the map
     // never shifts (a shift generates submaps the first run then keeps)
@@ -744,6 +790,9 @@ std::vector<step_digest> run( unsigned int seed, int steps, run_mode mode,
             name += std::string( " (asked for input: " ) + e.what() + ")";
         }
         out.push_back( digest( name ) );
+    }
+    if( final_state != nullptr ) {
+        *final_state = describe_world();
     }
     perf_switches::reset_all();
     return out;
@@ -815,24 +864,47 @@ void check_seed( unsigned int seed, int steps )
         for( int i = std::max( 0, at - 3 ); i <= at && i < static_cast<int>( fast.size() ); ++i ) {
             trail += string_format( "\n  step %d: %s", i, fast[i].action );
         }
+        // the same two runs again, from this point in the process: a difference
+        // that doesn't come back depends on what the process did before, not
+        // on the switches
+        std::vector<std::string> a_state;
+        std::vector<std::string> b_state;
+        const std::vector<step_digest> a_again = run( seed, at, run_mode::fast, nullptr, -1, &a_state );
+        const std::vector<step_digest> b_again = run( seed, at, m, nullptr, -1, &b_state );
+        const bool reproducible = !( a_again.back() == b_again.back() );
         std::string culprit;
-        if( m == run_mode::slow ) {
+        if( m == run_mode::slow && reproducible ) {
             // which fast path, alone off, gives the "off" run's step
             for( const entry &e : perf_switches::all() ) {
                 if( !is_fast_path( e ) ) {
                     continue;
                 }
                 const std::vector<step_digest> one = run( seed, steps, run_mode::fast, &e, at );
-                if( static_cast<int>( one.size() ) > at && one[at] == other[at] ) {
+                if( static_cast<int>( one.size() ) > at && one[at] == b_again.back() ) {
                     culprit += std::string( culprit.empty() ? "" : ", " ) + e.name;
                 }
             }
         }
+        std::string lines;
+        int shown = 0;
+        for( size_t i = 0; i < std::max( a_state.size(), b_state.size() ) && shown < 8; ++i ) {
+            const std::string a_line = i < a_state.size() ? a_state[i] : "(none)";
+            const std::string b_line = i < b_state.size() ? b_state[i] : "(none)";
+            if( a_line != b_line ) {
+                lines += "\n  on:  " + a_line + "\n  " + std::string( m == run_mode::slow ? "off" : "ver" ) + ": " +
+                         b_line;
+                ++shown;
+            }
+        }
         FAIL_CHECK( string_format( "%s differs from all fast paths on at step %d (%s): %s%s\n"
-                                   "  fast paths whose switch alone reproduces it: %s",
+                                   "  run again from here: %s\n"
+                                   "  fast paths whose switch alone reproduces it: %s\n"
+                                   "  first differing facts (avatar and map items):%s",
                                    mode_name( m ), at, at < static_cast<int>( other.size() ) ?
                                    fast[at].differs_in( other[at] ) : "length", other[std::min<size_t>( at, other.size() - 1 )].action,
-                                   trail, culprit.empty() ? "(none alone)" : culprit ) );
+                                   trail, reproducible ? "differs again" :
+                                   "the same (depends on what ran before, not on the switches)",
+                                   !reproducible ? "(not searched)" : culprit.empty() ? "(none alone)" : culprit, lines.empty() ? " (none: avatar effects or another part)" : lines ) );
     };
     report( slow, run_mode::slow );
     report( verified, run_mode::verify );
@@ -860,5 +932,39 @@ TEST_CASE( "random_actions_fast_paths_on_and_off_agree_long", "[.][random_action
 {
     for( const unsigned int seed : seeds_from_env( { 1, 2, 3 } ) ) {
         check_seed( seed, steps_from_env( 3000 ) );
+    }
+}
+
+// Diagnostics: the same seed in several modes and orders, printing the avatar
+// at one step, to tell a fast-path difference from one that depends on what
+// ran before. CATA_PROBE_SEED, CATA_PROBE_STEP, CATA_PROBE_ORDER=fsfsvfs
+// (f fast, s slow, v verify), CATA_PROBE_BEFORE=n steps of seed 1 first.
+TEST_CASE( "random_actions_order_probe", "[.][random_actions_probe]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const auto env_int = []( const char *n, int d ) {
+        const char *v = std::getenv( n );
+        return v ? std::atoi( v ) : d;
+    };
+    const unsigned int seed = env_int( "CATA_PROBE_SEED", 2 );
+    const int step = env_int( "CATA_PROBE_STEP", 122 );
+    const char *order_env = std::getenv( "CATA_PROBE_ORDER" );
+    const std::string order = order_env ? order_env : "fsfsvfs";
+    if( const int before = env_int( "CATA_PROBE_BEFORE", 0 ) ) {
+        // CATA_PROBE_BEFORE_ORDER: the modes seed 1 runs in first (default f)
+        const char *bo = std::getenv( "CATA_PROBE_BEFORE_ORDER" );
+        for( const char c : std::string( bo ? bo : "f" ) ) {
+            run( 1, before, c == 's' ? run_mode::slow : c == 'v' ? run_mode::verify : run_mode::fast );
+        }
+    }
+    for( const char c : order ) {
+        const run_mode m = c == 's' ? run_mode::slow : c == 'v' ? run_mode::verify : run_mode::fast;
+        std::vector<std::string> state;
+        const std::vector<step_digest> d = run( seed, step, m, nullptr, -1, &state );
+        const avatar &u = get_avatar();
+        const item_location w = const_cast<avatar &>( u ).get_wielded_item();
+        printf( "PROBE %c avatar %016llx rng %016llx wielded %s | %s\n", c,
+                static_cast<unsigned long long>( d.back().avatar ), static_cast<unsigned long long>( d.back().rng ),
+                w ? w->typeId().str().c_str() : "-", state.empty() ? "" : state.front().c_str() );
     }
 }
