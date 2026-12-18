@@ -20,7 +20,7 @@ mkdir -p "$out"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 bin=${CATA_TEST_BIN:-$here/tests/cata_test}
 cd "$here"
-CATA_OP_CENSUS_SYSTEM_MALLOC=1 CATA_OP_CENSUS_NO_INSTR=1 CATA_CENSUS_OUT="$out" \
+CATA_OP_CENSUS_NO_INSTR=1 CATA_CENSUS_OUT="$out" \
     valgrind --tool=callgrind --callgrind-out-file="$out/callgrind.out" \
     --toggle-collect='game::do_turn()' --dump-instr=no \
     "$bin" --rng-seed 1 "$@" > "$out/run.log" 2>&1 || true

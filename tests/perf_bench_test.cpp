@@ -494,7 +494,10 @@ std::vector<double> run_turns( int warmup, int turns, bool door )
     std::vector<double> ms;
     for( int t = 0; t < warmup + turns; ++t ) {
 #if defined(CATA_OP_CENSUS)
-        if( t == warmup && !census_pending.empty() ) {
+        // CATA_BENCH_CENSUS_WARMUP=1: count the warm-up turns too (to compare with
+        // callgrind, which sees every do_turn)
+        static const bool with_warmup = std::getenv( "CATA_BENCH_CENSUS_WARMUP" ) != nullptr;
+        if( t == ( with_warmup ? 0 : warmup ) && !census_pending.empty() ) {
             op_census::begin_scene( census_pending );
             census_pending.clear();
         }
@@ -2058,6 +2061,13 @@ int census_until_input( int max_turns, bool sleeping = false )
         census_flat_needs();
         if( !sleeping ) {
             u.set_sleepiness( 0 );
+        }
+        // the player answers "ignore" to every distraction (a monster in view, noise):
+        // in a test the query would cancel the activity
+        if( u.activity ) {
+            for( int d = 0; d < static_cast<int>( distraction_type::last ); ++d ) {
+                u.activity.ignore_distraction( static_cast<distraction_type>( d ) );
+            }
         }
         try {
             g->do_turn();
