@@ -152,7 +152,7 @@ struct histogram {
     std::vector<uint64_t> buckets;
     uint64_t n = 0;
     uint64_t max = 0;
-    long double sum = 0;
+    double sum = 0;
     static int index( uint64_t v ) {
         if( v < 32 ) {
             return static_cast<int>( v );
@@ -180,7 +180,7 @@ struct histogram {
         ++buckets[i];
         ++n;
         max = std::max( max, v );
-        sum += v;
+        sum += static_cast<double>( v );
     }
     uint64_t pct( double q ) const {
         if( n == 0 ) {
@@ -833,7 +833,7 @@ std::string end_scene()
     const auto dist = [&]( const char *name, const histogram & h ) {
         o << ",\"" << name << "\":{\"p50\":" << h.pct( 0.5 ) << ",\"p95\":" << h.pct( 0.95 ) <<
           ",\"p99\":" << h.pct( 0.99 ) << ",\"max\":" << h.max << ",\"mean\":" <<
-          ( h.n ? static_cast<double>( h.sum / h.n ) : 0.0 ) << "}";
+          ( h.n ? h.sum / static_cast<double>( h.n ) : 0.0 ) << "}";
     };
     o << ",\"per_monster_turn\":{\"_\":0";
     dist( "time_ns", s.mon_time );

@@ -176,3 +176,335 @@ After the loop: `cleanup_dead`, `despawn_nonlocal_monsters` (stage `mon_despawn`
    - The action cascade: explosives, vehicle danger, flee, `method_of_attack` (:2554, every weapon / spell / item), or the **behaviour tree** (:1782, rebuilt every call), then needs, jobs, `find_item` (169 tiles × zone check × items).
    - `execute_action` → movement through **`update_path`** (:3577) → `map::route` with the NPC's `path_avoids` (`npc.cpp:3836`), wrapped in the route avoid memo (`CATA_NO_NPC_ROUTE_MEMO`).
 3. `npc_update_body` (every 10 s) and `review_rest` (memoised once per turn).
+
+----
+
+## 3. What the census counted
+
+**How these numbers were taken.**
+
+- Machine: Linux, a 4-vCPU VM, gcc 13, `RELEASE=1 TILES=0`, census build (`OP_CENSUS=1`).
+- Scenes: the bench scenes from `tests/perf_bench_test.cpp`, seed 1, 60 timed turns. The 8-hour wait has 28,801 turns and the pulp scene runs until done.
+- Each scene ran twice: once with vanilla data, and once with the mods from your list that are in this repo (magiclysm, xedra_evolved, mindovermatter, no_npc_food, personal_portal_storms, package_bionic_professions, bombastic_perks, perk_melee_system, MMA, Tamable_Wildlife, translate_dialogue). `stk_eoc` and Arcana are only on the Mac.
+- Raw data is in [`census/dda/`](census/dda/) and [`census/mods/`](census/mods/). [`census/all_scenes.csv`](census/all_scenes.csv) has one row per scene × scope × stage × op.
+
+**Two caveats on time.**
+
+- *Times are census-build times.* Census builds allocate with the C library instead of snmalloc (see [§7](#7-limits-and-caveats)), and the counters cost a little. A turn is 5–15% slower than in a normal build, and the shares between stages are what matter. Use `tools/perf/bench.sh` on normal builds for speed.
+- *No instruction counts on this VM.* It has no hardware performance counters, so the `instructions` fields are 0 here. Callgrind supplied the instruction shares ([§3.4](#34-cross-check-with-callgrind)). On the Mac the census reads retired instructions through `proc_pid_rusage`; check `"instructions_available": true` in the JSON.
+
+### 3.1 Per scene: where a turn goes
+
+**Vanilla.** `ms` is per turn. *RNG*, *allocs* and *EOCs* are per turn. *mon* is monsters given a turn, per game turn.
+
+| scene | turns | ms | top stages (share of time) | RNG | allocs | EOCs | mon |
+|---|---:|---:|---|---:|---:|---:|---:|
+| quiet town, 150 monsters | 60 | 2.64 | mon_move 48%, mon_plan 18%, mon_process_turn 8%, process_sounds 3% | 10,228 | 3,817 | 19 | 128 |
+| fight: 8 zombies adjacent, 60 more | 60 | 7.45 | **mon_plan 71%**, mon_move 12%, map_cache 3% | 3,197 | 3,273 | 26 | 64 |
+| burning town, 8×8 houses | 60 | 15.91 | **fields 87%**, map_cache 6%, bodytemp 3% | 186,160 | 13,884 | 85 | 0 |
+| burning town + 200 monsters | 60 | 27.72 | fields 52%, mon_plan 25%, mon_move 10%, map_cache 3% | 215,384 | 20,545 | 108 | 173 |
+| pulp 200 corpses | 802 | 0.11 | bodytemp 26%, avatar_turn 18%, turn_other 12%, avatar_update_body 12% | 5 | 222 | 0 | 0 |
+| 6 armed NPC followers vs 40 zombies | 303 | 5.39 | **npc_turn 58%**, mon_move 25% | 1,523 | 9,128 | 46 | 34 |
+| 8 h wait in the quiet town | 28,801 | 1.26 | mon_move 48%, fields 8%, mon_field 7%, mon_process_turn 5% | 7,420 | 869 | 0 | 92 |
+
+**With mods:**
+
+| scene | ms | top stages | RNG | allocs | EOCs |
+|---|---:|---|---:|---:|---:|
+| quiet town | 3.60 | mon_move 52%, mon_plan 16%, mon_process_turn 8%, avatar_update_body 3% | 9,782 | 10,690 | 228 |
+| fight | 8.95 | mon_plan 64%, mon_move 16%, map_cache 5% | 3,219 | 11,488 | 312 |
+| burning town | 16.84 | fields 81%, **bodytemp 8%**, map_cache 6% | 185,915 | 28,714 | 642 |
+| burning town + 200 monsters | 31.16 | fields 48%, mon_plan 28%, mon_move 10%, bodytemp 4% | 214,910 | 40,678 | 879 |
+| pulp 200 | 0.12 | bodytemp 25%, avatar_turn 19% | 5 | 256 | 1 |
+| NPC followers fight | 6.12 | npc_turn 54%, mon_move 28% | 1,468 | 26,640 | 644 |
+| 8 h wait | 1.37 | mon_move 48%, mon_field 10%, fields 6% | 8,322 | 1,035 | 5 |
+
+The mods add 10× the EOC activations (20 → 230 per turn in the quiet town,
+85 → 640 in the burning town) and 2–3× the heap allocations. Thanks to the EOC
+fast paths ([EOC.md](EOC.md)) that costs only 0.3–1 ms per turn. They do not
+change where monster and field time goes.
+
+**What the busiest stages do, per turn:**
+
+- **fields** (burning town): 31,578 field entries in 162 submaps. That is 10,097 processor calls, 5,048 fire entries and 2,078 gas spread steps. It draws **186,096 random numbers** (37 per fire entry) and makes 10,560 allocations.
+- **mon_plan** (fight): **174,232 reachability flood tiles** (one full flood of the bubble per turn), 1,464 targets rated, 185 `sees()`, 1,754 line-of-sight tiles. In the bench the flood is triggered by a far door that toggles every turn. In a real game, any door, bash, fire or construction that changes a tile's passability does the same.
+- **mon_move** (quiet town): 9,015 RNG draws, 2,187 A\* edges, 279 A\* nodes, 1,196 `can_move_to`, 381 special-attack slots (280 called), 2,512 allocations.
+- **npc_turn** (6 followers fighting): 20,261 A\* edges and 2,620 nodes (≈3,400 edges per NPC per turn), 1,221 line-of-sight tiles, 159 `sees()`, 5,670 allocations.
+- **bodytemp** (burning town): 80 EOC activations per turn in vanilla and **599 with mods**, plus 2.7k / 16.7k allocations. Next to a fire, `update_bodytemp` re-adds 1-turn *hot* effects on every body part every turn (`character_body.cpp:300-326`). Each add fires "gains effect" events, which run every EOC listening for them.
+
+### 3.2 Per monster turn
+
+These are distributions over every monster turn in the scene: one row = one
+monster's turn, from `process_turn` through its last step. *Work ops* is the
+sum of all counted operations except RNG and allocations.
+
+**Quiet town** (7,650 monster turns, 128 per game turn):
+
+| per monster turn | p50 | p95 | p99 | max |
+|---|---:|---:|---:|---:|
+| time | 11.8 µs | 43 µs | 78 µs | 618 µs |
+| work ops | 72 | 304 | 544 | 10,093 |
+| `sees()` | 4 | 17 | 34 | 123 |
+| targets rated (`rate_target`) | 13 | 136 | 216 | 296 |
+| line-of-sight tiles | 4 | 92 | 224 | 764 |
+| `can_move_to` | 0 | 18 | 32 | 1,132 |
+| A\* edges | 0 | 0 | 8 | 7,632 |
+| special attacks looked at / called | 5 / 3 | 5 / 4 | 10 / 6 | 10 / 10 |
+| RNG draws | 64 | 152 | 248 | 328 |
+| heap allocations | 14 | 144 | 192 | 2,734 |
+
+**8-hour wait** (2.64 M monster turns, 92 per game turn): p50 7.2 µs, p99
+31 µs, max 8.7 ms. The typical idle monster turn is 11 `can_move_to`, 4
+special attacks called, 1 `sees()`, **88 RNG draws** (p50) and 2 allocations.
+
+**Fight** (3,854 monster turns): p50 14 µs, p95 86 µs, but **p99 4.7 ms and
+max 6.0 ms**. The top 10 are all the first monster after the door changed: it
+pays the 174k-tile flood for everyone (`reach_tile 174k` in each top entry).
+
+**Top monsters and why**, from the `top` arrays in the JSON:
+
+| scene | species | µs | state | what it did |
+|---|---|---:|---|---|
+| fight | mon_zombie | 5,230 | hostile, anger 100, has dest, 5 special attacks | flood 174k tiles, 931 LOS tiles, 318 allocs |
+| fight | mon_dog | 4,986 | neutral, anger 100, morale 11, 2 specials | flood 174k tiles, 128 targets rated |
+| quiet town | mon_dog (all top 10) | 390–560 | neutral, dest set, speed 150 | **A\* 6,000–7,600 edges, ~900 nodes, ~1,100 `can_move_to`**, every turn |
+| burning town + monsters | mon_zombie | 5,600–7,700 | hostile, 5 specials | flood 172k tiles, 200 RNG, 400 allocs |
+
+**Per species**, sorted by work:
+
+| scene | species | turns | µs per turn | work ops | `sees` | A\* nodes | specials |
+|---|---|---:|---:|---:|---:|---:|---:|
+| quiet town | mon_dog | 1,120 | 38.9 | 420 | 15.6 | 15.0 | 2 |
+| quiet town | mon_zombie | 4,310 | 13.1 | 75 | 4.3 | 0 | 5 |
+| quiet town | mon_zombie_fat | 2,220 | 8.4 | 53 | 3.1 | 0 | 5 |
+| 8 h wait | mon_zombie | 1.53 M | 8.6 | 35 | 1.3 | 0 | 5 |
+| 8 h wait | mon_zombie_fat | 1.07 M | 7.8 | 31 | 1.1 | 0 | 5 |
+| 8 h wait | mon_dog | 2,266 | 36.4 | 324 | 13.3 | 7.8 | 2 |
+
+The **dogs** are the expensive monsters in a quiet town. They head for the
+avatar, who is walled into a room, so the path fails and they search ~900 A\*
+nodes again on every turn.
+
+The **zombies** are cheap per turn but numerous, and each draws ~90 random
+numbers per turn. Callgrind ([§3.4](#34-cross-check-with-callgrind)) traced
+the draws to one special attack, `PARROT_AT_DANGER`:
+`mattack::parrot_at_danger` (`monattack.cpp:3425`) walks *every creature in
+the monster's reachability zone* and draws `one_in( 20 )` for each before
+looking at it.
+
+### 3.3 NPC turns
+
+In the follower fight, 6 NPCs cost 3.1 ms per turn: 0.5 ms each, ~10× a
+monster. Almost all of it is pathfinding: 3,400 A\* edges and 437 nodes per
+NPC per turn, with `path_avoids` behind the route memo. Next come the danger
+assessment's line-of-sight checks (200 LOS tiles, 27 `sees()` per NPC).
+
+### 3.4 Cross-check with callgrind
+
+`tools/perf/census-callgrind.sh` runs a census build under callgrind,
+collecting only inside `game::do_turn()`, and compares each counter with
+callgrind's exact call count of the function it sits in. Results are in
+[`census/callgrind/`](census/callgrind/).
+
+**`[op_census]` scene** (3 runs × 30 turns,
+[op_census_test_exact.md](census/callgrind/op_census_test_exact.md)): every
+function-level counter matches exactly. That covers `monster::plan`, `move`,
+`move_to`, `process_turn`, `can_move_to`, `flood_fill_zone`, `sees(point)`,
+`map::sees`, `creature_in_field`, `process_fields_in_submap`,
+`scent_map::update`, `sounds::sound`, `update_body`, `item::process`,
+`mon_info_update` and timed events. Three counters are off by a little:
+
+- `monster::attitude_to` is +77. Those are the census's own calls when it records a top-10 monster's state; they are not counted, on purpose.
+- `Creature::sees` is +6, from the same source.
+- `map::build_seen_cache` is +10, not explained yet.
+
+**Quiet town** (45 turns including warm-up,
+[quiet_town_turn.md](census/callgrind/quiet_town_turn.md)): the same
+counters match exactly, including `map::route` (619) and
+`monster::melee_attack` (472).
+
+Two ops are *not* function calls and don't match by design:
+
+- `rng_draw` counts world-engine accesses on the main thread *while a census scene is open*. Callgrind counts every `rng_get_engine` call inside `do_turn`, including the first turn of a fresh scene, where mapgen runs (1.2 M item-seed draws in one turn).
+- `rng_item_seed` differs for the same reason.
+
+**Instruction shares, quiet town** (callgrind, inclusive):
+
+| function | share of the turn |
+|---|---:|
+| `monmove()` | 77.8% |
+| `monster::move()` | 43.8% |
+| `monster::plan()` | 19.3% |
+| `map::route` (A\*), mostly `std::function` avoid callbacks (6.6%) | 11.6% |
+| **`mattack::parrot_at_danger`** | **11.5%** |
+| `Creature::sees( Creature )` | 10.8% |
+| `monster::can_move_to` | 10.2% |
+| `rng(int,int)` | 6.8% |
+| `map::build_map_cache` (transparency cache 5.4%) | 6.8% |
+| `creature_tracker::flood_fill_zone` | 5.2% |
+| `Creature::has_effect( string_id )` | 4.4% |
+| `operator new` | 3.4% |
+| `sounds::process_sounds` | 3.2% |
+| `op_census::monster_end` (the census's own bookkeeping, census builds only) | 4.4% |
+
+
+----
+
+## 4. Player commands, end to end
+
+`census_commands` (`tests/perf_bench_test.cpp`) runs each command inside a
+census *command scope*:
+
+1. Setup (spawn the zombie, lay the pile) happens before the scope and is not counted.
+2. The command's own work (the action, the menu) is the `command` stage.
+3. The game then runs turns until the avatar would be asked for input again. Those turns count to the command.
+
+There are two backdrops:
+
+- **plain:** an empty field, so the command alone.
+- **town:** the quiet town with 150 monsters roaming, the avatar walled into a 3×3 room, so the command plus a living world.
+
+The player answers "ignore" to every distraction.
+
+In the table, *turns* is game turns simulated before the next input, and *ms*
+is wall time in the census build.
+
+| command | turns | plain ms | plain: where the time goes | plain: main ops | town ms | town: main ops | plain + mods ms | EOCs with mods |
+|---|---:|---:|---|---|---:|---|---:|---:|
+| walk 1 step | 1 | 2.5 | map_cache 79% (FOV recast after moving) | 698 allocs, 81 scent tiles, 13 EOCs | 5.6 | 14k RNG, 7.7k targets rated, 6.6k allocs | 2.4 | 124 |
+| wait 1 turn | 1 | 0.4 | update_body 24%, scent 20% | 411 allocs, 10 EOCs | 4.8 | 14k RNG, 7.7k targets rated | 0.3 | 80 |
+| wait 1 hour | 3,600 | 390 | bodytemp 28%, avatar_turn 19% | 836k allocs, 434k scent tiles, 7.2k item processes | 4,734 | 27.6 M RNG, 4.0 M `can_move_to`, 3.8 M allocs | 429 | 14,746 |
+| wait 8 hours | 28,800 | 4,479 | bodytemp 31%, avatar_turn 30% | 8.7 M allocs, 352k effect ticks | 35,628 | 239 M RNG, 37 M `can_move_to`, 30 M allocs | 5,046 | 127,824 |
+| pulp 1 corpse | 51 | 31 | map_cache 46%, avatar_turn 19% | 2,541 transparency submaps rebuilt, 24k allocs | 243 | **2.2 M flood tiles (13 floods)**, 584k RNG | 25 | 1,072 |
+| melee attack | 1 | 9.2 | **mon_plan 84%** | **174k flood tiles** (the new zombie's first plan), 4.5k allocs | 2.2 | 12k RNG | 10.9 | 1,023 |
+| fire a gun | 0 | 0.2 | command 98% | 251 allocs, 16 RNG, 8 LOS tiles | 8.7 | 579 allocs | 0.2 | 0 |
+| open a door | 1 | 3.9 | map_cache 67% | 3.7k allocs, 130 EOCs | 15.1 | **172k flood tiles** (the door changed passability) | 7.3 | 989 |
+| close a door | 1 | 1.6 | player_input 92% | 364 allocs | 1.3 | 128 `sees()` | 1.5 | 68 |
+| pick up 1 item from a 4,000-item pile | 4 | 10.2 | command 70% (pickup menu over 4k items) | 39k allocs | 53.4 | 517k flood tiles, 49k RNG | 10.6 | 1,024 |
+| open AIM on a 4,000-item pile | 0 | 16.5 | command 100% | 34k allocs | 9.4 | 36k allocs | 9.9 | 0 |
+| open the crafting menu | 0 | 8.0 | command 100% | **47k allocs, 3,882 temporary items** (autolearn recipe set rebuilt after a skill change) | 6.8 | 44k allocs, 3,738 items | 11.2 | 0 |
+| craft a cudgel | 6,763 | 1,416 | bodytemp 27%, avatar_turn 25% | 2.3 M allocs, 49k RNG, 47k field entries | – ¹ | | 1,047 | 9,661 |
+| read a novel | 122 | 16 | bodytemp 28%, avatar_turn 22% | 31k allocs | – ¹ | | 16.7 | 632 |
+| butcher a deer (quick) | 7,258 | 966 | bodytemp 30%, avatar_turn 22% | 1.8 M allocs, 58k item processes | 12,494 | 110 M RNG, 14 M `can_move_to` | 804 | 7,543 |
+| sleep 8 h | 11,093 ² | 1,146 | bodytemp 32%, avatar_turn 28% | 2.3 M allocs, 174k flood tiles | 52,725 ³ | 442 M RNG, 58 M `can_move_to` | 1,157 | 12,283 |
+
+¹ In the walled town room, crafting and reading stopped after 4 turns and 1
+turn even with a headlamp and every distraction ignored. I didn't find the
+reason in time; use the plain numbers.
+
+² Until rested. ³ In the town the avatar slept the full 8 hours (28,800 turns).
+
+**What the per-command numbers say.**
+
+- **On an empty map, a turn of waiting costs 0.13–0.16 ms.** About 60% of that is the avatar itself: `update_bodytemp` (≈60 allocations per turn), `Character::process_turn` (effects, carried items, `suffer`), `update_body`.
+- **In the quiet town a turn costs ~1.2 ms**, of which the monsters are ~85%. Every long action (wait, craft, butcher, read, sleep) scales with its turn count times that. An 8-hour wait is 4.5 s on an empty map and 36 s in town. Butchering a deer is 1 s on an empty map and 12.5 s in town.
+- **One-turn actions cost 0.2–10 ms**, and the outliers are side effects:
+  - **Melee and doors** cost 7–15 ms when they trigger a reachability flood (a newly placed monster's first plan, or a door changing passability).
+  - **Walking** costs a FOV recast (`map_cache` 79%).
+- **The menus** (AIM on 4,000 items, pickup on 4,000 items, crafting) cost 8–17 ms each to open, mostly allocations (34–47k). The crafting menu's cost is mostly a one-off: the first open after a skill change rebuilds the autolearn recipe set, about 3.9k temporary items.
+
+----
+
+## 5. Findings, ranked
+
+The ranking is by expected gain on the scenes above.
+
+- **D** = within one turn: an exact, call-local fast path in the style of batch D. No state survives the turn.
+- **E** = needs memory across turns: an experimental cache in the style of batch E. Three E threads are already working on save/load, map caches and monster turns, so overlaps are named.
+- **≠** = changes behaviour (RNG order, results). Listed for completeness, not proposed.
+
+| # | finding (from the counts) | where | gain if fixed | kind |
+|---|---|---|---|---|
+| 1 | **One reachability flood of the whole bubble per terrain change.** 172–174k tiles, 5–6 ms each. Triggered by any change in passability: a door, a bash, fire, construction, a vehicle door. A newly placed monster also triggers one on its first plan. That is 71% of a fight turn and 25% of a burning-town-with-monsters turn. The flood visits all 21 levels; most of the tiles are open air above ground. | `creature_tracker::flood_fill_zone` `creature_tracker.cpp:758`, invalidation `lightmap.cpp:376`, `map_ter_furn.cpp:195/211/472` | up to 5 ms per invalidating turn. Fight 7.4 → ~2.5 ms; burning town + monsters −5 ms | **E** (keep zone labels across turns, re-flood only the components a change can split; [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md) shows the creature order must come out exactly as the full flood's). **D**: the existing sky shortcut (`REACHABILITY_SKY_SHORTCUT`, off by default) skips the open-air levels; measure it on these scenes. Overlaps the monster-turns E thread. |
+| 2 | **`PARROT_AT_DANGER` scans every reachable creature with an RNG draw each.** Zombies, feral humans, civilians and more carry it (34 monster definitions in `data/json/monsters`). Each idle zombie step walks its whole zone, drawing `one_in( 20 )` per creature: ~90 draws per monster turn, O(monsters²) per turn. 11.5% of the quiet town's instructions, and most of the 239 M draws of an 8-hour wait in town. | `mattack::parrot_at_danger` `monattack.cpp:3425` | ~10% of every turn with many zombies | **D**: same draws, cheaper visits (no `shared_ptr` copy or `is_present` per creature, as `find_reachable` does now). The draws are ~half the cost and must stay. **≠**: one geometric draw to pick which creature gets checked would keep the odds and change the RNG stream. |
+| 3 | **Fire draws 37 random numbers per fire entry**, 186k per turn in the burning town. Each fire tile rolls spread, smoke and fuel for its neighbours. The draws alone are ~1 ms of the 13.8 ms fields stage. The rest is per-entry processor dispatch (10k processor calls, 10.5k allocations per turn). | `field_processor_fd_fire` `map_field.cpp:1551` | the 10.5k allocations per turn are the cheapest target (−0.5–1 ms) | **D** (reuse buffers per submap) |
+| 4 | **Dogs re-run a failing A\* every turn.** ~900 nodes, 7k edges and 1,100 `can_move_to` per dog turn in the quiet town (avatar walled in: unreachable). Dogs are 15% of the monster turns and about half of the monster work there. | `monster_route` `monmove.cpp:248`, `map::route` `pathfinding.cpp:554` | ~0.3 ms per turn in the quiet town, more with more dogs | **E** (remember "unreachable from here" per monster until the map or target changes). Overlaps the monster-turns E thread. |
+| 5 | **NPC pathfinding is 0.5 ms per NPC per turn in a fight**: 3,400 A\* edges per NPC, every turn, behind `std::function` avoid callbacks. In the quiet town, monsters' avoid callbacks alone are 6.6% of the whole turn. | `npc::update_path` `npcmove.cpp:3577` | ~50% of `npc_turn` | **E** (path reuse while target and map are unchanged). **D**: a non-`std::function` avoid. |
+| 6 | **Hot and cold effects are re-added every turn per body part**, firing "gains effect" EOC events each time: 80 EOCs per turn vanilla, **599 with mods**, next to a fire. That is 8% of a modded burning-town turn. | `Character::update_bodytemp` `character_body.cpp:300-326` | ~1 ms per turn with mods near heat | **≠** (EOCs that listen must keep firing). **D** only if the event dispatch itself can be made cheaper. |
+| 7 | **The avatar costs ~0.1 ms every turn, whatever it does.** `update_bodytemp` (60 allocations per turn), `Character::process_turn`, `update_body`. That is the floor of every long action: 60% of an empty-map wait. | `character_body.cpp:418`, `character.cpp:2223` | up to 30–50% of empty-map waits, if halved | **D** (allocation-free bodytemp: per-body-part arrays instead of maps) |
+| 8 | **Special attacks are called every step while off cooldown** (4 calls per idle zombie turn), each finding a target from scratch (`attack_target` → `sees`). `melee_actor::call` is 4.3% of the quiet town. | `monster::move` `monmove.cpp:1263`, `melee_actor::call` `mattack_actors.cpp:861` | ~3% | **D** (one target lookup per step shared by all attacks; reach-1 is already short-cut) |
+| 9 | **`Creature::has_effect( string_id )`** is 4.4% of the quiet town: string-id lookups in a map of maps, called from flags, plans and effects. | `creature.cpp` | ~3% | **D** (int ids, or a per-turn bitset of effect types present) |
+| 10 | **Heap allocations: 3–20k per turn vanilla, 10–40k with mods.** `operator new` is 3.4% of instructions. The biggest sources are fields (10.5k per turn burning), monster moves (~20 per monster turn), menus (34–47k per open) and EOCs (mods ×2–3). | various | 3–5% | **D**, case by case |
+| 11 | **The transparency cache is rebuilt for 41–77 submaps per turn** in a burning town. Pulping one corpse rebuilds 2,541 submaps over 51 turns. | `map::build_transparency_cache` `lightmap.cpp:225` | 0.5–0.8 ms per turn burning | **E** (finer dirty tracking). Overlaps the map-caches E thread. |
+| 12 | **The first crafting-menu open after a skill change rebuilds the autolearn recipe set**, constructing ~3.9k temporary items (each draws an item seed). | `Character::get_learned_recipes` `character_crafting.cpp` | 5 ms once per skill change | **≠** if the item construction is dropped (item seeds); otherwise not worth it |
+
+**Not worth chasing (measured small):**
+
+- scent: 0.07 ms per turn, ≤81×81 tiles;
+- vehicles: 0.01 ms per turn;
+- items on the map: 0.4 ms per turn with 17 active items (burning town);
+- sounds: 0.1 ms per turn, ~1,300 hear checks with 170 monsters;
+- weather;
+- EOCs outside bodytemp: 1–5 per turn vanilla.
+
+----
+
+## 6. Running the census
+
+### Linux (this VM)
+
+```bash
+# census build (only the ~35 files that include op_census.h recompile)
+CXXFLAGS="-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" make -j4 RELEASE=1 TILES=0 \
+  SOUND=0 LOCALIZE=0 BACKTRACE=1 CCACHE=1 TESTS=1 RUNTESTS=0 OP_CENSUS=1
+./tests/cata_test "[op_census]"                       # on/off equivalence + determinism
+mkdir -p ~/census
+CATA_CENSUS_OUT=~/census CATA_BENCH_ONLY=quiet_town_turn,fight_turn,burning_city_turn,city_turn,pulp_200_wall,npc_fight_turn,wait_8h_wall \
+  ./tests/cata_test --rng-seed 1 bench_turns           # scenes: <scene>.json + .csv
+CATA_CENSUS_OUT=~/census ./tests/cata_test --rng-seed 1 census_commands   # commands_plain/_town
+python3 tools/perf/census_report.py ~/census           # markdown tables
+python3 tools/perf/census_report.py --csv all.csv ~/census
+tools/perf/census-callgrind.sh /tmp/cg "op_census_counts_are_deterministic"   # exact cross-check
+# back to a normal build: the same make line without OP_CENSUS=1
+```
+
+Census knobs:
+
+- `CATA_CENSUS_COMMANDS=walk_1_step,melee_attack` runs only those commands.
+- `CATA_CENSUS_SKIP_8H=1` leaves out the 8-hour wait and sleep.
+- `CATA_CENSUS_PLAIN_ONLY=1` / `CATA_CENSUS_TOWN_ONLY=1` pick one backdrop.
+- `CATA_BENCH_CENSUS_WARMUP=1` counts the bench's warm-up turns too.
+- `CATA_OP_CENSUS=0` turns counting off in a census build.
+- `CATA_OP_CENSUS_NO_INSTR=1` skips the instruction counter.
+
+If you use ccache and once compiled this branch *before*
+`src/op_census_config.h` existed, ccache's direct mode can hand back a
+non-census object when you flip to `OP_CENSUS=1`. That happened here and only
+here. Build once with `CCACHE_NODIRECT=1`, or check that
+`nm obj/monmove.o | grep op_census` is not empty.
+
+### Mac (arm64, clang, tiles)
+
+1. Build your usual tiles game and tests with `OP_CENSUS=1` added:
+
+   ```bash
+   make -j10 RELEASE=1 TILES=1 SOUND=1 LOCALIZE=0 TESTS=1 RUNTESTS=0 OP_CENSUS=1   # plus your usual flags
+   ```
+
+   Only files including `op_census.h` rebuild. Census builds use the system allocator instead of snmalloc, and `SDL_SetMemoryFunctions` is skipped.
+2. Run the same test commands as on Linux, with your full mod list (`--mods=...,stk_eoc,...` and Arcana if loaded). On macOS the census reads retired instructions with `proc_pid_rusage(RUSAGE_INFO_V4).ri_instructions`. Check `"instructions_available": true` in a JSON file; if it is false, the times still work.
+3. **In a real game**, run the census build of `cataclysm-tiles`:
+   - Debug menu → Info → *Profiling hooks* → *Start profile window* (or `kill -USR1 <pid>`).
+   - Play: walk, fight, wait.
+   - Stop the window the same way.
+   - Besides `profile-<time>.txt`, the game writes `<config dir>/perf/census-<time>.json` with the same stages, ops, per-monster distributions and top-10 monsters for exactly the turns you played.
+   - `python3 tools/perf/census_report.py <that file>` turns it into tables.
+
+   The census build is ~5–15% slower than a normal build. Use it for counts and shares, not for absolute speed.
+4. Back to normal: the same make line without `OP_CENSUS=1`.
+
+----
+
+## 7. Limits and caveats
+
+- **Main thread only.** Work on the light threads (`CATA_LIGHT_THREADS`, parallel light casts) and on the background data load is not counted. `castlight` and the light ops show only the serial part.
+- **Allocator.** Census builds use the C library's `malloc` instead of snmalloc for every `operator new`. snmalloc's replacements can't be wrapped from the allocator file, and snmalloc can't start under valgrind. So stage *times* in a census build reflect glibc's (or macOS's) allocator.
+- **Census overhead.**
+  - Each stage switch reads the clock (and the instruction counter where present).
+  - Each monster turn does a snapshot and histogram update (`op_census::monster_end`, 4.4% of instructions under callgrind). That time is excluded from the monster and stage times (`skip()`), but its instructions show up in callgrind runs of census builds.
+- **What a counter counts** is in `src/op_census_ops.h`, one line per op.
+  - `sees_*` split `Creature::sees( Creature )` by outcome path: `sees_adjacent`, `sees_los`, `sees_los_false`. The remainder answered early on range, z, flags or effects.
+  - `map_sees_cached` are LRU hits.
+  - `reach_query` is every zone lookup; `reach_flood` / `reach_tile` are floods actually run.
+- **Wall-clock-dependent work** (the 100 ms key-polling during activities, redraw throttling) doesn't happen in tests. In a real game it adds `draw` time that varies run to run, but not game results.
+- **Crash seen once:** the modded census run of `census_commands` (C library allocator) aborted with "corrupted double-linked list" at process exit, after all output was written. It looks like a use-after-free on teardown that snmalloc tolerates. Not investigated.
