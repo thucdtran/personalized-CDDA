@@ -20,6 +20,7 @@
 #include "game.h"
 #include "init.h"
 #include "input_recorder.h"
+#include "keep_data.h"
 #include "load_cache.h"
 #include "loading_ui.h"
 #include "mod_manager.h"
@@ -211,6 +212,10 @@ std::string start_refusal( const WORLD *world, const bool after_game )
             // Loading would ask the player what to do about the missing mod.
             return "a mod is missing";
         }
+    }
+    if( keep_data::matches_world( const_cast<WORLD *>( world ) ) ) {
+        // The data loaded for the last game is what this world loads (keep_data.h).
+        return "the kept game data is this world's";
     }
     return std::string();
 }

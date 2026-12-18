@@ -486,8 +486,17 @@ class mapgen_basic_container
         //mapgens that need to be recalculated with a function when spawned
         std::vector<std::shared_ptr<mapgen_function>> mapgens_to_recalc_;
         weighted_int_list<std::shared_ptr<mapgen_function>> weights_;
+        // weights_ as loaded (keep_data.h): generate() re-adds the entries whose
+        // weight is computed at the end of the list, so the order depends on play.
+        weighted_int_list<std::shared_ptr<mapgen_function>> weights_as_loaded_;
 
     public:
+        void snapshot_weights() {
+            weights_as_loaded_ = weights_;
+        }
+        void restore_weights() {
+            weights_ = weights_as_loaded_;
+        }
         int add( const std::shared_ptr<mapgen_function> &ptr ) {
             cata_assert( ptr );
             if( std::find( mapgens_.begin(), mapgens_.end(), ptr ) != mapgens_.end() ) {
@@ -601,6 +610,16 @@ class mapgen_factory
         void reset() {
             mapgens_.clear();
         }
+        void snapshot_weights() {
+            for( std::pair<const std::string, mapgen_basic_container> &omw : mapgens_ ) {
+                omw.second.snapshot_weights();
+            }
+        }
+        void restore_weights() {
+            for( std::pair<const std::string, mapgen_basic_container> &omw : mapgens_ ) {
+                omw.second.restore_weights();
+            }
+        }
         /// @see mapgen_basic_container::setup
         void setup() {
             for( std::pair<const std::string, mapgen_basic_container> &omw : mapgens_ ) {
@@ -669,6 +688,16 @@ class mapgen_factory
 } // namespace
 
 static mapgen_factory oter_mapgen;
+
+void mapgen_snapshot_weights()
+{
+    oter_mapgen.snapshot_weights();
+}
+
+void mapgen_restore_weights()
+{
+    oter_mapgen.restore_weights();
+}
 
 std::map<nested_mapgen_id, nested_mapgen> nested_mapgens;
 std::map<update_mapgen_id, update_mapgen> update_mapgens;

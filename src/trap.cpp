@@ -41,6 +41,13 @@ generic_factory<trap> trap_factory( "trap" );
 
 } // namespace
 
+void trap::reset_trap_item_types()
+{
+    for( trap &t : trap_factory.get_all_mod() ) {
+        t.trap_item_type.reset();
+    }
+}
+
 /** @relates string_id */
 template<>
 inline bool int_id<trap>::is_valid() const

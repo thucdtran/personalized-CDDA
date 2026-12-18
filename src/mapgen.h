@@ -703,6 +703,10 @@ void circle( map *m, const ter_id &type, const point_bub_ms &, int rad );
 void circle_furn( map *m, const furn_id &type, const point_bub_ms &, int rad );
 void add_corpse( map *m, const point_bub_ms & );
 
+/** Remember the overmap terrain mapgens' weighted lists as loaded (keep_data.h). */
+void mapgen_snapshot_weights();
+/** Put them back as remembered: their order changes during play. */
+void mapgen_restore_weights();
 extern std::map<nested_mapgen_id, nested_mapgen> nested_mapgens;
 extern std::map<update_mapgen_id, update_mapgen> update_mapgens;
 

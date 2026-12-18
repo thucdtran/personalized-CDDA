@@ -228,6 +228,13 @@ class Item_factory
          * Return the newly created itype.
          */
         const itype *add_runtime( const itype_id &id, translation name, translation description ) const;
+        /** Remember which runtime types exist now, after loading (keep_data.h). */
+        void snapshot_runtimes() const;
+        /**
+         * Drop the runtime types added since snapshot_runtimes() (placeholders for
+         * ids a save named) and the caches built during play, as a fresh load has.
+         */
+        void restore_runtimes() const;
 
         /**
          * Check if an item type is known to the Item_factory.
@@ -289,6 +296,7 @@ class Item_factory
         /** Runtimes rarely change. Used for cache templates_all_cache for the all() method. */
         mutable bool m_runtimes_dirty = true;
         mutable std::vector<const itype *> templates_all_cache;
+        mutable std::set<itype_id> runtimes_as_loaded;
 
         using GroupMap = std::map<item_group_id, std::unique_ptr<Item_spawn_data>>;
         GroupMap m_template_groups;

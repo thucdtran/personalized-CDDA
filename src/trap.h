@@ -378,6 +378,8 @@ struct trap {
          * Releases the loaded trap objects in trapmap and traplist.
          */
         static void reset();
+        /** Forget the item types set_trap_data() stored during play (keep_data.h). */
+        static void reset_trap_item_types();
         /**
          * Stores the actual @ref loadid of the loaded traps in the global tr_* variables.
          * It also sets the trap ids of the terrain types that have built-in traps.

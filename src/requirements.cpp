@@ -66,6 +66,29 @@ static const quality_id qual_SEW( "SEW" );
 static const trait_id trait_DEBUG_HS( "DEBUG_HS" );
 
 static std::map<requirement_id, requirement_data> requirements_all;
+static std::map<requirement_id, requirement_data> requirements_as_loaded;
+
+void requirement_data::snapshot_loaded()
+{
+    requirements_as_loaded = requirements_all;
+}
+
+void requirement_data::restore_loaded()
+{
+    for( auto it = requirements_all.begin(); it != requirements_all.end(); ) {
+        const auto loaded = requirements_as_loaded.find( it->first );
+        if( loaded == requirements_as_loaded.end() ) {
+            it = requirements_all.erase( it );
+        } else {
+            // In place: references to the entry stay valid.
+            it->second = loaded->second;
+            ++it;
+        }
+    }
+    for( const auto &[id, req] : requirements_as_loaded ) {
+        requirements_all.emplace( id, req );
+    }
+}
 
 static bool a_satisfies_b( const quality_requirement &a, const quality_requirement &b );
 static bool a_satisfies_b( const std::vector<quality_requirement> &a,

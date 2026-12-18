@@ -21,6 +21,7 @@
 #include "inventory_listing_fastpath.h"
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
+#include "keep_data.h"
 #include "light_parallel.h"
 #include "map.h"
 #include "map_shift_caches.h"
@@ -465,6 +466,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS", "Background load: cosmetic menu sounds",
                    "While a background load's result waits at the main menu, menu sound effects pick their variant with the cosmetic random engine.  Off: the world engine, whose use on the main thread discards the background load (with sound on, moving the cursor made the next load a full one).  Applies now.",
                    background_load::cosmetic_menu_sounds, 1, now ),
+        as( role::debug, PERF_BOOL( "CATA_KEEP_DATA", "Keep game data between games (experimental)",
+                   "Experimental, off by default.  Back at the main menu from a game, the game data stays loaded; the next game in a world with the same load inputs (mods, data files, options) uses it instead of loading again (no unload, no JSON read, no finalization).  What play changes in the data is reset (tools/perf/KEEP_DATA.md); if any generic factory gained an object during play, it loads fresh.  Applies the next time a game starts.",
+                   keep_data::enabled, 0, next_load ) ),
+        as( role::check, PERF_BOOL( "CATA_KEEP_DATA_VERIFY", "Verify kept game data",
+                   "Check: where the kept data would be used, take a digest of it (every generic factory's ids, the other registries, item/recipe/monster/terrain contents), load fresh instead and compare; differences go to debug.log (keep data).  The game runs on the fresh data.  Applies the next time a game starts.",
+                   keep_data::verify_own, 0, next_load ) ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

@@ -143,6 +143,7 @@
 #include "iuse.h"
 #include "iuse_actor.h"
 #include "json.h"
+#include "keep_data.h"
 #include "kill_tracker.h"
 #include "level_cache.h"
 #include "lightmap.h"
@@ -698,6 +699,14 @@ void game::setup()
     if( background_load::take_prepared( world_generator->active_world ) ) {
         calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
         calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+        keep_data::note_loaded();
+    } else if( keep_data::try_keep() ) {
+        // The game data loaded for the last game is what this one would load
+        // (keep_data.h, experimental): reset its per-game state instead.
+        calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
+        calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
+        world_generator->get_mod_manager().check_mods_list( world_generator->active_world );
+        keep_data::reset_for_new_game();
     } else {
         // The load's error pop-ups are shown at its end, once per load inputs
         // (load_cache::load_error_popups_once).
@@ -725,6 +734,8 @@ void game::setup()
         if( load_popups ) {
             load_cache::finish_load_error_popups( *load_popups, load_cache::current_key() );
         }
+        keep_data::after_fresh_load();
+        keep_data::note_loaded();
     }
     // Panel manager needs JSON data to be loaded before init
     panel_manager::get_manager().init();

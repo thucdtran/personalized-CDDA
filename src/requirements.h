@@ -318,6 +318,13 @@ struct requirement_data {
         void deserialize( const JsonObject &data );
         /** Get all currently loaded requirements */
         static const std::map<requirement_id, requirement_data> &all();
+        /** Remember the requirements as loaded (keep_data.h). */
+        static void snapshot_loaded();
+        /**
+         * Put them back as remembered: drop the ones saved during play (fetch
+         * activities, a save's backlog) and undo any overwrite, in place.
+         */
+        static void restore_loaded();
 
         /** Finalizes requirements, must be called AFTER finalizing items, but before recipes! */
         static void finalize();

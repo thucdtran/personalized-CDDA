@@ -163,6 +163,7 @@ of the perf work in this fork.
 | Transparency caches kept across shifts, per-submap dirty bits | `map.cpp`, `lightmap.cpp` | terrain, furniture, fields, vehicles, outside cache, weather | every writer marks its submap dirty | dirty bits, input copies compared per build | every submap rebuilt again: must change nothing |
 | Save skip-unchanged hashes (map quads, overmap view/terrain) | `mapbuffer.cpp`, `overmap.cpp` | what was last written to / read from each file | every save, load; the reference save paths forget them | per file | read the stored file back when a write is skipped; a difference is reported and the file is written anyway |
 | Overmap tile graphic (TILES) | `cata_tiles.cpp` | tileset, id, category, rotation, season | tileset load or change | emptied on tileset change | own switch `CATA_OM_TILE_CACHE_VERIFY`: resolve every hit the slow way |
+| Kept game data (experimental, `CATA_KEEP_DATA`) | `keep_data.cpp` | all finalized game data, held from one game to the next | play: runtime item types and monster groups for unknown ids, requirements saved by activities and save backlogs, mapgen weighted-list order, trap item types, scenario start dates (all put back by `reset_for_new_game()`); anything that inserts into a generic factory (version check: then not kept) | a different predicted load cache key; `unload_data()` | `CATA_KEEP_DATA_VERIFY`: digest kept vs a fresh load, line by line |
 
 Not verified at run time, and why:
 
@@ -389,6 +390,8 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_NO_BG_LOAD_TILESET=1` | on | The background load also parses the tileset(s) and decodes and bakes the atlas images (up to 384 MB of baked surfaces), leaving only the texture upload on the main thread after a save is picked ([STARTUP.md](STARTUP.md)). Tiles builds only | `background_load.cpp` `prepare_tileset`, startup; when the main menu starts a load | **next load** |
 | `CATA_NO_BG_LOAD_AGAIN=1` | on | Back at the main menu from a game, the background load starts again, so a second load in the same run is as quick as the first. Off: only the first main menu of a run starts one ([STARTUP.md](STARTUP.md)) | `background_load.cpp` `again_after_game`, startup; when the main menu opens | **next load** |
 | `CATA_NO_BG_LOAD_COSMETIC_SOUNDS=1` | on | While a background load's result waits at the main menu, menu sound effects choose their variant with the cosmetic random engine. Off: the world engine, and a draw from it on the main thread discards the background load (with sound on, a cursor move at the menu made the next load a foreground one) | `background_load.cpp` `cosmetic_menu_sounds`, startup; `sdlsound.cpp` per sound (sound builds) | now |
+| `CATA_KEEP_DATA=1` | **off** (experimental, batch E) | Keep the finalized game data in memory across games: back at the main menu it is not unloaded (the menu skips its core reload and its background load for a world whose predicted load cache key matches), and `game::setup()` uses it when the new game's predicted key (`load_cache::predict_key_for_active_world()`: binary, data files, mods, world and game options) equals the held one and no generic factory's version moved since finalization; per-game state in the data is reset ([KEEP_DATA.md](KEEP_DATA.md)) | `keep_data.cpp` `keep_data::enabled`, startup; at each `game::setup()` and main menu | **next load** |
+| `CATA_KEEP_DATA_VERIFY=1` | off | Where the kept data would be used, digest it, load fresh as without the switch, digest again and report each differing line through `cache_verify::mismatch( "keep data", ... )`; also reports factories changed during play. Also on with `CATA_VERIFY_CACHES` | same, `keep_data::verify_own` | **next load** |
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
 | `CATA_NO_BLUEPRINT_CACHE=1` | on | Reuse parsed mapgen blueprints | same | **next load**. Was `const` |
 | `CATA_NO_STAMP_ERROR_REPLAY=1` | on | Write the verification stamp (and blueprint census) after loads that reported errors; a load using the stamp reports verification's errors again ([STARTUP.md](STARTUP.md)). Off: the old rule, no stamp after any error, and stamps written after loads with errors are not used | `load_cache.cpp` `stamp_error_replay_enabled`, startup; when verification would run | **next load** |
@@ -413,8 +416,8 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 95 entries in a console build (102 with TILES): 80 change in a
-running game (74 "now" + 6 "cache flushed"; 84 with TILES), 6 apply at the next
+**Totals:** 97 entries in a console build (104 with TILES): 80 change in a
+running game (74 "now" + 6 "cache flushed"; 84 with TILES), 8 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
 changeable ones are code-only knobs. 79 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
