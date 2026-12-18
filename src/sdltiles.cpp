@@ -7430,7 +7430,10 @@ void rescale_tileset( int size )
         tilecontext = closetilecontext;
         g->mark_main_ui_adaptor_resize();
     }
-    tilecontext->set_draw_scale( size );
+    // no tileset in a headless run (cata_test loading a real save)
+    if( tilecontext ) {
+        tilecontext->set_draw_scale( size );
+    }
 }
 
 static window_dimensions get_window_dimensions( const catacurses::window &win,
