@@ -65,6 +65,18 @@ int env_int( const char *name, int def )
     return v ? std::atoi( v ) : def;
 }
 
+// Consecutive seeds give strongly correlated first draws from the default
+// engine (minstd), so scramble them first.
+unsigned int mix_seed( unsigned int h )
+{
+    h ^= h >> 16;
+    h *= 0x7feb352dU;
+    h ^= h >> 15;
+    h *= 0x846ca68bU;
+    h ^= h >> 16;
+    return h;
+}
+
 bool walkable( const map &here, const tripoint_bub_ms &p )
 {
     return here.inbounds( p ) && here.passable( p ) && here.has_floor( p ) &&
@@ -250,7 +262,7 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
             // New site: a different overmap position, a third of them right at
             // an overmap edge or corner.
             const int site_trial = trial - trial % per_site;
-            rng_set_engine_seed( base_seed + 100000 + site_trial );
+            rng_set_engine_seed( mix_seed( base_seed + 100000 + site_trial ) );
             const auto coord = []( bool edge ) {
                 const int om = rng( -1, 1 );
                 const int local = edge ? random_entry( std::vector<int> { 0, 1, OMAPX - 2, OMAPX - 1 } ) :
@@ -267,7 +279,7 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
         here.vertical_shift( 0 );
         g->place_player_overmap( site );
         const unsigned int seed = base_seed + trial;
-        rng_set_engine_seed( seed );
+        rng_set_engine_seed( mix_seed( seed ) );
         clear_avatar();
         const int z = random_entry( std::vector<int> { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, -1, -1, -1, -2 } );
         int x = MAPSIZE_X / 2 + rng( -30, 30 );
