@@ -362,6 +362,8 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_SAVE_THREADS=N` | 0 (hardware, ≤16) | Compression threads, main included | same | now (range 0-64) |
 | `CATA_SAVE_E_MISSING=1` | **off** (experimental, `save_e::default_on`) | Known-missing submaps: lookups of quads not in memory remember "not on disk" and each region's list of quads ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp`, startup; per lookup | flushed: changing it drops the cache |
 | `CATA_NO_OVERMAP_LOAD_FASTPATH=1` | on | Reading an overmap stores each tile's map data summary directly, once per run of the same terrain ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp` `save_e::overmap_load_fastpath`, startup; per overmap read | now |
+| `CATA_NO_OVERMAP_SAVE_FASTPATH=1` | on | Writing an overmap reads each tile's map data summary in place ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp` `save_e::overmap_save_fastpath`, startup; per overmap written | now |
+| `CATA_NO_OVERMAP_SAVE_SPLIT=1` | on | Writing an overmap: terrain layers and map data on a worker thread, the rest on the main thread, joined in order ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp` `save_e::overmap_save_split`, startup; per overmap written | now |
 | `CATA_NO_LOAD_ACTUALIZE_FASTPATH=1` | on | Loading submaps into the map (save load, shifts): per-tile steps read from the submap, skipped when they would return at once ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp` `save_e::actualize_fastpath`, startup; per submap loaded | now |
 | `CATA_NO_BG_LOAD=1` | on | Main menu loads the last world's data in the background | `background_load.cpp` `background_load::enabled`, startup; when the main menu starts a load | **next load**. Was `const` |
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
@@ -386,10 +388,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 90 entries in a console build (96 with TILES): 78 change in a
-running game (71 "now" + 7 "cache flushed"; 81 with TILES), 3 apply at the next
+**Totals:** 92 entries in a console build (98 with TILES): 80 change in a
+running game (73 "now" + 7 "cache flushed"; 83 with TILES), 3 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 77 are checked by the mid-run flip test
+changeable ones are code-only knobs. 79 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered

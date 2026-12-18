@@ -19,6 +19,8 @@ fast path), `src/map.cpp` (map load fast path), `src/game_io.cpp` and
 | **across turns (cache, experimental)** | known-missing submaps | `CATA_SAVE_E_MISSING=1` turns it on | **off** |
 | call-local fast path | overmap load: map data summaries per run | `CATA_NO_OVERMAP_LOAD_FASTPATH=1` turns it off | on |
 | call-local fast path | map load: per-tile steps from the submap | `CATA_NO_LOAD_ACTUALIZE_FASTPATH=1` turns it off | on |
+| call-local fast path | overmap save: map data summaries read in place | `CATA_NO_OVERMAP_SAVE_FASTPATH=1` turns it off | on |
+| call-local, threads | overmap save: terrain part written on a worker | `CATA_NO_OVERMAP_SAVE_SPLIT=1` turns it off | on |
 | logging only | loading screen time in the save load timings | none | - |
 
 All are in the perf switch registry (debug menu → Performance switches). To turn
@@ -206,7 +208,73 @@ loaded, and later code relies on that, so they are not skipped).
 
 ## 3. Save cost after long exploration
 
-(see the section filled in below)
+### Where the time goes
+
+`perf_save_e_explore`: visit the middle of each of N×N overmaps (and walk a
+few OMTs there), save, then save again 2×reps times with 10 turns between saves
+(user's mods). A game never unloads overmaps, and every save serialises every
+loaded overmap: the skip-unchanged path (`save_accel`) compares a hash of the
+text, so it still builds the text. With 3×3 overmaps explored, 85% of
+`g->save` was `overmap_buffer.save`, nearly all of it `overmap::serialize` on
+the main thread (compression already runs on workers). Inside it:
+
+- the `map_data` loop copied a `shared_ptr` per tile (680,400 per overmap) and
+  walked `tripoint` coordinate objects, to find the few non-placeholder
+  summaries;
+- the terrain RLE over the same 680,400 tiles;
+- everything else (cities, specials, NPCs, monster groups, camps): small pieces.
+
+`MAPBUFFER.save` is ~10% (the bubble's submaps change every turn; quads outside
+it leave memory at the save that writes them, so it does not grow with
+exploration).
+
+### Fixes (call-local)
+
+- **Summaries read in place** (`CATA_NO_OVERMAP_SAVE_FASTPATH`): the same walk
+  reads `*cache[x][y]` and builds the coordinates only for a summary it writes.
+- **Terrain part on a worker** (`CATA_NO_OVERMAP_SAVE_SPLIT`): BN (e540cb6f)
+  saves whole overmaps in parallel; here NPC, monster, camp and item
+  serialisation are not known to be thread-safe (items keep lazily filled
+  caches), so only the part that is a pure read of two arrays moves: a worker
+  writes `"layers"` and `"map_data"` into its own string while the main thread
+  writes everything else into another; the text is joined in the original
+  order (the main stream gets the separator state the single stream had). The
+  worker reads only `layer[]`, which nothing changes while saving.
+
+Exact: `save_e_overmap_save_fastpath_equivalence` builds every loaded overmap's
+terrain and view text with each combination of the two switches and compares
+it, byte for byte, with both off (with real summaries present).
+
+### Numbers
+
+4-vCPU VM, user's mods, interleaved rounds, both changes off vs on:
+
+| explored | g->save p50 / p95 off | on | overmap_buffer.save p50 off | on |
+|---|---|---|---|---|
+| 3×3 overmaps (3,024 submaps in memory), 6 rounds | 988.4 / 1030.4 ms | 521.5 / 545.5 ms | 829.0 ms | 367.1 ms |
+
+(the in-place read alone, earlier run: g->save 875.4 → 547.7 ms p50,
+overmap_buffer.save 751.5 → 501.0 ms)
+
+Scaling (5 rounds each, same build; overmaps visited in an N×N block, each
+visit also loads and generates the neighbours, so more overmaps are in memory):
+
+| visited | g->save p50 / p95 off | on | overmap_buffer.save p50 off | on |
+|---|---|---|---|---|
+| 1×1 | 114.7 / 132.3 ms | 71.4 / 90.1 ms | 73.7 ms | 29.6 ms |
+| 2×2 | 357.2 / 423.9 ms | 155.6 / 168.8 ms | 354.6 ms | 139.6 ms |
+| 3×3 (6 rounds, above) | 988.4 / 1030.4 ms | 521.5 / 545.5 ms | 829.0 ms | 367.1 ms |
+| 4×4 | 1736.0 / 1987.1 ms | 760.2 / 872.6 ms | 1757.5 ms | 705.4 ms |
+
+Save time still grows linearly with the overmaps in memory, at about 40% of the
+old slope.
+
+What is left on the main thread: the rest of each overmap's text (~45%), the
+view text, and the hash of each. Whole-overmap parallel saves (BN's approach)
+would need a thread-safety audit of NPC, monster and item serialisation first.
+A cache of "overmap unchanged since the last save" would need every writer of
+overmap state (terrain, notes, seen/explored, hordes that move every turn,
+NPCs, vehicles, camps, scents) to mark it: not attempted.
 
 ## Measuring on the Mac
 
@@ -235,13 +303,21 @@ MODS=magiclysm,xedra_evolved,mindovermatter,no_npc_food,personal_portal_storms,p
 
    One scene: `CATA_PERF_SAVE_E_SCENE="mapgen questions"`.
 
-3. **Save load** (cold, 10 rounds, four configurations interleaved):
+3. **Save cost after exploring** (N×N overmaps, both overmap save changes off
+   and on, interleaved; overmap generation makes 4×4 take a while):
+
+   ```bash
+   for n in 1 2 3 4; do CATA_PERF_SAVE_E_OVERMAPS=$n CATA_PERF_SAVE_E_REPS=5 \
+     ./tests/cata_test --mods=dda,$MODS --rng-seed 7 perf_save_e_explore | grep "overmaps explored"; done
+   ```
+
+4. **Save load** (cold, 10 rounds, four configurations interleaved):
 
    ```bash
    CATA_PERF_SAVE_E_LOADS=10 ./tests/cata_test --mods=dda,$MODS --rng-seed 7 perf_save_e_load
    ```
 
-4. **The real load and the loading screen**: start the game, load the user's
+5. **The real load and the loading screen**: start the game, load the user's
    save from the main menu, quit, and read `config/debug.log`:
 
    ```bash
@@ -251,11 +327,12 @@ MODS=magiclysm,xedra_evolved,mindovermatter,no_npc_food,personal_portal_storms,p
 
    Do it with each switch set in the environment to compare
    (`CATA_NO_OVERMAP_LOAD_FASTPATH=1`, `CATA_NO_LOAD_ACTUALIZE_FASTPATH=1`,
-   `CATA_SAVE_E_MISSING=1`), alternating, three times each. If
+   `CATA_SAVE_E_MISSING=1`), alternating, three times each. Saving: the log has
+   no per-part timing; `perf_save_e_explore` above is the measurement. If
    `(loading screen, between the steps)` is the ~500 ms, the split between
    `choose`, `image`, `texture` and the per-step frames says what to look at.
 
-5. **Play with Verify on** before turning the cache on by default:
+6. **Play with Verify on** before turning the cache on by default:
    `CATA_SAVE_E_MISSING=1 CATA_VERIFY_CACHES=1`, then walk into new ground,
    enter a large unexplored building, save, travel, load. Any difference shows in
    `debug.log` as `known-missing submaps / quad`.
