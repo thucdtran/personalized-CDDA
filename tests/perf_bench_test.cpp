@@ -98,6 +98,27 @@
 #include "weather.h"
 #include "widget.h"
 
+// The operation census (tools/perf/TURN_ANATOMY.md): census builds (make
+// OP_CENSUS=1) count each scene below from its first timed turn to its report.
+// Older trees have no op_census.h, and normal builds compile the hooks out.
+#if __has_include("op_census.h")
+#include "op_census.h"
+#endif
+#if defined(CATA_OP_CENSUS)
+namespace
+{
+std::string census_pending;
+} // namespace
+// the scene starts after run_turns' warm-up turns, or at once with BENCH_CENSUS_NOW
+#define BENCH_CENSUS_SCENE( id ) census_pending = ( id )
+#define BENCH_CENSUS_NOW( id ) op_census::begin_scene( id )
+#define BENCH_CENSUS_END() static_cast<void>( op_census::end_scene() )
+#else
+#define BENCH_CENSUS_SCENE( id ) static_cast<void>( 0 )
+#define BENCH_CENSUS_NOW( id ) static_cast<void>( 0 )
+#define BENCH_CENSUS_END() static_cast<void>( 0 )
+#endif
+
 // older trees (tools/perf/bench.sh builds this file into them) have no per-EOC timing
 #if __has_include("eoc_profile.h")
 #include "eoc_profile.h"
@@ -472,6 +493,12 @@ std::vector<double> run_turns( int warmup, int turns, bool door )
 {
     std::vector<double> ms;
     for( int t = 0; t < warmup + turns; ++t ) {
+#if defined(CATA_OP_CENSUS)
+        if( t == warmup && !census_pending.empty() ) {
+            op_census::begin_scene( census_pending );
+            census_pending.clear();
+        }
+#endif
         keep_avatar_alive();
         if( door ) {
             toggle_far_door( t );
@@ -808,7 +835,9 @@ TEST_CASE( "bench_turns", "[.][bench]" )
 
     if( wanted( "burning_city_turn" ) ) {
         build_town( 8, true );
+        BENCH_CENSUS_SCENE( "burning_city_turn" );
         const std::vector<double> ms = run_turns( 3, turns, true );
+        BENCH_CENSUS_END();
         report( "burning_city_turn", median( ms ), "ms per turn",
                 "burning town, 8x8 houses, no monsters" );
         report_tail( "burning_city_turn", ms, "burning town" );
@@ -818,7 +847,9 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         build_town( 8, true );
         rng_set_engine_seed( 4242 );
         const int placed = populate( 200 );
+        BENCH_CENSUS_SCENE( "city_turn" );
         const std::vector<double> ms = run_turns( 3, turns, true );
+        BENCH_CENSUS_END();
         report( "city_turn", median( ms ), "ms per turn",
                 "burning town + " + std::to_string( placed ) + " monsters" );
         report_tail( "city_turn", ms, "burning town + monsters" );
@@ -851,7 +882,9 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                 spawn_test_monster( "mon_zombie", p );
             }
         }
+        BENCH_CENSUS_SCENE( "fight_turn" );
         const std::vector<double> ms = run_turns( 2, turns, true );
+        BENCH_CENSUS_END();
         report( "fight_turn", median( ms ), "ms per turn",
                 "avatar surrounded by 8 zombies, 60 more around" );
         report_tail( "fight_turn", ms, "fight" );
@@ -862,7 +895,9 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         const int placed = populate( 150 );
         wall_in_avatar();
         if( wanted( "quiet_town_turn" ) ) {
+            BENCH_CENSUS_SCENE( "quiet_town_turn" );
             const std::vector<double> ms = run_turns( 5, std::max( 40, turns ), false );
+            BENCH_CENSUS_END();
             report( "quiet_town_turn", median( ms ), "ms per turn",
                     "quiet town, " + std::to_string( placed ) + " monsters" );
             report_tail( "quiet_town_turn", ms, "quiet town" );
@@ -878,6 +913,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
             int n = 0;
             std::vector<double> turn_ms;
             turn_ms.reserve( hours * 3600 + 600 );
+            BENCH_CENSUS_NOW( "wait_8h" );
             const bench_clock::time_point t0 = bench_clock::now();
             while( calendar::turn < end_turn && n < hours * 3600 + 600 ) {
                 // keep the needs flat, but don't restart a finished wait
@@ -897,6 +933,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                 ++n;
             }
             const double wall = ms_since( t0 );
+            BENCH_CENSUS_END();
             report( "wait_8h_wall", wall / 1000.0, "s", std::to_string( hours ) +
                     " hours of waiting in the quiet town (wall time)" );
             report( "wait_8h_turn", wall / std::max( 1, n ), "ms per turn",
@@ -920,6 +957,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         u.assign_activity( pulp_activity_actor( here.get_abs( pile_pos ) ) );
         int n = 0;
         std::vector<double> turn_ms;
+        BENCH_CENSUS_NOW( "pulp_200" );
         const bench_clock::time_point t0 = bench_clock::now();
         while( u.activity && n < 50000 ) {
             u.set_stamina( u.get_stamina_max() );
@@ -937,6 +975,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
             turn_ms.push_back( ms_since( tt ) );
         }
         const double wall = ms_since( t0 );
+        BENCH_CENSUS_END();
         int left = 0;
         for( const item &it : here.i_at( pile_pos ) ) {
             left += it.is_corpse() && it.can_revive() ? 1 : 0;
@@ -1030,6 +1069,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         }
         here.build_map_cache( 0, true );
         std::vector<double> ms;
+        BENCH_CENSUS_NOW( "npc_fight_turn" );
         // the melee is in full swing only after ~100 turns: time 300 at least
         for( int t = 0; t < 3 + std::max( 300, turns ); ++t ) {
             keep_avatar_alive();
@@ -1051,6 +1091,7 @@ TEST_CASE( "bench_turns", "[.][bench]" )
         for( monster &m : g->all_monsters() ) {
             left += m.is_dead() ? 0 : 1;
         }
+        BENCH_CENSUS_END();
         int alive = 0;
         for( npc &guy : g->all_npcs() ) {
             alive += guy.is_dead() ? 0 : 1;
@@ -1967,3 +2008,264 @@ TEST_CASE( "bench_wait_digest", "[.][bench]" )
             static_cast<unsigned long long>( h ), hours );
     fflush( stdout );
 }
+
+#if defined(CATA_OP_CENSUS)
+// ---------------------------------------------------------------------------
+// Operation census of single player commands (tools/perf/TURN_ANATOMY.md).
+// Census builds only. Each command runs in a census command scope: its immediate
+// work (the action, a menu) is the "command" stage, then the game runs turns until
+// the avatar would be asked for input again; those turns count to the command too.
+//   CATA_CENSUS_OUT=dir ./tests/cata_test "census_commands"
+//   CATA_CENSUS_COMMANDS=walk_1_step,melee  only those commands
+//   CATA_CENSUS_SKIP_8H=1                   leave out the 8-hour wait and the sleep
+// Two backdrops: "commands_plain" (an empty field: the command alone) and
+// "commands_town" (the quiet town with 150 monsters: the command plus a living world).
+
+namespace
+{
+
+static const itype_id itype_glock_19( "glock_19" );
+static const itype_id itype_knife_butcher( "knife_butcher" );
+static const itype_id itype_novel_western( "novel_western" );
+static const efftype_id effect_sleep_census( "sleep" );
+
+bool census_command_wanted( const char *id )
+{
+    const char *only = std::getenv( "CATA_CENSUS_COMMANDS" );
+    if( only == nullptr || *only == '\0' ) {
+        return true;
+    }
+    const std::string list = std::string( "," ) + only + ",";
+    return list.find( std::string( "," ) + id + "," ) != std::string::npos;
+}
+
+void census_flat_needs()
+{
+    avatar &u = get_avatar();
+    u.set_all_parts_hp_to_max();
+    u.set_stored_kcal( u.get_healthy_kcal() );
+    u.set_thirst( 0 );
+    u.set_stamina( u.get_stamina_max() );
+}
+
+// Game turns until the avatar would be asked for input again.
+int census_until_input( int max_turns, bool sleeping = false )
+{
+    avatar &u = get_avatar();
+    int n = 0;
+    while( n < max_turns && ( u.get_moves() <= 0 || u.activity ||
+                              ( sleeping && u.has_effect( effect_sleep_census ) ) ) ) {
+        census_flat_needs();
+        if( !sleeping ) {
+            u.set_sleepiness( 0 );
+        }
+        try {
+            g->do_turn();
+        } catch( const std::runtime_error & ) {
+            // the input loop was reached: the command is over
+        }
+        ++n;
+    }
+    return n;
+}
+
+// The avatar at full moves, nothing going on, the tiles around clear.
+void census_ready( const tripoint_bub_ms &home )
+{
+    avatar &u = get_avatar();
+    map &here = get_map();
+    u.cancel_activity();
+    u.remove_effect( effect_sleep_census );
+    if( u.pos_bub() != home ) {
+        u.setpos( here, home );
+    }
+    for( const tripoint_bub_ms &p : here.points_in_radius( home, 1 ) ) {
+        if( p == home ) {
+            continue;
+        }
+        if( monster *m = get_creature_tracker().creature_at<monster>( p, true ) ) {
+            m->die( &here, nullptr );
+        }
+        here.i_clear( p );
+        if( !here.passable( p ) ) {
+            here.ter_set( p, ter_t_pavement );
+            here.furn_set( p, furn_str_id::NULL_ID() );
+        }
+    }
+    g->cleanup_dead();
+    for( const tripoint_bub_ms &p : here.points_in_radius( home, 1 ) ) {
+        here.i_clear( p );
+    }
+    census_flat_needs();
+    u.set_sleepiness( 0 );
+    u.set_moves( u.get_speed() );
+    here.build_map_cache( home.z(), true );
+}
+
+template<typename F>
+void census_command( const char *id, const tripoint_bub_ms &home, int max_turns, F &&action,
+                     bool sleeping = false )
+{
+    if( !census_command_wanted( id ) ) {
+        return;
+    }
+    census_ready( home );
+    op_census::begin_command( id );
+    action();
+    const int turns = census_until_input( max_turns, sleeping );
+    op_census::end_command();
+    std::printf( "CENSUS|command|%s|%d turns\n", id, turns );
+}
+
+void census_run_commands( const std::string &scene, bool town )
+{
+    avatar &u = get_avatar();
+    if( town ) {
+        build_town( 8, false );
+        rng_set_engine_seed( 4242 );
+        populate( 150 );
+    } else {
+        plain_scene();
+        rng_set_engine_seed( 4242 );
+    }
+    map &here = get_map();
+    const tripoint_bub_ms home = u.pos_bub();
+    const tripoint_bub_ms east = home + tripoint::east;
+    u.set_skill_level( skill_survival, 4 );
+    u.set_skill_level( skill_fabrication, 4 );
+    u.set_skill_level( skill_melee, 4 );
+    u.worn.wear_item( u, item( itype_backpack ), false, false );
+    // a few turns so the scene's caches settle
+    census_ready( home );
+    for( int i = 0; i < 3; ++i ) {
+        u.assign_activity( wait_activity_actor( 1_turns ) );
+        census_until_input( 5 );
+    }
+
+    op_census::begin_scene( scene );
+
+    census_command( "walk_1_step", home, 50, [&]() {
+        avatar_action::move( u, here, tripoint_rel_ms( 1, 0, 0 ) );
+    } );
+    census_command( "wait_1_turn", home, 50, [&]() {
+        u.pause();
+    } );
+    census_command( "wait_1_hour", home, 4000, [&]() {
+        u.assign_activity( wait_activity_actor( 1_hours ) );
+    } );
+    if( std::getenv( "CATA_CENSUS_SKIP_8H" ) == nullptr ) {
+        census_command( "wait_8_hours", home, 30000, [&]() {
+            u.assign_activity( wait_activity_actor( 8_hours ) );
+        } );
+    }
+    census_command( "pulp_1_corpse", home, 2000, [&]() {
+        u.set_wielded_item( item( itype_hammer_sledge ) );
+        monster &zed = spawn_test_monster( "mon_zombie", east, true );
+        zed.die( &here, nullptr );
+        g->cleanup_dead();
+        u.assign_activity( pulp_activity_actor( here.get_abs( east ) ) );
+    } );
+    census_command( "melee_attack", home, 50, [&]() {
+        u.set_wielded_item( item( itype_crowbar ) );
+        monster &zed = spawn_test_monster( "mon_zombie", east, true );
+        u.melee_attack( zed, true );
+    } );
+    census_command( "fire_gun", home, 50, [&]() {
+        arm_shooter( u, itype_glock_19 );
+        const tripoint_bub_ms target = home + tripoint( 5, 0, 0 );
+        if( !get_creature_tracker().creature_at<monster>( target, true ) && here.passable( target ) ) {
+            spawn_test_monster( "mon_zombie", target, true );
+        }
+        u.fire_gun( target, 1 );
+    } );
+    // after the gun: remove the target if it lived
+    if( monster *m = get_creature_tracker().creature_at<monster>( home + tripoint( 5, 0, 0 ), true ) ) {
+        m->die( &here, nullptr );
+        g->cleanup_dead();
+    }
+    census_command( "open_door", home, 50, [&]() {
+        here.ter_set( east, ter_t_door_c );
+        here.build_map_cache( home.z(), true );
+        u.set_moves( u.get_speed() );
+        avatar_action::move( u, here, tripoint_rel_ms( 1, 0, 0 ) );
+    } );
+    census_command( "close_door", home, 50, [&]() {
+        here.ter_set( east, ter_t_door_o );
+        here.build_map_cache( home.z(), true );
+        u.set_moves( u.get_speed() );
+        u.assign_activity( close_tile_activity_actor( east ) );
+    } );
+    here.ter_set( east, ter_t_pavement );
+    census_command( "pickup_from_4000_pile", home, 200, [&]() {
+        for( int i = 0; i < 4000; ++i ) {
+            here.add_item( east, pile_item( pile::kinds10, i ) );
+        }
+        // the menu as the pickup key builds it, then one item picked up
+        pickup_selector ps( u );
+        ps.add_map_items( east );
+        std::vector<item_location> targets;
+        for( item &it : here.i_at( east ) ) {
+            targets.emplace_back( map_cursor( here.get_abs( east ) ), &it );
+            break;
+        }
+        u.assign_activity( pickup_activity_actor( targets, { 1 }, u.pos_bub(), false ) );
+    } );
+    census_command( "open_aim_4000_pile", home, 1, [&]() {
+        for( int i = 0; i < 4000; ++i ) {
+            here.add_item( east, pile_item( pile::kinds10, i ) );
+        }
+        advanced_inventory advinv;
+        advinv.init();
+        init_panes( advinv, AIM_EAST, AIM_WEST );
+        advinv.recalc_pane( advinv.get_src() );
+    } );
+    census_command( "open_crafting_menu", home, 1, [&]() {
+        crafting_menu_model m( u );
+        m.tab( "CC_WEAPON" );
+        m.frame();
+    } );
+    census_command( "craft_cudgel", home, 20000, [&]() {
+        u.learn_recipe( &recipe_cudgel.obj() );
+        u.i_add( item( itype_2x4 ) );
+        u.i_add( item( itype_knife_hunting ) );
+        u.make_craft( recipe_cudgel, 1 );
+    } );
+    census_command( "read_book", home, 20000, [&]() {
+        item_location book = u.i_add( item( itype_novel_western ) );
+        item_location no_reader;
+        u.assign_activity( read_activity_actor( u.time_to_read( *book, u ), book, no_reader, false ) );
+    } );
+    census_command( "butcher_quick", home, 30000, [&]() {
+        u.i_add( item( itype_knife_butcher ) );
+        monster &deer = spawn_test_monster( "mon_deer", east, true );
+        deer.die( &here, nullptr );
+        g->cleanup_dead();
+        for( item &it : here.i_at( east ) ) {
+            if( it.is_corpse() ) {
+                item_location loc( map_cursor( here.get_abs( east ) ), &it );
+                butchery_data bd( loc, butcher_type::QUICK );
+                u.assign_activity( butchery_activity_actor( bd ) );
+                break;
+            }
+        }
+    } );
+    if( std::getenv( "CATA_CENSUS_SKIP_8H" ) == nullptr ) {
+        census_command( "sleep_8_hours", home, 30000, [&]() {
+            u.set_sleepiness( 500 );
+            u.fall_asleep( 8_hours );
+        }, true );
+    }
+    op_census::end_scene();
+}
+
+} // namespace
+
+TEST_CASE( "census_commands", "[.][census]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    census_run_commands( "commands_plain", false );
+    if( std::getenv( "CATA_CENSUS_PLAIN_ONLY" ) == nullptr ) {
+        census_run_commands( "commands_town", true );
+    }
+}
+#endif // CATA_OP_CENSUS

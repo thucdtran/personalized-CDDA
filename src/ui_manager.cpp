@@ -11,6 +11,7 @@
 #include "cata_imgui.h"
 #include "cata_scope_helpers.h"
 #include "cursesdef.h"
+#include "op_census.h"
 #include "point.h"
 
 #if defined(EMSCRIPTEN)
@@ -599,6 +600,8 @@ void redraw()
         background_load::mark_unusable( "a UI redraw" );
         return;
     }
+    CATA_OP_COUNT( redraw );
+    CATA_OP_STAGE( draw );
     ui_adaptor::redraw();
 }
 

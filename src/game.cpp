@@ -171,6 +171,7 @@
 #include "npc.h"
 #include "npctrade.h"
 #include "omdata.h"
+#include "op_census.h"
 #include "options.h"
 #include "output.h"
 #include "overmap.h"
@@ -3464,6 +3465,7 @@ bool game::has_blink_curses()
 
 void game::draw( ui_adaptor &ui )
 {
+    CATA_OP_STAGE( draw );
     if( u.activity_limits_rendering() ) {
         // We still want to draw the sidebar, so the player can see the time of day and be sure the game hasn't gotten stuck.
         // There is no measurable performance impact for drawing it, so it's free!
@@ -3660,6 +3662,7 @@ void game::draw_ter( const bool draw_sounds )
 
 void game::draw_ter( const tripoint_bub_ms &center, const bool looking, const bool draw_sounds )
 {
+    CATA_OP_COUNT( draw_ter );
     map &here = get_map();
     const tripoint_bub_ms pos = u.pos_bub( );
 
@@ -3936,6 +3939,7 @@ std::vector<monster *> game::get_fishable_monsters( std::unordered_set<tripoint_
 
 void game::mon_info_update( )
 {
+    CATA_OP_COUNT( mon_info_update );
     cata_timer mon_info_update_timer( "mon_info_update" );
     const map &here = get_map();
     const tripoint_bub_ms pos = u.pos_bub( here );

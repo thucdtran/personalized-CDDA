@@ -28,6 +28,7 @@
 #include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "point.h"
 #include "string_formatter.h"
 #include "submap.h"  // IWYU pragma: keep
@@ -757,6 +758,7 @@ T *creature_tracker::creature_at( const tripoint_abs_ms &p, bool allow_hallucina
  */
 void creature_tracker::flood_fill_zone( const Creature &origin )
 {
+    CATA_OP_COUNT( reach_query );
     if( dirty_ ) {
         creatures_by_zone_and_faction_.clear();
         zone_tick_ = zone_tick_ > 0 ? -1 : 1;
@@ -774,6 +776,7 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
     if( old_zone * zone_tick_ > 0 ) {
         return;
     }
+    CATA_OP_COUNT( reach_flood );
 
     struct flood_timer {
         std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
@@ -916,6 +919,7 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         return bottom;
     };
     const auto visitor = [this]( const tripoint_bub_ms & loc ) {
+        CATA_OP_COUNT( reach_tile );
         if( !occupied[loc.z() + OVERMAP_DEPTH][loc.x()][loc.y()] ) {
             return;
         }

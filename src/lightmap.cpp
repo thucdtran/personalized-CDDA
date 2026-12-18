@@ -44,6 +44,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "point.h"
 #include "string_formatter.h"
 #include "submap.h"
@@ -253,6 +254,7 @@ bool map::build_transparency_cache( const int zlev )
     if( map_cache.transparency_cache_dirty.none() ) {
         return false;
     }
+    CATA_OP_COUNT( transparency_level );
 
     // compared whole after the pass: a per-tile check costs every tile of a
     // weather rebuild, and weather never changes this array
@@ -286,6 +288,7 @@ bool map::build_transparency_cache( const int zlev )
             if( !map_cache.transparency_cache_dirty[smx * MAPSIZE + smy] ) {
                 continue;
             }
+            CATA_OP_COUNT( transparency_submap );
             const submap *cur_submap = get_submap_at_grid( tripoint_rel_sm{smx, smy, zlev} );
             if( cur_submap == nullptr ) {
                 debugmsg( "Tried to build transparency cache at (%d,%d,%d) but the submap is not loaded", smx, smy,
@@ -685,6 +688,7 @@ bool sunlight_slow_path_incremental( level_cache &map_cache, const level_cache &
 // Once this is complete, additional operations add more dynamic lighting.
 void map::build_sunlight_cache( const int from_z )
 {
+    CATA_OP_COUNT( sunlight_level );
     const int zlev_min = -OVERMAP_DEPTH;
     // Start at the topmost populated zlevel to avoid unnecessary raycasting
     // Plus one zlevel to prevent clipping inside structures
@@ -936,6 +940,7 @@ static bool apply_buffered_light_sources_parallel( const map &m, level_cache &ca
 
 void map::generate_lightmap( const int zlev )
 {
+    CATA_OP_COUNT( lightmap_call );
     level_cache &map_cache = get_cache( zlev );
     // Dawn/dusk tint: color sunlit tiles during twilight.
     // Weather tint: sunlight can be tinted by active weather, respecting dawn/dusk
@@ -954,6 +959,7 @@ void map::generate_lightmap( const int zlev )
         map_cache.lightmap_sun_revision == map_cache.sun_revision ) {
         return;
     }
+    CATA_OP_COUNT( lightmap_build );
     map_cache.light_tint = ddc;
     map_cache.light_full = true;
     map_cache.light_changes_by_turn = false;
@@ -1632,6 +1638,7 @@ void castLight( cata::mdarray<Out, point_bub_ms> &output_cache,
                 const light_color_rgb source_color,
                 ColorOut *color_cache )
 {
+    CATA_OP_COUNT( castlight );
     constexpr quadrant quad = quadrant_from_x_y( -xx - xy, -yx - yy );
     float newStart = 0.0f;
     float radius = static_cast<float>( MAX_VIEW_DISTANCE ) - offsetDistance;
@@ -1782,6 +1789,7 @@ castLightAll<fragment_cloud, fragment_cloud, shrapnel_calc, shrapnel_check,
 void map::build_seen_cache( const tripoint_bub_ms &origin, const int target_z, int extension_range,
                             bool camera, int penalty, const float eye_level )
 {
+    CATA_OP_COUNT( seen_cache_build );
     level_cache &map_cache = get_cache( target_z );
     using mdarray = cata::mdarray<float, point_bub_ms>;
     mdarray &transparency_cache = map_cache.vision_transparency_cache;
@@ -2087,6 +2095,7 @@ static void cast_light_source( cata::mdarray<four_quadrants, point_bub_ms> &lm,
 
 void map::apply_light_source( const tripoint_bub_ms &p, float luminance )
 {
+    CATA_OP_COUNT( light_source );
     level_cache &cache = get_cache( p.z() );
     const point_bub_ms p2( p.xy() );
     auto &light_color_cache = cache.light_color_cache;
@@ -2312,6 +2321,7 @@ void map::apply_directional_light( const tripoint_bub_ms &p, int direction,
 void map::apply_light_arc( const tripoint_bub_ms &p, const units::angle &angle, float luminance,
                            const units::angle &wideangle, const light_color_rgb &color )
 {
+    CATA_OP_COUNT( light_arc );
     if( luminance <= LIGHT_SOURCE_LOCAL ) {
         return;
     }

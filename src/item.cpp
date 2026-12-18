@@ -73,6 +73,7 @@
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
+#include "op_census.h"
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
@@ -5191,6 +5192,7 @@ void item::actualize_scheduled( item_wakeup_kind kind, time_point now,
 bool item::process( map &here, Character *carrier, const tripoint_bub_ms &pos, float insulation,
                     temperature_flag flag, float spoil_multiplier_parent, bool watertight_container, bool recursive )
 {
+    CATA_OP_COUNT( item_process_call );
     process_relic( carrier, pos );
     if( recursive ) {
         contents.process( here, carrier, pos, insulation, flag,

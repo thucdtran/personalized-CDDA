@@ -21,6 +21,7 @@
 #include "item.h"
 #include "itype.h"
 #include "messages.h"
+#include "op_census.h"
 #include "rng.h"
 #include "skill.h"
 #include "sounds.h"
@@ -205,6 +206,7 @@ void player_activity::start_or_resume( Character &who, bool resuming )
 
 void player_activity::do_turn( Character &you )
 {
+    CATA_OP_COUNT( activity_turn );
     // Specifically call the do turn function for the cancellation activity early
     // This is because the game can get stuck trying to fuel a fire when it's not...
     if( type == ACT_MIGRATION_CANCEL ) {

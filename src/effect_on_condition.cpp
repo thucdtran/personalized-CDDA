@@ -37,6 +37,7 @@
 #include "math_parser_diag_value.h"
 #include "mod_tracker.h"
 #include "npc.h"
+#include "op_census.h"
 #include "output.h"
 #include "profession.h"
 #include "scenario.h"
@@ -286,6 +287,7 @@ static void process_eocs( queued_eocs &eoc_queue, std::vector<effect_on_conditio
         queued_eocs::storage_iter it = eoc_queue.queue.top();
         queued_eoc &top = *it;
         eoc_queue.queue.pop();
+        CATA_OP_COUNT( eoc_queue_pop );
 
         dialogue nested_d{ d };
         for( const auto &val : top.context ) {
@@ -410,6 +412,7 @@ std::string effect_on_conditions::profile_report( size_t max_rows )
 
 bool effect_on_condition::activate( dialogue &d, bool require_callstack_check ) const
 {
+    CATA_OP_COUNT( eoc_activate );
     const bool profiling = effect_on_conditions::profile_enabled();
     std::chrono::steady_clock::time_point profile_start;
     if( profiling ) {
@@ -440,7 +443,9 @@ bool effect_on_condition::activate( dialogue &d, bool require_callstack_check ) 
     }
     // each version needs a copy of the dialogue to pass down
     dialogue d_eoc( d );
+    CATA_OP_ADD( eoc_condition, has_condition ? 1 : 0 );
     if( !has_condition || condition( d_eoc ) ) {
+        CATA_OP_COUNT( eoc_effect );
         true_effect.apply( d_eoc );
         retval = true;
         if( profiling ) {
@@ -454,6 +459,7 @@ bool effect_on_condition::activate( dialogue &d, bool require_callstack_check ) 
     if( global && run_for_npcs ) {
         for( npc &guy : g->all_npcs() ) {
             dialogue d_npc( get_talker_for( guy ), nullptr, d.get_conditionals(), d.get_context() );
+            CATA_OP_ADD( eoc_condition, has_condition ? 1 : 0 );
             if( !has_condition || condition( d_npc ) ) {
                 true_effect.apply( d_npc );
             } else if( has_false_effect ) {

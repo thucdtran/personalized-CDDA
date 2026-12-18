@@ -32,6 +32,7 @@
 #include "mapgen_perf.h"
 #include "math_defines.h"
 #include "messages.h"
+#include "op_census.h"
 #include "perf.h"
 #include "overmapbuffer.h"
 #include "player_activity.h"
@@ -469,6 +470,7 @@ void map::vehmove()
         std::sort( ordered.begin(), ordered.end(), vehicle_stable_less );
         cata_timer gain_moves_timer( "veh_gain_moves" );
         for( vehicle *veh : ordered ) {
+            CATA_OP_COUNT( vehicle_turn );
             if( veh->is_following ) {
                 veh->drive_to_local_target( this, player_pos, true );
             } else if( veh->is_patrolling ) {
@@ -555,6 +557,7 @@ void map::vehmove()
 
 bool map::vehproceed( VehicleList &vehicle_list )
 {
+    CATA_OP_COUNT( vehicle_moved );
     wrapped_vehicle *cur_veh = nullptr;
     float max_of_turn = 0.0f;
     // First horizontal movement

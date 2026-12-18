@@ -59,6 +59,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "options.h"
 #include "output.h"
 #include "point.h"
@@ -604,6 +605,7 @@ static bool majority_rule( const bool a_vote, const bool b_vote, const bool c_vo
 
 bool Creature::sees( const map &here, const Creature &critter ) const
 {
+    CATA_OP_COUNT( sees_call );
     const Character *ch = critter.as_character();
 
     const tripoint_bub_ms pos = pos_bub( here );
@@ -700,12 +702,15 @@ bool Creature::sees( const map &here, const Creature &critter ) const
     // Can always see adjacent monsters on the same level.
     // We also bypass lighting for vertically adjacent monsters, but still check for floors.
     if( target_range <= 1 ) {
+        CATA_OP_COUNT( sees_adjacent );
         return ( posz() == critter.posz() || here.sees( pos, critter_pos, 1 ) ) &&
                visible( ch );
     }
 
     // If we cannot see without any of the penalties below, bail now.
+    CATA_OP_COUNT( sees_los );
     if( !sees( here, critter_pos, critter.is_avatar() ) ) {
+        CATA_OP_COUNT( sees_los_false );
         return false;
     }
 
@@ -788,6 +793,7 @@ bool Creature::sees( const map &here, const Creature &critter ) const
 bool Creature::sees( const map &here, const tripoint_bub_ms &t, bool is_avatar,
                      int range_mod ) const
 {
+    CATA_OP_COUNT( sees_point );
     if( std::abs( posz() - t.z() ) > fov_3d_z_range ) {
         return false;
     }
@@ -815,6 +821,7 @@ bool Creature::sees( const map &here, const tripoint_bub_ms &t, bool is_avatar,
             range = std::min( range, range_mod );
         }
         if( is_avatar ) {
+            CATA_OP_COUNT( sees_seen_cache );
             // Special case monster -> player visibility, forcing it to be symmetric with player vision.
             const float player_visibility_factor = get_player_character().visibility() / 100.0f;
             int adj_range = std::floor( range * player_visibility_factor );
@@ -2405,6 +2412,7 @@ void Creature::process_effects()
     // Decay/removal of effects
     for( auto &elem : *effects ) {
         for( auto &_it : elem.second ) {
+            CATA_OP_COUNT( effect_process );
             // Do not freeze the effect with the FREEZE_EFFECTS flag.
             if( has_flag( json_flag_FREEZE_EFFECTS ) &&
                 !_it.second.has_flag( json_flag_FREEZE_EFFECTS ) ) {

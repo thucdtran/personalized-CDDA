@@ -28,6 +28,7 @@
 #include "memorial_logger.h"
 #include "messages.h"
 #include "monster.h"
+#include "op_census.h"
 #include "rng.h"
 #include "sounds.h"
 #include "text_snippets.h"
@@ -398,6 +399,7 @@ void timed_event::per_turn()
 
 void timed_event_manager::process()
 {
+    CATA_OP_COUNT( timed_event );
     for( auto it = events.begin(); it != events.end(); ) {
         it->per_turn();
         if( it->when <= calendar::turn ) {

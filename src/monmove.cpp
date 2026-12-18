@@ -48,6 +48,7 @@
 #include "monster_perf.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "options.h"
 #include "pathfinding.h"
 #include "pimpl.h"
@@ -595,6 +596,7 @@ bool monster::can_reach_to( const tripoint_bub_ms &p ) const
 
 bool monster::can_move_to( const tripoint_bub_ms &p ) const
 {
+    CATA_OP_COUNT( can_move_to );
     return can_reach_to( p ) && will_move_to( p );
 }
 
@@ -603,6 +605,7 @@ bool monster::can_move_to( const tripoint_bub_ms &p ) const
 static float rate_target_impl( const monster &self, Creature &c, float best, bool smart,
                                bool known_seen )
 {
+    CATA_OP_COUNT( monster_plan_scan );
     const map &here = get_map();
 
     const FastDistanceApproximation d =
@@ -797,6 +800,7 @@ bool monster::mating_angry() const
 
 void monster::plan( bool check_moving_vehicles )
 {
+    CATA_OP_COUNT( monster_plan );
     monster_plan mon_plan( *this );
 
     map &here = get_map();
@@ -1215,6 +1219,7 @@ bool monster::die_if_drowning( const tripoint_bub_ms &at_pos, const int chance )
 // 4) Sound-based tracking
 void monster::move()
 {
+    CATA_OP_COUNT( monster_move );
     map &here = get_map();
 
     add_msg_debug( debugmode::DF_MONMOVE,
@@ -1236,6 +1241,7 @@ void monster::move()
     behavior::monster_oracle_t oracle( this );
     behavior::tree goals;
     goals.add( type->get_goals() );
+    CATA_OP_COUNT( behavior_tick );
     std::string action = goals.tick( &oracle );
     // The monster can consume objects it stands on. Check if there are any.
     // If there are. Consume them.
@@ -1261,6 +1267,7 @@ void monster::move()
     // (properties of monster types should never change).
     if( !has_flag( json_flag_CANNOT_ATTACK ) ) {
         for( const auto &sp_type : type->special_attacks ) {
+            CATA_OP_COUNT( mattack_check );
             const std::string &special_name = sp_type.first;
             const auto local_iter = special_attacks.find( special_name );
             if( local_iter == special_attacks.end() ) {
@@ -1278,6 +1285,7 @@ void monster::move()
             // Cooldowns are decremented in monster::process_turn
 
             if( local_attack_data.cooldown == 0 && !pacified && !is_hallucination() ) {
+                CATA_OP_COUNT( mattack_call );
                 if( !sp_type.second->call( *this ) ) {
                     add_msg_debug( debugmode::DF_MATTACK, "Attack failed" );
                     continue;
@@ -1289,6 +1297,7 @@ void monster::move()
                 if( special_attacks.count( special_name ) == 0 ) {
                     continue;
                 }
+                CATA_OP_COUNT( mattack_used );
                 reset_special( special_name );
             }
         }
@@ -2460,6 +2469,7 @@ static tripoint_bub_ms find_closest_stair( const tripoint_bub_ms &near_this,
 bool monster::move_to( const tripoint_bub_ms &p, bool force,
                        bool step_on_critter, const float stagger_adjustment )
 {
+    CATA_OP_COUNT( monster_step );
     map &here = get_map();
     const tripoint_bub_ms pos = pos_bub( here );
 

@@ -34,6 +34,7 @@
 #include "mapdata.h"
 #include "messages.h"
 #include "monster.h"
+#include "op_census.h"
 #include "perf.h"
 #include "ranged.h"
 #include "rng.h"
@@ -818,6 +819,7 @@ void map::build_outside_cache( const int zlev )
     if( !ch_lazy || !ch_lazy->outside_cache_dirty ) {
         return;
     }
+    CATA_OP_COUNT( outside_level );
     level_cache &ch = *ch_lazy;
 
     // Make a bigger cache to avoid bounds checking
@@ -883,6 +885,7 @@ void map::build_obstacle_cache(
     const tripoint_bub_ms &start, const tripoint_bub_ms &end,
     cata::mdarray<fragment_cloud, point_bub_ms> &obstacle_cache )
 {
+    CATA_OP_COUNT( obstacle_level );
     const point_sm_ms min_submap{ std::max( 0, start.x() / SEEX ), std::max( 0, start.y() / SEEY ) };
     const point_sm_ms max_submap{
         std::min( my_MAPSIZE - 1, end.x() / SEEX ), std::min( my_MAPSIZE - 1, end.y() / SEEY ) };
@@ -984,6 +987,7 @@ void map::build_floor_cache( const int zlev )
     if( !ch_lazy || !ch_lazy->floor_cache_dirty ) {
         return;
     }
+    CATA_OP_COUNT( floor_cache_level );
     level_cache &ch = *ch_lazy;
 
     auto &floor_cache = ch.floor_cache;

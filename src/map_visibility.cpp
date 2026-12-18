@@ -33,6 +33,7 @@
 #include "mapdata.h"
 #include "mapgen_perf.h"
 #include "mdarray.h"
+#include "op_census.h"
 #include "point.h"
 #include "scent_map.h"
 #include "submap.h"
@@ -258,6 +259,7 @@ point map::sees_cache_key( const tripoint_bub_ms &from, const tripoint_bub_ms &t
 bool map::sees( const tripoint_bub_ms &F, const tripoint_bub_ms &T, const int range,
                 int &bresenham_slope, bool with_fields, bool allow_cached, los_trace trace ) const
 {
+    CATA_OP_COUNT( map_sees );
     ensure_scene_caches();
     if( skew_vision_scene_stamp != last_scene_change ) {
         for( lru_cache_t &cache : skew_vision_caches ) {
@@ -280,6 +282,7 @@ bool map::sees( const tripoint_bub_ms &F, const tripoint_bub_ms &T, const int ra
     if( allow_cached ) {
         char cached = skew_cache.get( key, -1 );
         if( cached != -1 ) {
+            CATA_OP_COUNT( map_sees_cached );
             return cached > 0;
         }
     }
@@ -293,6 +296,7 @@ bool map::sees( const tripoint_bub_ms &F, const tripoint_bub_ms &T, const int ra
             if( new_point.x() == T.x() && new_point.y() == T.y() ) {
                 return false;
             }
+            CATA_OP_COUNT( map_sees_tiles );
             if( !( this->*f_transparent )( { new_point.x(), new_point.y(), T.z()} ) ) {
                 visible = false;
                 return false;
@@ -314,6 +318,7 @@ bool map::sees( const tripoint_bub_ms &F, const tripoint_bub_ms &T, const int ra
             return false;
         }
 
+        CATA_OP_COUNT( map_sees_tiles );
         // TODO: Allow transparent floors (and cache them!)
         if( new_point.z() == last_point.z() ) {
             if( !( this->*f_transparent )( new_point ) ) {

@@ -56,6 +56,7 @@
 #include "mtype.h"
 #include "music.h"
 #include "npc.h"
+#include "op_census.h"
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
@@ -278,6 +279,8 @@ void handle_key_blocking_activity()
 npc_turn_result process_npc_turn( map &m, npc &guy )
 {
     cata_timer process_npc_turn_timer( "process_npc_turn" );
+    CATA_OP_STAGE( npc_turn );
+    CATA_OP_COUNT( npc_turn );
     npc_turn_result result;
     int turns = 0;
     int real_count = 0;
@@ -331,7 +334,10 @@ namespace
 {
 void monmove()
 {
-    g->cleanup_dead();
+    {
+        CATA_OP_STAGE( mon_despawn );
+        g->cleanup_dead();
+    }
     map &m = get_map();
     avatar &u = get_avatar();
     const bool moving_vehicles = m.has_moving_vehicles();
@@ -341,6 +347,8 @@ void monmove()
             continue;
         }
         const tripoint_bub_ms critter_pos = critter.pos_bub( m );
+        CATA_OP_MONSTER_BEGIN( critter );
+        CATA_OP_COUNT( monster_turn );
 
         // Critters in impassable tiles get pushed away, unless it's not impassable for them
         if( !critter.is_dead() && ( m.impassable( critter_pos ) &&
@@ -368,10 +376,14 @@ void monmove()
         }
 
         if( !critter.is_dead() ) {
+            CATA_OP_STAGE( mon_process_turn );
             critter.process_turn();
         }
 
-        m.creature_in_field( critter );
+        {
+            CATA_OP_STAGE( mon_field );
+            m.creature_in_field( critter );
+        }
         if( calendar::once_every( 1_days ) ) {
             if( critter.has_flag( mon_flag_MILKABLE ) ) {
                 critter.refill_udders();
@@ -384,12 +396,17 @@ void monmove()
             // Controlled critters don't make their own plans
             if( !critter.has_effect( effect_controlled ) ) {
                 // Formulate a path to follow
+                CATA_OP_STAGE( mon_plan );
                 critter.plan( moving_vehicles );
             } else {
                 critter.set_moves( 0 );
                 break;
             }
-            critter.move(); // Move one square, possibly hit u
+            {
+                CATA_OP_STAGE( mon_move );
+                critter.move(); // Move one square, possibly hit u
+            }
+            CATA_OP_STAGE( mon_field );
             critter.process_triggers();
             m.creature_in_field( critter );
         }
@@ -411,14 +428,18 @@ void monmove()
                 u.wake_up();
             }
         }
+        CATA_OP_MONSTER_END( critter );
     }
 
+    CATA_OP_ONLY( std::optional<op_census::stage_scope> despawn_stage( std::in_place,
+                  op_census::stage::mon_despawn ) );
     g->cleanup_dead();
 
     // The remaining monsters are all alive, but may be outside of the reality bubble.
     // If so, despawn them. This is not the same as dying, they will be stored for later and the
     // monster::die function is not called.
     g->despawn_nonlocal_monsters();
+    CATA_OP_ONLY( despawn_stage.reset() );
 
     // Now, do active NPCs.
     for( npc &guy : g->all_npcs() ) {
@@ -537,6 +558,7 @@ void game::handle_progress_ui()
 bool game::do_turn()
 {
     cata_timer turn_timer( "Game Turn" );
+    CATA_OP_TURN();
     if( is_game_over() ) {
         return turn_handler::cleanup_at_end();
     }
@@ -567,6 +589,8 @@ bool game::do_turn()
     }
 
     timed_event_manager &timed_events = get_timed_events();
+    CATA_OP_ONLY( std::optional<op_census::stage_scope> world_misc_stage( std::in_place,
+                  op_census::stage::world_misc ) );
     timed_events.process();
     get_item_wakeups().process( calendar::turn );
     if( calendar::once_every( 1_hours ) ) {
@@ -604,11 +628,13 @@ bool game::do_turn()
             overmap_buffer.move_nemesis();
         }
     }
+    CATA_OP_ONLY( world_misc_stage.reset() );
 
     debug_hour_timer.print_time();
 
     {
         cata_timer update_body_timer( "avatar_update_body" );
+        CATA_OP_STAGE( avatar_update_body );
         u.update_body();
     }
 
@@ -617,11 +643,13 @@ bool game::do_turn()
         calendar::once_every( 1_turns * get_option<int>( "AUTOSAVE_TURNS" ) ) &&
         !u.is_dead_state() ) {
         cata_timer autosave_timer( "autosave" );
+        CATA_OP_STAGE( autosave );
         autosave();
     }
 
     {
         cata_timer update_weather_timer( "update_weather" );
+        CATA_OP_STAGE( update_weather );
         weather.update_weather();
     }
 
@@ -631,11 +659,15 @@ bool game::do_turn()
     perhaps_add_random_npc( /* ignore_spawn_timers_and_rates = */ false );
 
     // process avatar activities (ignoring user input)
-    u.process_activity();
+    {
+        CATA_OP_STAGE( avatar_activity );
+        u.process_activity();
+    }
 
     // Process NPC sound events before they move or they hear themselves talking
     for( npc &guy : all_npcs() ) {
         cata_timer process_sounds_timer( string_format( "Processing sounds for %s", guy.get_name() ) );
+        CATA_OP_STAGE( sound_markers );
         if( rl_dist( guy.pos_bub(), u.pos_bub() ) < MAX_VIEW_DISTANCE ) {
             sounds::process_sound_markers( &guy );
         }
@@ -645,6 +677,7 @@ bool game::do_turn()
 
     {
         cata_timer process_sound_markers_timer( "Process sound markers" );
+        CATA_OP_STAGE( sound_markers );
         // Process sound events into sound markers for display to the player.
         sounds::process_sound_markers( &u );
     }
@@ -657,6 +690,7 @@ bool game::do_turn()
     if( !u.has_effect( effect_sleep ) || uquit == QUIT_WATCH ) {
         if( u.get_moves() > 0 || uquit == QUIT_WATCH ) {
             cata_timer player_turn_timer( "player_turn" );
+            CATA_OP_STAGE( player_input );
             while( u.get_moves() > 0 || uquit == QUIT_WATCH ) {
                 cata_timer player_action_timer( "player_action" );
 
@@ -751,87 +785,109 @@ bool game::do_turn()
 
     {
         cata_timer scent_update_timer( "scent.update" );
+        CATA_OP_STAGE( scent );
         scent.update( u.pos_bub(), m );
     }
     {
         cata_timer build_floor_cache_timer( "build_floor_cache" );
+        CATA_OP_STAGE( floor_cache );
         // We need floor cache before checking falling 'n stuff
         m.build_floor_caches();
     }
     // Timer in method.
-    m.process_falling();
+    {
+        CATA_OP_STAGE( falling );
+        m.process_falling();
+    }
     {
         cata_timer vehmove_timer( "vehmove" );
+        CATA_OP_STAGE( vehmove );
         m.vehmove();
     }
     {
         cata_timer process_fields_timer( "process_fields" );
+        CATA_OP_STAGE( fields );
         m.process_fields();
     }
     {
         cata_timer process_items_timer( "process_items" );
+        CATA_OP_STAGE( items );
         m.process_items();
     }
     {
         cata_timer process_explosions_timer( "process_explosions" );
+        CATA_OP_STAGE( explosions );
         explosion_handler::process_explosions();
     }
     m.creature_in_field( u );
 
     {
         cata_timer process_sounds_timer( "process_sounds" );
+        CATA_OP_STAGE( process_sounds );
         // Apply sounds from previous turn to monster and NPC AI.
         sounds::process_sounds();
     }
     const int levz = m.get_abs_sub().z();
     {
         cata_timer build_map_cache_timer( "build_map_cache" );
+        CATA_OP_STAGE( map_cache );
         // Update vision caches for monsters. If this turns out to be expensive,
         // consider a stripped down cache just for monsters.
         m.build_map_cache( levz, true );
     }
     {
         cata_timer monmove_timer( "monmove" );
+        CATA_OP_STAGE( monmove_other );
         // process monster and npc turn
         monmove();
     }
     if( calendar::once_every( time_between_npc_OM_moves ) ) {
         cata_timer overmap_npc_move_timer( "overmap_npc_move" );
+        CATA_OP_STAGE( overmap_npc );
         overmap_npc_move();
     }
     {
         cata_timer furniture_terrain_emit_fields_timer( "furniture_terrain_emit_fields" );
+        CATA_OP_STAGE( emit_fields );
         m.furniture_terrain_emit_fields();
     }
     // required after monsters move and fields emit
     // Timer called in method.
-    mon_info_update();
+    {
+        CATA_OP_STAGE( mon_info );
+        mon_info_update();
+    }
     {
         cata_timer process_turn_timer( "process_turn" );
+        CATA_OP_STAGE( avatar_turn );
         // replenish avatar moves
         u.process_turn();
     }
 
     if( u.get_moves() < 0 && get_option<bool>( "FORCE_REDRAW" ) ) {
         cata_timer refresh_display_timer( "refresh_display" );
+        CATA_OP_STAGE( draw );
         ui_manager::redraw();
         refresh_display();
     }
 
     if( levz >= 0 && !u.is_underwater() ) {
         cata_timer handle_weather_effects_timer( "handle_weather_effects" );
+        CATA_OP_STAGE( weather_effects );
         handle_weather_effects( weather.weather_id );
     }
 
     handle_progress_ui();
     {
         cata_timer update_body_timer( "update_bodytemp" );
+        CATA_OP_STAGE( bodytemp );
         u.update_bodytemp();
         u.update_body_wetness( *weather.weather_precise );
         u.apply_wetness_morale( weather.temperature );
     }
     if( calendar::once_every( 1_minutes ) ) {
         cata_timer update_morale_timer( "update_morale" );
+        CATA_OP_STAGE( morale );
         u.update_morale();
         for( npc &guy : all_npcs() ) {
             cata_timer process_npc_morale_timer( string_format( "process_npc_morale for: %s",
@@ -843,11 +899,13 @@ bool game::do_turn()
 
     if( calendar::once_every( 9_turns ) ) {
         cata_timer check_and_recover_morale_timer( "check_and_recover_morale" );
+        CATA_OP_STAGE( morale );
         u.check_and_recover_morale();
     }
 
     if( calendar::once_every( 1_days ) ) {
         cata_timer player_mod_trauma_timer( "player_mod_trauma" );
+        CATA_OP_STAGE( morale );
         u.mod_trauma( -1 );
         for( npc &guy : all_npcs() ) {
             cata_timer npc_mod_trauma_timer( string_format( "process_npc_mod_trauma for: %s",
@@ -858,6 +916,7 @@ bool game::do_turn()
 
     {
         cata_timer sfx_timer( "sfx" );
+        CATA_OP_STAGE( sfx );
         if( !u.is_deaf() ) {
             sfx::remove_hearing_loss();
         }

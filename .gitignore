@@ -265,3 +265,4 @@ tests/objwin/tiles/pch/tests-pch.hpp.gch
 /cataclysm-tiles-pgo
 /cataclysm-lto
 /cataclysm-tiles-lto
+/src/op_census_config.h

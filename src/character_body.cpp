@@ -30,6 +30,7 @@
 #include "math_parser_diag_value.h"
 #include "map.h"
 #include "mapdata.h"
+#include "op_census.h"
 #include "output.h"
 #include "overmapbuffer.h"
 #include "pimpl.h"
@@ -235,6 +236,7 @@ static int ticks_between( const time_point &from, const time_point &to,
 
 void Character::update_body( const time_point &from, const time_point &to )
 {
+    CATA_OP_COUNT( character_update_body );
     // Early return if we already did update previously on the same turn (e.g. when loading savegame).
     if( to <= last_updated ) {
         last_updated = to;

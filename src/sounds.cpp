@@ -30,6 +30,7 @@
 #include "monster.h"
 #include "music.h"
 #include "npc.h"
+#include "op_census.h"
 #include "output.h"
 #include "overmapbuffer.h"
 #include "perf.h"
@@ -326,6 +327,7 @@ void sounds::sound( const tripoint_bub_ms &p, int vol, sound_t category,
                     const std::string &description,
                     bool ambient, const std::string &id, const std::string &variant )
 {
+    CATA_OP_COUNT( sound_event );
     if( vol < 0 ) {
         // Bail out if no volume.
         debugmsg( "negative sound volume %d", vol );

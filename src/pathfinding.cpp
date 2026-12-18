@@ -30,6 +30,7 @@
 #include "messages.h"
 #include "npc_ai_perf.h"
 #include "maptile_fwd.h"
+#include "op_census.h"
 #include "point.h"
 #include "submap.h"
 #include "trap.h"
@@ -556,6 +557,7 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
         const pathfinding_settings &settings,
         const std::function<bool( const tripoint_bub_ms & )> &avoid ) const
 {
+    CATA_OP_COUNT( path_route );
     /* TODO: If the origin or destination is out of bound, figure out the closest
      * in-bounds point and go to that, then to the real origin/destination.
      */
@@ -590,6 +592,7 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
                 return avoid( p );
             };
             if( std::none_of( line_path.begin(), line_path.end(), should_avoid ) ) {
+                CATA_OP_COUNT( path_straight );
                 return line_path;
             }
         }
@@ -638,6 +641,7 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
         }
 
         layer.closed[parent_index] = true;
+        CATA_OP_COUNT( path_node );
 
         const pathfinding_cache &pf_cache = get_pathfinding_cache_ref( cur.z() );
 
@@ -655,6 +659,7 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
                 continue;
             }
 
+            CATA_OP_COUNT( path_edge );
             if( !target.contains( p ) && avoid( p ) ) {
                 layer.closed[index] = true;
                 continue;

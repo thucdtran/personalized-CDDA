@@ -1179,7 +1179,7 @@ endif
 
 LDFLAGS += -lz
 
-all: version prefix $(CHECKS) $(TARGET) $(L10N) $(TESTSTARGET) $(ZZIP_BIN) $(SHADERS_STAMP)
+all: version prefix op_census_config $(CHECKS) $(TARGET) $(L10N) $(TESTSTARGET) $(ZZIP_BIN) $(SHADERS_STAMP)
 	@
 
 ifeq ($(TILES), 1)
@@ -1204,6 +1204,20 @@ $(PCH_P): $(PCH_H)
 
 $(BUILD_PREFIX)$(TARGET_NAME).a: $(OBJS)
 	$(AR) rcs $(AR_FLAGS) $(BUILD_PREFIX)$(TARGET_NAME).a $(filter-out $(ODIR)/main.o $(ODIR)/messages.o,$(OBJS))
+
+# Operation census (tools/perf/TURN_ANATOMY.md): `make OP_CENSUS=1` turns it on,
+# a plain `make` turns it off again. The switch lives in a generated header, so
+# flipping it rebuilds only the files that include op_census.h.
+.PHONY: op_census_config
+op_census_config:
+	@( WANT='// NOLINT(cata-header-guard)' ; \
+	  if [ "$(OP_CENSUS)" = "1" ]; then WANT="$$WANT\n#define CATA_OP_CENSUS 1"; fi ; \
+	  NEW=$$(printf "$$WANT\n") ; \
+	  OLD=$$(cat $(SRC_DIR)/op_census_config.h 2>/dev/null) ; \
+	  if [ "x$$NEW" != "x$$OLD" ]; then printf "$$WANT\n" > $(SRC_DIR)/op_census_config.h ; fi \
+	)
+
+src/op_census_config.h: op_census_config
 
 .PHONY: version prefix
 version:
@@ -1253,7 +1267,7 @@ $(ODIR)/third-party/%.o: $(SRC_DIR)/third-party/%.cc
 $(ODIR)/third-party/%.o: $(SRC_DIR)/third-party/%.c
 	$(COMPILE.c) $(OUTPUT_OPTION) -x c $(CFLAGS) -w -MMD -MP $<
 
-$(ODIR)/%.o: $(SRC_DIR)/%.cpp $(PCH_P)
+$(ODIR)/%.o: $(SRC_DIR)/%.cpp $(PCH_P) | op_census_config
 	$(COMPILE.cc) $(OUTPUT_OPTION) $(PCHFLAGS) -MMD -MP $<
 
 $(ODIR)/%.o: $(SRC_DIR)/%.c
@@ -1566,7 +1580,7 @@ $(ZZIP_BIN): $(ZZIP_SOURCES) $(BUILD_PREFIX)zstd.a
 python-check:
 	flake8
 
-tests: version $(BUILD_PREFIX)cataclysm.a $(LOCALIZE_TEST_DEPS)
+tests: version op_census_config $(BUILD_PREFIX)cataclysm.a $(LOCALIZE_TEST_DEPS)
 	$(MAKE) -C tests
 
 check: version $(BUILD_PREFIX)cataclysm.a $(LOCALIZE_TEST_DEPS)

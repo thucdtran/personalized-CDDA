@@ -70,6 +70,7 @@
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
+#include "op_census.h"
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
@@ -1722,6 +1723,7 @@ bool monster::is_fleeing( Character &u ) const
 
 Creature::Attitude monster::attitude_to( const Creature &other ) const
 {
+    CATA_OP_COUNT( attitude_check );
     const monster *m = other.is_monster() ? static_cast< const monster *>( &other ) : nullptr;
     const Character *p = other.as_character();
     if( m != nullptr ) {
@@ -2271,6 +2273,7 @@ bool monster::melee_attack( Creature &target )
 
 bool monster::melee_attack( Creature &target, float accuracy )
 {
+    CATA_OP_COUNT( monster_melee );
     map &here = get_map();
     // Note: currently this method must consume move even if attack hasn't actually happen
     // otherwise infinite loop will happen
@@ -3046,6 +3049,7 @@ void monster::explode()
 
 void monster::process_turn()
 {
+    CATA_OP_COUNT( monster_process_turn );
     blocks_left = type->block.count;
 
     map &here = get_map();
@@ -4181,6 +4185,7 @@ float monster::get_mountable_weight_ratio() const
 void monster::hear_sound( const tripoint_bub_ms &source, const int vol, const int dist,
                           bool provocative )
 {
+    CATA_OP_COUNT( sound_heard_check );
     if( !can_hear() ) {
         return;
     }

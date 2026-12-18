@@ -51,6 +51,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "options.h"
 #include "perf.h"
 #include "point.h"
@@ -1004,6 +1005,7 @@ void process_explosions()
         return;
     }
     cata_timer process_explosions_timer( "process_explosions" );
+    CATA_OP_ADD( explosion, _explosions.size() );
     // Need to copy and clear this vector before processing the explosions.
     // Part of processing in `_make_explosion` is handing out shrapnel damage,
     // which might kill monsters. That might have all sorts of consequences,

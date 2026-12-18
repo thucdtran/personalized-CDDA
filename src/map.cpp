@@ -52,6 +52,7 @@
 #include "mapbuffer.h"
 #include "mapdata.h"
 #include "omdata.h"
+#include "op_census.h"
 #include "output.h"
 #include "overmap_map_data_cache.h"
 #include "overmapbuffer.h"
@@ -1002,6 +1003,7 @@ void invalidate_map_cache_after_shift( map &here, const int zlev )
 
 void map::shift( const point_rel_sm &sp )
 {
+    CATA_OP_COUNT( map_shift );
     if( !zlevels ) {
         debugmsg( "map::shift called from map that doesn't support Z levels" );
         return;
@@ -1246,6 +1248,7 @@ bool generate_uniform_omt( const tripoint_abs_sm &p, const oter_id &terrain_type
 
 void map::loadn( const point_bub_sm &grid, bool update_vehicles )
 {
+    CATA_OP_COUNT( submap_load );
     dbg( D_INFO ) << "map::loadn(game[" << g.get() << "], worldx[" << abs_sub.x()
                   << "], worldy[" << abs_sub.y() << "], grid " << grid << ")";
 
@@ -1278,6 +1281,7 @@ void map::loadn( const point_bub_sm &grid, bool update_vehicles )
         smallmap tmp_map;
         swap_map swap( *tmp_map.cast_to_map() );
         tmp_map.main_cleanup_override( false );
+        CATA_OP_COUNT( mapgen_submap );
         tmp_map.generate( grid_abs_omt, calendar::turn, true );
         _main_requires_cleanup |= main_inbounds && tmp_map.is_main_cleanup_queued();
 

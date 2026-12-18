@@ -24,6 +24,7 @@
 #include "cata_path.h"
 #include "filesystem.h"
 #include "input_recorder.h"
+#include "op_census.h"
 #include "output.h"
 #include "path_info.h"
 #include "perf.h"
@@ -219,6 +220,8 @@ void open_window()
     window.game_start = calendar::turn;
     cata_timer::reset_stats();
     turn_compute_before = 0;
+    // census builds (make OP_CENSUS=1): the window is also an operation census
+    CATA_OP_ONLY( op_census::begin_scene( "game-" + timestamp() ) );
 }
 
 std::string close_window()
@@ -235,6 +238,18 @@ std::string close_window()
     body += "\nTime is compute time (input wait excluded). Children sorted by cost.\n\n";
     body += cata_timer::stats_report( 0.5 );
     body += "\n" + scene_census();
+#if defined(CATA_OP_CENSUS)
+    {
+        const std::string json = op_census::end_scene();
+        const cata_path dir = perf_dir();
+        assure_dir_exist( dir );
+        const cata_path file = dir / string_format( "census-%s.json", timestamp() );
+        std::ofstream out( file.get_unrelative_path(), std::ios::binary );
+        out << json;
+        body += "\nOperation census: " + file.generic_u8string() +
+                " (tools/perf/census_report.py turns it into tables)\n";
+    }
+#endif
     return write_report( "profile", body );
 }
 

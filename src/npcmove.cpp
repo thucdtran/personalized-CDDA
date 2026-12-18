@@ -95,6 +95,7 @@
 #include "npc_trip.h"
 #include "npctalk.h"
 #include "omdata.h"
+#include "op_census.h"
 #include "overmap_location.h"
 #include "overmapbuffer.h"
 #include "pathfinding.h"
@@ -1443,6 +1444,7 @@ bool npc::is_safe() const
 
 void npc::regen_ai_cache()
 {
+    CATA_OP_COUNT( npc_ai_cache );
     map &here = get_map();
     auto i = std::begin( ai_cache.sound_alerts );
     creature_tracker &creatures = get_creature_tracker();
@@ -1595,6 +1597,7 @@ void npc::end_cancelled_task()
 
 void npc::move()
 {
+    CATA_OP_COUNT( npc_move );
     const int moves_at_decision = get_moves();
     ai_cache.decisions++;
     const map &here = get_map();
@@ -1808,6 +1811,7 @@ void npc::move()
             behavior::character_oracle_t oracle( this );
             behavior::tree decision_tree;
             decision_tree.add( &behavior_node_t_npc_decision.obj() );
+            CATA_OP_COUNT( behavior_tick );
             auto [new_goal, new_score] = decision_tree.tick_full( &oracle );
             if( goal_is_idle( new_goal ) && !sleep_on_hold() && !has_flag( json_flag_CANNOT_SLEEP ) &&
                 ( ( sleep_stalled() && get_sleepiness() >= sleepiness_levels::TIRED ) ||

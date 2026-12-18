@@ -56,6 +56,7 @@
 #include "mapdata.h"
 #include "messages.h"
 #include "npc.h"
+#include "op_census.h"
 #include "overmapbuffer.h"
 #include "pathfinding.h"
 #include "point.h"
@@ -889,6 +890,7 @@ static bool process_map_items( map &here, item_stack &items, safe_reference<item
                                item *parent, const tripoint_bub_ms &location, const veh_or_map_cursor &cur, float insulation,
                                temperature_flag flag, float spoil_multiplier, bool watertight_container )
 {
+    CATA_OP_COUNT( active_item );
     if( item_ref->process( here, nullptr, location, insulation, flag, spoil_multiplier,
                            watertight_container, false ) ) {
         // Item is to be destroyed so erase it from the map stack

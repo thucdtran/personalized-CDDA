@@ -36,6 +36,7 @@ This file is for the most important map cache operations only.
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "overmap.h"
 #include "overmapbuffer.h"
 #include "point.h"
@@ -359,6 +360,7 @@ void map::build_map_cache( const int zlev, bool skip_lightmap )
     if( fov_trace() && seen_cache_dirty ) {
         fprintf( stderr, "FOV recast\n" );
     }
+    CATA_OP_ADD( seen_cache_skip, seen_cache_dirty ? 0 : 1 );
     if( seen_cache_dirty ) {
         // avatar cast writes vehicle cameras, all cameras merge into what's
         // left, so nothing an old camera saw may survive

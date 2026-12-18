@@ -1,4 +1,5 @@
 #include "rng.h"
+#include "op_census.h"
 #include "rng_snapshot.h"
 
 #include <algorithm>
@@ -286,6 +287,7 @@ cata_default_random_engine &rng_get_engine()
 {
     watch_background_load_draw();
     cata_default_random_engine &eng = rng_world_engine();
+    CATA_OP_COUNT( rng_draw );
     if( rng_recording ) {
         ++rng_recording->engine_accesses;
     }
@@ -309,6 +311,7 @@ rng_state_snapshot rng_snapshot_state()
 
 int rng_item_seed()
 {
+    CATA_OP_COUNT( rng_item_seed );
     watch_background_load_draw();
     if( rng_recording ) {
         ++rng_recording->item_seeds;

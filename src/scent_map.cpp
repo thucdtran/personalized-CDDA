@@ -11,6 +11,7 @@
 #include "debug.h"
 #include "generic_factory.h"
 #include "map.h"
+#include "op_census.h"
 #include "output.h"
 #include "point.h"
 
@@ -176,6 +177,7 @@ bool scent_map::use_reference_update = scent_reference_from_env();
 
 void scent_map::update( const tripoint_bub_ms &center, map &m )
 {
+    CATA_OP_COUNT( scent_update );
     // Stop updating scent after X turns of the player not moving.
     // Once wind is added, need to reset this on wind shifts as well.
     if( !player_last_position || center != *player_last_position ) {
@@ -286,6 +288,7 @@ void scent_map::update_fast( const tripoint_bub_ms &center, map &m )
         }
     }
 
+    CATA_OP_ADD( scent_tiles, ( ox1 - ox0 + 1 ) * ( oy1 - oy0 + 1 ) );
     for( int x = ox0; x <= ox1; ++x ) {
         std::array<int, MAPSIZE_Y> &out = grscent[x];
         const std::array<bool, MAPSIZE_Y> &blk = blocks_scent[x];
@@ -311,6 +314,7 @@ void scent_map::update_fast( const tripoint_bub_ms &center, map &m )
 
 void scent_map::update_reference( const tripoint_bub_ms &center, map &m )
 {
+    CATA_OP_ADD( scent_tiles, ( 2 * SCENT_RADIUS + 1 ) * ( 2 * SCENT_RADIUS + 1 ) );
     // note: the next four intermediate matrices need to be at least
     // [2*SCENT_RADIUS+3][2*SCENT_RADIUS+1] in size to hold enough data
     // The code I'm modifying used [MAPSIZE_X]. I'm staying with that to avoid new bugs.

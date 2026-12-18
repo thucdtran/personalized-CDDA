@@ -57,6 +57,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "op_census.h"
 #include "overmapbuffer.h"
 #include "point.h"
 #include "rng.h"
@@ -414,6 +415,7 @@ void map::gas_spread_to( field_entry &cur, maptile &dst, const tripoint_bub_ms &
 void map::spread_gas( field_entry &cur, const tripoint_bub_ms &p, int percent_spread,
                       const time_duration &outdoor_age_speedup, scent_block &sblk, const oter_id &om_ter )
 {
+    CATA_OP_COUNT( field_spread );
     if( field_fast_paths_enabled() ) {
         spread_gas_fast( cur, p, percent_spread, outdoor_age_speedup, sblk, om_ter );
         return;
@@ -845,6 +847,7 @@ If you need to insert a new field behavior per unit time add a case statement in
 void map::process_fields_in_submap( submap *const current_submap,
                                     const tripoint_bub_sm &submap )
 {
+    CATA_OP_COUNT( field_submap );
     const oter_id &om_ter = overmap_buffer.ter( coords::project_to<coords::omt>(
                                 abs_sub + rebase_rel( submap ) ) );
     Character &player_character = get_player_character();
@@ -916,6 +919,7 @@ void map::process_fields_in_submap( submap *const current_submap,
                                       current_submap->get_field( loc ).begin(); it != end_it; ) {
                 // Iterating through all field effects in the submap's field.
                 field_entry &cur = it->second;
+                CATA_OP_COUNT( field_entry );
                 if( gas_kernel ) {
                     // Flat gas kernel: an entry of a type whose only
                     // processor is spread_gas, done on the slot's arrays
@@ -973,6 +977,7 @@ void map::process_fields_in_submap( submap *const current_submap,
                                 spreading_gas.entry = &cur;
                                 spreading_gas.type = ty;
                                 spreading_gas.intensity = cur_intensity;
+                                CATA_OP_COUNT( field_spread );
                                 spread_gas_fast( cur, p, ft.percent_spread, ft.outdoor_age_speedup, sblk, om_ter );
                                 spreading_gas.entry = nullptr;
                             }
@@ -1032,6 +1037,7 @@ void map::process_fields_in_submap( submap *const current_submap,
                 if( !whatif_probe || !whatif_probe->what_if_no_gas_processing ||
                     pd.cur_fd_type->phase != phase_id::GAS ) {
                     for( const FieldProcessorPtr &proc : pd.cur_fd_type->get_processors() ) {
+                        CATA_OP_COUNT( field_processor );
                         proc( p, cur, pd );
                     }
                 }
@@ -1548,6 +1554,7 @@ static const fire_fuel_tile &fire_fuel_for( submap &sm, const point_sm_ms &lp )
 
 void field_processor_fd_fire( const tripoint_bub_ms &p, field_entry &cur, field_proc_data &pd )
 {
+    CATA_OP_COUNT( field_fire );
     const field_type_id fd_fire = ::fd_fire;
     map &here = pd.here;
     maptile &map_tile = pd.map_tile;
@@ -2505,6 +2512,7 @@ void map::maybe_apply_field_effect( const std::vector<field_effect> &vfe, Creatu
 
 void map::creature_in_field( Creature &critter )
 {
+    CATA_OP_COUNT( creature_in_field );
     if( critter.is_monster() ) {
         monster_in_field( *static_cast<monster *>( &critter ) );
     } else {
