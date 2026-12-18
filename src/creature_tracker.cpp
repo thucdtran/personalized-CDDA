@@ -59,6 +59,8 @@ bool reachability_rows = []() {
     return v == nullptr || *v == '\0' ? reachability_rows_default : *v != '0';
 }();
 void set_reachability_rows( bool on );
+// Floods that took the row path (for tests).
+int reachability_rows_floods = 0;
 // Floods run and their total time, for perf tests (perf_reachability).
 int reachability_floods = 0;
 long long reachability_flood_ns = 0;
@@ -1215,6 +1217,7 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
         if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
             if constexpr( std::is_same_v<decltype( pred ), std::reference_wrapper<fast_flood_predicate>> ) {
                 if( reachability_rows ) {
+                    ++reachability_rows_floods;
                     reach_rows_cache &rows = reach_rows();
                     rows.refresh( here );
                     reach_rows_cache::view<fast_flood_predicate> view{ rows, pred.get(), occupied_rows };
