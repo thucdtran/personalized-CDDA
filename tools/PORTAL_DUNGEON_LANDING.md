@@ -77,7 +77,44 @@ Classes: `in_wall_*` / `in_furniture_*` (`_escapable`: a neighbour connects
 out; `_pocket`: neighbours only reach a sealed area; `_enclosed`: no walkable
 neighbour), `sealed_pocket`, `wrong_z`, `open_air`, `no_travel`.
 
-RESULTS_PLACEHOLDER
+## Results
+
+Same binary, same trials; "before" uses the EOC JSON from `8b425d19` (the C++
+part does nothing unless the JSON asks for `safe_floor`), "after" uses this
+branch. Each trial index lands identically in both runs up to the arrival.
+
+| Run | Landings | Bad before | Bad after |
+| --- | --- | --- | --- |
+| Vanilla, seed 1000000, trials 0-299 | 300 | 87 (29.0%) | **0** |
+| User's mods, seed 2000000, trials 0-99 | 100 | 20 (20.0%) | **0** |
+
+Vanilla "before" breakdown (300 landings; 226 started at z=0, 74 on other floors):
+
+| Class | Count | Started at |
+| --- | --- | --- |
+| `in_wall_escapable`: inside a warped wall, can step out | 52 | z=0 |
+| `wrong_z`: on the glass roof at z=1/2 | 13 | z=1, 2 |
+| `wrong_z`: over the void at z=-1/-2 (13 debugmsgs "Unable to find and assign mission target") | 13 | z=-1, -2 |
+| `sealed_pocket`: floor in a sealed area (21-85 tiles) | 5 | z=-1..1 |
+| `in_wall_enclosed`: inside a wall with no walkable neighbour | 4 | z=0 |
+
+So about 12% of all landings (35/300) left you with no way out at all, and
+another 17% put you inside a wall you could step out of. Starts off the
+ground floor were the worst: 29 of 74 bad.
+
+Mods run (magiclysm, xedra_evolved, mindovermatter, personal_portal_storms,
+no_npc_food, package_bionic_professions, bombastic_perks, perk_melee_system,
+MMA, Tamable_Wildlife, translate_dialogue): same classes (12 in wall,
+6 wrong z, 1 enclosed, 1 sealed pocket). Those mods also log an unrelated
+worldgen error once per process ("Tried to add a basecamp faction_camp at
+... when basecamp Isherwood Farms is already present"). It shows up in both
+before and after runs, does not fail the test, and is not touched here.
+
+Earlier iterations, kept for the record: a first fix judged "sealed" only
+inside the current reality bubble and let one 904-tile sealed room through;
+it now judges on a map centred on the landing spot.
+
+EQUIV_PLACEHOLDER
 
 ## Rerunning on the Mac
 
