@@ -137,6 +137,9 @@ TEST_CASE( "real_save_probe", "[.][real_save_probe]" )
                                           ot_match_type::type, true );
             REQUIRE( !dest.is_invalid() );
             g->place_player_overmap( dest );
+            // place_player_overmap loads NPCs around where the avatar was
+            // before it is placed; load the destination's now
+            g->load_npcs();
             printf( "probe: moved to %s\n", dest.to_string().c_str() );
         }
         // where the world's NPCs are, nearest first (diagnostics for a bubble
