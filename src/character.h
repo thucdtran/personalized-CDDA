@@ -2342,6 +2342,13 @@ class Character : public Creature, public visitable
 
         /// Checks for items, tools, and vehicles with the Lifting quality near the character
         /// returning the largest weight liftable by an item in range.
+        /**
+         * Set while an NPC is read from a save (npc::load).  Its spot on the map may not be
+         * loaded then (an overmap loaded while the map loads, or during dimension travel,
+         * after the old map is freed), so working out what it carries does not look for a
+         * lifting assist on the map; the carried-weight cache is cleared when the load ends.
+         */
+        static thread_local bool reading_npc_from_save;
         units::mass best_nearby_lifting_assist() const;
         /// Alternate version if you need to specify a different origin point for nearby vehicle sources of lifting
         /// used for operations on distant objects (e.g. vehicle installation/uninstallation)
