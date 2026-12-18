@@ -1083,6 +1083,8 @@ bool main_menu::new_character_tab()
                 } );
                 g->gamemode = nullptr;
                 WORLD *world = world_generator->pick_world();
+                // A world created there may have its data loading in the background.
+                wait_for_background_load();
                 if( world == nullptr ) {
                     continue;
                 }
@@ -1128,6 +1130,8 @@ bool main_menu::new_character_tab()
         // Pick a world, suppressing prompts if it's "play now" mode.
         const bool is_play_now = sel2 == 3 || sel2 == 4;
         WORLD *world = world_generator->pick_world( !is_play_now, is_play_now );
+        // A world created there may have its data loading in the background.
+        wait_for_background_load();
         if( world == nullptr ) {
             return false;
         }
