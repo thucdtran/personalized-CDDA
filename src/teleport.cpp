@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <queue>
 #include <set>
 #include <string>
 #include <utility>
@@ -32,6 +34,7 @@
 #include "rng.h"
 #include "submap.h"
 #include "tileray.h"
+#include "trap.h"
 #include "translations.h"
 #include "type_id.h"
 #include "units.h"
@@ -518,4 +521,60 @@ bool teleport::teleport_zone( zone_data &zone, const tripoint_abs_ms &dp )
     auto new_end_point = dp + ( zone.get_end_point() - zone.get_start_point() );
     zone.set_position( std::make_pair( dp, new_end_point ) );
     return true;
+}
+
+std::optional<tripoint_bub_ms> teleport::find_safe_floor( const map &here,
+        const tripoint_bub_ms &target, int max_radius )
+{
+    const creature_tracker &creatures = get_creature_tracker();
+    const auto walkable = [&here]( const tripoint_bub_ms & p ) {
+        return here.inbounds( p ) && here.passable( p ) && here.has_floor( p );
+    };
+    const auto standable = [&]( const tripoint_bub_ms & p ) {
+        return walkable( p ) && here.tr_at( p ).is_null() &&
+               creatures.creature_at<Creature>( here.get_abs( p ) ) == nullptr;
+    };
+    // Walkable regions on this z-level, labelled lazily.  A region is "open" if
+    // it reaches the edge band of the loaded map, i.e. it is not a sealed pocket.
+    constexpr int edge_band = 2;
+    std::vector<int> region( static_cast<size_t>( MAPSIZE_X ) * MAPSIZE_Y, -1 );
+    std::vector<bool> region_open;
+    const auto index = []( const tripoint_bub_ms & p ) {
+        return static_cast<size_t>( p.y() ) * MAPSIZE_X + p.x();
+    };
+    const auto region_is_open = [&]( const tripoint_bub_ms & start ) {
+        if( region[index( start )] >= 0 ) {
+            return static_cast<bool>( region_open[region[index( start )]] );
+        }
+        const int id = static_cast<int>( region_open.size() );
+        bool open = false;
+        std::queue<tripoint_bub_ms> todo;
+        todo.push( start );
+        region[index( start )] = id;
+        while( !todo.empty() ) {
+            const tripoint_bub_ms p = todo.front();
+            todo.pop();
+            if( p.x() < edge_band || p.y() < edge_band || p.x() >= MAPSIZE_X - edge_band ||
+                p.y() >= MAPSIZE_Y - edge_band ) {
+                open = true;
+            }
+            for( const tripoint_bub_ms &n : here.points_in_radius( p, 1 ) ) {
+                if( region[index( n )] < 0 && walkable( n ) ) {
+                    region[index( n )] = id;
+                    todo.push( n );
+                }
+            }
+        }
+        region_open.push_back( open );
+        return open;
+    };
+    for( const tripoint_bub_ms &p : closest_points_first( target, max_radius ) ) {
+        // The target tile itself only needs to be walkable: whoever asked for it
+        // may already be standing there, possibly on a trap they arrived by.
+        const bool ok = p == target ? walkable( p ) : standable( p );
+        if( p.z() == target.z() && ok && region_is_open( p ) ) {
+            return p;
+        }
+    }
+    return std::nullopt;
 }

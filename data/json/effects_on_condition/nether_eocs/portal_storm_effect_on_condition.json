@@ -1004,13 +1004,21 @@
         "then": [
           {
             "u_location_variable": { "context_val": "portal_storm_dungeon_teleportation" },
-            "target_params": { "om_terrain": "default_portal_storm_dungeon_overmap", "min_distance": 1, "search_range": 10, "random": true },
+            "target_params": {
+              "om_terrain": "default_portal_storm_dungeon_overmap",
+              "min_distance": 1,
+              "search_range": 10,
+              "random": true,
+              "z": 0
+            },
             "target_max_radius": 24,
             "terrain": "t_floor_warped"
           },
           { "u_teleport": { "context_val": "portal_storm_dungeon_teleportation" } }
         ]
       },
+      { "u_location_variable": { "context_val": "portal_storm_dungeon_safe_floor" }, "z_adjust": 0, "z_override": true },
+      { "u_teleport": { "context_val": "portal_storm_dungeon_safe_floor" }, "safe_floor": true },
       { "math": [ "portal_dungeon_level = 1" ] },
       { "math": [ "visited_a_portal_dungeon = 1" ] },
       { "u_message": "You are trapped in <global_val:place_name>!" },

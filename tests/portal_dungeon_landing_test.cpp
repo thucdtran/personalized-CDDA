@@ -115,6 +115,9 @@ landing_result classify()
     r.end = u.pos_abs();
     const tripoint_bub_ms p = u.pos_bub( here );
     r.ter = here.ter( p ).id().str();
+    if( here.has_furn( p ) ) {
+        r.ter += "+" + here.furn( p ).id().str();
+    }
     if( g->get_dimension_prefix() != dimension_portal_storm_dungeon_dimension ) {
         r.cls = "no_travel";
     } else if( p.z() != 0 ) {
@@ -122,7 +125,25 @@ landing_result classify()
     } else if( here.ter( p ).id() == ter_t_open_air ) {
         r.cls = "open_air";
     } else if( !here.passable( p ) ) {
-        r.cls = "in_wall";
+        // Inside an impassable tile.  The avatar can still step onto a
+        // neighbouring walkable tile, so also record whether that escapes.
+        r.cls = here.has_furn( p ) && here.ter( p ).obj().movecost > 0 ? "in_furniture" : "in_wall";
+        bool any = false;
+        for( const tripoint_bub_ms &n : here.points_in_radius( p, 1 ) ) {
+            int reg = 0;
+            if( n != p && walkable( here, n ) ) {
+                any = true;
+                if( connected( here, n, reg ) ) {
+                    r.region = reg;
+                    r.cls += "_escapable";
+                    break;
+                }
+                r.region = std::max( r.region, reg );
+            }
+        }
+        if( r.cls.find( "_escapable" ) == std::string::npos ) {
+            r.cls += any ? "_pocket" : "_enclosed";
+        }
     } else if( !connected( here, p, r.region ) ) {
         r.cls = "sealed_pocket";
     } else {
