@@ -162,6 +162,8 @@ of the perf work in this fork.
 | Incremental sunlight | `lightmap.cpp` | the level above's transparency, floor, sunlight; own outside cache | every cache writer moves `sun_revision` | sun revision | a full pass into scratch, compared with what the incremental pass left |
 | Transparency caches kept across shifts, per-submap dirty bits | `map.cpp`, `lightmap.cpp` | terrain, furniture, fields, vehicles, outside cache, weather | every writer marks its submap dirty | dirty bits, input copies compared per build | every submap rebuilt again: must change nothing |
 | Known-missing submaps (experimental, off by default; [SAVE_E.md](SAVE_E.md)) | `mapbuffer.cpp` | which quads are not on disk; which quads each region's zzip or directory holds | `mapbuffer::save_quad` / `commit_quad` (the only writers of quad files) | the quad and its region before every write or delete; everything on `MAPBUFFER.clear()`, a change of world, dimension or compression, and the switch | a cached "not there" is checked against the disk; a difference is reported, the entry dropped and the disk's answer used |
+| Sight cast memo (batch E, experimental, off by default) | `lightmap.cpp`, `seen_cast_memo.h` | per level the avatar cast's transparency (`vision_transparency_cache`) and `floor_cache`; origin, map position, offset, up/down | the transparency, vision overlay, floor and vehicle caching builds, map shifts, `level_cache::clear` (none need to report: the memo compares the inputs inside the cast's reach with its copies) | a different origin, map position, offset or direction; a cast from a new tile; the back-off | the plain cast into scratch grids after every incremental cast, every level bit for bit |
+| Level reach scan (batch E, experimental, off by default) | `map_visibility.cpp` | seen and camera caches of a level | every cast | per cast (memo of the existing per-generation answer) | the cell-by-cell scan on every scan |
 | Save skip-unchanged hashes (map quads, overmap view/terrain) | `mapbuffer.cpp`, `overmap.cpp` | what was last written to / read from each file | every save, load; the reference save paths forget them | per file | read the stored file back when a write is skipped; a difference is reported and the file is written anyway |
 | Overmap tile graphic (TILES) | `cata_tiles.cpp` | tileset, id, category, rotation, season | tileset load or change | emptied on tileset change | own switch `CATA_OM_TILE_CACHE_VERIFY`: resolve every hit the slow way |
 
@@ -283,6 +285,8 @@ their caches below.
 | `CATA_LIGHT_THREADS=N` | 0 | Buffered light sources cast by N workers (0: serial loop) ([LIGHTING_PARALLEL.md](LIGHTING_PARALLEL.md)) | `light_parallel_threads()`, first use; per light build | now (bit-identical for every N; range 0-64) |
 | *(code)* `light_min_sources` | 64 | Levels with fewer light sources take the serial loop | `light_parallel::min_sources()`; per build | now |
 | *(code)* `sunlight_incremental` | on | A level under roofs redoes only the tiles whose sunlight inputs changed ([MAP_CACHES.md](MAP_CACHES.md)) | `lightmap.cpp`; per pass | now (state is keyed on sun revisions) |
+| `CATA_SEEN_CAST_MEMO=1` | **off** (experimental, batch E) | While the avatar stays on one tile, a recast of its view redoes only the segments of the 3D cast that read a changed input and replays the rest ([MAPCACHE_E.md](MAPCACHE_E.md)) | `lightmap.cpp` `seen_cast_memo_enabled`, startup (`mapcache_e_switch`); per avatar cast | now (the memo compares its inputs, so it is valid whatever happened while off) |
+| `CATA_LEVEL_REACH_SCAN=1` | **off** (experimental, batch E) | "Does the view reach this level" ORs blocks of cells instead of testing each ([MAPCACHE_E.md](MAPCACHE_E.md)) | `map_visibility.cpp` `level_reach_scan_fast`, startup; per level per cast | now |
 | `CATA_PERF_FOV_TRACE=1` | off | Debug: print what marks the field of view for a recast ([FOV.md](FOV.md)) | `lightmap.cpp` `perf_fov_trace`, startup; per build. Was three function-local `static const`s | now |
 | `CATA_PERF_FOV_TILE=x,y,z` | unset | Debug: the FOV trace also prints this tile | `lightmap.cpp`, function-local static on first trace | **restart only** (a coordinate, shown as on/off) |
 
@@ -463,6 +467,13 @@ PERF_BOOL( "CATA_NO_MY_FAST_PATH", "My fast path", "What it does.", my_fast_path
 - Wrap in `flip( ..., "0" )` when the variable turns something off with a value
   other than "1" (the seeding test sets it), `changes_results( ... )` when
   flipping changes the simulation on purpose, `no_env( ... )` for a code-only knob.
+- An experimental fast path that stays off by default until it has been played
+  with (batch E, [MAPCACHE_E.md](MAPCACHE_E.md)): seed it with
+  `mapcache_e_switch( "CATA_NAME" )` (`src/mapcache_e.h`; `=1` on, `=0` off,
+  unset the branch default `mapcache_e_default_on`), give the entry the default
+  `mapcache_e_default_on ? 1 : 0` and wrap it in `as( role::experimental, ... )`.
+  The random-actions test counts it as a fast path whose "on" is 1; turning every
+  batch E cache on by default is the one line `mapcache_e_default_on = true`.
 - `when`: `now`, `flushed`, `next_load` (see the table above). If a flip in a
   running game could leave a cache inconsistent and there is no flush, use
   `next_load` or `PERF_STARTUP` instead of `now`.

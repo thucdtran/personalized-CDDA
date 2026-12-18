@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "coords_fwd.h"
 #include "lightmap.h"
@@ -143,5 +145,34 @@ void cast_zlight(
     const array_of_grids_of<const bool> &floor_caches,
     const tripoint_bub_ms &origin, int offset_distance, T numerator,
     vertical_direction dir = vertical_direction::BOTH );
+
+
+// Personal fork, batch E (tools/perf/MAPCACHE_E.md): the sight cast's
+// cast_zlight split into its 24 segments, each logging the writes it makes.
+// One write: a cell (level index, x, y) and the value max-merged into it. A
+// cell the segment read without writing (a floor hides it) is logged with a
+// negative value, so a log holds every cell its segment read.
+struct zlight_write {
+    float value;
+    uint8_t z_index;
+    uint8_t x;
+    uint8_t y;
+};
+static_assert( MAPSIZE_X <= 256 && MAPSIZE_Y <= 256 && OVERMAP_LAYERS <= 256 );
+constexpr int zlight_segments = 24;
+// Whether segment `segment` can read the input (transparency, or the floor that
+// gates a cell) of the cell at origin + rel. A superset of what it reads.
+bool zlight_segment_reads( int segment, const tripoint_rel_ms &rel );
+// The segments cast_zlight runs for dir.
+uint32_t zlight_segments_of( vertical_direction dir );
+// Runs the segments of cast_zlight<float, sight_calc, sight_check,
+// accumulate_transparency> in `mask`, in its order, each writing output_caches
+// as it does and logging its writes into logs[segment] (cleared first).
+void cast_zlight_segments_logged(
+    const array_of_grids_of<float> &output_caches,
+    const array_of_grids_of<const float> &input_arrays,
+    const array_of_grids_of<const bool> &floor_caches,
+    const tripoint_bub_ms &origin, int offset_distance, float numerator,
+    uint32_t mask, std::array<std::vector<zlight_write>, zlight_segments> &logs );
 
 #endif // CATA_SRC_SHADOWCASTING_H

@@ -128,6 +128,10 @@ const char *mode_name( run_mode m )
 // The value that turns a fast path on or off (see perf_switches::role).
 int fast_path_value( const entry &e, bool on )
 {
+    if( e.kind_of == perf_switches::role::experimental ) {
+        // off by default (batch E): on is 1
+        return on ? 1 : 0;
+    }
     if( e.type == perf_switches::kind::integer ) {
         return on ? std::clamp( std::atoi( e.flip_env ), e.min_value, e.max_value ) : e.default_value;
     }
@@ -136,7 +140,8 @@ int fast_path_value( const entry &e, bool on )
 
 bool is_fast_path( const entry &e )
 {
-    return e.runtime() && !e.changes_results && e.kind_of == perf_switches::role::fast_path;
+    return e.runtime() && !e.changes_results && ( e.kind_of == perf_switches::role::fast_path ||
+            e.kind_of == perf_switches::role::experimental );
 }
 
 // every fast path on or off; `except` (if any) the other way
