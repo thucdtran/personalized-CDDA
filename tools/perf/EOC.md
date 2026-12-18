@@ -141,6 +141,15 @@ without `--mods=magiclysm,mindovermatter,xedra_evolved`, all pass; also
 | `eoc_has_trait_matches_original` | constant and variable names, avatar and NPC side, traits added, the variable changed |
 | `eoc_fastpaths_whole_run_matches_original` | 1,800 turns from the same start with the avatar's recurring EOCs queued, 6 monsters, a step east or west every 10 turns, and a church appearing and disappearing next to the avatar. Every 450 turns it compares globals, avatar variables, effects, traits, the queued and inactive EOCs with their times, monsters, the last 200 messages and the next random number. Runs: off, on, off again; all identical. A discarded warm-up run of the same length comes first: the first long run in a process sets one-time state (sleep state, hunger display effects) that would differ otherwise |
 
+The whole-run harness resets what outlives the map clearing, as `tests/determinism_test.cpp` does:
+scent, sounds and sound markers, and the weather's next-change time. It also puts the avatar at the
+bubble centre before teleporting, keeps the walk inside the central submap (no map shift), and
+checks that `do_turn` never asked for input and that the map never shifted. Without these, the run
+depended on what earlier tests left behind. libc++ (macOS) showed it: off-vs-off differed there,
+because a monster's random pick among scent-chosen tiles takes a range-dependent number of
+engine steps. Checked with a clang++-18 `USE_LIBCXX=1` build: all `[eoc_fastpath]` tests pass, with
+and without the mods, alone and after other test sets. The same holds on libstdc++.
+
 The existing `[eoc]`, `[math_parser]` and `[condition]` tests (60 cases) pass with the fast paths on.
 
 **Switch timing.** Each `CATA_NO_EOC_*` variable is read once, at first use
