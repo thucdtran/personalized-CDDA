@@ -48,7 +48,8 @@ have their holes (the screenshot in the Reddit post is the octagonal pit).
   passable, has a floor, has no trap or creature, and belongs to a walkable
   area reaching the edge of that map (so not a sealed pocket; a sealed room
   is never 60 tiles across). If the creature is already on such a tile it
-  does nothing. `teleport::find_safe_floor` in `src/teleport.cpp` does the
+  does nothing. If no open area is within range it falls back to the
+  biggest walkable area it saw (never needed in the runs below). `teleport::find_safe_floor` in `src/teleport.cpp` does the
   search. Documented in `doc/JSON/EFFECT_ON_CONDITION.md`.
 * `EOC_PORTAL_STORM_DUNGEON`: step 3's search gets `"z": 0`, and arrival ends
   with a `safe_floor` teleport to your x, y at z=0.
