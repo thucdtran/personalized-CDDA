@@ -13,6 +13,7 @@
 #include "efile_fastpath.h"
 #include "eoc_fastpath.h"
 #include "eoc_profile.h"
+#include "event_statistics.h"
 #include "field.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
@@ -415,6 +416,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH", "Load: achievement watchers",
+                   "Building the achievement watchers when a save loads (or a game starts) reads event sets in place and computes each event transformation once, instead of copying the sets and recomputing every transformation for each statistic that uses it.  Same results.",
+                   achievements_load::fastpath, 1, now ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

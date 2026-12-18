@@ -34,7 +34,7 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 | 5 | **Overmap zoomed out: memory leak, slow drawing** | #88328 (open, S2, 6 reactions), #70540, #77341 | 2 × 2 | open | partly: −20% explored frames ([OVERMAP_UI.md](OVERMAP_UI.md)) | `perf_overmap_zoomed_out` |
 | 6 | **Aiming cursor lag (`get_limb_score`, gcc)** | #64765 (open, S2) | 2 × 1 | open | none | proposed |
 | 7 | **Nested containers in bulk (MREs, packaged food) in the bubble** | #50932 (open: 5–10 s on entry, minutes for half a day of crafting) | 1 × 3 | open | stockpile scenes have sealed jars, but no deep nesting | proposed |
-| 8 | **Achievement tracker on save load** | #46782 (open: 40% of load), #62591, #63903 | 1 × 2 | open | `bench_load` times the reload as a whole | proposed |
+| 8 | **Achievement tracker on save load** | #46782 (open: 40% of load), #62591, #63903 | 1 × 2 | open | **fixed exactly in the fork: building the watchers on a 10k-event save 112 → 23 ms (−79%), whole tracker load 125 → 35 ms** ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)) | ✅ `achievements_load` (in `bench_load`) |
 | 9 | **Auto-pickup on every step past big piles** | #38340 (open since 2020, S2), #84569, #78922, #88296 measurement | 3 × 1 *(measured)* | still open upstream | now ✅ `autopickup_step` and `autopickup_step_bags` | **measured cheap in the fork: 0.9–1.0 ms per step, 1.5–1.7 ms with 4k backpacks.** The scenes stay as regression guards |
 | 10 | **Unknown minute-long stalls in a megacity save** | #88167 (open, S2) | 1 × 3 | open, cause unknown | none; needs the attached save | can't bench without the save |
 | 11 | **Pathological monsters: shadow lieutenant pathing, slime splitting** | #73244 (open, S2), #69669 | 1 × 3 | open | monster turns are covered in general | low priority |
@@ -158,8 +158,11 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   expensive statistic per comparison. All the slowness came from
   `achievement_return_to_first_omt`, which still exists in
   `data/json/achievements.json`. **#62591** (`stats_tracker` bloat, closed), **#63903**.
-- **Bench, proposed:** split `bench_load` to time the tracker's deserialize on a save
-  with a long event log (simulate 10k recorded events).
+- **Done:** `achievements_load` (in `bench_load`) times the stats log and the tracker's
+  deserialize on a simulated 10k-event save. Every statistic copied its source event set
+  and recomputed every transformation it used; both now happen once per `init_watchers`
+  call. Tracker 112 → 23 ms, exact, switch `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1`
+  ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)).
 
 ### 9. Auto-pickup on every step past big piles (measured: cheap now)
 

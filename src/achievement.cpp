@@ -931,6 +931,9 @@ void achievements_tracker::init_watchers()
         return;
     }
 
+    // every transformation the watchers need is computed once for this call
+    // (tools/perf/ACHIEVEMENTS_LOAD.md)
+    achievements_load::load_scope scope;
     for( const achievement *a : valid_achievements() ) {
         if( achievements_status_.count( a->id ) ) {
             continue;
