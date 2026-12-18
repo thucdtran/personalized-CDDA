@@ -31,6 +31,7 @@
 #include "nested_load_fastpath.h"
 #include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
+#include "npc_vision_memo.h"
 #include "output.h"
 #include "perf_hooks.h"
 #include "pocket_sum_cache.h"
@@ -349,6 +350,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_DARK_PRUNE_HOIST", "Zone job light test hoist",
                    "Zone jobs work out the worker's blindness and own light once per location pruning, not once per tile.",
                    npc_ai_perf::dark_prune_hoist, 1, now ),
+        PERF_BOOL( "CATA_NO_NPC_VISION_MEMO", "NPC vision memo",
+                   "While an NPC assesses danger it works out its vision range, sight ranges and monster-relevant mutations once, not once per creature it looks at.  The memo lives one danger check.",
+                   npc_vision_memo::enabled, 1, now ),
         PERF_BOOL( "CATA_NO_NUTRIENT_MEMO", "NPC food nutrient memo",
                    "While an NPC scans for food, default nutrients are remembered per (character, type, flags) (tools/perf/ACTIVITIES_UPS.md).  A scope lives one scan.",
                    npc_craft_cache::nutrient_memo_enabled, 1, now ),

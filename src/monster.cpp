@@ -70,6 +70,7 @@
 #include "mtype.h"
 #include "mutation.h"
 #include "npc.h"
+#include "npc_vision_memo.h"
 #include "options.h"
 #include "output.h"
 #include "overmapbuffer.h"
@@ -1808,7 +1809,23 @@ monster_attitude monster::attitude( const Character *u ) const
 
     // CHECK FOR ANGER RELATIONS **HERE**
     bool target_has_anger_relation = false;
-    if( u != nullptr ) {
+    // An NPC assessing danger remembers its mutations with ignored_by or
+    // anger_relations (npc_vision_memo.h); the others change nothing here.
+    const std::vector<const mutation_branch *> *relation_muts = u != nullptr ?
+            npc_vision_memo::relation_mutations( *u ) : nullptr;
+    if( relation_muts != nullptr ) {
+        for( const mutation_branch *branch : *relation_muts ) {
+            for( const std::pair<const species_id, int> &elem : branch->anger_relations ) {
+                if( type->in_species( elem.first ) ) {
+                    target_has_anger_relation = true;
+                    break;
+                }
+            }
+            if( target_has_anger_relation ) {
+                break;
+            }
+        }
+    } else if( u != nullptr ) {
         for( const trait_id &mut : u->get_functioning_mutations() ) {
             const mutation_branch &branch = *mut;
             for( const std::pair<const species_id, int> &elem : branch.anger_relations ) {
@@ -1898,19 +1915,32 @@ monster_attitude monster::attitude( const Character *u ) const
             }
         }
 
-        for( const trait_id &mut : u->get_functioning_mutations() ) {
-            const mutation_branch &branch = *mut;
+        const auto relations = [&]( const mutation_branch & branch ) {
             if( branch.ignored_by.empty() && branch.anger_relations.empty() ) {
-                continue;
+                return false;
             }
             for( const species_id &spe : branch.ignored_by ) {
                 if( type->in_species( spe ) ) {
-                    return MATT_IGNORE;
+                    return true;
                 }
             }
             for( const std::pair<const species_id, int> &elem : branch.anger_relations ) {
                 if( type->in_species( elem.first ) ) {
                     effective_anger += elem.second;
+                }
+            }
+            return false;
+        };
+        if( relation_muts != nullptr ) {
+            for( const mutation_branch *branch : *relation_muts ) {
+                if( relations( *branch ) ) {
+                    return MATT_IGNORE;
+                }
+            }
+        } else {
+            for( const trait_id &mut : u->get_functioning_mutations() ) {
+                if( relations( *mut ) ) {
+                    return MATT_IGNORE;
                 }
             }
         }
