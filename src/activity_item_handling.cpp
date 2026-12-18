@@ -2362,7 +2362,7 @@ bool are_requirements_nearby(
                                                         string_format( "requirement %s at %s: %d items remembered, %d now",
                                                                 needed_things.str(), elem.to_string(), kept.size(), fresh.size() ) );
                             }
-                                            } );
+                        } );
                     }
                     if( tile != cache->tiles.end() ) {
                         for( const item_location &loc : tile->second ) {

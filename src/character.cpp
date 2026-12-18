@@ -7582,7 +7582,7 @@ bool Character::has_flag( const json_character_flag &flag ) const
                                                     string_format( "%s, flag %s: remembered %d", get_name(), flag.str(),
                                                             known.second ) );
                         }
-                                    } );
+                    } );
                 }
                 return known.second;
             }

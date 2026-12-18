@@ -283,7 +283,7 @@ static zone_tile_cache::const_iterator find_type( const zone_tile_cache &cache,
                                                 string_format( "zone type %s, faction %s: remembered tile set is not the current one",
                                                         type.str(), fac.str() ) );
                     }
-                            } );
+                } );
             }
             return found->second;
         }
@@ -1456,7 +1456,7 @@ bool zone_manager::has_near( const zone_type_id &type, const tripoint_abs_ms &wh
                                                 string_format( "zone type %s near %s range %d: remembered %d",
                                                         type.str(), where.to_string(), range, known->second ) );
                     }
-                            } );
+                } );
             }
             return known->second;
         }
@@ -1686,7 +1686,7 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
                                                 string_format( "zone type %s: %d remembered, %d now", type.str(),
                                                         type_zones.size(), fresh.size() ) );
                     }
-                            } );
+                } );
             }
             return;
         }
@@ -1731,7 +1731,7 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
                                                     string_format( "zone %s, item %s: remembered %d", zone->get_name(),
                                                             it->typeId().str(), shared->second ) );
                         }
-                                    } );
+                    } );
                 }
                 filter_memo.emplace( zone, shared->second );
                 return shared->second;
@@ -1805,7 +1805,7 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
                                             string_format( "zone type %s near %s range %d: %d zones remembered",
                                                     type.str(), where.to_string(), range, found->second.size() ) );
                 }
-                    } );
+            } );
         }
         for( const zone_data *zone : found->second ) {
             if( zone_accepts( zone ) ) {

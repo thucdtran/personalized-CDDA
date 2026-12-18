@@ -202,7 +202,7 @@ const field_type_facts &cached_field_type_facts()
                                                 facts.blocks.size(), fresh.blocks.size(), facts.any_blocks, fresh.any_blocks,
                                                 facts.any_impassable, fresh.any_impassable ) );
             }
-            } );
+        } );
     }
     return facts;
 }

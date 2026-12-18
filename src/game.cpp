@@ -1740,7 +1740,7 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
                                         string_format( "at %s: fast %g, original %g (kelvin)", location.to_string(),
                                                 units::to_kelvin_delta( temp_mod ), units::to_kelvin_delta( fresh ) ) );
             }
-            } );
+        } );
     }
     return temp_mod;
 }

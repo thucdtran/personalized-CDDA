@@ -90,7 +90,7 @@ const effect_type *find_effect_type( const efftype_id &id )
                     cache_verify::mismatch( "effect type index", "lookup",
                                             string_format( "%s: index points elsewhere than the effect type map", id.str() ) );
                 }
-                    } );
+            } );
         }
         return cached->second;
     }

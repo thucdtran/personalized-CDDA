@@ -1895,7 +1895,7 @@ std::string recipe::result_name( const bool decorated ) const
                     cache_verify::mismatch( "recipe result name", "name",
                                             string_format( "%s: cached \"%s\", fresh \"%s\"", ident().str(), name, fresh ) );
                 }
-                    } );
+            } );
         }
         if( name.empty() ) {
             name = result_name_uncached();

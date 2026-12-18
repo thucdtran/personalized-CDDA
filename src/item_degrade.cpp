@@ -1310,7 +1310,7 @@ bool item_fire_inert( const item &it )
                                             string_format( "%s remembered %s", t->get_id().str(),
                                                     state == 1 ? "inert" : "not inert" ) );
                 }
-                    } );
+            } );
         }
         return state == 1;
     }
@@ -1383,7 +1383,7 @@ float item::simulate_burn( fire_data &frd ) const
             if( cache_verify::on() ) {
                 cache_verify::check( [&]() {
                     verify_burn_entry( *this, *cached, frd );
-                            } );
+                } );
             }
             frd.fuel_produced += cached->time_added;
             frd.smoke_produced += cached->smoke_added;
@@ -1438,7 +1438,7 @@ float item::burn_amount( fire_data &frd ) const
                 if( cache_verify::on() ) {
                     cache_verify::check( [&]() {
                         verify_burn_entry( *this, c, frd );
-                                    } );
+                    } );
                 }
                 if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
                     return 0.0f;

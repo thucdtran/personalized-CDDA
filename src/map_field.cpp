@@ -1534,7 +1534,7 @@ static const fire_fuel_tile &fire_fuel_for( submap &sm, const point_sm_ms &lp )
                     ft.candidates = fresh.candidates;
                     ft.explosive = fresh.explosive;
                 }
-                    } );
+            } );
         }
         return ft;
     }

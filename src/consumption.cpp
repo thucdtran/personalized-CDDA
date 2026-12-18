@@ -390,7 +390,7 @@ static nutrients default_effective_nutrients_memo( const item &comest, const Cha
                                                 string_format( "%s for %s: remembered %d kcal, fresh %d kcal (or vitamins differ)",
                                                         comest.typeId().str(), you.get_name(), e.value.kcal(), fresh.kcal() ) );
                     }
-                            } );
+                } );
             }
             return e.value;
         }

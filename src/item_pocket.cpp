@@ -384,7 +384,7 @@ const item_pocket::contents_sums *item_pocket::valid_sums() const
     if( pocket_sum_cache::verify || cache_verify::on() ) {
         cache_verify::check( [&]() {
             verify_sums();
-            } );
+        } );
     }
     return &sums_cache;
 }
@@ -402,7 +402,7 @@ const item_pocket::contents_sums *item_pocket::cached_sums() const
     if( pocket_sum_cache::verify || cache_verify::on() ) {
         cache_verify::check( [&]() {
             verify_sums();
-            } );
+        } );
     }
     return &sums_cache;
 }
@@ -901,7 +901,7 @@ units::mass item_pocket::item_weight_modifier() const
                                                   static_cast<int>( to_milligram( cached_weight_modifier ) ),
                                                   static_cast<int>( to_milligram( fresh ) ) ) );
                 }
-                    } );
+            } );
         }
         return cached_weight_modifier;
     }
@@ -2775,7 +2775,7 @@ units::mass item_pocket::contains_weight() const
                                                   static_cast<int>( to_milligram( cached_contains_weight ) ),
                                                   static_cast<int>( to_milligram( fresh ) ) ) );
                 }
-                    } );
+            } );
         }
         return cached_contains_weight;
     }

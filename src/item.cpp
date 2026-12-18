@@ -2246,7 +2246,7 @@ units::mass linkage_weight( const itype_id &link, int charges )
                                         string_format( "%s x%d: prototype %d mg, fresh item %d mg", link.str(), charges,
                                                 static_cast<int>( to_milligram( w ) ), static_cast<int>( to_milligram( fresh ) ) ) );
             }
-            } );
+        } );
     }
     return w;
 }
@@ -2677,7 +2677,7 @@ uint64_t item::combined_hot_flags() const
                                                 static_cast<unsigned long long>( hot_flags_inherited ),
                                                 static_cast<unsigned long long>( inh ) ) );
             }
-            } );
+        } );
     }
     return ( type ? type->hot_flag_bits : 0 ) | hot_flags_own | hot_flags_inherited;
 }

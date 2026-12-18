@@ -431,7 +431,7 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
                         job.write = true;
                         save_accel::quad_counters().skipped--;
                     }
-                            } );
+                } );
             }
         }
     }

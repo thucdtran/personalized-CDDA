@@ -296,7 +296,7 @@ void map::build_scene_caches()
                                                     z, abs_sub.to_string(), to_turns<int>( calendar::turn - calendar::turn_zero ), count,
                                                     first ) );
                 }
-                    } );
+            } );
         }
     }
     scene_build_pending = false;

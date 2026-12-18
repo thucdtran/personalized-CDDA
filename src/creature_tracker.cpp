@@ -161,7 +161,7 @@ class fast_flood_predicate
                                                             ter_id( static_cast<int>( i ) ).id().str(), ter_bits[i], ter_bits_of( i ) ) );
                         }
                     }
-                            } );
+                } );
             }
             if( furn_moves.size() != furn_t::count() ) {
                 furn_moves.assign( furn_t::count(), 0 );
@@ -178,7 +178,7 @@ class fast_flood_predicate
                                                             furn_id( static_cast<int>( i ) ).id().str(), furn_moves[i], furn_moves_of( i ) ) );
                         }
                     }
-                            } );
+                } );
             }
         }
 
@@ -947,7 +947,7 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
                                                 string_format( "remembered lowest open-sky level %d, fresh %d (epoch %u)",
                                                         sky_memo.bottom, fresh, reachability_epoch ) );
                     }
-                            } );
+                } );
             }
             sky_bottom = sky_memo.bottom;
         }

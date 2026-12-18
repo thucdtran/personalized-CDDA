@@ -4217,7 +4217,7 @@ void monster::hear_sound( const tripoint_bub_ms &source, const int vol, const in
                     cache_verify::mismatch( "sound fire memo", "probably a fire",
                                             string_format( "source %s: remembered %d", source.to_string(), probably_a_fire ) );
                 }
-                    } );
+            } );
         }
     } else {
         probably_a_fire = look_for_fire();

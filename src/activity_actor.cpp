@@ -4347,7 +4347,7 @@ item_location efile_activity_actor::find_external_transfer_estorage( Character &
                     cache_verify::mismatch( "e-file memo", "storage candidates",
                                             string_format( "%d candidates remembered, %d now", found->second.size(), fresh.size() ) );
                 }
-                    } );
+            } );
         }
         const units::ememory fastest_rate = 0_KB;
         for( const efile_memo::estorage_candidate &c : found->second ) {
@@ -4639,7 +4639,7 @@ bool efile_activity_actor::efile_skip_copy( const efile_transfer &transfer, cons
                                                 string_format( "%s: %d file types remembered, %d now", edevice->typeId().str(),
                                                         found->second.size(), list_types().size() ) );
                     }
-                            } );
+                } );
             }
             return found->second.count( efile.typeId() ) > 0;
         }

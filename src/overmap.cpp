@@ -3861,7 +3861,7 @@ overmap::save_job overmap::prepare_save() const
                                                     plrfilename.generic_u8string() ) );
                     job.write_view = true;
                 }
-                    } );
+            } );
         }
     }
     if( saved_terrain_hash && saved_terrain_hash->first == save_accel::content_hash( job.terrain ) ) {
@@ -3884,7 +3884,7 @@ overmap::save_job overmap::prepare_save() const
                                                             terfilename ) );
                             job.write_terrain = true;
                         }
-                                    } );
+                    } );
                 }
             }
         } else if( saved_terrain_hash->second == job.terrain.size() ) {
@@ -3902,7 +3902,7 @@ overmap::save_job overmap::prepare_save() const
                                                         terfilename ) );
                         job.write_terrain = true;
                     }
-                            } );
+                } );
             }
         }
     }

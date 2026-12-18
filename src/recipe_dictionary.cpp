@@ -647,7 +647,7 @@ const std::set<const recipe *> &recipe_subset::of_component( const itype_id &id 
                                                 string_format( "%s: %d remembered, %d now", id.str(), known->second.size(),
                                                         fresh.size() ) );
                     }
-                            } );
+                } );
             }
             return known->second;
         }
@@ -1125,7 +1125,7 @@ bool recipe_subset::contains( const recipe *r ) const
                                         string_format( "%s: id set says %d, recipes say %d", r->ident().str(),
                                                 !fresh, fresh ) );
             }
-            } );
+        } );
     }
     return idents->count( r->ident() ) > 0;
 }
