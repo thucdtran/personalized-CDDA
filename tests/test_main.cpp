@@ -48,6 +48,7 @@
 #include "options.h"
 #include "overmap.h"
 #include "overmapbuffer.h"
+#include "past_games_info.h"
 #include "path_info.h"
 #include "pocket_sum_cache.h"
 #include "point.h"
@@ -107,6 +108,19 @@ static void init_global_game_state( const std::vector<mod_id> &mods,
     PATH_INFO::init_base_path( "" );
     PATH_INFO::init_user_dir( user_dir );
     PATH_INFO::set_standard_filenames();
+
+    // Tests that call g->save() also write the test avatar's achievements, and
+    // those files outlive the run.  The next run then reads them as past games
+    // ("Previously completed by ..."), which breaks the [stats] text checks.
+    // Start each run without them, but only in the default test directory, so a
+    // --user-dir pointing anywhere else is never touched.
+    if( user_dir == "./test_user_dir/" ) {
+        for( const std::string &f : get_files_from_path( ".json", PATH_INFO::achievementdir(),
+                false, true ) ) {
+            remove_file( f );
+        }
+        clear_past_games();
+    }
 
     if( !assure_dir_exist( PATH_INFO::config_dir() ) ) {
         // NOLINTNEXTLINE(misc-static-assert,cert-dcl03-c)
