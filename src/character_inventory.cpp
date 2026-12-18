@@ -1197,6 +1197,8 @@ void Character::remove_mission_items( int mission_id )
     remove_items_with( has_mission_item_filter { mission_id } );
 }
 
+thread_local bool Character::reading_npc_from_save = false;
+
 units::mass Character::weight_carried() const
 {
     if( cached_weight_carried ) {
@@ -1246,7 +1248,7 @@ units::mass Character::weight_carried_with_tweaks( const item_tweaks &tweaks ) c
     }
 
     // Exclude wielded item if using lifting tool
-    if( ( weaponweight + ret <= weight_capacity() ) || ( g->new_game ||
+    if( ( weaponweight + ret <= weight_capacity() ) || ( g->new_game || reading_npc_from_save ||
             best_nearby_lifting_assist() < weaponweight ) ) {
         ret += weaponweight;
         using_lifting_assist = false;
