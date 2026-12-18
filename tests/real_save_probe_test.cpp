@@ -2,12 +2,15 @@
 // the area around the avatar.  Used to reproduce problems reported from play
 // without touching the player's own files: copy the world into a separate
 // user dir and run, e.g.
+// CATA_PROBE_TURNS=n: time n game turns where the save stands (see below).
 //   CATA_PROBE_WORLD=Keyesport ./tests/cata_test --user-dir=../probe_ud/ \
 //       --mods=<the world's mods> '[real_save_probe]'
 // CATA_PROBE_FASTPATHS=0 turns every runtime fast path off before loading.
 // CATA_PROBE_SMASH_TRIES (default 20): smashes per bashable neighbour.
 
 #include <algorithm>
+#include <chrono>
+#include <stdexcept>
 #include <cstdlib>
 #include <map>
 #include <string>
@@ -26,6 +29,10 @@
 #include "map.h"
 #include "mapdata.h"
 #include "messages.h"
+#include "monster.h"
+#include "npc.h"
+#include "overmapbuffer.h"
+#include "perf.h"
 #include "perf_switches.h"
 #include "point.h"
 #include "string_formatter.h"
@@ -115,6 +122,56 @@ TEST_CASE( "real_save_probe", "[.][real_save_probe]" )
     printf( "probe: fast paths %s; avatar at %s; str %d; wielding %s; smash:%s\n",
             fast_paths ? "on" : "off", u.pos_bub().to_string().c_str(), u.get_str(),
             weapon ? weapon->typeId().str().c_str() : "nothing", smash_s.c_str() );
+
+    // CATA_PROBE_TURNS=n: run n game turns where the save stands (the avatar
+    // idle, as while reading or waiting) and time each one.
+    if( const char *turns_env = std::getenv( "CATA_PROBE_TURNS" ) ) {
+        const int turns = std::atoi( turns_env );
+        int npcs_in_bubble = 0;
+        for( const npc &guy : g->all_npcs() ) {
+            npcs_in_bubble += here.inbounds( guy.pos_abs() ) ? 1 : 0;
+        }
+        int monsters = 0;
+        for( const monster &mon : g->all_monsters() ) {
+            monsters += mon.is_dead() ? 0 : 1;
+        }
+        printf( "probe: place %s; npcs in bubble %d; monsters %d\n",
+                overmap_buffer.ter( u.pos_abs_omt() ).id().str().c_str(), npcs_in_bubble, monsters );
+        g->new_game = false;
+        g->set_safe_mode( SAFE_MODE_OFF );
+        std::vector<double> ms;
+        cata_timer::reset_stats();
+        for( int t = 0; t < turns; ++t ) {
+            u.set_moves( 0 );
+            u.set_all_parts_hp_to_max();
+            u.set_stamina( u.get_stamina_max() );
+            const auto start = std::chrono::steady_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error &e ) {
+                printf( "probe: turn %d asked for input: %s\n", t, e.what() );
+                break;
+            }
+            ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                          start ).count() );
+        }
+        if( !ms.empty() ) {
+            std::vector<double> sorted = ms;
+            std::sort( sorted.begin(), sorted.end() );
+            double total = 0;
+            for( const double m : ms ) {
+                total += m;
+            }
+            const auto pct = [&sorted]( int p ) {
+                return sorted[std::min( sorted.size() - 1, sorted.size() * p / 100 )];
+            };
+            printf( "probe: %zu turns, fast paths %s: mean %.3f ms p50 %.3f p95 %.3f p99 %.3f max %.3f\n",
+                    ms.size(), fast_paths ? "on" : "off", total / ms.size(), pct( 50 ), pct( 95 ), pct( 99 ),
+                    sorted.back() );
+        }
+        printf( "--- timer breakdown ---\n%s\n", cata_timer::stats_report( 0.2 ).c_str() );
+        return;
+    }
 
     std::vector<tripoint_bub_ms> targets;
     for( int dy = -1; dy <= 1; ++dy ) {
