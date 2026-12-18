@@ -211,6 +211,28 @@ incremental build finds one tile whose kept transparency is out of date:
   (field entry setters, `gas_spread_to`, the flat gas kernel) with the tile, and
   compare against the dirty marks of the same pass.
 
+**Random actions, long runs: a difference that depends on what the process
+ran before.** `CATA_RANDOM_ACTIONS_SEEDS=1,2,3 CATA_RANDOM_ACTIONS_STEPS=400`:
+seeds 1 and 3 agree in all three modes for 400 steps; seed 2 (after seed 1's
+three 400-step runs in the same process) shows the all-on run's avatar differing
+at step 122 (eating `test_100_kcal`, right after a save and reload). It is not a
+fast path:
+
+- run again in the same process, the all-on run differs again, but turning off
+  any single switch, however unrelated (`CATA_NO_BUTCHER_STACK_INDEX`), gives
+  the all-off result, so it is the run's position in the process, not a switch;
+- `random_actions_order_probe` (`[.][random_actions_probe]`) runs seed 2 to that
+  step in every order of on, off and verified, with and without 400 steps of
+  seed 1 (in on, off and verified) first: every run gives the same avatar.
+
+It is probably the transparency finding above: whether a gas tile's cache goes
+stale depends on memory layout, Verify caches repairs it (so the verified run
+can differ too), and the avatar's state at that step includes a light-dependent
+effect (`glare`). Not proven. Two harness leaks found on the way are fixed in
+the test: NPCs are now cleared before the map (a dying NPC dropped what the
+last run left it onto the fresh map), and the avatar's consumption history is
+reset (`clear_avatar()` keeps it).
+
 ### A new cache
 
 1. List its inputs and every writer of those inputs in the table above, and what
