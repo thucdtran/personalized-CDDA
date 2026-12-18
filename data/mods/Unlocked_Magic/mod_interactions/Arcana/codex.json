@@ -1,0 +1,384 @@
+[
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_PATTERN_SORCERY",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "PATTERN_SORCERY"
+        },
+        "then": [
+          {
+            "u_lose_trait": "PATTERN_SORCERY"
+          },
+          {
+            "u_message": "You let go of Pattern Sorcery.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "PATTERN_SORCERY"
+          },
+          {
+            "u_message": "You now have Pattern Sorcery.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_VEIL_PARAGON_SORCERY",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "VEIL_PARAGON_SORCERY"
+        },
+        "then": [
+          {
+            "u_lose_trait": "VEIL_PARAGON_SORCERY"
+          },
+          {
+            "u_message": "You let go of Arcane Blessing.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "VEIL_PARAGON_SORCERY"
+          },
+          {
+            "u_message": "You now have Arcane Blessing.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_BLOOD_MAGIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ARCANA_BLOOD_MAGIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARCANA_BLOOD_MAGIC"
+          },
+          {
+            "u_message": "You let go of Blood Magic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "ARCANA_NO_BLOOD_MAGIC"
+          },
+          {
+            "u_add_trait": "ARCANA_BLOOD_MAGIC"
+          },
+          {
+            "u_message": "You now have Blood Magic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_SUMMONING",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ARCANA_SUMMONING"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARCANA_SUMMONING"
+          },
+          {
+            "u_message": "You let go of Evocation.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "ARCANA_NO_SUMMONING"
+          },
+          {
+            "u_add_trait": "ARCANA_SUMMONING"
+          },
+          {
+            "u_message": "You now have Evocation.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_SANGUINE_MARKS",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ARCANA_SANGUINE_MARKS"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARCANA_SANGUINE_MARKS"
+          },
+          {
+            "u_message": "You let go of Sanguine Marks.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ARCANA_SANGUINE_MARKS"
+          },
+          {
+            "u_message": "You now have Sanguine Marks.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_BRIARWITCH",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ARCANA_BRIARWITCH"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARCANA_BRIARWITCH"
+          },
+          {
+            "u_message": "You let go of Briarwitchery.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ARCANA_BRIARWITCH"
+          },
+          {
+            "u_message": "You now have Briarwitchery.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_MENU_SCHOOLS",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_PATTERN_SORCERY",
+          "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_VEIL_PARAGON_SORCERY",
+          "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_BLOOD_MAGIC",
+          "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_SUMMONING",
+          "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_SANGUINE_MARKS",
+          "EOC_UNLOCKED_MAGIC_ARCANA_TOGGLE_ARCANA_BRIARWITCH"
+        ],
+        "names": [
+          "Pattern Sorcery (add or remove)",
+          "Arcane Blessing (add or remove)",
+          "Blood Magic (add or remove)",
+          "Evocation (add or remove)",
+          "Sanguine Marks (add or remove)",
+          "Briarwitchery (add or remove)"
+        ],
+        "descriptions": [
+          "Adds Pattern Sorcery if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Arcane Blessing if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Blood Magic if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Evocation if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Sanguine Marks if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Briarwitchery if you don't have it, removes it if you do.  Adding also teaches its starting spells."
+        ],
+        "title": "Arcana: Schools",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_GRANT_ALL",
+    "effect": [
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "PATTERN_SORCERY"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "PATTERN_SORCERY"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "VEIL_PARAGON_SORCERY"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "VEIL_PARAGON_SORCERY"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ARCANA_BLOOD_MAGIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARCANA_NO_BLOOD_MAGIC"
+          },
+          {
+            "u_add_trait": "ARCANA_BLOOD_MAGIC"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ARCANA_SUMMONING"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARCANA_NO_SUMMONING"
+          },
+          {
+            "u_add_trait": "ARCANA_SUMMONING"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ARCANA_SANGUINE_MARKS"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ARCANA_SANGUINE_MARKS"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ARCANA_BRIARWITCH"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ARCANA_BRIARWITCH"
+          }
+        ]
+      },
+      {
+        "u_message": "Every Arcana class is now yours.",
+        "type": "good"
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_MENU",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_ARCANA_MENU_SCHOOLS",
+          "EOC_UNLOCKED_MAGIC_ARCANA_GRANT_ALL"
+        ],
+        "names": [
+          "Schools",
+          "Grant everything"
+        ],
+        "descriptions": [
+          "Pick which schools to add or remove.",
+          "Adds every Arcana class you don't have yet."
+        ],
+        "title": "Codex of Arcana",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "ITEM",
+    "id": "unlocked_magic_codex_arcana",
+    "category": "books",
+    "name": {
+      "str": "codex of Arcana",
+      "str_pl": "codices of Arcana"
+    },
+    "description": "A personal codex with every Arcana class and attunement in it.  Use it to add or remove any of them; none of them lock out the others.",
+    "weight": "100 g",
+    "volume": "250 ml",
+    "price": "0 cent",
+    "material": [
+      "paper"
+    ],
+    "symbol": "?",
+    "color": "light_blue",
+    "use_action": {
+      "type": "effect_on_conditions",
+      "description": "Choose classes",
+      "effect_on_conditions": [
+        "EOC_UNLOCKED_MAGIC_ARCANA_MENU"
+      ]
+    }
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_ARCANA_GIVE_CODEX",
+    "recurrence": [
+      "1 s",
+      "1 s"
+    ],
+    "global": false,
+    "condition": {
+      "math": [
+        "u_unlocked_magic_codex_arcana_given == 0"
+      ]
+    },
+    "deactivate_condition": {
+      "math": [
+        "u_unlocked_magic_codex_arcana_given == 1"
+      ]
+    },
+    "effect": [
+      {
+        "u_spawn_item": "unlocked_magic_codex_arcana"
+      },
+      {
+        "math": [
+          "u_unlocked_magic_codex_arcana_given = 1"
+        ]
+      },
+      {
+        "u_message": "A codex of Arcana appears in your hands.",
+        "type": "good"
+      }
+    ]
+  }
+]

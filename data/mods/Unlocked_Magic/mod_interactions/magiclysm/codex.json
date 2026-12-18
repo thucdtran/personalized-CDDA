@@ -1,0 +1,1799 @@
+[
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_MAGUS",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "MAGUS"
+        },
+        "then": [
+          {
+            "u_lose_trait": "MAGUS"
+          },
+          {
+            "u_message": "You let go of Magus.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "MAGUS"
+          },
+          {
+            "u_message": "You now have Magus.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ANIMIST",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ANIMIST"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ANIMIST"
+          },
+          {
+            "u_message": "You let go of Animist.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ANIMIST"
+          },
+          {
+            "u_message": "You now have Animist.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_KELVINIST",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "KELVINIST"
+        },
+        "then": [
+          {
+            "u_lose_trait": "KELVINIST"
+          },
+          {
+            "u_message": "You let go of Kelvinist.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "KELVINIST"
+          },
+          {
+            "u_message": "You now have Kelvinist.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_STORMSHAPER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "STORMSHAPER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "STORMSHAPER"
+          },
+          {
+            "u_message": "You let go of Stormshaper.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "STORMSHAPER"
+          },
+          {
+            "u_message": "You now have Stormshaper.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_TECHNOMANCER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "TECHNOMANCER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "TECHNOMANCER"
+          },
+          {
+            "u_message": "You let go of Technomancer.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "TECHNOMANCER"
+          },
+          {
+            "u_message": "You now have Technomancer.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_EARTHSHAPER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "EARTHSHAPER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "EARTHSHAPER"
+          },
+          {
+            "u_message": "You let go of Earthshaper.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "EARTHSHAPER"
+          },
+          {
+            "u_message": "You now have Earthshaper.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BIOMANCER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "BIOMANCER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "BIOMANCER"
+          },
+          {
+            "u_message": "You let go of Biomancer.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "BIOMANCER"
+          },
+          {
+            "u_message": "You now have Biomancer.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_DRUID",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "DRUID"
+        },
+        "then": [
+          {
+            "u_lose_trait": "DRUID"
+          },
+          {
+            "u_message": "You let go of Druid.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "DRUID"
+          },
+          {
+            "u_message": "You now have Druid.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_MENU_SCHOOLS",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_MAGUS",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ANIMIST",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_KELVINIST",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_STORMSHAPER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_TECHNOMANCER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_EARTHSHAPER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BIOMANCER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_DRUID"
+        ],
+        "names": [
+          "Magus (add or remove)",
+          "Animist (add or remove)",
+          "Kelvinist (add or remove)",
+          "Stormshaper (add or remove)",
+          "Technomancer (add or remove)",
+          "Earthshaper (add or remove)",
+          "Biomancer (add or remove)",
+          "Druid (add or remove)"
+        ],
+        "descriptions": [
+          "Adds Magus if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Animist if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Kelvinist if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Stormshaper if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Technomancer if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Earthshaper if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Biomancer if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Druid if you don't have it, removes it if you do.  Adding also teaches its starting spells."
+        ],
+        "title": "Magiclysm: Schools",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ARTIFICER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ARTIFICER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ARTIFICER"
+          },
+          {
+            "u_message": "You let go of Artificer.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ARTIFICER"
+          },
+          {
+            "u_message": "You now have Artificer.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ALCHEMIST",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ALCHEMIST"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ALCHEMIST"
+          },
+          {
+            "u_message": "You let go of Alchemist.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ALCHEMIST"
+          },
+          {
+            "u_message": "You now have Alchemist.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BIOTEK",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "BIOTEK"
+        },
+        "then": [
+          {
+            "u_lose_trait": "BIOTEK"
+          },
+          {
+            "u_message": "You let go of Biotek.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "BIOTEK"
+          },
+          {
+            "u_message": "You now have Biotek.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BLOOD_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "BLOOD_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "BLOOD_MAGE"
+          },
+          {
+            "u_message": "You let go of Blood Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "BLOOD_MAGE"
+          },
+          {
+            "u_message": "You now have Blood Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BOREAL_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "BOREAL_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "BOREAL_MAGE"
+          },
+          {
+            "u_message": "You let go of Boreal Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "BOREAL_MAGE"
+          },
+          {
+            "u_message": "You now have Boreal Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_CLEANSING_FLAME",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "CLEANSING_FLAME"
+        },
+        "then": [
+          {
+            "u_lose_trait": "CLEANSING_FLAME"
+          },
+          {
+            "u_message": "You let go of Cleansing Flame.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "CLEANSING_FLAME"
+          },
+          {
+            "u_message": "You now have Cleansing Flame.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_CRUSADER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "CRUSADER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "CRUSADER"
+          },
+          {
+            "u_message": "You let go of Crusader.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "CRUSADER"
+          },
+          {
+            "u_message": "You now have Crusader.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_EARTH_ELEMENTAL",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "EARTH_ELEMENTAL"
+        },
+        "then": [
+          {
+            "u_lose_trait": "EARTH_ELEMENTAL"
+          },
+          {
+            "u_message": "You let go of Earth Elemental.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "EARTH_ELEMENTAL"
+          },
+          {
+            "u_message": "You now have Earth Elemental.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_FIRE_ELEMENTAL",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "FIRE_ELEMENTAL"
+        },
+        "then": [
+          {
+            "u_lose_trait": "FIRE_ELEMENTAL"
+          },
+          {
+            "u_message": "You let go of Fire Elemental.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "FIRE_ELEMENTAL"
+          },
+          {
+            "u_message": "You now have Fire Elemental.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_FORCE_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "FORCE_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "FORCE_MAGE"
+          },
+          {
+            "u_message": "You let go of Force Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "FORCE_MAGE"
+          },
+          {
+            "u_message": "You now have Force Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GAIAS_CHOSEN",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "GAIAS_CHOSEN"
+        },
+        "then": [
+          {
+            "u_lose_trait": "GAIAS_CHOSEN"
+          },
+          {
+            "u_message": "You let go of Gaia's Chosen.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "GAIAS_CHOSEN"
+          },
+          {
+            "u_message": "You now have Gaia's Chosen.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GLACIER_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "GLACIER_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "GLACIER_MAGE"
+          },
+          {
+            "u_message": "You let go of Glacier Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "GLACIER_MAGE"
+          },
+          {
+            "u_message": "You now have Glacier Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GOLEMANCER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "GOLEMANCER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "GOLEMANCER"
+          },
+          {
+            "u_message": "You let go of Golemancer.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "GOLEMANCER"
+          },
+          {
+            "u_message": "You now have Golemancer.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GRAVITY_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "GRAVITY_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "GRAVITY_MAGE"
+          },
+          {
+            "u_message": "You let go of Gravity Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "GRAVITY_MAGE"
+          },
+          {
+            "u_message": "You now have Gravity Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_OVERCLOCKER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "OVERCLOCKER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "OVERCLOCKER"
+          },
+          {
+            "u_message": "You let go of Overclocker.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "OVERCLOCKER"
+          },
+          {
+            "u_message": "You now have Overclocker.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ICE_ELEMENTAL",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ICE_ELEMENTAL"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ICE_ELEMENTAL"
+          },
+          {
+            "u_message": "You let go of Ice Elemental.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ICE_ELEMENTAL"
+          },
+          {
+            "u_message": "You now have Ice Elemental.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ILLUSIONIST",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ILLUSIONIST"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ILLUSIONIST"
+          },
+          {
+            "u_message": "You let go of Illusionist.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "ILLUSIONIST"
+          },
+          {
+            "u_message": "You now have Illusionist.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_MAGNETISM_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "MAGNETISM_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "MAGNETISM_MAGE"
+          },
+          {
+            "u_message": "You let go of Magnetism Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "MAGNETISM_MAGE"
+          },
+          {
+            "u_message": "You now have Magnetism Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_PERMAFROST_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "PERMAFROST_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "PERMAFROST_MAGE"
+          },
+          {
+            "u_message": "You let go of Permafrost Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "PERMAFROST_MAGE"
+          },
+          {
+            "u_message": "You now have Permafrost Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_RADIATION_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "RADIATION_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "RADIATION_MAGE"
+          },
+          {
+            "u_message": "You let go of Radiation Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "RADIATION_MAGE"
+          },
+          {
+            "u_message": "You now have Radiation Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SHAMAN",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "SHAMAN"
+        },
+        "then": [
+          {
+            "u_lose_trait": "SHAMAN"
+          },
+          {
+            "u_message": "You let go of Shaman.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "SHAMAN"
+          },
+          {
+            "u_message": "You now have Shaman.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SHAPESHIFTER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "SHAPESHIFTER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "SHAPESHIFTER"
+          },
+          {
+            "u_message": "You let go of Shapeshifter.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "SHAPESHIFTER"
+          },
+          {
+            "u_message": "You now have Shapeshifter.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SOULFIRE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "SOULFIRE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "SOULFIRE"
+          },
+          {
+            "u_message": "You let go of Soulfire.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "SOULFIRE"
+          },
+          {
+            "u_message": "You now have Soulfire.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_STORM_ELEMENTAL",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "STORM_ELEMENTAL"
+        },
+        "then": [
+          {
+            "u_lose_trait": "STORM_ELEMENTAL"
+          },
+          {
+            "u_message": "You let go of Storm Elemental.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "STORM_ELEMENTAL"
+          },
+          {
+            "u_message": "You now have Storm Elemental.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_STORMCALLER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "STORMCALLER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "STORMCALLER"
+          },
+          {
+            "u_message": "You let go of Stormcaller.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "STORMCALLER"
+          },
+          {
+            "u_message": "You now have Stormcaller.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SUN_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "SUN_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "SUN_MAGE"
+          },
+          {
+            "u_message": "You let go of Sun Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "SUN_MAGE"
+          },
+          {
+            "u_message": "You now have Sun Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_TUNDRA_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "TUNDRA_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "TUNDRA_MAGE"
+          },
+          {
+            "u_message": "You let go of Tundra Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "TUNDRA_MAGE"
+          },
+          {
+            "u_message": "You now have Tundra Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_VOID_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "VOID_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "VOID_MAGE"
+          },
+          {
+            "u_message": "You let go of Void Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "VOID_MAGE"
+          },
+          {
+            "u_message": "You now have Void Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_VULCANIST",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "VULCANIST"
+        },
+        "then": [
+          {
+            "u_lose_trait": "VULCANIST"
+          },
+          {
+            "u_message": "You let go of Vulcanist.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "VULCANIST"
+          },
+          {
+            "u_message": "You now have Vulcanist.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_WITHER_MAGE",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "WITHER_MAGE"
+        },
+        "then": [
+          {
+            "u_lose_trait": "WITHER_MAGE"
+          },
+          {
+            "u_message": "You let go of Wither Mage.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_add_trait": "WITHER_MAGE"
+          },
+          {
+            "u_message": "You now have Wither Mage.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_MENU_ATTUNEMENTS",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ARTIFICER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ALCHEMIST",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BIOTEK",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BLOOD_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_BOREAL_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_CLEANSING_FLAME",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_CRUSADER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_EARTH_ELEMENTAL",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_FIRE_ELEMENTAL",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_FORCE_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GAIAS_CHOSEN",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GLACIER_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GOLEMANCER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_GRAVITY_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_OVERCLOCKER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ICE_ELEMENTAL",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_ILLUSIONIST",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_MAGNETISM_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_PERMAFROST_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_RADIATION_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SHAMAN",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SHAPESHIFTER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SOULFIRE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_STORM_ELEMENTAL",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_STORMCALLER",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_SUN_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_TUNDRA_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_VOID_MAGE",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_VULCANIST",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_TOGGLE_WITHER_MAGE"
+        ],
+        "names": [
+          "Artificer (add or remove)",
+          "Alchemist (add or remove)",
+          "Biotek (add or remove)",
+          "Blood Mage (add or remove)",
+          "Boreal Mage (add or remove)",
+          "Cleansing Flame (add or remove)",
+          "Crusader (add or remove)",
+          "Earth Elemental (add or remove)",
+          "Fire Elemental (add or remove)",
+          "Force Mage (add or remove)",
+          "Gaia's Chosen (add or remove)",
+          "Glacier Mage (add or remove)",
+          "Golemancer (add or remove)",
+          "Gravity Mage (add or remove)",
+          "Overclocker (add or remove)",
+          "Ice Elemental (add or remove)",
+          "Illusionist (add or remove)",
+          "Magnetism Mage (add or remove)",
+          "Permafrost Mage (add or remove)",
+          "Radiation Mage (add or remove)",
+          "Shaman (add or remove)",
+          "Shapeshifter (add or remove)",
+          "Soulfire (add or remove)",
+          "Storm Elemental (add or remove)",
+          "Stormcaller (add or remove)",
+          "Sun Mage (add or remove)",
+          "Tundra Mage (add or remove)",
+          "Void Mage (add or remove)",
+          "Vulcanist (add or remove)",
+          "Wither Mage (add or remove)"
+        ],
+        "descriptions": [
+          "Adds Artificer if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Alchemist if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Biotek if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Blood Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Boreal Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Cleansing Flame if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Crusader if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Earth Elemental if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Fire Elemental if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Force Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Gaia's Chosen if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Glacier Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Golemancer if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Gravity Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Overclocker if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Ice Elemental if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Illusionist if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Magnetism Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Permafrost Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Radiation Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Shaman if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Shapeshifter if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Soulfire if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Storm Elemental if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Stormcaller if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Sun Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Tundra Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Void Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Vulcanist if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Wither Mage if you don't have it, removes it if you do.  Adding also teaches its starting spells."
+        ],
+        "title": "Magiclysm: Attunements",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_GRANT_ALL",
+    "effect": [
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "MAGUS"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "MAGUS"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ANIMIST"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ANIMIST"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "KELVINIST"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "KELVINIST"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "STORMSHAPER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "STORMSHAPER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "TECHNOMANCER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "TECHNOMANCER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "EARTHSHAPER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "EARTHSHAPER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "BIOMANCER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "BIOMANCER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "DRUID"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "DRUID"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ARTIFICER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ARTIFICER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ALCHEMIST"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ALCHEMIST"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "BIOTEK"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "BIOTEK"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "BLOOD_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "BLOOD_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "BOREAL_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "BOREAL_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "CLEANSING_FLAME"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "CLEANSING_FLAME"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "CRUSADER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "CRUSADER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "EARTH_ELEMENTAL"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "EARTH_ELEMENTAL"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "FIRE_ELEMENTAL"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "FIRE_ELEMENTAL"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "FORCE_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "FORCE_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "GAIAS_CHOSEN"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "GAIAS_CHOSEN"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "GLACIER_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "GLACIER_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "GOLEMANCER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "GOLEMANCER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "GRAVITY_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "GRAVITY_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "OVERCLOCKER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "OVERCLOCKER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ICE_ELEMENTAL"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ICE_ELEMENTAL"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ILLUSIONIST"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "ILLUSIONIST"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "MAGNETISM_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "MAGNETISM_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "PERMAFROST_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "PERMAFROST_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "RADIATION_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "RADIATION_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "SHAMAN"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "SHAMAN"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "SHAPESHIFTER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "SHAPESHIFTER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "SOULFIRE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "SOULFIRE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "STORM_ELEMENTAL"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "STORM_ELEMENTAL"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "STORMCALLER"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "STORMCALLER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "SUN_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "SUN_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "TUNDRA_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "TUNDRA_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "VOID_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "VOID_MAGE"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "VULCANIST"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "VULCANIST"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "WITHER_MAGE"
+          }
+        },
+        "then": [
+          {
+            "u_add_trait": "WITHER_MAGE"
+          }
+        ]
+      },
+      {
+        "u_message": "Every Magiclysm class is now yours.",
+        "type": "good"
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_MENU",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_MENU_SCHOOLS",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_MENU_ATTUNEMENTS",
+          "EOC_UNLOCKED_MAGIC_MAGICLYSM_GRANT_ALL"
+        ],
+        "names": [
+          "Schools",
+          "Attunements",
+          "Grant everything"
+        ],
+        "descriptions": [
+          "Pick which schools to add or remove.",
+          "Pick which attunements to add or remove.",
+          "Adds every Magiclysm class you don't have yet."
+        ],
+        "title": "Codex of Magiclysm",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "ITEM",
+    "id": "unlocked_magic_codex_magiclysm",
+    "category": "books",
+    "name": {
+      "str": "codex of Magiclysm",
+      "str_pl": "codices of Magiclysm"
+    },
+    "description": "A personal codex with every Magiclysm class and attunement in it.  Use it to add or remove any of them; none of them lock out the others.",
+    "weight": "100 g",
+    "volume": "250 ml",
+    "price": "0 cent",
+    "material": [
+      "paper"
+    ],
+    "symbol": "?",
+    "color": "light_blue",
+    "use_action": {
+      "type": "effect_on_conditions",
+      "description": "Choose classes",
+      "effect_on_conditions": [
+        "EOC_UNLOCKED_MAGIC_MAGICLYSM_MENU"
+      ]
+    }
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MAGICLYSM_GIVE_CODEX",
+    "recurrence": [
+      "1 s",
+      "1 s"
+    ],
+    "global": false,
+    "condition": {
+      "math": [
+        "u_unlocked_magic_codex_magiclysm_given == 0"
+      ]
+    },
+    "deactivate_condition": {
+      "math": [
+        "u_unlocked_magic_codex_magiclysm_given == 1"
+      ]
+    },
+    "effect": [
+      {
+        "u_spawn_item": "unlocked_magic_codex_magiclysm"
+      },
+      {
+        "math": [
+          "u_unlocked_magic_codex_magiclysm_given = 1"
+        ]
+      },
+      {
+        "u_message": "A codex of Magiclysm appears in your hands.",
+        "type": "good"
+      }
+    ]
+  }
+]
