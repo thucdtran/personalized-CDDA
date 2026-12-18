@@ -201,10 +201,23 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
         rng_set_engine_seed( seed );
         clear_avatar();
         const int z = random_entry( std::vector<int> { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, -1, -1, -1, -2 } );
-        const int x = MAPSIZE_X / 2 + rng( -30, 30 );
-        const int y = MAPSIZE_Y / 2 + rng( -30, 30 );
+        int x = MAPSIZE_X / 2 + rng( -30, 30 );
+        int y = MAPSIZE_Y / 2 + rng( -30, 30 );
+        // Half the landings imitate the tr_portal_dungeon_entrance trap: it is
+        // always at OMT-local (11,11) with trap_radius 2, so those players
+        // arrive near the centre of a dungeon OMT.
+        const bool via_trap = one_in( 2 );
+        if( via_trap ) {
+            const tripoint_abs_omt omt( project_to<coords::omt>( here.get_abs(
+                                            tripoint_bub_ms( x, y, 0 ) ) ) );
+            const tripoint_bub_ms c = here.get_bub( project_to<coords::ms>( omt ) +
+                                                    tripoint_rel_ms( 11 + rng( -2, 2 ), 11 + rng( -2, 2 ), 0 ) );
+            x = c.x();
+            y = c.y();
+        }
         here.vertical_shift( 0 );
-        const tripoint_bub_ms start = pick_start( here, x, y, z );
+        const tripoint_bub_ms start = via_trap ? tripoint_bub_ms( x, y, 0 ) :
+                                      pick_start( here, x, y, z );
         if( start.z() != 0 ) {
             here.vertical_shift( start.z() );
         }
@@ -223,8 +236,8 @@ TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
         counts[r.cls]++;
         if( r.cls != "ok" || !dbg.empty() ) {
             bad++;
-            printf( "[portal_dungeon] BAD trial=%d seed=%u start=%s end=%s class=%s ter=%s region=%d dbg=%s\n",
-                    trial, seed, start_abs.to_string().c_str(), r.end.to_string().c_str(), r.cls.c_str(),
+            printf( "[portal_dungeon] BAD trial=%d seed=%u trap=%d start=%s end=%s class=%s ter=%s region=%d dbg=%s\n",
+                    trial, seed, via_trap ? 1 : 0, start_abs.to_string().c_str(), r.end.to_string().c_str(), r.cls.c_str(),
                     r.ter.c_str(), r.region, dbg.c_str() );
         }
         if( csv.is_open() ) {
