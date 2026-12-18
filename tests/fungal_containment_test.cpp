@@ -28,6 +28,7 @@
 #include "map_helpers.h"
 #include "map_iterator.h"
 #include "mapdata.h"
+#include "mongroup.h"
 #include "monster.h"
 #include "mtype.h"
 #include "options.h"
@@ -47,6 +48,7 @@ static const mtype_id mon_fungaloid_queen( "mon_fungaloid_queen" );
 static const mtype_id mon_fungaloid_seeder( "mon_fungaloid_seeder" );
 static const mtype_id mon_fungaloid_tower( "mon_fungaloid_tower" );
 static const mtype_id mon_spider_fungus( "mon_spider_fungus" );
+static const mtype_id mon_spore( "mon_spore" );
 
 static const ter_str_id ter_t_dirt( "t_dirt" );
 static const ter_str_id ter_t_fungus( "t_fungus" );
@@ -243,10 +245,30 @@ scene_result run_scene( unsigned seed, int turns, bool with_haze = true )
     return res;
 }
 
+// A mod that blacklists fungal monsters (e.g. a "no fungus" mod) leaves nothing
+// to test: the scene can't be built and fungus can't spawn.
+bool fungus_blacklisted()
+{
+    for( const mtype_id &id : {
+             mon_fungaloid_tower, mon_fungaloid_queen, mon_fungaloid_seeder, mon_fungaloid,
+             mon_spider_fungus, mon_spore, mon_fungal_blossom
+         } ) {
+        if( MonsterGroupManager::monster_is_blacklisted( id ) ) {
+            // No SKIP() before Catch 3.3: warn and pass.
+            WARN( "fungal monsters are blacklisted by a loaded mod; nothing to test" );
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 TEST_CASE( "fungal_options_default_spread_and_spawn", "[fungal_containment]" )
 {
+    if( fungus_blacklisted() ) {
+        return;
+    }
     REQUIRE( get_option<bool>( "FUNGAL_TERRAIN_SPREAD" ) );
     REQUIRE( get_option<bool>( "FUNGAL_SPAWNING" ) );
     // Warm up lazily-initialized state so the digests don't depend on what ran before.
@@ -273,6 +295,9 @@ TEST_CASE( "fungal_options_default_spread_and_spawn", "[fungal_containment]" )
 
 TEST_CASE( "fungal_options_off_contain_fungus", "[fungal_containment]" )
 {
+    if( fungus_blacklisted() ) {
+        return;
+    }
     override_option spread( "FUNGAL_TERRAIN_SPREAD", "false" );
     override_option spawn( "FUNGAL_SPAWNING", "false" );
     for( unsigned seed : {
@@ -288,6 +313,9 @@ TEST_CASE( "fungal_options_off_contain_fungus", "[fungal_containment]" )
 
 TEST_CASE( "fungal_options_independent", "[fungal_containment]" )
 {
+    if( fungus_blacklisted() ) {
+        return;
+    }
     SECTION( "spawning off, terrain spread on" ) {
         override_option spawn( "FUNGAL_SPAWNING", "false" );
         const scene_result res = run_scene( 12345, 150 );
