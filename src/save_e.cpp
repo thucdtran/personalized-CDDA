@@ -1,0 +1,46 @@
+#include "save_e.h"
+
+#include <cstdlib>
+
+#include "mapbuffer.h"
+
+namespace save_e
+{
+
+bool env_or_default( const char *name )
+{
+    const char *v = std::getenv( name );
+    if( v == nullptr || *v == '\0' ) {
+        return default_on;
+    }
+    return *v != '0';
+}
+
+namespace
+{
+bool missing_cache = env_or_default( "CATA_SAVE_E_MISSING" );
+missing_counters counters;
+} // namespace
+
+bool missing_cache_enabled()
+{
+    return missing_cache;
+}
+
+void set_missing_cache( bool on )
+{
+    missing_cache = on;
+    MAPBUFFER.forget_disk_index();
+}
+
+missing_counters &missing_stats()
+{
+    return counters;
+}
+
+void reset_missing_stats()
+{
+    counters = missing_counters();
+}
+
+} // namespace save_e
