@@ -3624,9 +3624,10 @@ void item::deserialize( const JsonObject &data )
         contents = item_contents( type->pockets );
     }
 
-    std::set<itype_id> migrated_edevice_itypes = { itype_camera, itype_camera_pro,
-                                                   itype_laptop, itype_eink_tablet_pc, itype_smart_phone, itype_memory_card, itype_usb_drive
-                                                 };
+    // Built once, not for every item read.
+    static const std::set<itype_id> migrated_edevice_itypes = { itype_camera, itype_camera_pro,
+                                                                itype_laptop, itype_eink_tablet_pc, itype_smart_phone, itype_memory_card, itype_usb_drive
+                                                              };
     if( migrated_edevice_itypes.find( typeId() ) != migrated_edevice_itypes.end() ) {
         //move recipes to E_FILE_STORAGE
         item *recipe_catalog = get_recipe_catalog();

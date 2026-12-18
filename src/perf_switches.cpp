@@ -73,6 +73,10 @@ extern bool again_after_game;
 extern bool cosmetic_menu_sounds;
 extern bool new_world;
 } // namespace background_load
+namespace json_fast_keys
+{
+extern bool enabled;
+} // namespace json_fast_keys
 namespace load_cache
 {
 extern bool verification_stamp_enabled;
@@ -486,6 +490,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_LOAD_ERRORS_ONCE", "Load: error pop-ups once",
                    "The pop-ups for errors in the game data (loading and verification) show only on the first load after mods, data files, the game or options change; later loads write them to debug.log only.  Errors during play always pop up.  Off: the pop-ups on every load.  Applies the next time game data loads.",
                    load_cache::load_error_popups_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_FAST_JSON_KEYS", "Load: fast JSON member lookup",
+                   "Looking up a member of a JSON object (game data, saves: an item asks for ~45) compares the stored keys byte by byte, stopping at the first difference, instead of measuring each first.  Same order, same answers.  Applies at once.",
+                   json_fast_keys::enabled, 1, now ),
         PERF_BOOL( "CATA_NO_SAVE_LOAD_POPUPS_ONCE", "Load: save errors once per kind",
                    "Error pop-ups while a save loads are shown at the end of the load, one per kind (source line), with a count of the rest; all of them are in debug.log.  Off: every one pops up as it happens.  Applies the next time a save loads.",
                    load_cache::save_load_popups_once, 1, next_load ),
