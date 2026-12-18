@@ -190,6 +190,7 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_LOAD_RNG_TRACE=1` | off | Trace random draws while loading (`rng-trace-diff.sh`) | `main()` and background load | **restart only** |
 | `CATA_LOAD_DIGEST=path` | unset | Write a digest after a background load (`bg-load-equivalence.sh`) | background load | **restart only** (shown as on/off) |
 | `CATA_DISABLE_TINT_OVERLAY=1` | off | Tiles: draw without the coloured-light tint | `cata_tiles.cpp` `tint_overlay_off`, startup; per draw (TILES builds only) | now. Was a function-local `static const` |
+| `CATA_NO_SDL_FAST_PARAM_CHECKS=1` | quick checks | Tiles: SDL's full parameter checks (`SDL_INVALID_PARAM_CHECKS` 2): every texture drawn is looked up in SDL's object table ([MAP_ZOOM.md](MAP_ZOOM.md)) | `sdltiles.cpp` `sdl_fast_param_checks_flag()`, first renderer creation; applied to SDL's hint at each renderer creation and by the menu (TILES only) | now (SDL reads the hint on every call) |
 | `CATA_NO_OM_TILE_CACHE=1` | cache on | Tiles: overmap tile graphics resolved the slow way ([OVERMAP_UI.md](OVERMAP_UI.md)) | `cata_tiles.cpp` `om_resolve_switches()`, first `draw_om`; per frame (TILES only) | now (entries depend on the tileset only). Was a `static const` |
 | `CATA_OM_TILE_CACHE_VERIFY=1` | off | Tiles: every overmap tile cache hit resolved the slow way too | same | now |
 | `CATA_DISABLE_SPRITE_SHADERS=1` | off | Tiles: no shader variant path | renderer probe at startup (TILES only) | **restart only** |
