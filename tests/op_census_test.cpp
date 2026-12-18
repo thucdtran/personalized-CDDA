@@ -29,6 +29,7 @@
 #include "item.h"
 #include "map.h"
 #include "map_helpers.h"
+#include "map_helpers_tests.h"
 #include "monster.h"
 #include "mtype.h"
 #include "op_census.h"
@@ -101,6 +102,16 @@ std::string digest()
         f.mix( static_cast<uint64_t>( std::get<4>( t ) ) );
     }
     const avatar &u = get_avatar();
+    // scent around the avatar (monsters follow it)
+    const scent_map &scent = get_scent();
+    for( int dx = -45; dx <= 45; ++dx ) {
+        for( int dy = -45; dy <= 45; ++dy ) {
+            const tripoint_bub_ms p = u.pos_bub() + tripoint( dx, dy, 0 );
+            if( here.inbounds( p ) ) {
+                f.mix( static_cast<uint64_t>( scent.get( p ) ) );
+            }
+        }
+    }
     f.mix( static_cast<uint64_t>( u.pos_bub().x() * 1000 + u.pos_bub().y() ) );
     f.mix( static_cast<uint64_t>( u.get_hp() ) );
     f.mix( static_cast<uint64_t>( u.get_moves() ) );
@@ -114,7 +125,7 @@ std::vector<std::string> run_scene( bool counting, std::string *signature )
     rng_set_engine_seed( seed );
     g->ensure_gamemode();
     clear_avatar();
-    clear_map_without_vision( -1, 1 );
+    clear_map_without_vision( -2, 2 );
     clear_vehicles();
     set_time( calendar::turn_zero + 2_days + 12_hours );
     g->place_player( tripoint_bub_ms( 60, 60, 0 ) );
@@ -180,6 +191,10 @@ std::vector<std::string> run_scene( bool counting, std::string *signature )
 TEST_CASE( "op_census_does_not_change_the_game", "[op_census]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
+    // a warm-up run first: the process carries state between scenes that the
+    // harness can't reset (see tests/determinism_test.cpp); after one run, two
+    // runs start from the same state exactly when the simulation is deterministic
+    run_scene( true, nullptr );
     std::string sig;
     const std::vector<std::string> on = run_scene( true, &sig );
     const std::vector<std::string> off = run_scene( false, nullptr );
@@ -198,8 +213,10 @@ TEST_CASE( "op_census_counts_are_deterministic", "[op_census]" )
     override_option no_autosave( "AUTOSAVE", "false" );
     std::string a;
     std::string b;
-    run_scene( true, &a );
-    run_scene( true, &b );
+    run_scene( true, nullptr );
+    const std::vector<std::string> wa = run_scene( true, &a );
+    const std::vector<std::string> wb = run_scene( true, &b );
+    CHECK( wa == wb );
     CHECK( !a.empty() );
     CHECK( a == b );
 }

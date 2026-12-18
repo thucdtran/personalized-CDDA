@@ -1,4 +1,5 @@
 #include "cata_allocator.h"
+#include "op_census.h"
 
 #ifndef __has_feature
 #define __has_feature(x) 0
@@ -21,7 +22,134 @@
 #if defined(__clang__) || defined(__GNUC__)
 #define SNMALLOC_EXPORT __attribute__((visibility("default")))
 #endif
+#if defined(CATA_OP_CENSUS)
+// Census builds (src/op_census.h) count every operator new on the main thread,
+// then allocate exactly as snmalloc's own replacements do.
+#include <new>
+#include <snmalloc/snmalloc.h>
+namespace
+{
+inline void census_count_alloc( std::size_t n )
+{
+    if( op_census::t_row != nullptr ) {
+        op_census::t_row[static_cast<int>( op_census::op::heap_alloc )] += 1;
+        op_census::t_row[static_cast<int>( op_census::op::heap_bytes )] += n;
+    }
+}
+void *census_new( std::size_t n )
+{
+    census_count_alloc( n );
+    void *p = snmalloc::libc::malloc( n ? n : 1 );
+    if( p == nullptr ) {
+        throw std::bad_alloc();
+    }
+    return p;
+}
+void *census_new_nothrow( std::size_t n ) noexcept
+{
+    census_count_alloc( n );
+    return snmalloc::libc::malloc( n ? n : 1 );
+}
+void *census_new_aligned( std::size_t n, std::align_val_t al )
+{
+    census_count_alloc( n );
+    void *p = snmalloc::libc::aligned_alloc( static_cast<std::size_t>( al ), n ? n : 1 );
+    if( p == nullptr ) {
+        throw std::bad_alloc();
+    }
+    return p;
+}
+void *census_new_aligned_nothrow( std::size_t n, std::align_val_t al ) noexcept
+{
+    census_count_alloc( n );
+    return snmalloc::libc::aligned_alloc( static_cast<std::size_t>( al ), n ? n : 1 );
+}
+} // namespace
+SNMALLOC_EXPORT void *operator new( std::size_t n )
+{
+    return census_new( n );
+}
+SNMALLOC_EXPORT void *operator new[]( std::size_t n )
+{
+    return census_new( n );
+}
+SNMALLOC_EXPORT void *operator new( std::size_t n, const std::nothrow_t & ) noexcept
+{
+    return census_new_nothrow( n );
+}
+SNMALLOC_EXPORT void *operator new[]( std::size_t n, const std::nothrow_t & ) noexcept
+{
+    return census_new_nothrow( n );
+}
+SNMALLOC_EXPORT void *operator new( std::size_t n, std::align_val_t al )
+{
+    return census_new_aligned( n, al );
+}
+SNMALLOC_EXPORT void *operator new[]( std::size_t n, std::align_val_t al )
+{
+    return census_new_aligned( n, al );
+}
+SNMALLOC_EXPORT void *operator new( std::size_t n, std::align_val_t al,
+                                    const std::nothrow_t & ) noexcept
+{
+    return census_new_aligned_nothrow( n, al );
+}
+SNMALLOC_EXPORT void *operator new[]( std::size_t n, std::align_val_t al,
+                                      const std::nothrow_t & ) noexcept
+{
+    return census_new_aligned_nothrow( n, al );
+}
+SNMALLOC_EXPORT void operator delete( void *p ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete[]( void *p ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete( void *p, std::size_t ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete[]( void *p, std::size_t ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete( void *p, const std::nothrow_t & ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete[]( void *p, const std::nothrow_t & ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete( void *p, std::align_val_t ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete[]( void *p, std::align_val_t ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete( void *p, std::size_t, std::align_val_t ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete[]( void *p, std::size_t, std::align_val_t ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete( void *p, std::align_val_t, const std::nothrow_t & ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+SNMALLOC_EXPORT void operator delete[]( void *p, std::align_val_t, const std::nothrow_t & ) noexcept
+{
+    snmalloc::libc::free( p );
+}
+#else
 #include <snmalloc/override/new.cc> // NOLINT(bugprone-suspicious-include)
+#endif
 #endif
 
 #if defined(TILES) || defined(SDL_SOUND)
