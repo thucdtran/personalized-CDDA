@@ -2025,7 +2025,6 @@ namespace
 {
 
 static const itype_id itype_glock_19( "glock_19" );
-static const itype_id itype_knife_butcher( "knife_butcher" );
 static const itype_id itype_novel_western( "novel_western" );
 static const efftype_id effect_sleep_census( "sleep" );
 
@@ -2075,7 +2074,15 @@ void census_ready( const tripoint_bub_ms &home )
     avatar &u = get_avatar();
     map &here = get_map();
     u.cancel_activity();
-    u.remove_effect( effect_sleep_census );
+    // grabs, stuns and downs from the backdrop's monsters would change the command
+    u.clear_effects();
+    // daylight for every command (crafting and reading need light): forward to
+    // the next 9:00 when it's dark
+    const time_duration since_midnight = time_past_midnight( calendar::turn );
+    if( since_midnight < 8_hours || since_midnight > 16_hours ) {
+        set_time( calendar::turn - since_midnight + ( since_midnight < 8_hours ? 0_hours : 24_hours ) +
+                  9_hours );
+    }
     if( u.pos_bub() != home ) {
         u.setpos( here, home );
     }
@@ -2102,14 +2109,20 @@ void census_ready( const tripoint_bub_ms &home )
     here.build_map_cache( home.z(), true );
 }
 
-template<typename F>
-void census_command( const char *id, const tripoint_bub_ms &home, int max_turns, F &&action,
-                     bool sleeping = false )
+// setup runs before the command scope (not counted to the command), action inside it
+template<typename Setup, typename Action>
+void census_command( const char *id, const tripoint_bub_ms &home, int max_turns, Setup &&setup,
+                     Action &&action, bool sleeping = false )
 {
     if( !census_command_wanted( id ) ) {
         return;
     }
     census_ready( home );
+    setup();
+    // let the setup's cache invalidations (spawned monsters, new terrain) settle
+    // outside the command: one map cache build, as the previous turn would do
+    get_map().build_map_cache( home.z(), true );
+    get_avatar().set_moves( get_avatar().get_speed() );
     op_census::begin_command( id );
     action();
     const int turns = census_until_input( max_turns, sleeping );
@@ -2144,17 +2157,18 @@ void census_run_commands( const std::string &scene, bool town )
 
     op_census::begin_scene( scene );
 
-    census_command( "walk_1_step", home, 50, [&]() {
+    const auto nothing = []() {};
+    census_command( "walk_1_step", home, 50, nothing, [&]() {
         avatar_action::move( u, here, tripoint_rel_ms( 1, 0, 0 ) );
     } );
-    census_command( "wait_1_turn", home, 50, [&]() {
+    census_command( "wait_1_turn", home, 50, nothing, [&]() {
         u.pause();
     } );
-    census_command( "wait_1_hour", home, 4000, [&]() {
+    census_command( "wait_1_hour", home, 4000, nothing, [&]() {
         u.assign_activity( wait_activity_actor( 1_hours ) );
     } );
     if( std::getenv( "CATA_CENSUS_SKIP_8H" ) == nullptr ) {
-        census_command( "wait_8_hours", home, 30000, [&]() {
+        census_command( "wait_8_hours", home, 30000, nothing, [&]() {
             u.assign_activity( wait_activity_actor( 8_hours ) );
         } );
     }
@@ -2163,43 +2177,48 @@ void census_run_commands( const std::string &scene, bool town )
         monster &zed = spawn_test_monster( "mon_zombie", east, true );
         zed.die( &here, nullptr );
         g->cleanup_dead();
+    }, [&]() {
         u.assign_activity( pulp_activity_actor( here.get_abs( east ) ) );
     } );
     census_command( "melee_attack", home, 50, [&]() {
         u.set_wielded_item( item( itype_crowbar ) );
-        monster &zed = spawn_test_monster( "mon_zombie", east, true );
-        u.melee_attack( zed, true );
+        spawn_test_monster( "mon_zombie", east, true );
+    }, [&]() {
+        if( monster *zed = get_creature_tracker().creature_at<monster>( east, true ) ) {
+            u.melee_attack( *zed, true );
+        }
     } );
+    const tripoint_bub_ms target = home + tripoint( 5, 0, 0 );
     census_command( "fire_gun", home, 50, [&]() {
         arm_shooter( u, itype_glock_19 );
-        const tripoint_bub_ms target = home + tripoint( 5, 0, 0 );
         if( !get_creature_tracker().creature_at<monster>( target, true ) && here.passable( target ) ) {
             spawn_test_monster( "mon_zombie", target, true );
         }
+    }, [&]() {
         u.fire_gun( target, 1 );
     } );
     // after the gun: remove the target if it lived
-    if( monster *m = get_creature_tracker().creature_at<monster>( home + tripoint( 5, 0, 0 ), true ) ) {
+    if( monster *m = get_creature_tracker().creature_at<monster>( target, true ) ) {
         m->die( &here, nullptr );
         g->cleanup_dead();
     }
     census_command( "open_door", home, 50, [&]() {
         here.ter_set( east, ter_t_door_c );
-        here.build_map_cache( home.z(), true );
-        u.set_moves( u.get_speed() );
+    }, [&]() {
         avatar_action::move( u, here, tripoint_rel_ms( 1, 0, 0 ) );
     } );
     census_command( "close_door", home, 50, [&]() {
         here.ter_set( east, ter_t_door_o );
-        here.build_map_cache( home.z(), true );
-        u.set_moves( u.get_speed() );
+    }, [&]() {
         u.assign_activity( close_tile_activity_actor( east ) );
     } );
     here.ter_set( east, ter_t_pavement );
-    census_command( "pickup_from_4000_pile", home, 200, [&]() {
+    const auto pile_4000 = [&]() {
         for( int i = 0; i < 4000; ++i ) {
             here.add_item( east, pile_item( pile::kinds10, i ) );
         }
+    };
+    census_command( "pickup_from_4000_pile", home, 200, pile_4000, [&]() {
         // the menu as the pickup key builds it, then one item picked up
         pickup_selector ps( u );
         ps.add_map_items( east );
@@ -2210,36 +2229,46 @@ void census_run_commands( const std::string &scene, bool town )
         }
         u.assign_activity( pickup_activity_actor( targets, { 1 }, u.pos_bub(), false ) );
     } );
-    census_command( "open_aim_4000_pile", home, 1, [&]() {
-        for( int i = 0; i < 4000; ++i ) {
-            here.add_item( east, pile_item( pile::kinds10, i ) );
-        }
+    census_command( "open_aim_4000_pile", home, 1, pile_4000, [&]() {
         advanced_inventory advinv;
         advinv.init();
         init_panes( advinv, AIM_EAST, AIM_WEST );
         advinv.recalc_pane( advinv.get_src() );
     } );
-    census_command( "open_crafting_menu", home, 1, [&]() {
+    census_command( "open_crafting_menu", home, 1, nothing, [&]() {
         crafting_menu_model m( u );
         m.tab( "CC_WEAPON" );
         m.frame();
     } );
+    bool can_craft = false;
     census_command( "craft_cudgel", home, 20000, [&]() {
         u.learn_recipe( &recipe_cudgel.obj() );
+        u.remove_weapon();
         u.i_add( item( itype_2x4 ) );
         u.i_add( item( itype_knife_hunting ) );
-        u.make_craft( recipe_cudgel, 1 );
+        u.invalidate_crafting_inventory();
+        can_craft = u.can_make( &recipe_cudgel.obj(), 1 );
+        if( !can_craft ) {
+            std::printf( "CENSUS|command|craft_cudgel|can't make\n" );
+        }
+    }, [&]() {
+        if( can_craft ) {
+            u.make_craft( recipe_cudgel, 1 );
+        }
     } );
+    item_location book;
     census_command( "read_book", home, 20000, [&]() {
-        item_location book = u.i_add( item( itype_novel_western ) );
+        book = u.i_add( item( itype_novel_western ) );
+    }, [&]() {
         item_location no_reader;
         u.assign_activity( read_activity_actor( u.time_to_read( *book, u ), book, no_reader, false ) );
     } );
     census_command( "butcher_quick", home, 30000, [&]() {
-        u.i_add( item( itype_knife_butcher ) );
+        u.i_add( item( itype_knife_hunting ) );
         monster &deer = spawn_test_monster( "mon_deer", east, true );
         deer.die( &here, nullptr );
         g->cleanup_dead();
+    }, [&]() {
         for( item &it : here.i_at( east ) ) {
             if( it.is_corpse() ) {
                 item_location loc( map_cursor( here.get_abs( east ) ), &it );
@@ -2252,6 +2281,7 @@ void census_run_commands( const std::string &scene, bool town )
     if( std::getenv( "CATA_CENSUS_SKIP_8H" ) == nullptr ) {
         census_command( "sleep_8_hours", home, 30000, [&]() {
             u.set_sleepiness( 500 );
+        }, [&]() {
             u.fall_asleep( 8_hours );
         }, true );
     }

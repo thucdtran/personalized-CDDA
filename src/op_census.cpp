@@ -354,6 +354,21 @@ bool counting()
     return s.enabled && s.scene && t_row != nullptr;
 }
 
+// The rows a monster's turn can count to: its own stages, and drawing (animations).
+std::array<uint64_t, num_ops> monster_rows( const matrix &m )
+{
+    std::array<uint64_t, num_ops> t{};
+    for( const stage st : {
+             stage::mon_process_turn, stage::mon_plan, stage::mon_move, stage::mon_field, stage::draw
+         } ) {
+        const std::array<uint64_t, num_ops> &row = m.c[static_cast<int>( st )];
+        for( int o = 0; o < num_ops; ++o ) {
+            t[o] += row[o];
+        }
+    }
+    return t;
+}
+
 // "work": every op except the bookkeeping ones (turns, rng, allocations)
 uint64_t work_of( const std::array<uint64_t, num_ops> &d )
 {
@@ -508,10 +523,11 @@ turn_scope::turn_scope() : prev( 0 )
     ++s.turn_depth;
     if( s.turn_depth == 1 && counting() ) {
         add( op::turns );
-        s.turn_start_ns = s.last_ns;
-        s.turn_start_instr = s.last_instr;
         s.turn_start_ops = s.m.op_totals();
         s.turn_start_stage_ns = s.m.time_ns;
+        skip();
+        s.turn_start_ns = s.last_ns;
+        s.turn_start_instr = s.last_instr;
     }
 }
 
@@ -547,9 +563,11 @@ void monster_begin( const monster & )
     }
     flush();
     s.in_monster = true;
+    s.mon_start_ops = monster_rows( s.m );
+    // the snapshot above is the census's own work
+    skip();
     s.mon_start_ns = s.last_ns;
     s.mon_start_instr = s.last_instr;
-    s.mon_start_ops = s.m.op_totals();
 }
 
 void monster_end( const monster &m )
@@ -564,7 +582,7 @@ void monster_end( const monster &m )
     pause_counting pause;
     const uint64_t t = s.last_ns - s.mon_start_ns;
     const uint64_t in = s.last_instr - s.mon_start_instr;
-    const std::array<uint64_t, num_ops> now = s.m.op_totals();
+    const std::array<uint64_t, num_ops> now = monster_rows( s.m );
     std::array<uint64_t, num_ops> d{};
     for( int i = 0; i < num_ops; ++i ) {
         d[i] = now[i] - s.mon_start_ops[i];
@@ -871,7 +889,11 @@ std::string end_scene()
 
     const std::string out = o.str();
     if( const char *dir = std::getenv( "CATA_CENSUS_OUT" ) ) {
-        std::string base = std::string( dir ) + "/" + s.scene_name;
+        // a scene name seen before in this process gets a suffix: -2, -3 ...
+        static std::map<std::string, int> written;
+        const int n = ++written[s.scene_name];
+        std::string base = std::string( dir ) + "/" + s.scene_name +
+                           ( n > 1 ? "-" + std::to_string( n ) : std::string() );
         std::ofstream( base + ".json" ) << out;
         std::ofstream csv( base + ".csv" );
         csv << "scope,stage,operation,count,time_ns,instructions\n";
