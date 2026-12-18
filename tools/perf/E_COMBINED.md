@@ -85,7 +85,7 @@ Environment: every switch in the table `=1`, plus `CATA_KEEP_DATA_VERIFY=1` and 
   - `reachability_fast_predicate_same_lists` and `zone_jobs_match_legacy`, both known with mods.
 - **Mods, second half: 37 of 39 pass.** Failures:
   - `keep_data`, as above;
-  - `portal_storm_dungeon_arrival_is_safe`, which crashed (SIGSEGV). See "Needs attention".
+  - `portal_storm_dungeon_arrival_is_safe` crashed (SIGSEGV). It crashes with Verify alone too, so it is not batch E. See "Needs attention".
 
 Verify mismatches logged with everything on. None comes from an E cache:
 
@@ -169,7 +169,7 @@ done; done
 
 ## Needs attention
 
-- **`portal_storm_dungeon_arrival_is_safe` crashes** (with mods, all on, Verify, in the second half's order). It is still being investigated: running alone with Verify it takes over 40 min, so the range around the crash (trials 240-264) is being rerun under gdb.
+- **`portal_storm_dungeon_arrival_is_safe` crashes (SIGSEGV), but not because of batch E.** It happens with mods in the second half's test order, and it also happens with **only `CATA_VERIFY_CACHES=1` and every E switch off**. The test passes when run alone with all E switches on and Verify off (300 trials, 59 min). Backtrace: `game::travel_to_dimension` calls `MAPBUFFER.clear()` and then `overmap_buffer.get()`. That loads an overmap NPC: `npc::load` → `clear_personality_traits` → `unset_mutation` → `recalc_speed_bonus` → `weight_carried` → `best_nearby_lifting_assist` → `vehicle_selector` → `map::sees` → `ensure_scene_caches` → `build_scene_caches`. The caches are rebuilt from the map's old submaps, which were already freed: a use-after-free in dimension travel. It probably needs a guard in `travel_to_dimension`, so that nothing reads the map between `MAPBUFFER.clear()` and the new map load (`swapping_dimensions` is already set there), or the NPC's weight must not consult the map. It is not fixed on this branch.
 - Two `cata_test` processes in the same working directory collide: background_load, keep_data, load_cache and save_e start child processes that write fixed directories in the current directory. Run the suites one at a time.
 - Order-dependent failures that pass alone: `eoc_fastpaths_whole_run_matches_original` and `random_actions_fast_paths_on_and_off_agree`. With mods, also `reachability_fast_predicate_same_lists` and `zone_jobs_match_legacy`.
 - `keep_data_plays_like_fresh_data` fails whenever `CATA_KEEP_DATA_VERIFY` is on. That is how the test is designed, not a bug.
