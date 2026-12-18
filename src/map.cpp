@@ -57,6 +57,7 @@
 #include "overmapbuffer.h"
 #include "pathfinding.h"
 #include "rng.h"
+#include "seen_cast_memo.h"
 #include "submap.h"
 #include "trap.h"
 #include "vehicle.h"

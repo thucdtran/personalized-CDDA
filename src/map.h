@@ -100,6 +100,7 @@ using VehicleList = std::vector<wrapped_vehicle>;
 class map;
 
 struct pathfinding_cache;
+struct seen_cast_memo;
 struct pathfinding_settings;
 struct pathfinding_target;
 template<typename T>
@@ -2207,6 +2208,19 @@ class map
         // camera_cache; eye_level feeds the ledge pass
         void build_seen_cache( const tripoint_bub_ms &origin, int target_z, int extension_range,
                                bool camera, int penalty, float eye_level );
+        // the avatar's sight cast from build_seen_cache: plain, or through
+        // seen_memo (CATA_SEEN_CAST_MEMO)
+        void cast_avatar_sight( const array_of_grids_of<float> &seen_caches,
+                                const array_of_grids_of<const float> &transparency_caches,
+                                const array_of_grids_of<const bool> &floor_caches,
+                                const tripoint_bub_ms &origin, int penalty, vertical_direction dir );
+        // batch E (tools/perf/MAPCACHE_E.md): the avatar's sight cast kept across turns
+        std::unique_ptr<seen_cast_memo> seen_memo;
+    public:
+        const seen_cast_memo *seen_cast_memo_state() const {
+            return seen_memo.get();
+        }
+    protected:
         void apply_character_light( Character &p );
 
         int my_MAPSIZE;

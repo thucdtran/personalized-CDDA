@@ -50,6 +50,9 @@ enum class role : int {
     debug,
     // a number that tunes, not a path (thread counts that change nothing, limits)
     tuning,
+    // a fast path that is off by default until it has been played with (batch E,
+    // src/mapcache_e.h): "on" is 1 whatever the default
+    experimental,
 };
 
 // Where the current value came from.

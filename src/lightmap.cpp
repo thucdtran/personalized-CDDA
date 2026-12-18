@@ -45,6 +45,8 @@
 #include "mtype.h"
 #include "npc.h"
 #include "point.h"
+#include "mapcache_e.h"
+#include "seen_cast_memo.h"
 #include "string_formatter.h"
 #include "submap.h"
 #include "sunlight_cache.h"
@@ -1779,6 +1781,174 @@ castLightAll<fragment_cloud, fragment_cloud, shrapnel_calc, shrapnel_check,
  * @param penalty distance added to the cast, shortening a camera's range
  * @param eye_level height of the observer's eyes, for ledges
  */
+bool seen_cast_memo_enabled = mapcache_e_switch( "CATA_SEEN_CAST_MEMO" );
+
+namespace
+{
+// the segments of the sight cast from origin that can read an input of cell
+// (x, y, z)
+uint32_t segments_reading( const tripoint_bub_ms &origin, const int x, const int y, const int z )
+{
+    const tripoint_rel_ms rel( x - origin.x(), y - origin.y(), z - origin.z() );
+    uint32_t mask = 0;
+    for( int s = 0; s < zlight_segments; ++s ) {
+        if( zlight_segment_reads( s, rel ) ) {
+            mask |= 1u << s;
+        }
+    }
+    return mask;
+}
+
+// Compares the cast's inputs with the copies the logs were made from, takes
+// the new values into the copies, and returns the segments that read a
+// changed input.
+uint32_t take_changed_inputs( seen_cast_memo &m, const array_of_grids_of<const float> &transparency,
+                              const array_of_grids_of<const bool> &floor, const uint32_t all )
+{
+    uint32_t mask = 0;
+    for( int zi = 0; zi < OVERMAP_LAYERS; ++zi ) {
+        const int z = zi - OVERMAP_DEPTH;
+        cata::mdarray<float, point_bub_ms> &kept_t = m.transparency[zi];
+        const cata::mdarray<float, point_bub_ms> &now_t = *transparency[zi];
+        if( std::memcmp( &kept_t, &now_t, sizeof( kept_t ) ) != 0 ) {
+            for( int x = 0; x < MAPSIZE_X && mask != all; ++x ) {
+                if( std::memcmp( &kept_t[x][0], &now_t[x][0], sizeof( float ) * MAPSIZE_Y ) == 0 ) {
+                    continue;
+                }
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    if( std::memcmp( &kept_t[x][y], &now_t[x][y], sizeof( float ) ) != 0 ) {
+                        mask |= segments_reading( m.origin, x, y, z );
+                    }
+                }
+            }
+            kept_t = now_t;
+        }
+        cata::mdarray<bool, point_bub_ms> &kept_f = m.floor[zi];
+        const cata::mdarray<bool, point_bub_ms> &now_f = *floor[zi];
+        if( std::memcmp( &kept_f, &now_f, sizeof( kept_f ) ) != 0 ) {
+            for( int x = 0; x < MAPSIZE_X && mask != all; ++x ) {
+                if( std::memcmp( &kept_f[x][0], &now_f[x][0], sizeof( bool ) * MAPSIZE_Y ) == 0 ) {
+                    continue;
+                }
+                for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                    if( kept_f[x][y] != now_f[x][y] ) {
+                        // a floor gates the cell under it (seen from above) and
+                        // its own cell (seen from below)
+                        mask |= segments_reading( m.origin, x, y, z - 1 ) |
+                                segments_reading( m.origin, x, y, z );
+                    }
+                }
+            }
+            kept_f = now_f;
+        }
+    }
+    return mask & all;
+}
+} // namespace
+
+void map::cast_avatar_sight( const array_of_grids_of<float> &seen_caches,
+                             const array_of_grids_of<const float> &transparency_caches,
+                             const array_of_grids_of<const bool> &floor_caches,
+                             const tripoint_bub_ms &origin, const int penalty, const vertical_direction dir )
+{
+    if( !seen_cast_memo_enabled ) {
+        // the memo may stay as it is: a later recast compares its inputs
+        cast_zlight<float, sight_calc, sight_check, accumulate_transparency>(
+            seen_caches, transparency_caches, floor_caches, origin, penalty, 1.0, dir );
+        return;
+    }
+    if( !seen_memo ) {
+        seen_memo = std::make_unique<seen_cast_memo>();
+    }
+    seen_cast_memo &m = *seen_memo;
+    const uint32_t all = zlight_segments_of( dir );
+    if( m.valid && m.origin == origin && m.abs_sub == abs_sub && m.penalty == penalty &&
+        m.dir == dir ) {
+        // the same cast as the logs': redo the segments that read a changed input,
+        // replay the others' writes (max, as the cast merges them)
+        const uint32_t redo = take_changed_inputs( m, transparency_caches, floor_caches, all );
+        if( redo != 0 ) {
+            cast_zlight_segments_logged( seen_caches, transparency_caches, floor_caches, origin, penalty,
+                                         1.0f, redo, m.logs );
+        }
+        for( int s = 0; s < zlight_segments; ++s ) {
+            if( !( all & ( 1u << s ) ) || ( redo & ( 1u << s ) ) ) {
+                continue;
+            }
+            for( const zlight_write &w : m.logs[s] ) {
+                const int zi = static_cast<int>( w.cell / ( MAPSIZE_X * MAPSIZE_Y ) );
+                const int xy = static_cast<int>( w.cell % ( MAPSIZE_X * MAPSIZE_Y ) );
+                float &out = ( &( *seen_caches[zi] )[0][0] )[xy];
+                out = std::max( out, w.value );
+            }
+        }
+        m.segments_recast += static_cast<long>( std::bitset<32>( redo ).count() );
+        ++m.incremental_casts;
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                // the plain cast into scratch grids must give every level bit for bit
+                cache_verify::checked();
+                static std::unique_ptr<std::array<cata::mdarray<float, point_bub_ms>, OVERMAP_LAYERS>> scratch =
+                    std::make_unique<std::array<cata::mdarray<float, point_bub_ms>, OVERMAP_LAYERS>>();
+                array_of_grids_of<float> out;
+                for( int zi = 0; zi < OVERMAP_LAYERS; ++zi ) {
+                    ( *scratch )[zi].fill( LIGHT_TRANSPARENCY_SOLID );
+                    out[zi] = &( *scratch )[zi];
+                }
+                if( origin.z() >= -OVERMAP_DEPTH && origin.z() <= OVERMAP_HEIGHT &&
+                    ( *seen_caches[origin.z() + OVERMAP_DEPTH] )[origin.x()][origin.y()] == VISIBILITY_FULL ) {
+                    ( *scratch )[origin.z() + OVERMAP_DEPTH][origin.x()][origin.y()] = VISIBILITY_FULL;
+                }
+                cast_zlight<float, sight_calc, sight_check, accumulate_transparency>(
+                    out, transparency_caches, floor_caches, origin, penalty, 1.0, dir );
+                int count = 0;
+                std::string first;
+                for( int zi = 0; zi < OVERMAP_LAYERS; ++zi ) {
+                    for( int x = 0; x < MAPSIZE_X; ++x ) {
+                        for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                            const float a = ( *seen_caches[zi] )[x][y];
+                            const float b = ( *scratch )[zi][x][y];
+                            if( std::memcmp( &a, &b, sizeof( float ) ) != 0 && count++ == 0 ) {
+                                first = string_format( "(%d,%d,%d) memo %g, cast %g", x, y,
+                                                       zi - OVERMAP_DEPTH, a, b );
+                            }
+                        }
+                    }
+                }
+                if( count > 0 ) {
+                    cache_verify::mismatch( "seen cast memo", "cast",
+                                            string_format( "origin %s, map at %s, segments redone %x: %d cells differ, first %s",
+                                                    origin.to_string(), abs_sub.to_string(), redo, count, first ) );
+                }
+            } );
+        }
+    } else if( m.have_last && m.last_origin == origin && m.last_abs_sub == abs_sub ) {
+        // the avatar stayed on this tile: log this cast, so the next recast from
+        // here can redo only what changed
+        cast_zlight_segments_logged( seen_caches, transparency_caches, floor_caches, origin, penalty,
+                                     1.0f, all, m.logs );
+        for( int zi = 0; zi < OVERMAP_LAYERS; ++zi ) {
+            m.transparency[zi] = *transparency_caches[zi];
+            m.floor[zi] = *floor_caches[zi];
+        }
+        m.valid = true;
+        m.origin = origin;
+        m.abs_sub = abs_sub;
+        m.penalty = penalty;
+        m.dir = dir;
+        ++m.logged_casts;
+    } else {
+        // moving: logging every cast would cost walking turns for nothing
+        m.valid = false;
+        cast_zlight<float, sight_calc, sight_check, accumulate_transparency>(
+            seen_caches, transparency_caches, floor_caches, origin, penalty, 1.0, dir );
+        ++m.plain_casts;
+    }
+    m.have_last = true;
+    m.last_origin = origin;
+    m.last_abs_sub = abs_sub;
+}
+
 void map::build_seen_cache( const tripoint_bub_ms &origin, const int target_z, int extension_range,
                             bool camera, int penalty, const float eye_level )
 {
@@ -1822,9 +1992,14 @@ void map::build_seen_cache( const tripoint_bub_ms &origin, const int target_z, i
         ( *seen_caches[ target_z + OVERMAP_DEPTH ] )[origin.x()][origin.y()] = VISIBILITY_FULL;
     }
 
-    cast_zlight<float, sight_calc, sight_check, accumulate_transparency>(
-        seen_caches, transparency_caches, floor_caches, origin, penalty, 1.0,
-        directions_to_cast );
+    if( camera ) {
+        cast_zlight<float, sight_calc, sight_check, accumulate_transparency>(
+            seen_caches, transparency_caches, floor_caches, origin, penalty, 1.0,
+            directions_to_cast );
+    } else {
+        cast_avatar_sight( seen_caches, transparency_caches, floor_caches, origin, penalty,
+                           directions_to_cast );
+    }
     seen_cache_process_ledges( seen_caches, floor_caches, origin, eye_level );
     // set here too: the early returns below skip the final set after the
     // mirror pass

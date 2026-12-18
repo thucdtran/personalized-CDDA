@@ -288,13 +288,14 @@ static void split_span( cata::list<span<T>> &spans,
 template<int xx_transform, int xy_transform, int yx_transform, int yy_transform, int z_transform, typename T,
          T( *calc )( const T &, const T &, const int & ),
          bool( *is_transparent )( const T &, const T & ),
-         T( *accumulate )( const T &, const T &, const int & )>
+         T( *accumulate )( const T &, const T &, const int & ), bool Log = false>
 static void cast_horizontal_zlight_segment(
     const array_of_grids_of<T> &output_caches,
     const array_of_grids_of<const T> &input_arrays,
     const array_of_grids_of<const bool> &floor_caches,
     const tripoint_bub_ms &offset, const int offset_distance,
-    calc_cache<T, calc> &intensity_of, cata::list<span<T>> &spans )
+    calc_cache<T, calc> &intensity_of, cata::list<span<T>> &spans,
+    std::vector<zlight_write> *log = nullptr )
 {
     const int radius = MAX_VIEW_DISTANCE - offset_distance;
 
@@ -450,6 +451,9 @@ static void cast_horizontal_zlight_segment(
                     if( !floor_block ) {
                         ( *output_caches[z_index] )[current.x()][current.y()] =
                             std::max( ( *output_caches[z_index] )[current.x()][current.y()], last_intensity );
+                        if constexpr( Log ) {
+                            log->push_back( { zlight_cell( z_index, current.x(), current.y() ), last_intensity } );
+                        }
                     }
 
                     if( !started_span ) {
@@ -503,13 +507,14 @@ static void cast_horizontal_zlight_segment(
 template<int x_transform, int y_transform, int z_transform, typename T,
          T( *calc )( const T &, const T &, const int & ),
          bool( *is_transparent )( const T &, const T & ),
-         T( *accumulate )( const T &, const T &, const int & )>
+         T( *accumulate )( const T &, const T &, const int & ), bool Log = false>
 static void cast_vertical_zlight_segment(
     const array_of_grids_of<T> &output_caches,
     const array_of_grids_of<const T> &input_arrays,
     const array_of_grids_of<const bool> &floor_caches,
     const tripoint_bub_ms &offset, const int offset_distance,
-    calc_cache<T, calc> &intensity_of, cata::list<span<T>> &spans )
+    calc_cache<T, calc> &intensity_of, cata::list<span<T>> &spans,
+    std::vector<zlight_write> *log = nullptr )
 {
     const int radius = MAX_VIEW_DISTANCE - offset_distance;
 
@@ -638,6 +643,9 @@ static void cast_vertical_zlight_segment(
                     if( !floor_block ) {
                         ( *output_caches[z_index] )[current.x()][current.y()] =
                             std::max( ( *output_caches[z_index] )[current.x()][current.y()], last_intensity );
+                        if constexpr( Log ) {
+                            log->push_back( { zlight_cell( z_index, current.x(), current.y() ), last_intensity } );
+                        }
                     }
 
                     if( !started_span ) {
@@ -847,6 +855,115 @@ void cast_zlight(
             output_caches, input_arrays, floor_caches, origin, offset_distance,
             intensity_of, spans );
     }
+}
+
+// Personal fork, batch E (tools/perf/MAPCACHE_E.md): the segments of
+// cast_zlight, by index in the order it runs them (0-7 down lateral, 8-11
+// straight down, 12-19 up lateral, 20-23 straight up), for the sight cast.
+// Each segment's writes depend only on the origin, the offset distance and the
+// inputs inside its own region, and the segments merge by max, so a segment
+// whose region holds no changed input writes what it wrote before.
+namespace
+{
+struct segment_geometry {
+    bool vertical;
+    // lateral: xx, xy, yx, yy, z transforms; straight: x, y, z (a, b, z)
+    int a;
+    int b;
+    int c;
+    int d;
+    int z;
+};
+constexpr std::array<segment_geometry, zlight_segments> segment_geometries = { {
+        { false, 0, 1, 1, 0, -1 }, { false, 1, 0, 0, 1, -1 }, { false, 0, -1, 1, 0, -1 }, { false, -1, 0, 0, 1, -1 },
+        { false, 0, 1, -1, 0, -1 }, { false, 1, 0, 0, -1, -1 }, { false, 0, -1, -1, 0, -1 }, { false, -1, 0, 0, -1, -1 },
+        { true, 1, 1, 0, 0, -1 }, { true, 1, -1, 0, 0, -1 }, { true, -1, 1, 0, 0, -1 }, { true, -1, -1, 0, 0, -1 },
+        { false, 0, 1, 1, 0, 1 }, { false, 1, 0, 0, 1, 1 }, { false, 0, -1, 1, 0, 1 }, { false, -1, 0, 0, 1, 1 },
+        { false, 0, 1, -1, 0, 1 }, { false, 1, 0, 0, -1, 1 }, { false, 0, -1, -1, 0, 1 }, { false, -1, 0, 0, -1, 1 },
+        { true, 1, 1, 0, 0, 1 }, { true, 1, -1, 0, 0, 1 }, { true, -1, 1, 0, 0, 1 }, { true, -1, -1, 0, 0, 1 },
+    }
+};
+} // namespace
+
+bool zlight_segment_reads( const int segment, const tripoint_rel_ms &rel )
+{
+    const segment_geometry &g = segment_geometries[segment];
+    if( g.vertical ) {
+        // x = ox + dx * a, y = oy + dy * b, z = oz + dz * z; 0 <= dx, dy <= dz, dz >= 1
+        const int dx = rel.x() * g.a;
+        const int dy = rel.y() * g.b;
+        const int dz = rel.z() * g.z;
+        return dz >= 1 && dx >= 0 && dx <= dz && dy >= 0 && dy <= dz;
+    }
+    // x = ox + dx * xx + dy * xy, y = oy + dx * yx + dy * yy, z = oz + dz * z;
+    // dy >= 1, 0 <= dx <= dy, 0 <= dz <= dy (each transform pair has one non-zero)
+    const int dy = g.b != 0 ? rel.x() * g.b : rel.y() * g.d;
+    const int dx = g.a != 0 ? rel.x() * g.a : rel.y() * g.c;
+    const int dz = rel.z() * g.z;
+    return dy >= 1 && dx >= 0 && dx <= dy && dz >= 0 && dz <= dy;
+}
+
+void cast_zlight_segments_logged(
+    const array_of_grids_of<float> &output_caches,
+    const array_of_grids_of<const float> &input_arrays,
+    const array_of_grids_of<const bool> &floor_caches,
+    const tripoint_bub_ms &origin, const int offset_distance, const float numerator,
+    const uint32_t mask, std::array<std::vector<zlight_write>, zlight_segments> &logs )
+{
+    calc_cache<float, sight_calc> intensity_of( numerator );
+    cata::list<span<float>> spans;
+#define CATA_ZLIGHT_LATERAL( I, XX, XY, YX, YY, Z ) \
+    if( mask & ( 1u << ( I ) ) ) { \
+        logs[I].clear(); \
+        cast_horizontal_zlight_segment<XX, XY, YX, YY, Z, float, sight_calc, sight_check, \
+                                       accumulate_transparency, true>( output_caches, input_arrays, floor_caches, \
+                                               origin, offset_distance, intensity_of, spans, &logs[I] ); \
+    }
+#define CATA_ZLIGHT_STRAIGHT( I, X, Y, Z ) \
+    if( mask & ( 1u << ( I ) ) ) { \
+        logs[I].clear(); \
+        cast_vertical_zlight_segment<X, Y, Z, float, sight_calc, sight_check, \
+                                     accumulate_transparency, true>( output_caches, input_arrays, floor_caches, \
+                                             origin, offset_distance, intensity_of, spans, &logs[I] ); \
+    }
+    CATA_ZLIGHT_LATERAL( 0, 0, 1, 1, 0, -1 )
+    CATA_ZLIGHT_LATERAL( 1, 1, 0, 0, 1, -1 )
+    CATA_ZLIGHT_LATERAL( 2, 0, -1, 1, 0, -1 )
+    CATA_ZLIGHT_LATERAL( 3, -1, 0, 0, 1, -1 )
+    CATA_ZLIGHT_LATERAL( 4, 0, 1, -1, 0, -1 )
+    CATA_ZLIGHT_LATERAL( 5, 1, 0, 0, -1, -1 )
+    CATA_ZLIGHT_LATERAL( 6, 0, -1, -1, 0, -1 )
+    CATA_ZLIGHT_LATERAL( 7, -1, 0, 0, -1, -1 )
+    CATA_ZLIGHT_STRAIGHT( 8, 1, 1, -1 )
+    CATA_ZLIGHT_STRAIGHT( 9, 1, -1, -1 )
+    CATA_ZLIGHT_STRAIGHT( 10, -1, 1, -1 )
+    CATA_ZLIGHT_STRAIGHT( 11, -1, -1, -1 )
+    CATA_ZLIGHT_LATERAL( 12, 0, 1, 1, 0, 1 )
+    CATA_ZLIGHT_LATERAL( 13, 1, 0, 0, 1, 1 )
+    CATA_ZLIGHT_LATERAL( 14, 0, -1, 1, 0, 1 )
+    CATA_ZLIGHT_LATERAL( 15, -1, 0, 0, 1, 1 )
+    CATA_ZLIGHT_LATERAL( 16, 0, 1, -1, 0, 1 )
+    CATA_ZLIGHT_LATERAL( 17, 1, 0, 0, -1, 1 )
+    CATA_ZLIGHT_LATERAL( 18, 0, -1, -1, 0, 1 )
+    CATA_ZLIGHT_LATERAL( 19, -1, 0, 0, -1, 1 )
+    CATA_ZLIGHT_STRAIGHT( 20, 1, 1, 1 )
+    CATA_ZLIGHT_STRAIGHT( 21, 1, -1, 1 )
+    CATA_ZLIGHT_STRAIGHT( 22, -1, 1, 1 )
+    CATA_ZLIGHT_STRAIGHT( 23, -1, -1, 1 )
+#undef CATA_ZLIGHT_LATERAL
+#undef CATA_ZLIGHT_STRAIGHT
+}
+
+uint32_t zlight_segments_of( const vertical_direction dir )
+{
+    uint32_t mask = 0;
+    if( dir == vertical_direction::DOWN || dir == vertical_direction::BOTH ) {
+        mask |= 0x000fffu;
+    }
+    if( dir == vertical_direction::UP || dir == vertical_direction::BOTH ) {
+        mask |= 0xfff000u;
+    }
+    return mask;
 }
 
 // I can't figure out how to make implicit instantiation work when the parameters of
