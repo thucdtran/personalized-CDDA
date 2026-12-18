@@ -291,6 +291,14 @@ counts compare( const std::function<void()> &build, const edit_fn &edit, int tur
     const long checks = cache_verify::check_count();
     const std::string summary = cache_verify::summary();
     cache_verify::reset_counts();
+    // leave no monsters, no fields, no vehicles, and an avatar with no wounds
+    // and no killer (clear_avatar keeps it: a later test whose fire kills the
+    // avatar would read a monster that is gone)
+    clear_creatures();
+    get_avatar().clear_killer();
+    clear_avatar();
+    clear_vehicles();
+    clear_map_without_vision( -OVERMAP_DEPTH, OVERMAP_HEIGHT );
     CAPTURE( off.monsters, memo, summary );
     size_t first = 0;
     while( first < off.per_turn.size() && first < off2.per_turn.size() &&
@@ -580,4 +588,7 @@ TEST_CASE( "monmove_e_rows_follow_map_edits", "[monmove_e]" )
     set_mode( mode::off );
     perf_switches::reset_all();
     clear_creatures();
+    get_avatar().clear_killer();
+    clear_avatar();
+    clear_map_without_vision( -OVERMAP_DEPTH, OVERMAP_HEIGHT );
 }
