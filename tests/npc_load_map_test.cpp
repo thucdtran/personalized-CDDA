@@ -18,6 +18,8 @@
 
 static const itype_id itype_anvil( "anvil" );
 
+static const trait_id trait_personality_ultra_selfish( "personality_ultra_selfish" );
+
 // An NPC is read from a save when its overmap loads, which can be while the map is
 // half loaded (a save load) or after the old map was freed (dimension travel).
 // Reading it recomputes its speed and so its carried weight; with a weapon too heavy
@@ -31,6 +33,9 @@ TEST_CASE( "npc_load_does_not_look_at_an_unloaded_map", "[npc][save]" )
     guy.set_str_base( 1 );
     guy.reset_stats();
     guy.set_wielded_item( item( itype_anvil ) );
+    // Reading it clears this (clear_personality_traits), which recomputes its speed.
+    guy.set_mutation( trait_personality_ultra_selfish );
+    REQUIRE( guy.has_trait( trait_personality_ultra_selfish ) );
     REQUIRE( guy.get_wielded_item()->weight() > guy.weight_capacity() );
     // Its spot on a map with no submaps loaded (the map's origin is (0,0,0)).
     guy.set_pos_abs_only( tripoint_abs_ms( 60, 60, 0 ) );
