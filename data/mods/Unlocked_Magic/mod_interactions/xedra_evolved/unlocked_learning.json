@@ -2,50 +2,21 @@
   {
     "type": "effect_on_condition",
     "id": "EOC_XE_ALLOW_MAGIC_SEQUENCE",
-    "recurrence": [
-      "1 d",
-      "3 d"
-    ],
+    "recurrence": [ "1 d", "3 d" ],
     "condition": {
       "and": [
         {
           "or": [
-            {
-              "math": [
-                "u_has_trait('EATER') + u_has_trait('DREAMER') < 2"
-              ]
-            },
-            {
-              "math": [
-                "u_has_trait('INVENTOR') + u_has_trait('DREAMSMITH') < 2"
-              ]
-            }
+            { "math": [ "u_has_trait('EATER') + u_has_trait('DREAMER') < 2" ] },
+            { "math": [ "u_has_trait('INVENTOR') + u_has_trait('DREAMSMITH') < 2" ] }
           ]
         },
-        {
-          "math": [
-            "magic_potential > 0"
-          ]
-        },
-        {
-          "not": {
-            "u_has_trait": "DREAMLESS"
-          }
-        },
-        {
-          "test_eoc": "EOC_CONDITION_BANNED_DREAM_MAGIC_TRAITS"
-        }
+        { "math": [ "magic_potential > 0" ] },
+        { "not": { "u_has_trait": "DREAMLESS" } },
+        { "test_eoc": "EOC_CONDITION_BANNED_DREAM_MAGIC_TRAITS" }
       ]
     },
-    "effect": [
-      {
-        "math": [
-          "allow_sequence",
-          "=",
-          "1"
-        ]
-      }
-    ]
+    "effect": [ { "math": [ "allow_sequence", "=", "1" ] } ]
   },
   {
     "type": "effect_on_condition",
@@ -56,78 +27,24 @@
       {
         "if": {
           "and": [
-            {
-              "math": [
-                "u_has_trait('EATER') + u_has_trait('DREAMER') < 2"
-              ]
-            },
-            {
-              "math": [
-                "allow_sequence == 1"
-              ]
-            },
-            {
-              "math": [
-                "eater_dreamer_sequence <= 0"
-              ]
-            },
-            {
-              "math": [
-                "inventor_dreamsmith_sequence <= 0"
-              ]
-            }
+            { "math": [ "u_has_trait('EATER') + u_has_trait('DREAMER') < 2" ] },
+            { "math": [ "allow_sequence == 1" ] },
+            { "math": [ "eater_dreamer_sequence <= 0" ] },
+            { "math": [ "inventor_dreamsmith_sequence <= 0" ] }
           ]
         },
-        "then": [
-          {
-            "math": [
-              "allow_sequence = 0"
-            ]
-          },
-          {
-            "math": [
-              "eater_dreamer_sequence = 1"
-            ]
-          }
-        ]
+        "then": [ { "math": [ "allow_sequence = 0" ] }, { "math": [ "eater_dreamer_sequence = 1" ] } ]
       },
       {
         "if": {
           "and": [
-            {
-              "math": [
-                "u_has_trait('INVENTOR') + u_has_trait('DREAMSMITH') < 2"
-              ]
-            },
-            {
-              "math": [
-                "allow_sequence == 1"
-              ]
-            },
-            {
-              "math": [
-                "eater_dreamer_sequence <= 0"
-              ]
-            },
-            {
-              "math": [
-                "inventor_dreamsmith_sequence <= 0"
-              ]
-            }
+            { "math": [ "u_has_trait('INVENTOR') + u_has_trait('DREAMSMITH') < 2" ] },
+            { "math": [ "allow_sequence == 1" ] },
+            { "math": [ "eater_dreamer_sequence <= 0" ] },
+            { "math": [ "inventor_dreamsmith_sequence <= 0" ] }
           ]
         },
-        "then": [
-          {
-            "math": [
-              "allow_sequence = 0"
-            ]
-          },
-          {
-            "math": [
-              "inventor_dreamsmith_sequence = 1"
-            ]
-          }
-        ]
+        "then": [ { "math": [ "allow_sequence = 0" ] }, { "math": [ "inventor_dreamsmith_sequence = 1" ] } ]
       }
     ]
   },
@@ -136,30 +53,14 @@
     "id": "EOC_XE_MAGIC_SEQUENCE_EATER_DREAMER_COUNTER",
     "eoc_type": "EVENT",
     "required_event": "character_wakes_up",
-    "condition": {
-      "math": [
-        "eater_dreamer_sequence > 0"
-      ]
-    },
+    "condition": { "math": [ "eater_dreamer_sequence > 0" ] },
     "effect": [
       {
-        "if": {
-          "math": [
-            "u_has_trait('EATER') + u_has_trait('DREAMER') < 2"
-          ]
-        },
+        "if": { "math": [ "u_has_trait('EATER') + u_has_trait('DREAMER') < 2" ] },
         "then": [
+          { "math": [ "eater_dreamer_sequence++" ] },
           {
-            "math": [
-              "eater_dreamer_sequence++"
-            ]
-          },
-          {
-            "switch": {
-              "math": [
-                "eater_dreamer_sequence"
-              ]
-            },
+            "switch": { "math": [ "eater_dreamer_sequence" ] },
             "cases": [
               {
                 "case": 2,
@@ -198,48 +99,17 @@
                     "type": "mixed",
                     "popup": true
                   },
-                  {
-                    "run_eocs": [
-                      "EOC_XE_RUN_RIDDLE"
-                    ]
-                  },
-                  {
-                    "run_eocs": [
-                      "EOC_XE_RUN_RIDDLE"
-                    ]
-                  },
-                  {
-                    "run_eocs": [
-                      "EOC_XE_RUN_RIDDLE_EATER_DREAMER"
-                    ]
-                  },
-                  {
-                    "math": [
-                      "eater_dreamer_sequence = -99999"
-                    ]
-                  },
-                  {
-                    "math": [
-                      "magic_potential = 0"
-                    ]
-                  }
+                  { "run_eocs": [ "EOC_XE_RUN_RIDDLE" ] },
+                  { "run_eocs": [ "EOC_XE_RUN_RIDDLE" ] },
+                  { "run_eocs": [ "EOC_XE_RUN_RIDDLE_EATER_DREAMER" ] },
+                  { "math": [ "eater_dreamer_sequence = -99999" ] },
+                  { "math": [ "magic_potential = 0" ] }
                 ]
               }
             ]
           }
         ],
-        "else": [
-          {
-            "math": [
-              "eater_dreamer_sequence = -99999"
-            ]
-          },
-          {
-            "math": [
-              "magic_potential = 0"
-            ]
-          }
-        ]
+        "else": [ { "math": [ "eater_dreamer_sequence = -99999" ] }, { "math": [ "magic_potential = 0" ] } ]
       }
     ]
   },
@@ -248,121 +118,50 @@
     "id": "EOC_XE_MAGIC_SEQUENCE_INVENTOR_DREAMSMITH_COUNTER",
     "eoc_type": "EVENT",
     "required_event": "character_wakes_up",
-    "condition": {
-      "math": [
-        "inventor_dreamsmith_sequence > 0"
-      ]
-    },
+    "condition": { "math": [ "inventor_dreamsmith_sequence > 0" ] },
     "effect": [
+      { "math": [ "inventor_dreamsmith_sequence++" ] },
       {
-        "math": [
-          "inventor_dreamsmith_sequence++"
-        ]
-      },
-      {
-        "if": {
-          "math": [
-            "u_has_trait('INVENTOR') + u_has_trait('DREAMSMITH') < 2"
-          ]
-        },
+        "if": { "math": [ "u_has_trait('INVENTOR') + u_has_trait('DREAMSMITH') < 2" ] },
         "then": [
           {
-            "switch": {
-              "math": [
-                "inventor_dreamsmith_sequence"
-              ]
-            },
+            "switch": { "math": [ "inventor_dreamsmith_sequence" ] },
             "cases": [
               {
                 "case": 2,
-                "effect": {
-                  "u_message": "It happens again.  Otherworldly nightmares haunt you.",
-                  "type": "mixed",
-                  "popup": true
-                }
+                "effect": { "u_message": "It happens again.  Otherworldly nightmares haunt you.", "type": "mixed", "popup": true }
               },
               {
                 "case": 3,
-                "effect": {
-                  "u_message": "Another time, another two worlds.",
-                  "type": "mixed",
-                  "popup": true
-                }
+                "effect": { "u_message": "Another time, another two worlds.", "type": "mixed", "popup": true }
               },
               {
                 "case": 4,
-                "effect": {
-                  "u_message": "You don't remember much from these two, they felt very similar.",
-                  "type": "mixed",
-                  "popup": true
-                }
+                "effect": { "u_message": "You don't remember much from these two, they felt very similar.", "type": "mixed", "popup": true }
               },
               {
                 "case": 5,
-                "effect": {
-                  "u_message": "One was tiring and hard-working.",
-                  "type": "mixed",
-                  "popup": true
-                }
+                "effect": { "u_message": "One was tiring and hard-working.", "type": "mixed", "popup": true }
               },
               {
                 "case": 6,
-                "effect": {
-                  "u_message": "The second was information, information, and nothing but information.",
-                  "type": "mixed",
-                  "popup": true
-                }
+                "effect": { "u_message": "The second was information, information, and nothing but information.", "type": "mixed", "popup": true }
               },
               {
                 "case": 7,
                 "effect": [
-                  {
-                    "u_message": "It is time to choose again.",
-                    "type": "mixed",
-                    "popup": true
-                  },
-                  {
-                    "u_message": "It is that person again.",
-                    "type": "mixed",
-                    "popup": true
-                  },
-                  {
-                    "run_eocs": [
-                      "EOC_XE_RUN_RIDDLE"
-                    ]
-                  },
-                  {
-                    "run_eocs": [
-                      "EOC_XE_RUN_RIDDLE"
-                    ]
-                  },
-                  {
-                    "run_eocs": [
-                      "EOC_XE_RUN_RIDDLE_INVENTOR_DREAMSMITH"
-                    ]
-                  },
-                  {
-                    "math": [
-                      "inventor_dreamsmith_sequence = -99999"
-                    ]
-                  }
+                  { "u_message": "It is time to choose again.", "type": "mixed", "popup": true },
+                  { "u_message": "It is that person again.", "type": "mixed", "popup": true },
+                  { "run_eocs": [ "EOC_XE_RUN_RIDDLE" ] },
+                  { "run_eocs": [ "EOC_XE_RUN_RIDDLE" ] },
+                  { "run_eocs": [ "EOC_XE_RUN_RIDDLE_INVENTOR_DREAMSMITH" ] },
+                  { "math": [ "inventor_dreamsmith_sequence = -99999" ] }
                 ]
               }
             ]
           }
         ],
-        "else": [
-          {
-            "math": [
-              "inventor_dreamsmith_sequence = -99999"
-            ]
-          },
-          {
-            "math": [
-              "magic_potential = -1"
-            ]
-          }
-        ]
+        "else": [ { "math": [ "inventor_dreamsmith_sequence = -99999" ] }, { "math": [ "magic_potential = -1" ] } ]
       }
     ]
   },
@@ -373,45 +172,18 @@
     "//2": "dreamer is an allusion of king, ruler or noble, when eater is soldier and layman",
     "effect": [
       {
-        "if": {
-          "u_has_trait": "DREAMER"
-        },
-        "then": {
-          "run_eocs": [
-            "EOC_XE_GIVE_CLASS_EATER"
-          ]
-        },
+        "if": { "u_has_trait": "DREAMER" },
+        "then": { "run_eocs": [ "EOC_XE_GIVE_CLASS_EATER" ] },
         "else": {
-          "if": {
-            "u_has_trait": "EATER"
-          },
-          "then": {
-            "run_eocs": [
-              "EOC_XE_GIVE_CLASS_DREAMER"
-            ]
-          },
+          "if": { "u_has_trait": "EATER" },
+          "then": { "run_eocs": [ "EOC_XE_GIVE_CLASS_DREAMER" ] },
           "else": {
             "weighted_list_eocs": [
-              [
-                "EOC_XE_ED_RIDDLE_1",
-                1
-              ],
-              [
-                "EOC_XE_ED_RIDDLE_2",
-                1
-              ],
-              [
-                "EOC_XE_ED_RIDDLE_3",
-                1
-              ],
-              [
-                "EOC_XE_ED_RIDDLE_4",
-                1
-              ],
-              [
-                "EOC_XE_ED_RIDDLE_5",
-                1
-              ]
+              [ "EOC_XE_ED_RIDDLE_1", 1 ],
+              [ "EOC_XE_ED_RIDDLE_2", 1 ],
+              [ "EOC_XE_ED_RIDDLE_3", 1 ],
+              [ "EOC_XE_ED_RIDDLE_4", 1 ],
+              [ "EOC_XE_ED_RIDDLE_5", 1 ]
             ]
           }
         }
@@ -423,45 +195,18 @@
     "id": "EOC_XE_RUN_RIDDLE_INVENTOR_DREAMSMITH",
     "effect": [
       {
-        "if": {
-          "u_has_trait": "DREAMSMITH"
-        },
-        "then": {
-          "run_eocs": [
-            "EOC_XE_GIVE_CLASS_INVENTOR"
-          ]
-        },
+        "if": { "u_has_trait": "DREAMSMITH" },
+        "then": { "run_eocs": [ "EOC_XE_GIVE_CLASS_INVENTOR" ] },
         "else": {
-          "if": {
-            "u_has_trait": "INVENTOR"
-          },
-          "then": {
-            "run_eocs": [
-              "EOC_XE_GIVE_CLASS_DREAMSMITH"
-            ]
-          },
+          "if": { "u_has_trait": "INVENTOR" },
+          "then": { "run_eocs": [ "EOC_XE_GIVE_CLASS_DREAMSMITH" ] },
           "else": {
             "weighted_list_eocs": [
-              [
-                "EOC_XE_ID_RIDDLE_1",
-                1
-              ],
-              [
-                "EOC_XE_ID_RIDDLE_2",
-                1
-              ],
-              [
-                "EOC_XE_ID_RIDDLE_3",
-                1
-              ],
-              [
-                "EOC_XE_ID_RIDDLE_4",
-                1
-              ],
-              [
-                "EOC_XE_ID_RIDDLE_5",
-                1
-              ]
+              [ "EOC_XE_ID_RIDDLE_1", 1 ],
+              [ "EOC_XE_ID_RIDDLE_2", 1 ],
+              [ "EOC_XE_ID_RIDDLE_3", 1 ],
+              [ "EOC_XE_ID_RIDDLE_4", 1 ],
+              [ "EOC_XE_ID_RIDDLE_5", 1 ]
             ]
           }
         }

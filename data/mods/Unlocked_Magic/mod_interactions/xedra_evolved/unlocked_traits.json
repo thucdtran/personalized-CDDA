@@ -3,24 +3,24 @@
     "type": "mutation",
     "id": "DREAMER",
     "copy-from": "DREAMER",
-    "cancels": []
+    "cancels": [  ]
   },
   {
     "type": "mutation",
     "id": "DREAMSMITH",
     "copy-from": "DREAMSMITH",
-    "cancels": []
+    "cancels": [  ]
   },
   {
     "type": "mutation",
     "id": "EATER",
     "copy-from": "EATER",
-    "cancels": []
+    "cancels": [  ]
   },
   {
     "type": "mutation",
     "id": "INVENTOR",
     "copy-from": "INVENTOR",
-    "cancels": []
+    "cancels": [  ]
   }
 ]
