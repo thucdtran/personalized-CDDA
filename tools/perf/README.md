@@ -18,6 +18,7 @@ Effect-on-condition cost with EOC-heavy mods (Magiclysm, Mind Over Matter, Xedra
 Achievement tracker on save load (upstream #46782): bench `achievements_load` in `bench_load`, one exact call-local fast path (watchers on a 10k-event save 112 → 23 ms): [ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md) (kill switch `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1`).
 Light and sight on several cores, SIMD, GPU: what is exact, two parallel prototypes (`CATA_LIGHT_THREADS`), measurements: [LIGHTING_PARALLEL.md](LIGHTING_PARALLEL.md).
 NPC AI churn (followers fighting, catching up on load, sleeping): bench scenes, profiles, the NPC route avoid memo and the zone-job light-test hoist, behaviour-changing options: [NPC_AI.md](NPC_AI.md) (kill switches `CATA_NO_NPC_ROUTE_MEMO=1`, `CATA_NO_DARK_PRUNE_HOIST=1`).
+What one turn and one player command actually do, counted: the operation census (`make OP_CENSUS=1`), per stage, per monster and per command, with ranked findings: [TURN_ANATOMY.md](TURN_ANATOMY.md) (data in `census/`, cross-check `census-callgrind.sh`).
 Short version: since the 2026 "de-charge" changes, stockpiles hold tens of
 thousands of discrete items, and every code path that walks items nearby or
 carried got 100–10,000× more input. These tools find which paths, measure how
