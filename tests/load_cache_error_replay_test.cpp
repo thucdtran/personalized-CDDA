@@ -221,7 +221,8 @@ TEST_CASE( "verification_stamp_replays_errors", "[load_equivalence][load_cache]"
     // Only verification's errors are stored; the modinfo one is reported anyway.
     CHECK( count_of( stamp, modinfo_error ) == 0 );
 
-    SECTION( "stamp used, errors reported again" ) {
+    // Load 2: the stamp is used; the same errors are reported, the same data loaded.
+    {
         const child_result second = run_child( *exe, user_dir, false );
         CAPTURE( second.log );
         REQUIRE( second.ran );
@@ -233,26 +234,27 @@ TEST_CASE( "verification_stamp_replays_errors", "[load_equivalence][load_cache]"
         CHECK( count_of( second.log, "Verifying skipped" ) == 1 );
     }
 
-    SECTION( "CATA_NO_STAMP_ERROR_REPLAY=1: no stamp after errors, stamps with errors unused" ) {
-        // A stamp with errors exists: not used, verification runs.
-        const child_result second = run_child( *exe, user_dir, true );
-        CAPTURE( second.log );
-        REQUIRE( second.ran );
-        CHECK_FALSE( second.stamp_used );
-        CHECK( count_of( second.log, dup_profession_error ) == 1 );
-        CHECK( count_of( second.log, missing_trait_error ) == 1 );
-        CHECK( count_of( second.log, modinfo_error ) == modinfo_errors );
-        CHECK( second.data_digest == first.data_digest );
-
-        // No stamp: verification runs and none is written.
-        std::filesystem::remove_all( user_dir / "config" / "load_cache" );
+    // CATA_NO_STAMP_ERROR_REPLAY=1.  Load 3: a stamp with errors exists; it is not
+    // used, verification runs.
+    {
         const child_result third = run_child( *exe, user_dir, true );
         CAPTURE( third.log );
         REQUIRE( third.ran );
         CHECK_FALSE( third.stamp_used );
         CHECK( count_of( third.log, dup_profession_error ) == 1 );
         CHECK( count_of( third.log, missing_trait_error ) == 1 );
+        CHECK( count_of( third.log, modinfo_error ) == modinfo_errors );
         CHECK( third.data_digest == first.data_digest );
+
+        // Load 4: no stamp; verification runs and no stamp is written.
+        std::filesystem::remove_all( user_dir / "config" / "load_cache" );
+        const child_result fourth = run_child( *exe, user_dir, true );
+        CAPTURE( fourth.log );
+        REQUIRE( fourth.ran );
+        CHECK_FALSE( fourth.stamp_used );
+        CHECK( count_of( fourth.log, dup_profession_error ) == 1 );
+        CHECK( count_of( fourth.log, missing_trait_error ) == 1 );
+        CHECK( fourth.data_digest == first.data_digest );
         CHECK( stamps_under( user_dir ).empty() );
     }
 
