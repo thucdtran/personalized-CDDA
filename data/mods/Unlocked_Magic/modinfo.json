@@ -1,0 +1,15 @@
+[
+  {
+    "type": "MOD_INFO",
+    "id": "unlocked_magic",
+    "name": "Unlocked Magic (personal)",
+    "authors": [
+      "personal fork"
+    ],
+    "description": "Magic schools, attunements and classes no longer lock each other out, and a codex per magic mod adds or removes any of them.  Supports Magiclysm, Xedra Evolved, Mind Over Matter and Arcana.  Load it after them.",
+    "category": "content",
+    "dependencies": [
+      "dda"
+    ]
+  }
+]

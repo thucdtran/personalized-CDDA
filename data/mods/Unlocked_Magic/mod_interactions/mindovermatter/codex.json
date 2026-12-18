@@ -1,0 +1,558 @@
+[
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_BIOKINETIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "BIOKINETIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "BIOKINETIC"
+          },
+          {
+            "u_message": "You let go of Awakened Biokinetic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "BIOKINETIC"
+          },
+          {
+            "u_message": "You now have Awakened Biokinetic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_CLAIRSENTIENT",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "CLAIRSENTIENT"
+        },
+        "then": [
+          {
+            "u_lose_trait": "CLAIRSENTIENT"
+          },
+          {
+            "u_message": "You let go of Awakened Clairsentient.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "CLAIRSENTIENT"
+          },
+          {
+            "u_message": "You now have Awakened Clairsentient.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_ELECTROKINETIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "ELECTROKINETIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "ELECTROKINETIC"
+          },
+          {
+            "u_message": "You let go of Awakened Electrokinetic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "ELECTROKINETIC"
+          },
+          {
+            "u_message": "You now have Awakened Electrokinetic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_PHOTOKINETIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "PHOTOKINETIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "PHOTOKINETIC"
+          },
+          {
+            "u_message": "You let go of Awakened Photokinetic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "PHOTOKINETIC"
+          },
+          {
+            "u_message": "You now have Awakened Photokinetic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_PYROKINETIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "PYROKINETIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "PYROKINETIC"
+          },
+          {
+            "u_message": "You let go of Awakened Pyrokinetic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "PYROKINETIC"
+          },
+          {
+            "u_message": "You now have Awakened Pyrokinetic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_TELEPATH",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "TELEPATH"
+        },
+        "then": [
+          {
+            "u_lose_trait": "TELEPATH"
+          },
+          {
+            "u_message": "You let go of Awakened Telepath.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "TELEPATH"
+          },
+          {
+            "u_message": "You now have Awakened Telepath.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_TELEKINETIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "TELEKINETIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "TELEKINETIC"
+          },
+          {
+            "u_message": "You let go of Awakened Telekinetic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "TELEKINETIC"
+          },
+          {
+            "u_message": "You now have Awakened Telekinetic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_TELEPORTER",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "TELEPORTER"
+        },
+        "then": [
+          {
+            "u_lose_trait": "TELEPORTER"
+          },
+          {
+            "u_message": "You let go of Awakened Teleporter.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "TELEPORTER"
+          },
+          {
+            "u_message": "You now have Awakened Teleporter.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_VITAKINETIC",
+    "effect": [
+      {
+        "if": {
+          "u_has_trait": "VITAKINETIC"
+        },
+        "then": [
+          {
+            "u_lose_trait": "VITAKINETIC"
+          },
+          {
+            "u_message": "You let go of Awakened Vitakinetic.",
+            "type": "neutral"
+          }
+        ],
+        "else": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "VITAKINETIC"
+          },
+          {
+            "u_message": "You now have Awakened Vitakinetic.",
+            "type": "good"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_MENU_PSIONIC_PATHS",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_BIOKINETIC",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_CLAIRSENTIENT",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_ELECTROKINETIC",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_PHOTOKINETIC",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_PYROKINETIC",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_TELEPATH",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_TELEKINETIC",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_TELEPORTER",
+          "EOC_UNLOCKED_MAGIC_MOM_TOGGLE_VITAKINETIC"
+        ],
+        "names": [
+          "Awakened Biokinetic (add or remove)",
+          "Awakened Clairsentient (add or remove)",
+          "Awakened Electrokinetic (add or remove)",
+          "Awakened Photokinetic (add or remove)",
+          "Awakened Pyrokinetic (add or remove)",
+          "Awakened Telepath (add or remove)",
+          "Awakened Telekinetic (add or remove)",
+          "Awakened Teleporter (add or remove)",
+          "Awakened Vitakinetic (add or remove)"
+        ],
+        "descriptions": [
+          "Adds Awakened Biokinetic if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Clairsentient if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Electrokinetic if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Photokinetic if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Pyrokinetic if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Telepath if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Telekinetic if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Teleporter if you don't have it, removes it if you do.  Adding also teaches its starting spells.",
+          "Adds Awakened Vitakinetic if you don't have it, removes it if you do.  Adding also teaches its starting spells."
+        ],
+        "title": "Mind Over Matter: Psionic paths",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_GRANT_ALL",
+    "effect": [
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "BIOKINETIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "BIOKINETIC"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "CLAIRSENTIENT"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "CLAIRSENTIENT"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "ELECTROKINETIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "ELECTROKINETIC"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "PHOTOKINETIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "PHOTOKINETIC"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "PYROKINETIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "PYROKINETIC"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "TELEPATH"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "TELEPATH"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "TELEKINETIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "TELEKINETIC"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "TELEPORTER"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "TELEPORTER"
+          }
+        ]
+      },
+      {
+        "if": {
+          "not": {
+            "u_has_trait": "VITAKINETIC"
+          }
+        },
+        "then": [
+          {
+            "u_lose_trait": "PSYCHIC_KNACK"
+          },
+          {
+            "u_add_trait": "VITAKINETIC"
+          }
+        ]
+      },
+      {
+        "u_message": "Every Mind Over Matter class is now yours.",
+        "type": "good"
+      }
+    ]
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_MENU",
+    "effect": [
+      {
+        "run_eoc_selector": [
+          "EOC_UNLOCKED_MAGIC_MOM_MENU_PSIONIC_PATHS",
+          "EOC_UNLOCKED_MAGIC_MOM_GRANT_ALL"
+        ],
+        "names": [
+          "Psionic paths",
+          "Grant everything"
+        ],
+        "descriptions": [
+          "Pick which psionic paths to add or remove.",
+          "Adds every Mind Over Matter class you don't have yet."
+        ],
+        "title": "Codex of Mind Over Matter",
+        "allow_cancel": true
+      }
+    ]
+  },
+  {
+    "type": "ITEM",
+    "id": "unlocked_magic_codex_mom",
+    "category": "books",
+    "name": {
+      "str": "codex of Mind Over Matter",
+      "str_pl": "codices of Mind Over Matter"
+    },
+    "description": "A personal codex with every Mind Over Matter class and attunement in it.  Use it to add or remove any of them; none of them lock out the others.",
+    "weight": "100 g",
+    "volume": "250 ml",
+    "price": "0 cent",
+    "material": [
+      "paper"
+    ],
+    "symbol": "?",
+    "color": "light_blue",
+    "use_action": {
+      "type": "effect_on_conditions",
+      "description": "Choose classes",
+      "effect_on_conditions": [
+        "EOC_UNLOCKED_MAGIC_MOM_MENU"
+      ]
+    }
+  },
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_UNLOCKED_MAGIC_MOM_GIVE_CODEX",
+    "recurrence": [
+      "1 s",
+      "1 s"
+    ],
+    "global": false,
+    "condition": {
+      "math": [
+        "u_unlocked_magic_codex_mom_given == 0"
+      ]
+    },
+    "deactivate_condition": {
+      "math": [
+        "u_unlocked_magic_codex_mom_given == 1"
+      ]
+    },
+    "effect": [
+      {
+        "u_spawn_item": "unlocked_magic_codex_mom"
+      },
+      {
+        "math": [
+          "u_unlocked_magic_codex_mom_given = 1"
+        ]
+      },
+      {
+        "u_message": "A codex of Mind Over Matter appears in your hands.",
+        "type": "good"
+      }
+    ]
+  }
+]
