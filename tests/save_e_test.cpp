@@ -542,6 +542,9 @@ scene_numbers time_scene( bool cache_on, const std::filesystem::path &snap, F &&
 
 double pct( std::vector<double> v, double p )
 {
+    if( v.empty() ) {
+        return 0.0;
+    }
     std::sort( v.begin(), v.end() );
     const size_t i = std::min( v.size() - 1, static_cast<size_t>( p * ( v.size() - 1 ) + 0.5 ) );
     return v[i];
@@ -774,10 +777,13 @@ TEST_CASE( "perf_save_e_explore", "[.][perf][save_e]" )
     std::vector<double> overmaps[2];
     std::vector<double> maps[2];
     const bool old = save_e::overmap_save_fastpath;
+    const bool old_split = save_e::overmap_save_split;
     for( int r = 0; r < reps; ++r ) {
         for( int k = 0; k < 2; ++k ) {
-            const int on = ( r + k ) % 2;
+            // CATA_PERF_SAVE_E_ONLY_ON=1: fast path on in every round (for a profile)
+            const int on = std::getenv( "CATA_PERF_SAVE_E_ONLY_ON" ) ? 1 : ( r + k ) % 2;
             save_e::overmap_save_fastpath = on == 1;
+            save_e::overmap_save_split = on == 1;
             // A few turns pass between saves, as in play.
             calendar::turn += 10_turns;
             auto t0 = std::chrono::steady_clock::now();
@@ -792,12 +798,13 @@ TEST_CASE( "perf_save_e_explore", "[.][perf][save_e]" )
         }
     }
     save_e::overmap_save_fastpath = old;
+    save_e::overmap_save_split = old_split;
     size_t submaps = 0;
     for( auto it = MAPBUFFER.begin(); it != MAPBUFFER.end(); ++it ) {
         ++submaps;
     }
     for( int on = 0; on < 2; ++on ) {
-        printf( "%dx%d overmaps explored (%zu submaps in memory), overmap save fast path %s: g->save p50 %.1f p95 %.1f p99 %.1f max %.1f ms | overmap_buffer.save p50 %.1f p95 %.1f max %.1f | MAPBUFFER.save p50 %.1f p95 %.1f max %.1f\n",
+        printf( "%dx%d overmaps explored (%zu submaps in memory), overmap save fast path + split %s: g->save p50 %.1f p95 %.1f p99 %.1f max %.1f ms | overmap_buffer.save p50 %.1f p95 %.1f max %.1f | MAPBUFFER.save p50 %.1f p95 %.1f max %.1f\n",
                 side, side, submaps, on ? "on " : "off", pct( total[on], 0.5 ), pct( total[on], 0.95 ),
                 pct( total[on], 0.99 ), pct( total[on], 1.0 ), pct( overmaps[on], 0.5 ), pct( overmaps[on], 0.95 ),
                 pct( overmaps[on], 1.0 ), pct( maps[on], 0.5 ), pct( maps[on], 0.95 ), pct( maps[on], 1.0 ) );
@@ -986,6 +993,7 @@ TEST_CASE( "save_e_overmap_save_fastpath_equivalence", "[save_e][save]" )
                                      false );
     }
     const bool old = save_e::overmap_save_fastpath;
+    const bool old_split = save_e::overmap_save_split;
     int compared = 0;
     int with_real_summaries = 0;
     for( int y = -1; y <= 1; ++y ) {
@@ -994,18 +1002,26 @@ TEST_CASE( "save_e_overmap_save_fastpath_equivalence", "[save_e][save]" )
             if( om == nullptr ) {
                 continue;
             }
+            // reference: both off; then each combination of the in-place read
+            // and the split (terrain part on a worker)
             save_e::overmap_save_fastpath = false;
+            save_e::overmap_save_split = false;
             const overmap::save_job off = om->prepare_save();
-            save_e::overmap_save_fastpath = true;
-            const overmap::save_job on = om->prepare_save();
-            CAPTURE( x, y );
-            CHECK( off.terrain == on.terrain );
-            CHECK( off.view == on.view );
+            overmap::save_job on;
+            for( int c = 1; c < 4; ++c ) {
+                save_e::overmap_save_fastpath = ( c & 1 ) != 0;
+                save_e::overmap_save_split = ( c & 2 ) != 0;
+                on = om->prepare_save();
+                CAPTURE( x, y, c );
+                CHECK( off.terrain == on.terrain );
+                CHECK( off.view == on.view );
+            }
             with_real_summaries += on.terrain.find( "\"map_data\":[[" ) != std::string::npos;
             ++compared;
         }
     }
     save_e::overmap_save_fastpath = old;
+    save_e::overmap_save_split = old_split;
     CHECK( compared > 0 );
     // the walk left real (non-placeholder) summaries somewhere
     CHECK( with_real_summaries > 0 );

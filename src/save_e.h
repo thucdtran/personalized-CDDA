@@ -37,6 +37,10 @@ extern bool overmap_load_fastpath;
 // Call-local fast path, not a cache (default on): overmap::serialize reads the
 // map data summaries in place. CATA_NO_OVERMAP_SAVE_FASTPATH.
 extern bool overmap_save_fastpath;
+// Call-local, not a cache (default on): overmap::serialize writes the terrain
+// layers and map data on a worker thread while the main thread writes the rest,
+// then joins the text in the original order. CATA_NO_OVERMAP_SAVE_SPLIT.
+extern bool overmap_save_split;
 
 // What the mapbuffer's "is this quad on disk?" questions cost (tests, perf).
 struct missing_counters {

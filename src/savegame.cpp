@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <future>
 #include <map>
 #include <sstream>
 #include <string>
@@ -1293,291 +1294,337 @@ void overmap::save_monster_groups( JsonOut &jout ) const
 
 void overmap::serialize( std::ostream &fout ) const
 {
+    // The terrain layers and the map data summaries: the bulk of the text, and a
+    // pure function of two arrays nothing changes while saving.
+    const auto write_terrain = [this]( JsonOut & json, std::ostream & out ) {
+        json.member( "layers" );
+        json.start_array();
+        for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
+            const auto &layer_terrain = layer[z].terrain;
+            int count = 0;
+            oter_id last_tertype( -1 );
+            json.start_array();
+            for( int j = 0; j < OMAPY; j++ ) {
+                // NOLINTNEXTLINE(modernize-loop-convert)
+                for( int i = 0; i < OMAPX; i++ ) {
+                    oter_id t = layer_terrain[i][j];
+                    if( t != last_tertype ) {
+                        if( count ) {
+                            json.write( count );
+                            json.end_array();
+                        }
+                        last_tertype = t;
+                        json.start_array();
+                        json.write( t.id() );
+                        count = 1;
+                    } else {
+                        count++;
+                    }
+                }
+            }
+            json.write( count );
+            // End the last entry for a z-level.
+            json.end_array();
+            // End the z-level
+            json.end_array();
+            // Insert a newline occasionally so the file isn't totally unreadable.
+            out << std::endl;
+        }
+        json.end_array();
+
+        json.member( "map_data" );
+        json.start_array();
+        const bool fast_map_data = save_e::overmap_save_fastpath;
+        for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
+            if( fast_map_data ) {
+                // Same walk and output; the summary is read in place (no shared_ptr
+                // copy per tile) and the coordinates are built only for what is written.
+                const auto &cache = layer[z].map_cache;
+                for( int y = 0; y < 180; ++y ) {
+                    for( int x = 0; x < 180; ++x ) {
+                        const map_data_summary &summary = *cache[x][y];
+                        if( summary.placeholder ) {
+                            continue;
+                        }
+                        json.write( tripoint_om_omt( x, y, z - OVERMAP_HEIGHT ) );
+                        json.write( base64_encode_bitset( summary.passable ) );
+                    }
+                }
+                continue;
+            }
+            for( tripoint_om_omt entry_location{ 0, 0, z - OVERMAP_HEIGHT };
+                 entry_location.y() < 180; entry_location.y()++ ) {
+                for( entry_location.x() = 0; entry_location.x() < 180; entry_location.x()++ ) {
+                    std::shared_ptr<map_data_summary> summary = layer[z].map_cache[ entry_location.xy() ];
+                    // We don't serialize placeholders, we regenerate them from the ter for their location.
+                    if( summary->placeholder ) {
+                        continue;
+                    }
+                    json.write( entry_location );
+                    json.write( base64_encode_bitset( summary->passable ) );
+                }
+            }
+        }
+        json.end_array();
+    };
+    // Everything after the terrain part.
+    const auto write_rest = [this]( JsonOut & json, std::ostream & fout ) {
+        json.member( "region_id", settings->id );
+        fout << std::endl;
+
+        save_monster_groups( json );
+        fout << std::endl;
+
+        json.member( "cities" );
+        json.start_array();
+        for( const city &i : cities ) {
+            json.start_object();
+            json.member( "name", i.name );
+            json.member( "id", i.id );
+            json.member( "database_id", i.database_id );
+            json.member( "pos_om", i.pos_om );
+            json.member( "pos", i.pos );
+            json.member( "population", i.population );
+            json.member( "size", i.size );
+            json.end_object();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "city_tiles", city_tiles );
+        json.member( "rivers" );
+        json.start_array();
+        for( const overmap_river_node &i : rivers ) {
+            json.start_object();
+            json.member( "entry", i.river_start );
+            json.member( "exit", i.river_end );
+            json.member( "size", i.size );
+            if( !i.control_p1.is_invalid() ) {
+                json.member( "control1", i.control_p1 );
+            }
+            if( !i.control_p2.is_invalid() ) {
+                json.member( "control2", i.control_p2 );
+            }
+            json.end_object();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "highway_connections", highway_connections );
+        fout << std::endl;
+
+        json.member( "connections_out", connections_out );
+        fout << std::endl;
+
+        json.member( "radios" );
+        json.start_array();
+        for( const radio_tower &i : radios ) {
+            json.start_object();
+            json.member( "x", i.pos.x() );
+            json.member( "y", i.pos.y() );
+            json.member( "strength", i.strength );
+            json.member( "type", radio_type_names[i.type] );
+            json.member( "message", i.message );
+            json.member( "frequency", i.frequency );
+            json.end_object();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "horde_map" );
+        json.start_array();
+        for( const auto &monster_entry : hordes ) {
+            // Consider projecting this to tripoint_om_ms which will be slightly smaller.
+            monster_entry.first.serialize( json );
+            if( monster_entry.second.monster_data ) {
+                monster_entry.second.monster_data->serialize( json );
+            } else {
+                json.write( monster_entry.second.type_id->id.str() );
+            }
+            monster_entry.second.destination.serialize( json );
+            json.write( monster_entry.second.tracking_intensity );
+            monster_entry.second.last_processed.serialize( json );
+            json.write( monster_entry.second.moves );
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "tracked_vehicles" );
+        json.start_array();
+        for( const auto &i : vehicles ) {
+            json.start_object();
+            json.member( "id", i.first );
+            json.member( "name", i.second.name );
+            json.member( "x", i.second.p.x() );
+            json.member( "y", i.second.p.y() );
+            json.end_object();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "scent_traces" );
+        json.start_array();
+        for( const auto &scent : scents ) {
+            json.start_object();
+            json.member( "pos", scent.first );
+            json.member( "time", scent.second.creation_time );
+            json.member( "strength", scent.second.initial_strength );
+            json.end_object();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "npcs" );
+        json.start_array();
+        for( const auto &i : npcs ) {
+            json.write( *i );
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "camps" );
+        json.start_array();
+        for( const auto &i : camps ) {
+            json.write( i.second );
+        }
+        json.end_array();
+        fout << std::endl;
+
+        // Condense the overmap special placements so that all placements of a given special
+        // are grouped under a single key for that special.
+        std::map<overmap_special_id, std::vector<tripoint_om_omt>> condensed_overmap_special_placements;
+        for( const auto &placement : overmap_special_placements ) {
+            condensed_overmap_special_placements[placement.second].emplace_back( placement.first );
+        }
+
+        json.member( "overmap_special_placements" );
+        json.start_array();
+        for( const auto &placement : condensed_overmap_special_placements ) {
+            json.start_object();
+            json.member( "special", placement.first );
+            json.member( "placements" );
+            json.start_array();
+            // When we have a discriminator for different instances of a given special,
+            // we'd use that to group them, but since that doesn't exist yet we'll
+            // dump all the points of a given special into a single entry.
+            json.start_object();
+            json.member( "points" );
+            json.start_array();
+            for( const tripoint_om_omt &pos : placement.second ) {
+                json.start_object();
+                json.member( "p", pos );
+                json.end_object();
+            }
+            json.end_array();
+            json.end_object();
+            json.end_array();
+            json.end_object();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "mapgen_arg_storage", mapgen_arg_storage );
+        fout << std::endl;
+        json.member( "mapgen_arg_index" );
+        json.start_array();
+        for( const std::pair<const tripoint_om_omt, std::optional<mapgen_arguments> *> &p :
+             mapgen_args_index ) {
+            json.start_array();
+            json.write( p.first );
+            auto it = mapgen_arg_storage.get_iterator( p.second );
+            int index = cata::get_index_from_iterator( mapgen_arg_storage, it );
+            json.write( index );
+            json.end_array();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "omt_stack_arguments_map" );
+        json.start_array();
+        for( const std::pair<const point_abs_omt, mapgen_arguments> &p : omt_stack_arguments_map ) {
+            json.start_array();
+            json.write( p.first );
+            p.second.serialize( json );
+            json.end_array();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        json.member( "pp_decision_storage", pp_decision_storage );
+        fout << std::endl;
+        json.member( "pp_decisions_index" );
+        json.start_array();
+        for( const std::pair<const tripoint_om_omt, std::vector<pp_resolved_generator> *> &p :
+             pp_decisions_index ) {
+            json.start_array();
+            json.write( p.first );
+            auto it = pp_decision_storage.get_iterator( p.second );
+            int index = cata::get_index_from_iterator( pp_decision_storage, it );
+            json.write( index );
+            json.end_array();
+        }
+        json.end_array();
+        fout << std::endl;
+
+        std::vector<std::pair<om_pos_dir, std::string>> flattened_joins_used(
+                    joins_used.begin(), joins_used.end() );
+        json.member( "joins_used", flattened_joins_used );
+        fout << std::endl;
+
+        std::vector<std::pair<tripoint_om_omt, std::vector<oter_id>>> flattened_predecessors(
+            predecessors_.begin(), predecessors_.end() );
+        json.member( "predecessors", flattened_predecessors );
+        fout << std::endl;
+
+        json.end_object();
+        fout << std::endl;
+    };
+
+    if( save_e::overmap_save_split ) {
+        // Split (save_e.h): a worker writes the terrain part while this thread
+        // writes the rest; the pieces are put together in the original order.
+        // The worker only reads layer[]; this thread only reads the rest.
+        std::string terrain_part;
+        std::future<void> worker = std::async( std::launch::async, [&]() {
+            std::ostringstream w;
+            JsonOut jw( w, false );
+            // inside an object, as in the single-stream version; dropped below
+            jw.start_object();
+            write_terrain( jw, w );
+            terrain_part = std::move( w ).str().substr( 1 );
+        } );
+        std::ostringstream rest;
+        try {
+            rest << "# version " << savegame_version << std::endl;
+            JsonOut json( rest, false );
+            json.start_object();
+            const std::streamoff insert_at = rest.tellp();
+            // the terrain part ends with a member: the next one needs a comma
+            json.set_need_separator();
+            write_rest( json, rest );
+            const std::string text = std::move( rest ).str();
+            worker.get();
+            fout.write( text.data(), insert_at );
+            fout << terrain_part;
+            fout.write( text.data() + insert_at, text.size() - insert_at );
+        } catch( ... ) {
+            if( worker.valid() ) {
+                worker.wait();
+            }
+            throw;
+        }
+        return;
+    }
+
     fout << "# version " << savegame_version << std::endl;
 
     JsonOut json( fout, false );
     json.start_object();
 
-    json.member( "layers" );
-    json.start_array();
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        const auto &layer_terrain = layer[z].terrain;
-        int count = 0;
-        oter_id last_tertype( -1 );
-        json.start_array();
-        for( int j = 0; j < OMAPY; j++ ) {
-            // NOLINTNEXTLINE(modernize-loop-convert)
-            for( int i = 0; i < OMAPX; i++ ) {
-                oter_id t = layer_terrain[i][j];
-                if( t != last_tertype ) {
-                    if( count ) {
-                        json.write( count );
-                        json.end_array();
-                    }
-                    last_tertype = t;
-                    json.start_array();
-                    json.write( t.id() );
-                    count = 1;
-                } else {
-                    count++;
-                }
-            }
-        }
-        json.write( count );
-        // End the last entry for a z-level.
-        json.end_array();
-        // End the z-level
-        json.end_array();
-        // Insert a newline occasionally so the file isn't totally unreadable.
-        fout << std::endl;
-    }
-    json.end_array();
-
-    json.member( "map_data" );
-    json.start_array();
-    const bool fast_map_data = save_e::overmap_save_fastpath;
-    for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
-        if( fast_map_data ) {
-            // Same walk and output; the summary is read in place (no shared_ptr
-            // copy per tile) and the coordinates are built only for what is written.
-            const auto &cache = layer[z].map_cache;
-            for( int y = 0; y < 180; ++y ) {
-                for( int x = 0; x < 180; ++x ) {
-                    const map_data_summary &summary = *cache[x][y];
-                    if( summary.placeholder ) {
-                        continue;
-                    }
-                    json.write( tripoint_om_omt( x, y, z - OVERMAP_HEIGHT ) );
-                    json.write( base64_encode_bitset( summary.passable ) );
-                }
-            }
-            continue;
-        }
-        for( tripoint_om_omt entry_location{ 0, 0, z - OVERMAP_HEIGHT };
-             entry_location.y() < 180; entry_location.y()++ ) {
-            for( entry_location.x() = 0; entry_location.x() < 180; entry_location.x()++ ) {
-                std::shared_ptr<map_data_summary> summary = layer[z].map_cache[ entry_location.xy() ];
-                // We don't serialize placeholders, we regenerate them from the ter for their location.
-                if( summary->placeholder ) {
-                    continue;
-                }
-                json.write( entry_location );
-                json.write( base64_encode_bitset( summary->passable ) );
-            }
-        }
-    }
-    json.end_array();
-
-    json.member( "region_id", settings->id );
-    fout << std::endl;
-
-    save_monster_groups( json );
-    fout << std::endl;
-
-    json.member( "cities" );
-    json.start_array();
-    for( const city &i : cities ) {
-        json.start_object();
-        json.member( "name", i.name );
-        json.member( "id", i.id );
-        json.member( "database_id", i.database_id );
-        json.member( "pos_om", i.pos_om );
-        json.member( "pos", i.pos );
-        json.member( "population", i.population );
-        json.member( "size", i.size );
-        json.end_object();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "city_tiles", city_tiles );
-    json.member( "rivers" );
-    json.start_array();
-    for( const overmap_river_node &i : rivers ) {
-        json.start_object();
-        json.member( "entry", i.river_start );
-        json.member( "exit", i.river_end );
-        json.member( "size", i.size );
-        if( !i.control_p1.is_invalid() ) {
-            json.member( "control1", i.control_p1 );
-        }
-        if( !i.control_p2.is_invalid() ) {
-            json.member( "control2", i.control_p2 );
-        }
-        json.end_object();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "highway_connections", highway_connections );
-    fout << std::endl;
-
-    json.member( "connections_out", connections_out );
-    fout << std::endl;
-
-    json.member( "radios" );
-    json.start_array();
-    for( const radio_tower &i : radios ) {
-        json.start_object();
-        json.member( "x", i.pos.x() );
-        json.member( "y", i.pos.y() );
-        json.member( "strength", i.strength );
-        json.member( "type", radio_type_names[i.type] );
-        json.member( "message", i.message );
-        json.member( "frequency", i.frequency );
-        json.end_object();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "horde_map" );
-    json.start_array();
-    for( const auto &monster_entry : hordes ) {
-        // Consider projecting this to tripoint_om_ms which will be slightly smaller.
-        monster_entry.first.serialize( json );
-        if( monster_entry.second.monster_data ) {
-            monster_entry.second.monster_data->serialize( json );
-        } else {
-            json.write( monster_entry.second.type_id->id.str() );
-        }
-        monster_entry.second.destination.serialize( json );
-        json.write( monster_entry.second.tracking_intensity );
-        monster_entry.second.last_processed.serialize( json );
-        json.write( monster_entry.second.moves );
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "tracked_vehicles" );
-    json.start_array();
-    for( const auto &i : vehicles ) {
-        json.start_object();
-        json.member( "id", i.first );
-        json.member( "name", i.second.name );
-        json.member( "x", i.second.p.x() );
-        json.member( "y", i.second.p.y() );
-        json.end_object();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "scent_traces" );
-    json.start_array();
-    for( const auto &scent : scents ) {
-        json.start_object();
-        json.member( "pos", scent.first );
-        json.member( "time", scent.second.creation_time );
-        json.member( "strength", scent.second.initial_strength );
-        json.end_object();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "npcs" );
-    json.start_array();
-    for( const auto &i : npcs ) {
-        json.write( *i );
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "camps" );
-    json.start_array();
-    for( const auto &i : camps ) {
-        json.write( i.second );
-    }
-    json.end_array();
-    fout << std::endl;
-
-    // Condense the overmap special placements so that all placements of a given special
-    // are grouped under a single key for that special.
-    std::map<overmap_special_id, std::vector<tripoint_om_omt>> condensed_overmap_special_placements;
-    for( const auto &placement : overmap_special_placements ) {
-        condensed_overmap_special_placements[placement.second].emplace_back( placement.first );
-    }
-
-    json.member( "overmap_special_placements" );
-    json.start_array();
-    for( const auto &placement : condensed_overmap_special_placements ) {
-        json.start_object();
-        json.member( "special", placement.first );
-        json.member( "placements" );
-        json.start_array();
-        // When we have a discriminator for different instances of a given special,
-        // we'd use that to group them, but since that doesn't exist yet we'll
-        // dump all the points of a given special into a single entry.
-        json.start_object();
-        json.member( "points" );
-        json.start_array();
-        for( const tripoint_om_omt &pos : placement.second ) {
-            json.start_object();
-            json.member( "p", pos );
-            json.end_object();
-        }
-        json.end_array();
-        json.end_object();
-        json.end_array();
-        json.end_object();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "mapgen_arg_storage", mapgen_arg_storage );
-    fout << std::endl;
-    json.member( "mapgen_arg_index" );
-    json.start_array();
-    for( const std::pair<const tripoint_om_omt, std::optional<mapgen_arguments> *> &p :
-         mapgen_args_index ) {
-        json.start_array();
-        json.write( p.first );
-        auto it = mapgen_arg_storage.get_iterator( p.second );
-        int index = cata::get_index_from_iterator( mapgen_arg_storage, it );
-        json.write( index );
-        json.end_array();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "omt_stack_arguments_map" );
-    json.start_array();
-    for( const std::pair<const point_abs_omt, mapgen_arguments> &p : omt_stack_arguments_map ) {
-        json.start_array();
-        json.write( p.first );
-        p.second.serialize( json );
-        json.end_array();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    json.member( "pp_decision_storage", pp_decision_storage );
-    fout << std::endl;
-    json.member( "pp_decisions_index" );
-    json.start_array();
-    for( const std::pair<const tripoint_om_omt, std::vector<pp_resolved_generator> *> &p :
-         pp_decisions_index ) {
-        json.start_array();
-        json.write( p.first );
-        auto it = pp_decision_storage.get_iterator( p.second );
-        int index = cata::get_index_from_iterator( pp_decision_storage, it );
-        json.write( index );
-        json.end_array();
-    }
-    json.end_array();
-    fout << std::endl;
-
-    std::vector<std::pair<om_pos_dir, std::string>> flattened_joins_used(
-                joins_used.begin(), joins_used.end() );
-    json.member( "joins_used", flattened_joins_used );
-    fout << std::endl;
-
-    std::vector<std::pair<tripoint_om_omt, std::vector<oter_id>>> flattened_predecessors(
-        predecessors_.begin(), predecessors_.end() );
-    json.member( "predecessors", flattened_predecessors );
-    fout << std::endl;
-
-    json.end_object();
-    fout << std::endl;
+    write_terrain( json, fout );
+    write_rest( json, fout );
 }
+
 
 ////////////////////////////////////////////////////////////////////////////////////////
 ///// mongroup

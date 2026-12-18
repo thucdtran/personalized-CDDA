@@ -438,6 +438,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_OVERMAP_SAVE_FASTPATH", "Overmap save: summaries read in place",
                    "Writing an overmap reads each tile's map data summary in place instead of copying a pointer per tile.  Same file.",
                    save_e::overmap_save_fastpath, 1, now ),
+        PERF_BOOL( "CATA_NO_OVERMAP_SAVE_SPLIT", "Overmap save: terrain on a worker",
+                   "Writing an overmap writes its terrain layers and map data summaries on a worker thread while the main thread writes the rest, then joins them in the original order.  Same file.",
+                   save_e::overmap_save_split, 1, now ),
         // batch E: experimental, off until played with Verify caches (save_e.h: default_on)
         flip( PERF_BOOL_FN( "CATA_SAVE_E_MISSING", "Known-missing submaps (experimental)",
                             "Remembers which map quads are not on disk (and, for compressed worlds, which quads each region file holds), so walking into new ground or generating a building does not open the save files again for every submap.  Dropped when a quad is written, the world or dimension changes, or this is changed.  CATA_SAVE_E_MISSING=1 turns it on.",
