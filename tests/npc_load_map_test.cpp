@@ -1,0 +1,59 @@
+#include <sstream>
+#include <string>
+
+#include "cata_catch.h"
+#include "character.h"
+#include "coordinates.h"
+#include "current_map.h"
+#include "debug.h"
+#include "flexbuffer_json.h"
+#include "item.h"
+#include "json.h"
+#include "json_loader.h"
+#include "map.h"
+#include "map_helpers.h"
+#include "npc.h"
+#include "player_helpers.h"
+#include "type_id.h"
+
+static const itype_id itype_anvil( "anvil" );
+
+// An NPC is read from a save when its overmap loads, which can be while the map is
+// half loaded (a save load) or after the old map was freed (dimension travel).
+// Reading it recomputes its speed and so its carried weight; with a weapon too heavy
+// to carry that used to look for a lifting assist on the map at its spot: errors
+// ("submap is not loaded"), or a read of freed memory.
+TEST_CASE( "npc_load_does_not_look_at_an_unloaded_map", "[npc][save]" )
+{
+    clear_map();
+    clear_avatar();
+    npc &guy = spawn_npc( point_bub_ms( 60, 60 ), "test_talker" );
+    guy.str_max = 1;
+    guy.reset_stats();
+    guy.set_wielded_item( item( itype_anvil ) );
+    REQUIRE( guy.get_wielded_item()->weight() > guy.weight_capacity() );
+    // Its spot on a map with no submaps loaded (the map's origin is (0,0,0)).
+    guy.set_pos_abs_only( tripoint_abs_ms( 60, 60, 0 ) );
+
+    std::ostringstream os;
+    JsonOut jsout( os );
+    guy.serialize( jsout );
+
+    map unloaded;
+    swap_map swap( unloaded );
+    REQUIRE( unloaded.inbounds( tripoint_bub_ms( 60, 60, 0 ) ) );
+
+    npc loaded;
+    loaded.set_pos_abs_only( tripoint_abs_ms( 60, 60, 0 ) );
+    // The scene this guards against: looking for an assist there reads unloaded submaps.
+    const std::string direct = capture_debugmsg_during( [&]() {
+        loaded.best_nearby_lifting_assist();
+    } );
+    REQUIRE( direct.find( "not loaded" ) != std::string::npos );
+
+    const std::string reading = capture_debugmsg_during( [&]() {
+        loaded.deserialize( json_loader::from_string( os.str() ).get_object() );
+    } );
+    CHECK( reading.empty() );
+    CHECK_FALSE( Character::reading_npc_from_save );
+}
