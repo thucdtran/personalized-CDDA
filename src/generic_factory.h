@@ -136,11 +136,49 @@ const my_class &string_id<my_class>::obj() const
 \endcode
 */
 
-template<typename T>
-class generic_factory
+/**
+ * Every generic_factory registers itself here while it exists (personal fork: the
+ * kept game data's digest and its "changed during play" check, src/keep_data.h).
+ * The version counts inserts and resets, so a factory whose version moved after
+ * finalization had an object added or replaced.
+ */
+class generic_factory_base
 {
     public:
-        virtual ~generic_factory() = default;
+        generic_factory_base();
+        generic_factory_base( const generic_factory_base & );
+        generic_factory_base &operator=( const generic_factory_base & ) = default;
+        virtual ~generic_factory_base();
+        virtual const std::string &registry_type_name() const = 0;
+        virtual size_t registry_size() const = 0;
+        virtual int64_t registry_version() const = 0;
+        /** Appends each object's id, in order, separated by '\n'. */
+        virtual void registry_ids( std::string &out ) const = 0;
+        /** The factories alive now, in order of construction. */
+        static std::vector<const generic_factory_base *> all_factories();
+};
+
+template<typename T>
+class generic_factory : public generic_factory_base
+{
+    public:
+        ~generic_factory() override = default;
+
+        const std::string &registry_type_name() const override {
+            return type_name;
+        }
+        size_t registry_size() const override {
+            return list.size();
+        }
+        int64_t registry_version() const override {
+            return version;
+        }
+        void registry_ids( std::string &out ) const override {
+            for( const T &obj : list ) {
+                out += obj.id.str();
+                out += '\n';
+            }
+        }
 
     private:
         DynamicDataLoader::deferred_json deferred;

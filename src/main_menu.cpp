@@ -46,6 +46,7 @@
 #include "localized_comparator.h"
 #include "mapbuffer.h"
 #include "input_recorder.h"
+#include "keep_data.h"
 #include "loading_ui.h"
 #include "mapsharing.h"
 #include "messages.h"
@@ -539,7 +540,10 @@ void main_menu::init_strings()
     }
 
     try {
-        g->load_core_data();
+        // Kept game data (keep_data.h) stays loaded for the next game.
+        if( !keep_data::holding() ) {
+            g->load_core_data();
+        }
     } catch( const std::exception &err ) {
         debugmsg( err.what() );
         std::exit( 1 );

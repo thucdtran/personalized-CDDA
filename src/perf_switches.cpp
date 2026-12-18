@@ -23,6 +23,7 @@
 #include "inventory_listing_fastpath.h"
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
+#include "keep_data.h"
 #include "light_parallel.h"
 #include "map.h"
 #include "map_shift_caches.h"
@@ -523,6 +524,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_NEW_WORLD", "Background load: worlds without saves",
                    "The background load also runs for a world without saves: the main menu's for a last-played world with no characters, and the world creation screen's for the world being made (from a copy, restarted when its mods or options change, stopped before renaming, the mod manager or advanced options).  The new game uses it when the world created has the same load inputs.  Same data.  Off: only the last-played world, if it has saves.  Applies the next time the main menu or world creation screen opens.",
                    background_load::new_world, 1, next_load ),
+        as( role::debug, PERF_BOOL( "CATA_KEEP_DATA", "Keep game data between games (experimental)",
+                   "Experimental, off by default.  Back at the main menu from a game, the game data stays loaded; the next game in a world with the same load inputs (mods, data files, options) uses it instead of loading again (no unload, no JSON read, no finalization).  What play changes in the data is reset (tools/perf/KEEP_DATA.md); if any generic factory gained an object during play, it loads fresh.  Applies the next time a game starts.",
+                   keep_data::enabled, 0, next_load ) ),
+        as( role::check, PERF_BOOL( "CATA_KEEP_DATA_VERIFY", "Verify kept game data",
+                   "Check: where the kept data would be used, take a digest of it (every generic factory's ids, the other registries, item/recipe/monster/terrain contents), load fresh instead and compare; differences go to debug.log (keep data).  The game runs on the fresh data.  Applies the next time a game starts.",
+                   keep_data::verify_own, 0, next_load ) ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

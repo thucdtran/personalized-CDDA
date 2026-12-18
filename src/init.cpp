@@ -69,6 +69,7 @@
 #include "item_factory.h"
 #include "itype.h"
 #include "json_loader.h"
+#include "keep_data.h"
 #include "loading_ui.h"
 #include "load_cache.h"
 #include "lru_cache.h"
@@ -667,6 +668,7 @@ void DynamicDataLoader::unload_data()
     end_screen::reset();
     profession_group::reset();
     load_cache::reset();
+    keep_data::forget();
 
     clear_burn_simulation_cache();
 

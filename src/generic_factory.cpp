@@ -1,5 +1,7 @@
 #include "generic_factory.h"
 
+#include <mutex>
+
 #include "catacharset.h"
 #include "color.h"
 #include "game_constants.h"
@@ -120,4 +122,45 @@ float activity_level_reader::get_next( const JsonValue &jv ) const
         jv.throw_error( "Invalid activity level" );
     }
     return it->second;
+}
+
+namespace
+{
+struct factory_registry {
+    std::mutex mutex;
+    std::vector<const generic_factory_base *> factories;
+};
+factory_registry &registry()
+{
+    // Never destroyed: factories with static storage unregister after main().
+    static factory_registry *r = new factory_registry();
+    return *r;
+}
+} // namespace
+
+generic_factory_base::generic_factory_base()
+{
+    factory_registry &r = registry();
+    std::lock_guard<std::mutex> lock( r.mutex );
+    r.factories.push_back( this );
+}
+
+generic_factory_base::generic_factory_base( const generic_factory_base & )
+    : generic_factory_base()
+{
+}
+
+generic_factory_base::~generic_factory_base()
+{
+    factory_registry &r = registry();
+    std::lock_guard<std::mutex> lock( r.mutex );
+    r.factories.erase( std::remove( r.factories.begin(), r.factories.end(), this ),
+                       r.factories.end() );
+}
+
+std::vector<const generic_factory_base *> generic_factory_base::all_factories()
+{
+    factory_registry &r = registry();
+    std::lock_guard<std::mutex> lock( r.mutex );
+    return r.factories;
 }

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <ostream>
+#include <set>
 #include <system_error>
 #include <unordered_map>
 
@@ -22,6 +23,7 @@
 #include "json.h"
 #include "mapdata.h"
 #include "mapgendata.h"
+#include "mod_manager.h"
 #include "options.h"
 #include "path_info.h"
 #include "string_formatter.h"
@@ -414,6 +416,48 @@ std::optional<std::string> executable_path_for_testing()
 std::optional<std::string> compute_key_now()
 {
     return compute_key();
+}
+
+std::optional<std::string> predict_key_for_active_world()
+{
+    if( !world_generator || !world_generator->active_world ) {
+        return std::nullopt;
+    }
+    // The paths game::load_core_data() and game::load_world_modfiles() note, in order.
+    // The mod list as load_world_modfiles() makes it: no duplicates, a core mod first
+    // if there is none (it changes the world's list in place; this copy does not).
+    std::vector<mod_id> mods;
+    std::set<mod_id> found;
+    for( const mod_id &m : world_generator->active_world->active_mod_order ) {
+        if( found.insert( m ).second ) {
+            mods.push_back( m );
+        }
+    }
+    if( std::none_of( mods.begin(), mods.end(), []( const mod_id & m ) {
+    return m.is_valid() && m->core;
+} ) ) {
+        // load_world_modfiles() would add the default core mod: let a load decide.
+        return std::nullopt;
+    }
+    std::vector<std::pair<std::string, cata_path>> paths;
+    paths.emplace_back( "core", PATH_INFO::jsondir() );
+    for( const mod_id &m : mods ) {
+        if( m.is_valid() ) {
+            paths.emplace_back( m.str(), m->path );
+        }
+    }
+    for( const mod_id &m : mods ) {
+        if( m.is_valid() ) {
+            paths.emplace_back( m.str(), m->path / "mod_interactions" );
+        }
+    }
+    paths.emplace_back( "custom", PATH_INFO::world_base_save_path() / "mods" );
+    paths.emplace_back( "custom", PATH_INFO::world_base_save_path() / "mods" / "mod_interactions" );
+    state_t &s = state();
+    std::swap( paths, s.data_paths );
+    std::optional<std::string> key = compute_key();
+    std::swap( paths, s.data_paths );
+    return key;
 }
 
 void pop_data_path_for_testing()

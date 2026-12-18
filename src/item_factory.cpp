@@ -3050,6 +3050,28 @@ void Item_factory::check_definitions() const
     }
 }
 
+void Item_factory::snapshot_runtimes() const
+{
+    runtimes_as_loaded.clear();
+    for( const auto &e : m_runtimes ) {
+        runtimes_as_loaded.insert( e.first );
+    }
+}
+
+void Item_factory::restore_runtimes() const
+{
+    for( auto it = m_runtimes.begin(); it != m_runtimes.end(); ) {
+        if( runtimes_as_loaded.count( it->first ) == 0 ) {
+            it = m_runtimes.erase( it );
+        } else {
+            ++it;
+        }
+    }
+    m_runtimes_dirty = true;
+    armor_containers.clear();
+    volumes.clear();
+}
+
 const itype *Item_factory::add_runtime( const itype_id &id, translation name,
                                         translation description ) const
 {

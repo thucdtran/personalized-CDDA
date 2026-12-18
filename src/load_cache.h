@@ -96,6 +96,12 @@ bool stamp_used_this_load();
 std::optional<std::string> executable_path_for_testing();
 /** Compute the key from the current inputs now, without storing it. */
 std::optional<std::string> compute_key_now();
+/**
+ * The key a load of the active world's data would have (game::load_core_data() then
+ * game::load_world_modfiles()), worked out from the world's mod list without loading
+ * anything and without changing the recorded data paths.
+ */
+std::optional<std::string> predict_key_for_active_world();
 /** Undo the last note_data_path(). */
 void pop_data_path_for_testing();
 /** The census entries for the current key, as read from disk (none if absent). */
