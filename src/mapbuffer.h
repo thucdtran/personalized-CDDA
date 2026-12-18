@@ -113,6 +113,8 @@ class mapbuffer
         // Record answers the disk gave (no-ops while the cache is off).
         void note_not_on_disk( const tripoint_abs_omt &om_addr );
         void note_region( const tripoint_abs_omt &om_addr, const zzip *z );
+        // plain files: the quad files in the region's directory
+        void note_region_dir( const tripoint_abs_omt &om_addr, const cata_path &dirname );
         // A quad file (or its region's zzip) is about to change.
         void forget_on_disk( const tripoint_abs_omt &om_addr );
         // Checks the save directory and compression setting the cache was
@@ -149,13 +151,18 @@ class mapbuffer
         std::unordered_map<std::string, std::pair<uint64_t, size_t>> quad_hashes;
         // Known-missing cache: what the disk said about quads not in memory.
         struct disk_index_t {
-            // current_dimension_save_path and the compression setting it was filled under
-            std::string context;
+            // What the save path depends on, when the cache was filled: the
+            // world (and its name), the dimension, and the compression setting.
+            const void *world = nullptr;
+            std::string world_name;
+            std::string dimension;
+            bool compressed = false;
             // quads known not to be on disk
             std::unordered_set<tripoint_abs_omt> missing;
-            // compressed worlds: the entries of each region's zzip, or nullopt
-            // when the region has no zzip
-            std::unordered_map<tripoint_abs_seg, std::optional<std::unordered_set<std::string>>> regions;
+            // the quads each region holds: its zzip's entries (compressed worlds)
+            // or its directory's files (plain), or nullopt when it has no zzip
+            // or no directory
+            std::unordered_map<tripoint_abs_seg, std::optional<std::unordered_set<tripoint_abs_omt>>> regions;
         };
         disk_index_t disk_index; // NOLINT(cata-serialize)
 };

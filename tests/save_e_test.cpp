@@ -226,9 +226,11 @@ tripoint_abs_omt home()
 
 // Drop overmaps and submaps from memory and read the world back from disk
 // (what a save and load does to the map). The cache is dropped with it.
-void reload_world( const tripoint_abs_omt &where )
+void reload_world( const tripoint_abs_omt &where, bool drop_overmaps = true )
 {
-    overmap_buffer.clear();
+    if( drop_overmaps ) {
+        overmap_buffer.clear();
+    }
     MAPBUFFER.clear();
     get_map() = map();
     // place_player_overmap keeps the avatar's spot in the bubble: put it in
@@ -391,7 +393,7 @@ static void check_invalidation( bool compressed )
     cache_verify::reset_counts();
     clear_avatar();
     wipe_map_files();
-    reload_world( home() );
+    reload_world( home(), false );
     REQUIRE( g->save() );
     const tripoint_abs_omt start = project_to<coords::omt>( get_avatar().pos_abs() );
 
@@ -407,7 +409,7 @@ static void check_invalidation( bool compressed )
     if( project_to<coords::seg>( near_far ) == project_to<coords::seg>( far ) ) {
         save_e::reset_missing_stats();
         CHECK_FALSE( MAPBUFFER.submap_exists_approx( project_to<coords::sm>( near_far ) ) );
-        CHECK( save_e::missing_stats().answered_from_cache == ( compressed ? 1 : 0 ) );
+        CHECK( save_e::missing_stats().answered_from_cache == 1 );
     }
 
     // Generate it (mapgen asks submap_exists on every level), put something
@@ -428,7 +430,7 @@ static void check_invalidation( bool compressed )
     CHECK( MAPBUFFER.disk_index_size() > 0 );
     MAPBUFFER.clear();
     CHECK( MAPBUFFER.disk_index_size() == 0 );
-    reload_world( start );
+    reload_world( start, false );
     // Turning it off and on drops it.
     CHECK_FALSE( MAPBUFFER.submap_exists_approx( project_to<coords::sm>( start + point( 33, 7 ) ) ) );
     CHECK( MAPBUFFER.disk_index_size() > 0 );
@@ -580,6 +582,25 @@ TEST_CASE( "perf_save_e_missing", "[.][perf][save_e]" )
                     }
                 }
             },
+            { "mapgen questions, 25x25 new OMTs", []() {
+                    // what map::generate and loadn ask before generating: every
+                    // submap of every level, none of them on disk yet
+                    int n = 0;
+                    for( int y = 0; y < 25; ++y ) {
+                        for( int x = 0; x < 25; ++x ) {
+                            const tripoint_abs_sm base = project_to<coords::sm>( home() + point( -60 + x, 40 + y ) );
+                            for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+                                for( const point &d : {
+                                         point::zero, point::south, point::east, point::south_east
+                                     } ) {
+                                    n += MAPBUFFER.submap_exists( tripoint_abs_sm( base.xy() + d, z ) );
+                                }
+                            }
+                        }
+                    }
+                    REQUIRE( n == 0 );
+                }
+            },
             { "is_omt_generated 60x60 sweep", []() {
                     int n = 0;
                     for( int y = -30; y < 30; ++y ) {
@@ -598,7 +619,11 @@ TEST_CASE( "perf_save_e_missing", "[.][perf][save_e]" )
                 }
             },
         };
+        const char *only = std::getenv( "CATA_PERF_SAVE_E_SCENE" );
         for( const scene &s : scenes ) {
+            if( only != nullptr && std::string( s.name ).find( only ) == std::string::npos ) {
+                continue;
+            }
             std::vector<double> off_ms;
             std::vector<double> on_ms;
             scene_numbers off_n;
