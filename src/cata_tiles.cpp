@@ -23,6 +23,7 @@
 
 #include "action.h"
 #include "avatar.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_assert.h"
@@ -2875,10 +2876,13 @@ void cata_tiles::om_resolve_verify( const om_resolve_entry &cached, const om_res
     if( same && cached.what == om_resolve_entry::kind::ascii ) {
         same = cached.generic_id == slow.generic_id;
     }
+    cache_verify::checked();
     if( !same ) {
         ++om_resolve_verify_failures_;
-        debugmsg( "overmap tile cache: '%s' (rotation %d) remembered differently from its lookup",
-                  id, cached.rota_in );
+        cache_verify::report( om_resolve_switches().verify || om_resolve_verify_forced_,
+                              "overmap tile graphic", "lookup",
+                              string_format( "'%s' (rotation %d) remembered differently from its lookup", id,
+                                      cached.rota_in ) );
     }
 }
 
@@ -2970,9 +2974,11 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
         if( hit == nullptr ) {
             entries.emplace_back();
             om_new = &entries.back();
-        } else if( om_resolve_switches().verify || om_resolve_verify_forced_ ) {
-            om_verify = hit;
-            om_new = &om_slow.emplace();
+        } else if( om_resolve_switches().verify || om_resolve_verify_forced_ || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                om_verify = hit;
+                om_new = &om_slow.emplace();
+            } );
         } else if( hit->what == om_resolve_entry::kind::found ) {
             res = hit->res;
             tt = &res->tile();
