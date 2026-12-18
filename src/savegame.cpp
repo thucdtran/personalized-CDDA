@@ -1335,7 +1335,24 @@ void overmap::serialize( std::ostream &fout ) const
 
     json.member( "map_data" );
     json.start_array();
+    const bool fast_map_data = save_e::overmap_save_fastpath;
     for( int z = 0; z < OVERMAP_LAYERS; ++z ) {
+        if( fast_map_data ) {
+            // Same walk and output; the summary is read in place (no shared_ptr
+            // copy per tile) and the coordinates are built only for what is written.
+            const auto &cache = layer[z].map_cache;
+            for( int y = 0; y < 180; ++y ) {
+                for( int x = 0; x < 180; ++x ) {
+                    const map_data_summary &summary = *cache[x][y];
+                    if( summary.placeholder ) {
+                        continue;
+                    }
+                    json.write( tripoint_om_omt( x, y, z - OVERMAP_HEIGHT ) );
+                    json.write( base64_encode_bitset( summary.passable ) );
+                }
+            }
+            continue;
+        }
         for( tripoint_om_omt entry_location{ 0, 0, z - OVERMAP_HEIGHT };
              entry_location.y() < 180; entry_location.y()++ ) {
             for( entry_location.x() = 0; entry_location.x() < 180; entry_location.x()++ ) {

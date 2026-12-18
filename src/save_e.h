@@ -34,6 +34,9 @@ extern bool actualize_fastpath;
 // each tile's map data summary straight into the layer, once per RLE run.
 // CATA_NO_OVERMAP_LOAD_FASTPATH.
 extern bool overmap_load_fastpath;
+// Call-local fast path, not a cache (default on): overmap::serialize reads the
+// map data summaries in place. CATA_NO_OVERMAP_SAVE_FASTPATH.
+extern bool overmap_save_fastpath;
 
 // What the mapbuffer's "is this quad on disk?" questions cost (tests, perf).
 struct missing_counters {

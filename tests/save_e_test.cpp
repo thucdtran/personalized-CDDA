@@ -769,29 +769,39 @@ TEST_CASE( "perf_save_e_explore", "[.][perf][save_e]" )
         }
     }
     REQUIRE( g->save() );
-    std::vector<double> total;
-    std::vector<double> overmaps;
-    std::vector<double> maps;
+    // Interleaved: the overmap save fast path off and on, rotating which goes first.
+    std::vector<double> total[2];
+    std::vector<double> overmaps[2];
+    std::vector<double> maps[2];
+    const bool old = save_e::overmap_save_fastpath;
     for( int r = 0; r < reps; ++r ) {
-        // A few turns pass between saves, as in play.
-        calendar::turn += 10_turns;
-        auto t0 = std::chrono::steady_clock::now();
-        REQUIRE( g->save() );
-        total.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
-        t0 = std::chrono::steady_clock::now();
-        overmap_buffer.save();
-        overmaps.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
-        t0 = std::chrono::steady_clock::now();
-        MAPBUFFER.save();
-        maps.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
+        for( int k = 0; k < 2; ++k ) {
+            const int on = ( r + k ) % 2;
+            save_e::overmap_save_fastpath = on == 1;
+            // A few turns pass between saves, as in play.
+            calendar::turn += 10_turns;
+            auto t0 = std::chrono::steady_clock::now();
+            REQUIRE( g->save() );
+            total[on].push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
+            t0 = std::chrono::steady_clock::now();
+            overmap_buffer.save();
+            overmaps[on].push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
+            t0 = std::chrono::steady_clock::now();
+            MAPBUFFER.save();
+            maps[on].push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
+        }
     }
-    size_t quads = 0;
+    save_e::overmap_save_fastpath = old;
+    size_t submaps = 0;
     for( auto it = MAPBUFFER.begin(); it != MAPBUFFER.end(); ++it ) {
-        ++quads;
+        ++submaps;
     }
-    printf( "%dx%d overmaps explored (%zu submaps in memory): g->save p50 %.1f p95 %.1f max %.1f ms | overmap_buffer.save p50 %.1f max %.1f | MAPBUFFER.save p50 %.1f max %.1f\n",
-            side, side, quads, pct( total, 0.5 ), pct( total, 0.95 ), pct( total, 1.0 ),
-            pct( overmaps, 0.5 ), pct( overmaps, 1.0 ), pct( maps, 0.5 ), pct( maps, 1.0 ) );
+    for( int on = 0; on < 2; ++on ) {
+        printf( "%dx%d overmaps explored (%zu submaps in memory), overmap save fast path %s: g->save p50 %.1f p95 %.1f p99 %.1f max %.1f ms | overmap_buffer.save p50 %.1f p95 %.1f max %.1f | MAPBUFFER.save p50 %.1f p95 %.1f max %.1f\n",
+                side, side, submaps, on ? "on " : "off", pct( total[on], 0.5 ), pct( total[on], 0.95 ),
+                pct( total[on], 0.99 ), pct( total[on], 1.0 ), pct( overmaps[on], 0.5 ), pct( overmaps[on], 0.95 ),
+                pct( overmaps[on], 1.0 ), pct( maps[on], 0.5 ), pct( maps[on], 0.95 ), pct( maps[on], 1.0 ) );
+    }
     clear_overmaps();
 }
 
@@ -959,4 +969,44 @@ TEST_CASE( "save_e_overmap_load_fastpath_equivalence", "[save_e][save]" )
         CHECK( seen[1].find( "real 0" ) == std::string::npos );
     }
     clear_overmaps();
+}
+
+// Overmap save fast path: the text written for each overmap is the same, byte
+// for byte, with it on and off.
+TEST_CASE( "save_e_overmap_save_fastpath_equivalence", "[save_e][save]" )
+{
+    clear_avatar();
+    reload_world( home(), false );
+    for( int i = 1; i <= 3; ++i ) {
+        g->place_player_overmap( home() + point( i * 3, 0 ) );
+    }
+    // real (non-placeholder) summaries, as a changed map leaves behind
+    for( int i = 0; i < 5; ++i ) {
+        overmap_buffer.set_passable( project_to<coords::ms>( home() + point( i, 2 * i ) ) + tripoint( i, 3, 0 ),
+                                     false );
+    }
+    const bool old = save_e::overmap_save_fastpath;
+    int compared = 0;
+    int with_real_summaries = 0;
+    for( int y = -1; y <= 1; ++y ) {
+        for( int x = -1; x <= 1; ++x ) {
+            overmap *om = overmap_buffer.get_existing( point_abs_om( x, y ) );
+            if( om == nullptr ) {
+                continue;
+            }
+            save_e::overmap_save_fastpath = false;
+            const overmap::save_job off = om->prepare_save();
+            save_e::overmap_save_fastpath = true;
+            const overmap::save_job on = om->prepare_save();
+            CAPTURE( x, y );
+            CHECK( off.terrain == on.terrain );
+            CHECK( off.view == on.view );
+            with_real_summaries += on.terrain.find( "\"map_data\":[[" ) != std::string::npos;
+            ++compared;
+        }
+    }
+    save_e::overmap_save_fastpath = old;
+    CHECK( compared > 0 );
+    // the walk left real (non-placeholder) summaries somewhere
+    CHECK( with_real_summaries > 0 );
 }

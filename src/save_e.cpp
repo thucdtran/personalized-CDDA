@@ -18,6 +18,7 @@ bool env_or_default( const char *name )
 
 bool actualize_fastpath = std::getenv( "CATA_NO_LOAD_ACTUALIZE_FASTPATH" ) == nullptr;
 bool overmap_load_fastpath = std::getenv( "CATA_NO_OVERMAP_LOAD_FASTPATH" ) == nullptr;
+bool overmap_save_fastpath = std::getenv( "CATA_NO_OVERMAP_SAVE_FASTPATH" ) == nullptr;
 
 namespace
 {
