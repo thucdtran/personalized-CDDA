@@ -147,6 +147,7 @@ of the perf work in this fork.
 | Reachability tile tables | `creature_tracker.cpp` | terrain/furniture type data | data load | type count changes | compare every entry with the type data on each flood |
 | Monster field type facts | `monmove.cpp` | field type data | data load | field type factory version | recompute the table on every use |
 | NPC flag memo | `character.cpp`, `npc_craft_cache.h` | traits, mutations, bionics, effects, body parts, martial arts buffs | none inside a scope (scopes wrap pure scans) | scope end | `compute()` again on every hit |
+| NPC vision memo: vision range, sight ranges, relation mutations | `character.cpp`, `monster.cpp`, `npc_vision_memo.h` | per, vision modes, worn GNV items, NIGHT_VISION flag, NIGHT_VIS enchantment, night_vis limb score, sight_max, ambient light at the NPC and at the target (key), functioning mutations | nothing inside `npc::assess_danger` but the fire effect it may add | scope end (one `assess_danger` call); `scope::invalidate()` after the fire effect | the range, the sight range and the mutation list worked out again on every hit |
 | NPC nutrient memo | `consumption.cpp` | character, item type, own and inherited flags | none inside a scope | scope end | `compute_default_effective_nutrients()` on every hit |
 | Zone query memo: type lookup, zones of a type, has-near, covering zones, zone filter | `clzones.cpp` | zone list, zone tile caches, vehicle zones, item (filter: keyed on the item's address) | zone edits, `cache_data`, `cache_vzones`, item changes | `filter_memo_scope` end (and every zone cache rebuild) | each kind is recomputed on its hit (zones of a type only when no vehicle zone refresh is pending) |
 | Zone job requirement scan | `activity_item_handling.cpp` | items on each work-site tile, the worker's load | item moves, pickup, crafting | scope end, `requirement_scan_scope::invalidate()` after anything that changes items | the tile sorted out again: same items in the same order |
@@ -232,6 +233,42 @@ effect (`glare`). Not proven. Two harness leaks found on the way are fixed in
 the test: NPCs are now cleared before the map (a dying NPC dropped what the
 last run left it onto the fresh map), and the avatar's consumption history is
 reset (`clear_avatar()` keeps it).
+
+**Random actions, seed 1 on macOS arm64: all off and Verify caches differ
+from all on at step 92 (a 41-turn wait with fire), "(none alone)". Fixed in
+the test harness; not a fast path.** The probe showed every mode agreeing
+within one process; across processes the result followed whether the load
+verified the data (stamp miss) or not. Root cause, found by diffing
+`CATA_PROBE_TRACE` draw traces of two processes: `weather_generator::
+current_winddir` is a static, drawn from the world engine on the first weather
+update of the process and kept (changing only by `one_in( W * 2160 )`) across
+games. In tests that first update comes during loading, from whatever state
+the engine has then (verification draws on it, so the stamp changed it; on
+Linux it even varied per process), and later runs inherit the last run's
+direction. Wind direction steers fire spread, gas drift and the wind blocker
+rolls, so the same seed burned differently. Game behaviour (upstream) is kept;
+`run()` now resets the direction so each run draws it from its own seed, as a
+game's first update does. Two more leaks fixed there: the avatar's activity
+history (`clear_avatar()` keeps it; it set the first run's digestion apart,
+the old "first run differs at eat" finding) and the clock when
+`clear_avatar()` feeds the avatar (it ate at the previous run's end turn).
+`random_actions_runs_do_not_depend_on_leftover_state` disturbs all three
+between two runs of a seed and requires identical digests; it fails without
+each fix.
+
+The transparency open finding above is a separate thing: gas spreading from
+one submap into an existing entry of the same gas in a submap processed
+earlier in the pass (`gas_spread_to()`, `f != nullptr`) raises its intensity
+without `on_field_modified()`; traced once at (71,70,0) after processing
+(6,5,0). It happens identically in all modes of a process (it needs no
+switch); Verify caches repairs it. Not fixed (the fix changes what is seen).
+
+Probe tools: `CATA_PROBE_PLAN` (replay check_seed's runs), `CATA_PROBE_AT`,
+`CATA_PROBE_FLIP` (pair bisection), `CATA_PROBE_LIST`, `CATA_PROBE_STATE`
+(avatar, items, monsters, fields), `CATA_PROBE_STEPS` (every step's digest)
+and `CATA_PROBE_TRACE=file` (every world engine draw with offsets; symbolise
+with `addr2line -f -C -i -e tests/cata_test`). Compare processes one after
+another, not two at once in one checkout.
 
 ### A new cache
 
@@ -333,6 +370,7 @@ their caches below.
 | `CATA_NO_NPC_CRAFT_CACHE=1` | on | NPC stockpile scans: filter before LOS, rate once, memoise flags | `npcmove.cpp` `npc_craft_cache::enabled`, startup; per scan (memo scopes live for one scan) | now |
 | `CATA_NO_NPC_ROUTE_MEMO=1` | on | NPC routes remember each tile's avoid answer for one search ([NPC_AI.md](NPC_AI.md)) | `pathfinding.cpp` `npc_ai_perf::memo_avoid`, startup; read per route call (the memo lives for that call / one `route_trip` loop) | now |
 | `CATA_NO_DARK_PRUNE_HOIST=1` | on | Zone jobs: blindness/effects/own light worked out once per location pruning ([NPC_AI.md](NPC_AI.md)) | `activity_item_handling.cpp` `npc_ai_perf::dark_prune_hoist`, startup; read per pruning call (nothing kept after it) | now |
+| `CATA_NO_NPC_VISION_MEMO=1` | on | NPC danger checks work out the NPC's vision range, sight ranges and monster-relevant mutations once per check, not once per creature looked at | `character.cpp` `npc_vision_memo::enabled`, startup; read when `npc::assess_danger` opens its scope (the memo lives for that call) | now |
 | `CATA_NO_NUTRIENT_MEMO=1` | on | NPC food scans remember default nutrients per (character, type, flags) ([ACTIVITIES_UPS.md](ACTIVITIES_UPS.md)) | `consumption.cpp` `npc_craft_cache::nutrient_memo_enabled`, startup; per scope | now (a scope lives one scan) |
 | `CATA_ZONE_LEGACY=1` | off | On: original loot-sorting and zone-query paths ([ZONE_ACTIVITIES.md](ZONE_ACTIVITIES.md)) | `clzones.cpp` `zone_perf::legacy`, startup (`read_env`); per use | now (memo scopes live for one scan) |
 | `CATA_ZONE_LEGACY_REQ_INVENTORY=1` | off | On: zone job materials check sees every stockpile item | `zone_perf::old_path(...)`, startup; per use | now |
@@ -414,10 +452,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 96 entries in a console build (103 with TILES): 80 change in a
-running game (74 "now" + 6 "cache flushed"; 84 with TILES), 7 apply at the next
+**Totals:** 99 entries in a console build (106 with TILES): 82 change in a
+running game (76 "now" + 6 "cache flushed"; 86 with TILES), 8 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 79 are checked by the mid-run flip test
+changeable ones are code-only knobs. 81 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered

@@ -41,6 +41,8 @@
 #include "map.h"
 #include "map_helpers.h"
 #include "mapbuffer.h"
+#include "npc_vision_memo.h"
+#include "npc_vision_scene.h"
 #include "map_helpers_tests.h"
 #include "options_helpers.h"
 #include "perf.h"
@@ -1834,4 +1836,73 @@ TEST_CASE( "perf_burning_base_fields_ab", "[.][perf][fire][lookups]" )
     }
     printf( "process_fields, burning base %d/tile: reference %.3f ms, fast %.3f ms, x%.2f\n",
             per_tile, best[0], best[1], best[0] / best[1] );
+}
+
+// The NPC vision memo (src/npc_vision_memo.h) in a refugee-center-like hall: 30
+// idle NPCs inside brick walls, ~40 zombies wandering outside, the avatar
+// waiting (as while reading). Every NPC assesses danger every turn and asks
+// whether it sees each monster. Memo off and on, interleaved (the order swaps
+// every rep), same seed; per turn p50/p95/p99/max.
+//   CATA_PERF_REPS=n (default 3), CATA_PERF_MAX_TURNS=n (default 300),
+//   CATA_PERF_NPC_HOUR=h (default 23: night; 12 for day)
+TEST_CASE( "perf_npc_refugee_hall", "[.][perf][npc_vision_bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const int turns = max_turns_from_env( 300 );
+    const char *reps_env = std::getenv( "CATA_PERF_REPS" );
+    const int reps = reps_env ? std::max( 1, std::atoi( reps_env ) ) : 3;
+    const char *hour_env = std::getenv( "CATA_PERF_NPC_HOUR" );
+    const int hour = hour_env ? std::atoi( hour_env ) : 23;
+    const bool old = npc_vision_memo::enabled;
+    std::vector<double> all_ms[2];
+    const auto pct = []( std::vector<double> v, double p ) {
+        std::sort( v.begin(), v.end() );
+        return v[std::min( v.size() - 1, static_cast<size_t>( p * v.size() ) )];
+    };
+    const auto run = [&]( bool memo ) {
+        npc_vision_memo::enabled = memo;
+        rng_set_engine_seed( 4711 );
+        set_time( calendar::turn_zero + 3_days + time_duration::from_hours( hour ) );
+        npc_vision_scene::options o;
+        npc_vision_scene::build( o );
+        rng_set_engine_seed( 4711 );
+        std::vector<double> ms;
+        for( int t = 0; t < turns; ++t ) {
+            npc_vision_scene::keep_avatar();
+            const auto start = std::chrono::steady_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() -
+                          start ).count() );
+        }
+        clear_creatures();
+        clear_npcs();
+        return ms;
+    };
+    // warm-up
+    run( true );
+    printf( "\nperf_npc_refugee_hall: %d NPCs, %d monsters, hour %d, %d turns per run\n", 30, 40, hour,
+            turns );
+    printf( "%-4s %-5s %8s %8s %8s %8s %8s\n", "rep", "memo", "mean", "p50", "p95", "p99", "max" );
+    for( int rep = 0; rep < reps; ++rep ) {
+        for( int step = 0; step < 2; ++step ) {
+            const bool memo = ( rep % 2 == 0 ) ? step == 1 : step == 0;
+            const std::vector<double> ms = run( memo );
+            all_ms[memo ? 1 : 0].insert( all_ms[memo ? 1 : 0].end(), ms.begin(), ms.end() );
+            printf( "%-4d %-5s %8.3f %8.3f %8.3f %8.3f %8.3f\n", rep, memo ? "on" : "off",
+                    std::accumulate( ms.begin(), ms.end(), 0.0 ) / ms.size(), pct( ms, 0.5 ), pct( ms, 0.95 ),
+                    pct( ms, 0.99 ), pct( ms, 1.0 ) );
+            fflush( stdout );
+        }
+    }
+    for( int m = 0; m < 2; ++m ) {
+        const std::vector<double> &ms = all_ms[m];
+        printf( "all  %-5s %8.3f %8.3f %8.3f %8.3f %8.3f\n", m ? "on" : "off",
+                std::accumulate( ms.begin(), ms.end(), 0.0 ) / ms.size(), pct( ms, 0.5 ), pct( ms, 0.95 ),
+                pct( ms, 0.99 ), pct( ms, 1.0 ) );
+    }
+    fflush( stdout );
+    npc_vision_memo::enabled = old;
 }
