@@ -220,3 +220,68 @@ rewrote.
 - `[determinism]`: pass. Equivalence files (21): 73/74. The one failure is
   the hidden `reading_noise_digest_dump`, which the `[#file]` selection pulls
   in; it is not a real failure.
+
+## 2026-12-18: daily sync
+
+- Upstream: `741d5c44` (14 new commits). Merge `10478e37`, no conflicts.
+- Main: `55f0907b` (90 new commits). Merge `63496bf0`, no conflicts.
+  `tests/memorial_test.cpp` merged cleanly with both fixes: main's
+  clear_creatures/clear_npcs and upstream's clear_map_without_vision.
+
+### Upstream changes
+- Test-order fixes for memorials, available_reloadables and
+  monster_speed_description (#89998), and leftover achievement files are now
+  removed before the achievements test. **This fixes all three long-standing
+  upstream test-order failures.**
+- Content: shoggoths gain grab and an acid engulf attack (#90008, JSON only);
+  civilian guns spawn with civilian-legal magazines (#89959, item groups and
+  gun JSON); the Classic Zombies mod replaces fungal ground cover (#90012).
+- Debug messages are no longer translated (#90001). It touches one or two
+  lines in 16 files, 11 of which main also touched; all merged cleanly.
+- Perf areas: no engine changes to fields, items, vehicles, monsters, map
+  shift, crafting or sounds. The shoggoth attacks are data that runs through
+  the monster-turn paths, which the equivalence tests cover.
+- Fast paths adjusted: none.
+
+### Build and checks
+- Incremental build: clean. clang `-Werror` on the 137 changed .cpp files:
+  clean.
+
+### Tests (`--rng-seed 1`, fresh test_user_dir)
+| tree | result | logged errors |
+|---|---|---|
+| merged `63496bf0` | **2443/2443** | 5 cache_verify mismatches (below) |
+| main `55f0907b` | 2442/2443 (available_reloadables; its fix is upstream) | the same 5 |
+
+The run still counts as a failure because of logged errors. All of them come
+from main's new "Verify caches" framework (761ffff2).
+`cache_verify::mismatch` writes to the error log directly, which
+`capture_debugmsg_during` can't intercept. Each happens on main as well:
+- Intended detections (the test makes a stale cache on purpose and checks
+  that verify catches it):
+  - `verify_caches_reports_a_stale_cache` (item weight)
+  - `pocket_sum_cache_verify_detects_stale_sum` (pocket sums)
+  - `eoc_near_om_verify_mode` (EOC near-overmap memo)
+  - Suggested fix: suppress the log line during these tests, for example a
+    scoped flag in cache_verify.
+- **Real, known open finding** "transparency cache / rebuild", during
+  `random_actions_fast_paths_on_and_off_agree` and, order dependent,
+  `verify_caches_finds_nothing_and_changes_nothing`. `src/cache_verify.cpp`
+  already lists it in `open_list`: a z-level-1 smoke field over a fire goes
+  away without its submap's transparency being marked dirty. It is memory
+  layout dependent. The rebuild changes light transparency by a factor of 10
+  on one tile, so vision can briefly use a stale value.
+
+- `[determinism]`: pass.
+- Equivalence files (selected by `[#file]` tag, which includes hidden tests):
+  95/98 on both merged and main, with identical failures and identical first
+  differing steps:
+  - `random_actions_fast_paths_on_and_off_agree`: step 82. The harness says
+    "run again from here: the same", so it depends on what ran before.
+    It passes in the full suite.
+  - `random_actions_fast_paths_on_and_off_agree_long` (hidden): step 120
+    (eat meat). The harness says "differs again", and many single switches
+    reproduce it. **It is a real on/off difference, already on main**, and
+    is worth routing to its owner.
+  - `reading_noise_digest_dump` (hidden manual test, needs an env var): not a
+    real failure.
