@@ -1150,6 +1150,10 @@ void bodypart::add_or_worsen_wound( const wound &wd, const Character *who,
     // maybe checking hit_size of a limb against some new wound size property?
     if( has_wound( wd.type ) && !wound_progression.empty() && one_in( 2 ) ) {
         for( const wound_progress &wdp : wound_progression ) {
+            // An earlier progression may already have replaced the wound; nothing left to progress.
+            if( !has_wound( wd.type ) ) {
+                break;
+            }
             if( x_in_y( wdp.chance, 100 ) ) {
 
                 const wound *old_wound = get_wound( wd.type );

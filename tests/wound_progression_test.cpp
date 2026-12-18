@@ -11,7 +11,6 @@
 #include "type_id.h"
 #include "wound.h"
 
-static const bodypart_str_id body_part_arm_l( "arm_l" );
 
 static const damage_type_id damage_bash( "bash" );
 
