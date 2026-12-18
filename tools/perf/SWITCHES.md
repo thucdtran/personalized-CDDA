@@ -77,6 +77,40 @@ counted 35,164,927,883 instructions in `game::do_turn` on base and
 slim base worktree, showed head 10-70% slower everywhere, AIM included. That
 was the build, not the change: compare like with like, `--head <commit>`.)
 
+**Verify caches, off** (A/B of `7ba9c0d0` against main `e4093d26`, bench
+worktrees, 4-vCPU cloud VM). The checks first went inline into hot functions:
+an A/B of `574e1f10` showed turn scenes 2-20% slower (quiet town +20%, fight
++6%) at the same instruction count (callgrind, `do_turn` over the quiet town and
+fight scenes: 7,271,279,698 against 7,271,596,637, +0.004%), so code size and
+layout, not work. Each check now runs out of line (`cache_verify::check()`, a
+cold, never-inlined template behind `cache_verify::on()`), and the crafting
+menu's check keeps its state outside `availability`. After that:
+
+| scene (3 reps, interleaved) | base | head | change | spread |
+|---|---:|---:|---:|---:|
+| burning town (ms/turn) | 15.0 | 14.7 | -2.1% | ±5% |
+| burning town + 200 monsters | 27.0 | 26.4 | -2.1% | ±5% |
+| fight | 7.75 | 7.34 | -5.3% | ±3% |
+| quiet town | 2.61 | 2.38 | -9.0% | ±12% |
+| 8 hours of waiting (mean per turn) | 0.969 | 0.910 | -6.1% | ±6% |
+| pulp 200 corpses (s; 802 turns both) | 0.095 | 0.087 | -8.2% | ±14% |
+| 8 hungry NPCs at 20k | 15.7 | 14.5 | -7.6% | ±19% |
+
+| tails (ms/turn) | p50 base / head | p95 | p99 | max |
+|---|---:|---:|---:|---:|
+| burning town | 15.0 / 14.7 | 18.2 / 16.6 | 18.4 / 17.0 | 19.7 / 17.0 |
+| burning town + monsters | 27.0 / 26.4 | 31.8 / 28.0 | 35.2 / 28.3 | 36.9 / 29.0 |
+| quiet town | 2.61 / 2.38 | 3.78 / 3.62 | 4.03 / 4.00 | 4.70 / 4.29 |
+| 8 hours of waiting | 0.914 / 0.867 | 1.45 / 1.27 | 1.88 / 1.67 | 10.0 / 11.9 |
+| pulp 200 corpses | 0.096 / 0.088 | 0.169 / 0.157 | 0.394 / 0.260 | 4.24 / 4.69 |
+| 8 hungry NPCs at 20k | 14.8 / 14.8 | 32.2 / 28.5 | 33.8 / 30.8 | 82.1 / 82.3 |
+
+That run flagged two scenes (start copying e-books +38% ±17%, the UPS craft with
+a jack and NPCs +11% ±4%) and showed the crafting menu open +14% (±8%), all of
+which had moved the other way or not at all in the previous run. Five more
+interleaved reps of those three: start copying -0.8%, UPS craft +1.4% per turn
+(±6%), crafting menu open +0.2%: no difference.
+
 ## Caches and their verify modes
 
 **Verify caches** (`CATA_VERIFY_CACHES=1`, or the first entry of the menu page)
