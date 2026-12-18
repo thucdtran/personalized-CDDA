@@ -44,6 +44,7 @@
 #include "calendar.h"
 #include "cata_io.h"
 #include "cata_utility.h"
+#include "cata_scope_helpers.h"
 #include "cata_variant.h"
 #include "character.h"
 #include "character_id.h"
@@ -2032,6 +2033,14 @@ void npc::deserialize( const JsonObject &data )
 
 void npc::load( const JsonObject &data )
 {
+    // The map around this NPC may not be loaded (or may be freed): see reading_npc_from_save.
+    const bool was_reading = reading_npc_from_save;
+    reading_npc_from_save = true;
+    on_out_of_scope done_reading( [this, was_reading]() {
+        reading_npc_from_save = was_reading;
+        // Computed without a lifting assist meanwhile; the next use counts it again.
+        invalidate_weight_carried_cache();
+    } );
     Character::load( data );
 
     data.read( "last_player_seen_pos", last_player_seen_pos );
