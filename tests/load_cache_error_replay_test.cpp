@@ -299,3 +299,28 @@ TEST_CASE( "load_error_popups_once_per_key", "[load_cache]" )
     }
     std::filesystem::remove_all( dir );
 }
+
+// A save load shows each kind of error pop-up once: the first from each source line,
+// noting how many more there were; "excessive repetition" ones go too.
+TEST_CASE( "save_load_popups_collapse_per_site", "[load_cache]" )
+{
+    debug_error_record::deferred_prompts popups;
+    // Test mode collects nothing: fill it by hand, as realDebugmsg() would outside tests.
+    const auto add = [&]( const std::string & file, const std::string & line,
+    const std::string & text, bool forced ) {
+        popups.prompts.push_back( { { file, line, "f", text }, forced } );
+    };
+    add( "src/map_ter_furn.cpp", "288", "terrain A", false );
+    add( "src/map_ter_furn.cpp", "288", "terrain A", false );
+    add( "src/other.cpp", "10", "other", false );
+    add( "src/map_ter_furn.cpp", "288", "terrain B", false );
+    add( "src/map_ter_furn.cpp", "288", "Excessive error repetition detected.  terrain B", true );
+    add( "src/other.cpp", "11", "different line", false );
+    popups.collapse_per_site();
+    REQUIRE( popups.size() == 3 );
+    CHECK( popups.prompts[0].msg.text ==
+           "terrain A\n\n(2 more like this were not shown; all are in debug.log)" );
+    CHECK( popups.prompts[1].msg.text == "other" );
+    CHECK( popups.prompts[2].msg.text == "different line" );
+    popups.drop();
+}
