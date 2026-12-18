@@ -76,6 +76,7 @@ extern bool new_world;
 namespace json_fast_keys
 {
 extern bool enabled;
+extern bool filter;
 } // namespace json_fast_keys
 namespace load_cache
 {
@@ -493,6 +494,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_FAST_JSON_KEYS", "Load: fast JSON member lookup",
                    "Looking up a member of a JSON object (game data, saves: an item asks for ~45) compares the stored keys byte by byte, stopping at the first difference, instead of measuring each first.  Same order, same answers.  Applies at once.",
                    json_fast_keys::enabled, 1, now ),
+        PERF_BOOL( "CATA_NO_JSON_KEY_FILTER", "Load: JSON absent-member check",
+                   "A JSON object with 4 or more members keeps a 64-bit summary of its member names (from their first three letters), so asking for a member it does not have is answered without a search; an item read from a save asks for ~45 members and has a handful.  Same answers.  Applies at once.",
+                   json_fast_keys::filter, 1, now ),
         PERF_BOOL( "CATA_NO_SAVE_LOAD_POPUPS_ONCE", "Load: save errors once per kind",
                    "Error pop-ups while a save loads are shown at the end of the load, one per kind (source line), with a count of the rest; all of them are in debug.log.  Off: every one pops up as it happens.  Applies the next time a save loads.",
                    load_cache::save_load_popups_once, 1, next_load ),
