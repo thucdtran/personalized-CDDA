@@ -59,6 +59,7 @@ namespace background_load
 {
 extern bool enabled;
 extern bool browse_while_loading;
+extern bool progress_screen;
 } // namespace background_load
 namespace load_cache
 {
@@ -419,6 +420,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_BROWSE", "Background load: browse without waiting",
                    "While the main menu loads in the background, the Load tab opens and lists worlds and characters at once; the menu waits only when a save is picked or for anything that needs the game data or changes options or mods.  Off: it waits before any input but cursor movement.  Applies now.",
                    background_load::browse_while_loading, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_PROGRESS", "Background load: progress screen",
+                   "When the main menu has to wait for the background load, it shows the loading screen with the step being loaded.  Off: a static \"Please wait\" pop-up.  Applies now.",
+                   background_load::progress_screen, 1, now ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

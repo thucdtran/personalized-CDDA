@@ -1,5 +1,6 @@
 #include "loading_ui.h"
 
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -245,7 +246,37 @@ screen_choice worker_screen;
 // the foreground load's screen would still be open.
 std::optional<screen_choice> adopted_screen;
 
+// What the worker is loading, for the main thread to show while the menu waits for
+// it (show_background_progress()).  Written by the worker, read on the main thread.
+struct worker_progress_t {
+    std::mutex m;
+    std::string context;
+    std::string step;
+    std::optional<screen_choice> screen;
+    // bumped whenever the worker opens a new screen
+    int screen_generation = 0;
+};
+
+worker_progress_t &worker_progress()
+{
+    static worker_progress_t p;
+    return p;
+}
+
+// The screen generation the main thread's progress screen shows.
+int shown_screen_generation = -1;
+
 } // namespace
+
+void loading_ui::background_load_started()
+{
+    worker_progress_t &p = worker_progress();
+    std::lock_guard<std::mutex> lock( p.m );
+    p.context.clear();
+    p.step.clear();
+    p.screen.reset();
+    ++p.screen_generation;
+}
 
 void loading_ui::background_load_finished( bool used )
 {
@@ -255,7 +286,9 @@ void loading_ui::background_load_finished( bool used )
     worker_screen_open = false;
 }
 
-static void update_state( const std::string &context, const std::string &step )
+static void update_state( const std::string &context, const std::string &step,
+                          const std::optional<screen_choice> &shown_choice = std::nullopt,
+                          bool use_shown_choice = false )
 {
     if( gLUI == nullptr ) {
         gLUI = new struct ui_state;
@@ -269,16 +302,23 @@ static void update_state( const std::string &context, const std::string &step )
             resize();
         } );
 
-        const screen_choice choice = adopted_screen ? *adopted_screen : choose_screen();
-        adopted_screen.reset();
+        // A progress screen for a background load shows the worker's choice (none
+        // yet: no image or tip); choosing here would draw random numbers.
+        const screen_choice choice = use_shown_choice ? shown_choice.value_or( screen_choice() ) :
+                                     adopted_screen ? *adopted_screen : choose_screen();
+        if( !use_shown_choice ) {
+            adopted_screen.reset();
+        }
 #ifdef TILES
         gLUI->tip = choice.tip;
         gLUI->chosen_load_img = choice.image;
-        SDL_Surface_Ptr surf = load_image( from_u8string(
-                                               gLUI->chosen_load_img.generic_u8string() ).c_str() );
-        gLUI->img_w = surf->w;
-        gLUI->img_h = surf->h;
-        if( !renderer_should_abort_frame() ) {
+        SDL_Surface_Ptr surf;
+        if( !choice.image.get_relative_path().empty() ) {
+            surf = load_image( from_u8string( gLUI->chosen_load_img.generic_u8string() ).c_str() );
+        }
+        gLUI->img_w = surf ? surf->w : 0;
+        gLUI->img_h = surf ? surf->h : 0;
+        if( surf && !renderer_should_abort_frame() ) {
             // Skip the upload when recovery is queued: it would invalidate the
             // texture. The splash stays absent for this load rather than uploading
             // against a renderer about to be rebuilt.
@@ -286,7 +326,8 @@ static void update_state( const std::string &context, const std::string &step )
         }
         layout();
 #else
-        std::string splash = choice.title_path;
+        std::string splash = choice.title_path.empty() ? PATH_INFO::title( get_holiday_from_time() ) :
+                             choice.title_path;
         if( get_option<bool>( "ENABLE_ASCII_TITLE" ) ) {
             splash = read_whole_file( splash ).value_or( _( "Cataclysm: Dark Days Ahead" ) );
         }
@@ -306,16 +347,27 @@ static void update_state( const std::string &context, const std::string &step )
 
 void loading_ui::show( const std::string &context, const std::string &step )
 {
-    if( test_mode ) {
-        return;
-    }
     if( background_load::on_worker() ) {
         // Nothing is shown while loading in the background at the main menu, but the
-        // screen's random choices are made as they would be.
-        if( !worker_screen_open ) {
+        // screen's random choices are made as they would be (not in tests, which show
+        // no screens).  The main thread shows the progress if the menu has to wait.
+        worker_progress_t &p = worker_progress();
+        bool opened = false;
+        if( !worker_screen_open && !test_mode ) {
             worker_screen = choose_screen();
             worker_screen_open = true;
+            opened = true;
         }
+        std::lock_guard<std::mutex> lock( p.m );
+        p.context = context;
+        p.step = step;
+        if( opened ) {
+            p.screen = worker_screen;
+            ++p.screen_generation;
+        }
+        return;
+    }
+    if( test_mode ) {
         return;
     }
     update_state( context, step );
@@ -323,6 +375,48 @@ void loading_ui::show( const std::string &context, const std::string &step )
     ui_manager::redraw();
     refresh_display();
     inp_mngr.pump_events();
+}
+
+std::string loading_ui::background_progress_text()
+{
+    worker_progress_t &p = worker_progress();
+    std::lock_guard<std::mutex> lock( p.m );
+    return p.context + " " + p.step;
+}
+
+void loading_ui::show_background_progress()
+{
+    std::string context;
+    std::string step;
+    std::optional<screen_choice> choice;
+    int generation = 0;
+    {
+        worker_progress_t &p = worker_progress();
+        std::lock_guard<std::mutex> lock( p.m );
+        context = p.context;
+        step = p.step;
+        choice = p.screen;
+        generation = p.screen_generation;
+    }
+    if( test_mode ) {
+        return;
+    }
+    if( gLUI != nullptr && generation != shown_screen_generation ) {
+        // the worker opened another screen (a new image and tip)
+        end_background_progress();
+    }
+    shown_screen_generation = generation;
+    update_state( context.empty() ? _( "Loading" ) : context, step, choice, true );
+    drain_renderer_recovery();
+    ui_manager::redraw();
+    refresh_display();
+    inp_mngr.pump_events();
+}
+
+void loading_ui::end_background_progress()
+{
+    shown_screen_generation = -1;
+    done();
 }
 
 void loading_ui::done()

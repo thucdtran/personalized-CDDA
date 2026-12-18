@@ -44,6 +44,7 @@ namespace background_load
 // read when the main menu starts a background load (perf_switches.cpp)
 bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
 bool browse_while_loading = std::getenv( "CATA_NO_BG_LOAD_BROWSE" ) == nullptr;
+bool progress_screen = std::getenv( "CATA_NO_BG_LOAD_PROGRESS" ) == nullptr;
 std::atomic<bool> worker_alive_flag{ false };
 
 namespace
@@ -64,6 +65,8 @@ struct state_t {
     std::atomic<bool> pending{ false };
     std::atomic<bool> unusable{ false };
     std::atomic<bool> main_rng_drawn{ false };
+    // Set by the worker as its last action.
+    std::atomic<bool> worker_done{ false };
     const WORLD *world = nullptr;
     // Written by the worker, read after join.
     bool loaded = false;
@@ -100,6 +103,7 @@ void run_worker()
         s.failure = "unknown exception";
     }
     tl_on_worker = false;
+    s.worker_done = true;
 }
 
 void join()
@@ -126,6 +130,32 @@ bool on_worker()
     return tl_on_worker;
 }
 
+namespace
+{
+
+void start( WORLD *world )
+{
+    state_t &s = state();
+    s.world = world;
+    s.loaded = false;
+    s.failure.clear();
+    s.unusable_reason.clear();
+    s.key.reset();
+    s.tileset_deferred = false;
+    s.unusable = false;
+    s.main_rng_drawn = false;
+    s.worker_done = false;
+    drop_held();
+    loading_ui::background_load_started();
+    // game::setup() runs with the world active; so does the worker.
+    world_generator->set_active_world( world );
+    s.pending = true;
+    worker_alive_flag = true;
+    s.worker = std::thread( run_worker );
+}
+
+} // namespace
+
 void start_for_last_world()
 {
     state_t &s = state();
@@ -143,20 +173,16 @@ void start_for_last_world()
             return;
         }
     }
-    s.world = world;
-    s.loaded = false;
-    s.failure.clear();
-    s.unusable_reason.clear();
-    s.key.reset();
-    s.tileset_deferred = false;
-    s.unusable = false;
-    s.main_rng_drawn = false;
-    drop_held();
-    // game::setup() runs with the world active; so does the worker.
-    world_generator->set_active_world( world );
-    s.pending = true;
-    worker_alive_flag = true;
-    s.worker = std::thread( run_worker );
+    start( world );
+}
+
+bool start_for_testing( WORLD *world )
+{
+    if( state().pending || world == nullptr ) {
+        return false;
+    }
+    start( world );
+    return true;
 }
 
 void wait()
@@ -167,6 +193,11 @@ void wait()
 bool running()
 {
     return state().worker.joinable();
+}
+
+bool finished()
+{
+    return state().worker_done.load();
 }
 
 bool take_prepared( const WORLD *world )

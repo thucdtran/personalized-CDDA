@@ -54,10 +54,22 @@ bool on_worker();
 
 /** Main menu: start loading the last-played world's data, if possible. */
 void start_for_last_world();
+/**
+ * Tests: start loading @p world's data on a worker as the main menu would, whatever
+ * the switches and test mode say (false if a result is already pending).
+ */
+bool start_for_testing( WORLD *world );
 /** Main menu: wait for the worker to finish (no-op if none). */
 void wait();
 /** Whether a worker has been started and not yet waited for. */
 bool running();
+/** Whether the worker has finished its work (wait() then returns at once). */
+bool finished();
+
+// Kill switch (CATA_NO_BG_LOAD_PROGRESS): when the main menu has to wait for the
+// worker, it shows the loading screen with the worker's current step.  Off: a static
+// "Please wait" pop-up.
+extern bool progress_screen;
 
 /**
  * game::setup(): if data was prepared for @p world and is still valid, finish it on

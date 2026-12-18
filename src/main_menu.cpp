@@ -18,6 +18,7 @@
 #include <set>
 #include <optional>
 #include <string>
+#include <thread>
 
 #include <char8_t-remediation/char8_t-remediation.h>
 
@@ -45,6 +46,7 @@
 #include "localized_comparator.h"
 #include "mapbuffer.h"
 #include "input_recorder.h"
+#include "loading_ui.h"
 #include "mapsharing.h"
 #include "messages.h"
 #include "music.h"
@@ -591,7 +593,16 @@ static void wait_for_background_load()
     if( !background_load::running() ) {
         return;
     }
-    {
+    if( background_load::progress_screen ) {
+        // The loading screen, showing what the worker is loading, as a load in the
+        // foreground would.
+        while( !background_load::finished() ) {
+            loading_ui::show_background_progress();
+            std::this_thread::sleep_for( std::chrono::milliseconds( 16 ) );
+        }
+        loading_ui::end_background_progress();
+        background_load::wait();
+    } else {
         static_popup popup;
         popup.message( "%s", _( "Please wait while the world data loads…" ) );
         // Two frames: the popup lays itself out in the first.
