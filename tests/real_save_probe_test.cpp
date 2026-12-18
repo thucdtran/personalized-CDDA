@@ -16,6 +16,7 @@
 
 #include "avatar.h"
 #include "cata_catch.h"
+#include "cata_scope_helpers.h"
 #include "coordinates.h"
 #include "damage.h"
 #include "field.h"
@@ -28,6 +29,7 @@
 #include "perf_switches.h"
 #include "point.h"
 #include "string_formatter.h"
+#include "worldfactory.h"
 
 namespace
 {
@@ -91,8 +93,16 @@ TEST_CASE( "real_save_probe", "[.][real_save_probe]" )
     const char *tries_env = std::getenv( "CATA_PROBE_SMASH_TRIES" );
     const int tries = tries_env ? std::atoi( tries_env ) : 20;
 
-    // the same steps as "load a world" from the main menu (setup, then load)
+    // the same steps as "load a world" from the main menu (setup, then load).
+    // game::load re-reads the world list, which frees the test world the
+    // active-world pointer refers to: clear it first, and point it back at
+    // the (re-read) test world at the end so the harness deletes that one.
+    const std::string test_world_name = world_generator->active_world->world_name;
+    world_generator->set_active_world( nullptr );
     REQUIRE( g->load( std::string( world_name ) ) );
+    on_out_of_scope restore_world( [&test_world_name]() {
+        world_generator->set_active_world( world_generator->get_world( test_world_name ) );
+    } );
 
     avatar &u = get_avatar();
     map &here = get_map();
