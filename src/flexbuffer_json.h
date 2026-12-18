@@ -76,6 +76,37 @@ struct JsonPath {
         small_literal_vector<index_type, kInlinePathSegments> path_;
 };
 
+
+/**
+ * The sign of string_view_cmp( std::string_view( test ), key ) for @p test, a stored key's
+ * C string, without measuring it first: bytes compare as unsigned (as memcmp does) and
+ * the comparison stops at the first difference.  Object lookups spend most of their time
+ * here (an item read from a save asks for ~45 members, most of them absent).
+ */
+namespace json_fast_keys
+{
+/** flexbuffer_key_cmp in object lookups (CATA_NO_FAST_JSON_KEYS: string_view_cmp). */
+extern bool enabled;
+} // namespace json_fast_keys
+
+// NOLINTNEXTLINE(cata-large-inline-function)
+inline int flexbuffer_key_cmp( const char *test, const std::string_view key )
+{
+    const size_t n = key.size();
+    for( size_t i = 0; i < n; ++i ) {
+        const unsigned char t = static_cast<unsigned char>( test[i] );
+        if( t == 0 ) {
+            // test is a proper prefix of key
+            return -1;
+        }
+        const unsigned char k = static_cast<unsigned char>( key[i] );
+        if( t != k ) {
+            return t < k ? -1 : 1;
+        }
+    }
+    return test[n] == 0 ? 0 : 1;
+}
+
 class JsonObject;
 class JsonArray;
 class JsonValue;
@@ -714,8 +745,9 @@ class JsonObject : JsonWithPath
             while( low <= high ) {
                 std::make_signed_t<size_t> mid = ( high - low ) / 2 + low;
 
-                const std::string_view test_key = keys[ mid ].AsKey();
-                int res = string_view_cmp( test_key, key );
+                const char *test_key = keys[ mid ].AsKey();
+                int res = json_fast_keys::enabled ? flexbuffer_key_cmp( test_key, key ) :
+                          string_view_cmp( test_key, key );
 
                 if( res == 0 ) {
                     idx = mid;

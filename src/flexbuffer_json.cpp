@@ -1,6 +1,7 @@
 #include "flexbuffer_json.h"
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <istream>
 #include <optional>
@@ -8,6 +9,11 @@
 #include "cata_unreachable.h"
 #include "filesystem.h"
 #include "json.h"
+
+namespace json_fast_keys
+{
+bool enabled = std::getenv( "CATA_NO_FAST_JSON_KEYS" ) == nullptr;
+} // namespace json_fast_keys
 
 namespace
 {
