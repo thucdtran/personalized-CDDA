@@ -44,6 +44,7 @@
 #include "clzones.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "dependency_tree.h"
 #include "diary.h"
 #include "effect_on_condition.h"
@@ -58,6 +59,7 @@
 #include "init.h"
 #include "input.h"
 #include "item.h"
+#include "load_cache.h"
 #include "json.h"
 #include "loading_ui.h"
 #include "magic_enchantment.h"
@@ -502,6 +504,23 @@ bool game::load( const save_t &name )
     std::string save_timings;
     on_out_of_scope log_save_timings( [&save_timings]() {
         DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Save" << save_timings;
+    } );
+    // One bad spot in a save can raise the same error dozens of times while it loads;
+    // pop up each kind once, at the end of the load (all of them are in debug.log).
+    std::optional<debug_error_record::deferred_prompts> load_popups;
+    if( load_cache::save_load_popups_once ) {
+        load_popups.emplace();
+    }
+    on_out_of_scope show_load_popups( [&load_popups]() {
+        if( load_popups ) {
+            load_popups->stop();
+            if( load_popups->size() > 0 ) {
+                DebugLog( D_INFO, D_MAIN ) << "Save load: " << load_popups->size() <<
+                                           " error pop-up(s) collected, each kind shown once (CATA_NO_SAVE_LOAD_POPUPS_ONCE shows all)";
+            }
+            load_popups->collapse_per_site();
+            load_popups->show();
+        }
     } );
     for( const named_entry &e : entries ) {
         loading_ui::show( _( "Loading the save…" ), e.first );
