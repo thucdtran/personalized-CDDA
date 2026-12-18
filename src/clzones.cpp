@@ -6,6 +6,7 @@
 #include <functional>
 #include <iosfwd>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <tuple>
 
@@ -313,6 +314,8 @@ void zone_manager::clear()
     // Do not clear types since it is needed for the next games.
     area_cache.clear();
     vzone_cache.clear();
+    area_cache_copy.clear();
+    vzone_cache_copy.clear();
     drop_query_memos();
     filter_cache.clear();
 }
@@ -1223,6 +1226,7 @@ void zone_manager::cache_data( bool update_avatar )
 {
     drop_query_memos();
     area_cache.clear();
+    area_cache_copy.clear();
     avatar &player_character = get_avatar();
     tripoint_abs_ms cached_shift = player_character.pos_abs();
     for( zone_data &elem : zones ) {
@@ -1280,6 +1284,7 @@ void zone_manager::cache_vzones( map *pmap )
     // vehicle zones are rebuilt: remembered answers may name dead zones
     drop_query_memos();
     vzone_cache.clear();
+    vzone_cache_copy.clear();
     map &here = pmap == nullptr ? get_map() : *pmap;
     auto vzones = here.get_vehicle_zones( here.get_abs_sub().z() );
     for( zone_data *elem : vzones ) {
@@ -1309,6 +1314,37 @@ const std::unordered_set<tripoint_abs_ms> &zone_manager::get_point_set( const zo
     }
 
     return type_iter->second;
+}
+
+// a copy-constructed copy of a cached tile set, as the pre-change code's
+// by-value getters returned: same tiles, the copy's iteration order
+static const std::unordered_set<tripoint_abs_ms> &cached_copy(
+    const zone_tile_cache &cache, zone_tile_cache &copies, const zone_type_id &type,
+    const faction_id &fac )
+{
+    const auto type_iter = find_type( cache, type, fac );
+    if( type_iter == cache.end() ) {
+        return no_zone_points;
+    }
+    auto found = copies.find( type_iter->first );
+    if( found == copies.end() ) {
+        // copy-constructed in place (not a copy of a copy, which can be
+        // in yet another order)
+        found = copies.emplace( type_iter->first, type_iter->second ).first;
+    }
+    return found->second;
+}
+
+const std::unordered_set<tripoint_abs_ms> &zone_manager::get_point_set_copy(
+    const zone_type_id &type, const faction_id &fac ) const
+{
+    return cached_copy( area_cache, area_cache_copy, type, fac );
+}
+
+const std::unordered_set<tripoint_abs_ms> &zone_manager::get_vzone_set_copy(
+    const zone_type_id &type, const faction_id &fac ) const
+{
+    return cached_copy( vzone_cache, vzone_cache_copy, type, fac );
 }
 
 std::unordered_set<tripoint_bub_ms> zone_manager::get_point_set_loot( const tripoint_abs_ms &where,
@@ -1772,7 +1808,11 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
         }
         return any;
     }
-    for( const tripoint_abs_ms &point : get_point_set( type, fac ) ) {
+    // filling *out: in the pre-change order (the set's own order follows
+    // the order its tiles go in). Only stopping at a hit: any order
+    const std::unordered_set<tripoint_abs_ms> &point_set = out != nullptr ?
+            get_point_set_copy( type, fac ) : get_point_set( type, fac );
+    for( const tripoint_abs_ms &point : point_set ) {
         if( square_dist( point, where ) <= range ) {
             if( !filtered || ( it != nullptr && tile_matches( point ) ) ) {
                 any = true;
@@ -1786,14 +1826,15 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
 
     // custom_loot_has would first ask the map for vehicle zones inside this
     // loop, and that can rebuild vzone_cache: iterate a snapshot then, as before
-    std::unordered_set<tripoint_abs_ms> vzone_snapshot;
+    // (copy-constructed, so it walks in the pre-change order)
+    std::optional<std::unordered_set<tripoint_abs_ms>> vzone_snapshot;
     const bool may_rebuild = filtered && it != nullptr && !zones_gathered &&
                              here.check_vehicle_zones( here.get_abs_sub().z() );
     if( may_rebuild ) {
-        vzone_snapshot = get_vzone_set( type, fac );
+        vzone_snapshot.emplace( get_vzone_set( type, fac ) );
     }
-    const std::unordered_set<tripoint_abs_ms> &vzone_set = may_rebuild ? vzone_snapshot :
-            get_vzone_set( type, fac );
+    const std::unordered_set<tripoint_abs_ms> &vzone_set = may_rebuild ? *vzone_snapshot :
+            out != nullptr ? get_vzone_set_copy( type, fac ) : get_vzone_set( type, fac );
     for( const tripoint_abs_ms &point : vzone_set ) {
         if( point.z() == where.z() ) {
             if( square_dist( point, where ) <= range ) {
@@ -1819,12 +1860,16 @@ std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &ty
 
     tripoint_abs_ms nearest_pos( INT_MIN, INT_MIN, INT_MIN );
     int nearest_dist = range + 1;
-    std::unordered_set<tripoint_abs_ms> legacy_copy;
+    // the first of equally near tiles in iteration order wins, and the
+    // pre-change code iterated a fresh copy-constructed set (copy assignment
+    // can give another order): legacy makes one per query, the fast path
+    // keeps one per cache rebuild
+    std::optional<std::unordered_set<tripoint_abs_ms>> legacy_copy;
     if( zone_perf::legacy ) {
-        legacy_copy = get_point_set( type, fac );
+        legacy_copy.emplace( get_point_set( type, fac ) );
     }
-    const std::unordered_set<tripoint_abs_ms> &point_set = zone_perf::legacy ? legacy_copy :
-            get_point_set( type, fac );
+    const std::unordered_set<tripoint_abs_ms> &point_set = zone_perf::legacy ? *legacy_copy :
+            get_point_set_copy( type, fac );
     for( const tripoint_abs_ms &p : point_set ) {
         int cur_dist = square_dist( p, where );
         if( cur_dist < nearest_dist ) {
@@ -1836,12 +1881,12 @@ std::optional<tripoint_abs_ms> zone_manager::get_nearest( const zone_type_id &ty
         }
     }
 
-    std::unordered_set<tripoint_abs_ms> legacy_vcopy;
+    std::optional<std::unordered_set<tripoint_abs_ms>> legacy_vcopy;
     if( zone_perf::legacy ) {
-        legacy_vcopy = get_vzone_set( type, fac );
+        legacy_vcopy.emplace( get_vzone_set( type, fac ) );
     }
-    const std::unordered_set<tripoint_abs_ms> &vzone_set = zone_perf::legacy ? legacy_vcopy :
-            get_vzone_set( type, fac );
+    const std::unordered_set<tripoint_abs_ms> &vzone_set = zone_perf::legacy ? *legacy_vcopy :
+            get_vzone_set_copy( type, fac );
     for( const tripoint_abs_ms &p : vzone_set ) {
         int cur_dist = square_dist( p, where );
         if( cur_dist < nearest_dist ) {

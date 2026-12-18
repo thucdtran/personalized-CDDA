@@ -614,6 +614,21 @@ class zone_manager
                 const faction_id &fac = your_fac ) const;
         const std::unordered_set<tripoint_abs_ms> &get_vzone_set( const zone_type_id &type,
                 const faction_id &fac = your_fac ) const;
+        // The same tile sets as copies made the way the pre-change code made
+        // them (it iterated a fresh copy per query): a copied unordered_set
+        // can visit its tiles in another order than the original (libc++'s
+        // does), and get_near's set and get_nearest's tie between equally
+        // near tiles follow that order. One copy per cache rebuild, made on
+        // first use; dropped only with its own cache (cache_data,
+        // cache_vzones, clear), so one stays valid while the other rebuilds.
+        // NOLINTNEXTLINE(cata-serialize)
+        mutable std::unordered_map<std::string, std::unordered_set<tripoint_abs_ms>> area_cache_copy;
+        // NOLINTNEXTLINE(cata-serialize)
+        mutable std::unordered_map<std::string, std::unordered_set<tripoint_abs_ms>> vzone_cache_copy;
+        const std::unordered_set<tripoint_abs_ms> &get_point_set_copy( const zone_type_id &type,
+                const faction_id &fac ) const;
+        const std::unordered_set<tripoint_abs_ms> &get_vzone_set_copy( const zone_type_id &type,
+                const faction_id &fac ) const;
         // get_near's search. Fills *out when given, else stops at the first hit.
         // Returns whether any tile matched.
         bool near_points( const zone_type_id &type, const tripoint_abs_ms &where, int range,
