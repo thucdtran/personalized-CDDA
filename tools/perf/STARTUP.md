@@ -271,6 +271,16 @@ On by default; same data, same messages, same random numbers.
   messages as a foreground load; not used after the mods changed; a cancelled one
   leaves nothing pending and the next foreground load is the same).
 
+Measured (Linux, 4 cores, curses build via tmux, default mods, interleaved, 3 reps,
+p50 / p95 / max seconds; "after" = this switch on):
+
+| wait | step | before | after |
+|---|---|---|---|
+| 3 s at the menu | New Game in the last-played world, no saves: key → character creator | 4.04 / 4.19 / 4.21 | 0.69 / 0.82 / 0.83 |
+| 10 s at the menu | same | 4.63 / 4.65 / 4.65 | 0.08 / 0.12 / 0.13 |
+| 3 s on the creation screen | New world (no worlds yet): "finished?" Y → character creator | 10.11 / 10.38 / 10.42 | 1.20 / 1.26 / 1.27 |
+| 10 s on the creation screen | same | 9.76 / 10.63 / 10.72 | 0.08 / 0.08 / 0.08 |
+
 ## Load cadence at the main menu
 
 With 15 mods the background load takes about 9 s (mod JSON ~2 s, finalizing ~4 s,
