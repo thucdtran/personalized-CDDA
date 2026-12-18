@@ -2987,13 +2987,14 @@ void iexamine::harvest_plant( Character &you, const tripoint_bub_ms &examp, bool
         if( fungus_helper( you, examp ) ) {
             here.i_clear( examp );
             if( you.has_trait( trait_M_DEPENDENT ) && ( you.get_kcal_percent() < 0.8f ||
-                    you.get_thirst() > 300 ) ) {
+                    you.get_thirst() > 300 ) && fungal_effects::terrain_spread_enabled() ) {
                 here.ter_set( examp, ter_t_marloss );
                 add_msg( m_info,
                          _( "We have altered this unit's configuration to extract and provide local nutriment.  The Mycus provides." ) );
-            } else if( you.has_trait( trait_M_DEFENDER ) || ( ( you.has_trait( trait_M_SPORES ) ||
-                       you.has_trait( trait_M_FERTILE ) ) &&
-                       one_in( 2 ) ) ) {
+            } else if( fungal_effects::spawning_enabled() &&
+                       ( you.has_trait( trait_M_DEFENDER ) || ( ( you.has_trait( trait_M_SPORES ) ||
+                               you.has_trait( trait_M_FERTILE ) ) &&
+                               one_in( 2 ) ) ) ) {
                 g->place_critter_at( mon_fungal_blossom, examp );
                 add_msg( m_info, _( "The seed blooms forth!  We have brought true beauty to this world." ) );
             } else if( you.has_trait( trait_THRESH_MYCUS ) || one_in( 4 ) ) {

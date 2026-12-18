@@ -14,6 +14,7 @@
 #include "efile_fastpath.h"
 #include "eoc_fastpath.h"
 #include "eoc_profile.h"
+#include "event_statistics.h"
 #include "field.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
@@ -27,6 +28,8 @@
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
+#include "nested_load_fastpath.h"
+#include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
 #include "output.h"
 #include "perf_hooks.h"
@@ -55,15 +58,25 @@ extern bool reachability_sky_shortcut;        // creature_tracker.cpp (option)
 extern bool food_no_material_default_heat;    // item.cpp (option)
 #if defined(TILES)
 extern bool tint_overlay_off;                 // cata_tiles.cpp
+bool sdl_fast_param_checks();                 // sdltiles.cpp
+void set_sdl_fast_param_checks( bool fast );
 #endif
 namespace background_load
 {
 extern bool enabled;
+extern bool browse_while_loading;
+extern bool progress_screen;
+extern bool early_messages;
+extern bool prepare_tileset;
+extern bool again_after_game;
+extern bool cosmetic_menu_sounds;
 } // namespace background_load
 namespace load_cache
 {
 extern bool verification_stamp_enabled;
 extern bool blueprint_cache_enabled;
+extern bool stamp_error_replay_enabled;
+extern bool load_error_popups_once;
 } // namespace load_cache
 
 namespace perf_switches
@@ -283,6 +296,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_LAZY_WATERTIGHT", "Lazy watertight check",
                    "Item processing works out whether an item is in a watertight container only when it can matter.",
                    item_processing_fastpath::lazy_watertight, 1, now ),
+        PERF_BOOL( "CATA_NO_NESTED_LOAD_FASTPATH", "Nested container load fast paths",
+                   "Loading items moves saved contents into their pockets instead of copying them, and skips the item type scan of ammo pockets when the rounds' own type settles the size check.",
+                   nested_load_fastpath::enabled, 1, now ),
         PERF_BOOL( "CATA_NO_ADD_ITEMS_BATCH", "Batched add_items",
                    "map::add_items puts many items on a tile in one pass.",
                    map::add_items_batch_enabled, 1, now ),
@@ -326,6 +342,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_NPC_CRAFT_CACHE", "NPC stockpile scan fast paths",
                    "NPCs next to a stockpile filter items before line of sight, rate food once and remember flags per scan.",
                    npc_craft_cache::enabled, 1, now ),
+        PERF_BOOL( "CATA_NO_NPC_ROUTE_MEMO", "NPC route avoid memo",
+                   "NPC routes remember each tile's avoid answer for one search instead of asking up to 8 times.  The memo lives for one route call.",
+                   npc_ai_perf::memo_avoid, 1, now ),
+        PERF_BOOL( "CATA_NO_DARK_PRUNE_HOIST", "Zone job light test hoist",
+                   "Zone jobs work out the worker's blindness and own light once per location pruning, not once per tile.",
+                   npc_ai_perf::dark_prune_hoist, 1, now ),
         PERF_BOOL( "CATA_NO_NUTRIENT_MEMO", "NPC food nutrient memo",
                    "While an NPC scans for food, default nutrients are remembered per (character, type, flags) (tools/perf/ACTIVITIES_UPS.md).  A scope lives one scan.",
                    npc_craft_cache::nutrient_memo_enabled, 1, now ),
@@ -422,12 +444,39 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH", "Load: achievement watchers",
+                   "Building the achievement watchers when a save loads (or a game starts) reads event sets in place and computes each event transformation once, instead of copying the sets and recomputing every transformation for each statistic that uses it.  Same results.",
+                   achievements_load::fastpath, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_BROWSE", "Background load: browse without waiting",
+                   "While the main menu loads in the background, the Load tab opens and lists worlds and characters at once; the menu waits only when a save is picked or for anything that needs the game data or changes options or mods.  Off: it waits before any input but cursor movement.  Applies now.",
+                   background_load::browse_while_loading, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_PROGRESS", "Background load: progress screen",
+                   "When the main menu has to wait for the background load, it shows the loading screen with the step being loaded.  Off: a static \"Please wait\" pop-up.  Applies now.",
+                   background_load::progress_screen, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_EARLY_ERRORS", "Background load: report errors when done",
+                   "The background load's error messages (mod data errors) pop up as soon as it finishes, while the main menu is still open: the same messages in the same order.  Off: they pop up after a save is picked.  Applies now.",
+                   background_load::early_messages, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_TILESET", "Background load: prepare the tileset",
+                   "The background load also parses the tileset and decodes and bakes its images (up to 384 MB), leaving only the texture upload for after a save is picked.  Off: the whole tileset load happens then.  Tiles builds only.  Applies the next time the main menu opens.",
+                   background_load::prepare_tileset, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_AGAIN", "Background load: again after a game",
+                   "Back at the main menu from a game, the background load starts again, so loading a second time in the same run is as quick as the first.  Off: only the first main menu of a run starts one.  Applies the next time the main menu opens.",
+                   background_load::again_after_game, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS", "Background load: cosmetic menu sounds",
+                   "While a background load's result waits at the main menu, menu sound effects pick their variant with the cosmetic random engine.  Off: the world engine, whose use on the main thread discards the background load (with sound on, moving the cursor made the next load a full one).  Applies now.",
+                   background_load::cosmetic_menu_sounds, 1, now ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),
         PERF_BOOL( "CATA_NO_BLUEPRINT_CACHE", "Load: mapgen blueprint cache",
                    "Reuse parsed mapgen blueprints from the load cache.  Applies the next time game data loads.",
                    load_cache::blueprint_cache_enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_STAMP_ERROR_REPLAY", "Load: stamp loads with errors",
+                   "Write the verification stamp even when the load reported errors, and report verification's errors again when the stamp skips it.  Off: no stamp after a load with errors.  Applies the next time game data loads.",
+                   load_cache::stamp_error_replay_enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_LOAD_ERRORS_ONCE", "Load: error pop-ups once",
+                   "The pop-ups for errors in the game data (loading and verification) show only on the first load after mods, data files, the game or options change; later loads write them to debug.log only.  Errors during play always pop up.  Off: the pop-ups on every load.  Applies the next time game data loads.",
+                   load_cache::load_error_popups_once, 1, next_load ),
         // --- profiling ----------------------------------------------------------------------------
         as( role::debug, flip( PERF_INT( "CATA_PERF_STALL_MS", "Stall logger threshold (ms)",
                             "Log every turn slower than this to <config>/perf/ (0: off).  Also under Profiling hooks.",
@@ -469,6 +518,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_OM_TILE_CACHE", "Disable overmap tile graphic cache",
                    "Tiles: the overmap resolves every tile graphic the slow way (tools/perf/OVERMAP_UI.md).  Entries depend on the tileset only.",
                    om_tile_cache_disabled(), 0, now ),
+        PERF_BOOL_FN( "CATA_NO_SDL_FAST_PARAM_CHECKS", "Full SDL parameter checks",
+                      "Tiles: SDL looks every texture it draws up in its object table (the default SDL level).  Off: quick checks only, same picture (tools/perf/MAP_ZOOM.md).",
+                      !sdl_fast_param_checks(), []( bool full ) { set_sdl_fast_param_checks( !full ); }, 0, now ),
         as( role::check, PERF_BOOL( "CATA_OM_TILE_CACHE_VERIFY", "Verify overmap tile graphic cache",
                    "Check: every overmap tile cache hit is resolved the slow way too (debugmsg on a difference).",
                    om_tile_cache_verify(), 0, now ) ),

@@ -228,6 +228,17 @@ void scenario::check_all()
     all_scenarios.check();
 }
 
+void scenario::redo_check_side_effects()
+{
+    // As check() does: it fills the cache through permitted_professions().
+    for( const scenario &s : all_scenarios.get_all() ) {
+        if( s.blacklist && !s.professions.empty() &&
+            s.cached_permitted_professions[0].empty() ) {
+            s.cached_permitted_professions[0] = s.compute_permitted_professions( false, false );
+        }
+    }
+}
+
 void scenario::finalize_all()
 {
     all_scenarios.finalize();
@@ -428,7 +439,8 @@ std::vector<string_id<profession>> scenario::permitted_professions( bool is_npc 
     return cache;
 }
 
-std::vector<string_id<profession>> scenario::compute_permitted_professions( bool is_npc ) const
+std::vector<string_id<profession>> scenario::compute_permitted_professions( bool is_npc,
+        bool report ) const
 {
     const std::vector<profession> &all = profession::get_all();
     std::vector<string_id<profession>> res;
@@ -448,7 +460,7 @@ std::vector<string_id<profession>> scenario::compute_permitted_professions( bool
         } else if( present ) {
             if( !conflicting_traits ) {
                 res.push_back( p.ident() );
-            } else {
+            } else if( report ) {
                 debugmsg( "Scenario %s and profession %s have conflicting trait requirements",
                           id.c_str(), p.ident().c_str() );
             }
@@ -460,7 +472,9 @@ std::vector<string_id<profession>> scenario::compute_permitted_professions( bool
     }
 
     if( res.empty() ) {
-        debugmsg( "Why would you blacklist every profession?" );
+        if( report ) {
+            debugmsg( "Why would you blacklist every profession?" );
+        }
         res.push_back( profession::generic()->ident() );
     }
     return res;

@@ -66,6 +66,7 @@
 #include "effect_source.h"
 #include "event.h"
 #include "event_bus.h"
+#include "event_statistics.h"
 #include "faction.h"
 #include "field.h"
 #include "field_type.h"
@@ -96,6 +97,7 @@
 #include "morale.h"
 #include "mtype.h"
 #include "mutation.h"
+#include "nested_load_fastpath.h"
 #include "npc.h"
 #include "npc_sleep.h"
 #include "options.h"
@@ -3570,7 +3572,12 @@ void item::deserialize( const JsonObject &data )
         data.read( "contents", read_contents );
         contents.read_mods( read_contents );
         update_modified_pockets();
-        contents.combine( read_contents, false, true, false, true );
+        if( nested_load_fastpath::enabled ) {
+            // read_contents is thrown away below: move its items, don't copy them
+            contents.combine_moving( read_contents, false, true, false, true );
+        } else {
+            contents.combine( read_contents, false, true, false, true );
+        }
 
         //migrate SOFTWARE pocket
         auto pockets_e_legacy = []( item_pocket const & pocket ) {
@@ -4987,6 +4994,7 @@ void stats_tracker::serialize( JsonOut &jsout ) const
 void stats_tracker::deserialize( const JsonObject &jo )
 {
     jo.allow_omitted_members();
+    achievements_load::invalidate( *this );
     jo.read( "data", data );
     for( std::pair<const event_type, event_multiset> &d : data ) {
         d.second.set_type( d.first );

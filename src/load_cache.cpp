@@ -40,6 +40,8 @@ namespace load_cache
 // read when game data starts loading (perf_switches.cpp)
 bool verification_stamp_enabled = std::getenv( "CATA_NO_VERIFY_STAMP" ) == nullptr;
 bool blueprint_cache_enabled = std::getenv( "CATA_NO_BLUEPRINT_CACHE" ) == nullptr;
+bool stamp_error_replay_enabled = std::getenv( "CATA_NO_STAMP_ERROR_REPLAY" ) == nullptr;
+bool load_error_popups_once = std::getenv( "CATA_NO_LOAD_ERRORS_ONCE" ) == nullptr;
 
 namespace
 {
@@ -54,6 +56,7 @@ struct state_t {
     std::vector<std::pair<std::string, cata_path>> data_paths;
     std::optional<std::string> key;
     bool verification_stamp_disabled = false;
+    bool stamp_used = false;
     bool census_loaded = false;
     std::map<std::string, ter_furn_census> census;
     bool census_dirty = false;
@@ -327,6 +330,7 @@ void reset()
     state_t &s = state();
     s.data_paths.clear();
     s.key.reset();
+    s.stamp_used = false;
     s.census_loaded = false;
     s.census.clear();
     s.census_dirty = false;
@@ -341,6 +345,7 @@ void begin_finalize()
 {
     state_t &s = state();
     s.key.reset();
+    s.stamp_used = false;
     s.census_loaded = false;
     s.census.clear();
     s.census_dirty = false;
@@ -353,7 +358,10 @@ void begin_finalize()
 void end_finalize()
 {
     state_t &s = state();
-    if( s.key && s.census_dirty && !debug_has_error_been_observed() ) {
+    // Entries are stored only for computations that reported no error (recipe.cpp),
+    // so errors elsewhere in the load don't stop the file being written.
+    if( s.key && s.census_dirty &&
+        ( stamp_error_replay_enabled || !debug_has_error_been_observed() ) ) {
         write_key_file( *s.key, "blueprint_census.json", [&]( JsonOut & jsout ) {
             jsout.start_object();
             jsout.member( "key", *s.key );
@@ -389,6 +397,20 @@ void end_finalize()
     s.census_dirty = false;
 }
 
+bool stamp_used_this_load()
+{
+    return state().stamp_used;
+}
+
+std::optional<std::string> executable_path_for_testing()
+{
+    const std::optional<std::filesystem::path> p = executable_path();
+    if( !p ) {
+        return std::nullopt;
+    }
+    return p->string();
+}
+
 std::optional<std::string> compute_key_now()
 {
     return compute_key();
@@ -406,15 +428,18 @@ std::optional<std::string> current_key()
     return state().key;
 }
 
-bool verification_stamp_matches( std::vector<std::string> &runtime_itypes )
+bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
+                                 std::vector<debug_error_record::debugmsg_entry> &errors )
 {
-    const state_t &s = state();
+    state_t &s = state();
     if( !verification_stamp_enabled || s.verification_stamp_disabled || !s.key ||
         input_recorder::enabled() ) {
         return false;
     }
     bool matched = false;
     std::vector<std::string> ids;
+    std::vector<debug_error_record::debugmsg_entry> msgs;
+    bool clean = true;
     try {
         read_from_file_optional_json( key_dir( *s.key ) / "verified.json", [&]( const JsonValue & jv ) {
             JsonObject jo = jv.get_object();
@@ -424,31 +449,103 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes )
             for( const std::string id : jo.get_array( "runtime_itypes" ) ) {
                 ids.push_back( id );
             }
+            // Absent in stamps written before errors were recorded: those were
+            // written only after loads without errors.
+            clean = jo.get_bool( "clean_load", true );
+            if( jo.has_array( "errors" ) ) {
+                for( JsonObject e : jo.get_array( "errors" ) ) {
+                    msgs.push_back( { e.get_string( "file" ), e.get_string( "line" ),
+                                      e.get_string( "func" ), e.get_string( "text" )
+                                    } );
+                }
+            }
             matched = true;
         } );
     } catch( const std::exception &e ) {
         DebugLog( D_INFO, D_MAIN ) << "load_cache: ignoring unreadable stamp: " << e.what();
         return false;
     }
+    if( matched && !stamp_error_replay_enabled && !clean ) {
+        // The old rule: a stamp only from a load without any error.
+        DebugLog( D_INFO, D_MAIN ) << "load_cache: stamp from a load with errors, error replay is off";
+        return false;
+    }
     if( matched ) {
         runtime_itypes = std::move( ids );
+        errors = std::move( msgs );
+        s.stamp_used = true;
     }
     return matched;
 }
 
-void record_verification( const std::vector<std::string> &runtime_itypes )
+void record_verification( const std::vector<std::string> &runtime_itypes,
+                          const debug_error_record::recorder &errors )
 {
     const state_t &s = state();
-    if( !verification_stamp_enabled || s.verification_stamp_disabled || !s.key ||
-        debug_has_error_been_observed() ) {
+    if( !verification_stamp_enabled || s.verification_stamp_disabled || !s.key ) {
+        return;
+    }
+    if( stamp_error_replay_enabled ? errors.unreplayable : debug_has_error_been_observed() ) {
         return;
     }
     write_key_file( *s.key, "verified.json", [&]( JsonOut & jsout ) {
         jsout.start_object();
         jsout.member( "key", *s.key );
         jsout.member( "runtime_itypes", runtime_itypes );
+        // Whether the load reported no error at all (before and during verification):
+        // only such stamps are used with CATA_NO_STAMP_ERROR_REPLAY=1.
+        jsout.member( "clean_load", !debug_has_error_been_observed() );
+        jsout.member( "errors" );
+        jsout.start_array();
+        for( const debug_error_record::debugmsg_entry &e : errors.debugmsgs ) {
+            jsout.start_object();
+            jsout.member( "file", e.filename );
+            jsout.member( "line", e.line );
+            jsout.member( "func", e.funcname );
+            jsout.member( "text", e.text );
+            jsout.end_object();
+        }
+        jsout.end_array();
         jsout.end_object();
     } );
+}
+
+bool load_error_popups_due( const std::optional<std::string> &key )
+{
+    return !load_error_popups_once || !key || !load_error_popups_shown( *key );
+}
+
+bool load_error_popups_shown( const std::string &key )
+{
+    return file_exist( key_dir( key ) / "errors_shown.json" );
+}
+
+void note_load_error_popups_shown( const std::string &key )
+{
+    write_key_file( key, "errors_shown.json", [&]( JsonOut & jsout ) {
+        jsout.start_object();
+        jsout.member( "key", key );
+        jsout.end_object();
+    } );
+}
+
+void finish_load_error_popups( debug_error_record::deferred_prompts &prompts,
+                               const std::optional<std::string> &key )
+{
+    prompts.stop();
+    if( prompts.empty() ) {
+        return;
+    }
+    if( !load_error_popups_due( key ) ) {
+        DebugLog( D_INFO, D_MAIN ) << "Load errors: " << prompts.size() <<
+                                   " pop-up(s) not shown, shown before for the same data (in this log above; CATA_NO_LOAD_ERRORS_ONCE shows them every time)";
+        prompts.drop();
+        return;
+    }
+    prompts.show();
+    if( key ) {
+        note_load_error_popups_shown( *key );
+    }
 }
 
 std::string census_key( const update_mapgen_id &id, const mapgen_arguments &args )

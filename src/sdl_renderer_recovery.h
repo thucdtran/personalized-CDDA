@@ -595,10 +595,12 @@ struct renderer_recovery_test_support {
     // cata_tiles in the fixture renderer with the installed tileset `tileset_id`
     // (gfx/), as the overmap context loads it, drawn at `zoom`; null when it
     // didn't load (tools/perf/OVERMAP_UI.md)
-    static std::unique_ptr<cata_tiles> make_loaded_tiles( const std::string &tileset_id, int zoom );
+    static std::unique_ptr<cata_tiles> make_loaded_tiles( const std::string &tileset_id, int zoom,
+            bool overmap = true );
     // load the installed tileset `tileset_id` into `tiles` as an options
     // change does, drawn at `zoom`; false when it didn't load
-    static bool reload_tiles( cata_tiles &tiles, const std::string &tileset_id, int zoom );
+    static bool reload_tiles( cata_tiles &tiles, const std::string &tileset_id, int zoom,
+                              bool overmap = true );
     // draw_test_overmap for each of `centers` with one font load, calling
     // `after_frame` with the frame's index after each
     static void draw_test_overmap_frames( cata_tiles &tiles,
@@ -614,6 +616,11 @@ struct renderer_recovery_test_support {
             uint64_t gpu_textures_generation, const atlas_bake_plan &plan, bool with_highlight,
             const std::vector<std::pair<std::string, tile_type>> &tiles );
 };
+
+// SDL parameter check level (sdltiles.cpp, tools/perf/MAP_ZOOM.md): true skips
+// SDL's per-call object table lookup; CATA_NO_SDL_FAST_PARAM_CHECKS=1 starts false
+bool sdl_fast_param_checks();
+void set_sdl_fast_param_checks( bool fast );
 
 // RAII wrapper around setup/teardown for use as a Catch2 fixture local.
 class software_render_fixture

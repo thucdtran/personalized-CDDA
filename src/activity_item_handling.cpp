@@ -62,6 +62,7 @@
 #include "messages.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
 #include "options.h"
 #include "overmapbuffer.h"
@@ -4213,15 +4214,30 @@ std::unordered_set<tripoint_abs_ms> occupied_construction_sites( const Character
     return sites;
 }
 
+} // namespace multi_activity_actor
+
+bool npc_ai_perf::dark_prune_hoist = std::getenv( "CATA_NO_DARK_PRUNE_HOIST" ) == nullptr;
+
+namespace multi_activity_actor
+{
+
 void prune_dark_locations( Character &you, std::unordered_set<tripoint_abs_ms> &src_set,
                            const activity_id &act_id )
 {
     map &here = get_map();
     bool src_set_empty = src_set.empty();
+    // blindness, effects and own light are the same for every tile: nothing
+    // changes in this loop but the set (npc_ai_perf::dark_prune_hoist, kill
+    // switch CATA_NO_DARK_PRUNE_HOIST=1)
+    const std::function<float( const tripoint_bub_ms & )> vision_mod = npc_ai_perf::dark_prune_hoist ?
+            you.fine_detail_vision_mod_for_tiles() :
+    [&you]( const tripoint_bub_ms & p ) {
+        return you.fine_detail_vision_mod( p );
+    };
 
     for( auto src_set_iter = src_set.begin(); src_set_iter != src_set.end(); ) {
         const tripoint_bub_ms set_pt = here.get_bub( *src_set_iter );
-        if( you.fine_detail_vision_mod( set_pt ) > LIGHT_AMBIENT_DIM ) {
+        if( vision_mod( set_pt ) > LIGHT_AMBIENT_DIM ) {
             src_set_iter = src_set.erase( src_set_iter );
             continue;
         }

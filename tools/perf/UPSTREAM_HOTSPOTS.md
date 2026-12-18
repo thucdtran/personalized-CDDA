@@ -27,14 +27,14 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
 
 | # | hotspot | upstream issues | reach × sev | state upstream | fork coverage | bench |
 |---|---|---|---|---|---|---|
-| 1 | **NPC AI churn: catch-up moves when NPCs load, followers asleep, assisting or fighting** | #77406 (open, S2, profiled: `npc::move` → `regen_ai_cache` thousands of times), #78989 (open, S2), #67505 (open, S2), #85342, #88869, #85552 | 3 × 3 | open; #77406 "won't fix for 0.H, risky" | NPC crafting and zone jobs only | ✅ `npc_fight_turn` (6.7 ms, p95 15 ms); `npc_catchup_load` and `npc_sleep_turn` proposed |
+| 1 | **NPC AI churn: catch-up moves when NPCs load, followers asleep, assisting or fighting** | #77406 (open, S2, profiled: `npc::move` → `regen_ai_cache` thousands of times), #78989 (open, S2), #67505 (open, S2), #85342, #88869, #85552 | 3 × 3 | open; #77406 "won't fix for 0.H, risky" | NPC crafting and zone jobs only | ✅ `npc_fight_turn`, `npc_catchup_load`, `npc_sleep_turn`; route memo −39% fight turn ([NPC_AI.md](NPC_AI.md)) |
 | 3 | **Electronic files: devices with many photos or e-books** | #86566 (open, S2), #89211 (open), #87780 | 2 × 3 | open | [EFILES.md](EFILES.md): file menu redraw 2.7–5.6 s → 0.5 ms, turn with a wielded 5k-e-book laptop 4.3 → 2.0 ms (exact) | ✅ `efile_*` scenes, `perf_efiles_menu` |
 | 2 | **Time-compressed activities with switched-on UPS items / heavy crafts near piles** | #47264 (open, S2), #63586 (open, S2: 2 min 40 s against 13 s) | 2 × 3 | open | stockpile waiting and the crafting menu are covered; the craft *activity* with UPS or lifting help is not | ✅ `craft_ups_20k_turn`, `craft_lift_20k_turn`, `wait_ups_20k_turn`: craft and UPS cheap here (4 s per 4 h craft); the cost is hungry assisting NPCs rescanning the pile, see [ACTIVITIES_UPS.md](ACTIVITIES_UPS.md) |
 | 4 | **EOC-heavy mods and EOC spam** | #78723 (open, S2: 3–4 s per tile), #75705, #72781, #74142, #76670 | 2 × 2 | open or stale | now ✅ `bench_eoc` (run with `--mods`) | **measured and fixed exactly in the fork: modded 8-hour wait −34%, one Xedra EOC was 35% of it** ([EOC.md](EOC.md)) |
 | 5 | **Overmap zoomed out: memory leak, slow drawing** | #88328 (open, S2, 6 reactions), #70540, #77341 | 2 × 2 | open | partly: −20% explored frames ([OVERMAP_UI.md](OVERMAP_UI.md)) | `perf_overmap_zoomed_out` |
 | 6 | **Aiming cursor lag (`get_limb_score`, gcc)** | #64765 (open, S2) | 2 × 1 | open | none | proposed |
-| 7 | **Nested containers in bulk (MREs, packaged food) in the bubble** | #50932 (open: 5–10 s on entry, minutes for half a day of crafting) | 1 × 3 | open | stockpile scenes have sealed jars, but no deep nesting | proposed |
-| 8 | **Achievement tracker on save load** | #46782 (open: 40% of load), #62591, #63903 | 1 × 2 | open | `bench_load` times the reload as a whole | proposed |
+| 7 | **Nested containers in bulk (MREs, packaged food) in the bubble** | #50932 (open: 5–10 s on entry, minutes for half a day of crafting) | 1 × 3 | open | now: 2,000 sealed MREs cost 1.06 s on entry, +0.06 ms per waiting turn; crafting next to them 8 s | ✅ `bench_mre` (`mre_load`, `mre_items`, `mre_wait_8h_wall`, `mre_craft_turn`); **load −9% exact (MRE share −11%)** ([NESTED_CONTAINERS.md](NESTED_CONTAINERS.md)) |
+| 8 | **Achievement tracker on save load** | #46782 (open: 40% of load), #62591, #63903 | 1 × 2 | open | **fixed exactly in the fork: building the watchers on a 10k-event save 112 → 23 ms (−79%), whole tracker load 125 → 35 ms** ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)) | ✅ `achievements_load` (in `bench_load`) |
 | 9 | **Auto-pickup on every step past big piles** | #38340 (open since 2020, S2), #84569, #78922, #88296 measurement | 3 × 1 *(measured)* | still open upstream | now ✅ `autopickup_step` and `autopickup_step_bags` | **measured cheap in the fork: 0.9–1.0 ms per step, 1.5–1.7 ms with 4k backpacks.** The scenes stay as regression guards |
 | 10 | **Unknown minute-long stalls in a megacity save** | #88167 (open, S2) | 1 × 3 | open, cause unknown | none; needs the attached save | can't bench without the save |
 | 11 | **Pathological monsters: shadow lieutenant pathing, slime splitting** | #73244 (open, S2), #69669 | 1 × 3 | open | monster turns are covered in general | low priority |
@@ -79,7 +79,9 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   going to sleep, or assisting the player.
 - **Bench:** `npc_fight_turn` (added): 6 armed follower NPCs (crowbar wielded, knife and
   sledge carried) and 40 zombies closing in.
-  **Proposed `npc_catchup_load`:** 6 NPCs a few submaps away. Save, unload the bubble,
+  `npc_catchup_load` and `npc_sleep_turn` are now in the bench (adapted: see
+  [NPC_AI.md](NPC_AI.md) §1 for what they do and why the catch-up uses 12 hours).
+  **Originally proposed `npc_catchup_load`:** 6 NPCs a few submaps away. Save, unload the bubble,
   advance `calendar::turn` by 5 days, walk back, and time the first turns after they
   load (`npc::on_load` → `update_body` in 30-minute steps; then the stored moves).
   **Proposed `npc_sleep_turn`:** 6 busy followers when the avatar starts sleeping.
@@ -156,8 +158,11 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   expensive statistic per comparison. All the slowness came from
   `achievement_return_to_first_omt`, which still exists in
   `data/json/achievements.json`. **#62591** (`stats_tracker` bloat, closed), **#63903**.
-- **Bench, proposed:** split `bench_load` to time the tracker's deserialize on a save
-  with a long event log (simulate 10k recorded events).
+- **Done:** `achievements_load` (in `bench_load`) times the stats log and the tracker's
+  deserialize on a simulated 10k-event save. Every statistic copied its source event set
+  and recomputed every transformation it used; both now happen once per `init_watchers`
+  call. Tracker 112 → 23 ms, exact, switch `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1`
+  ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)).
 
 ### 9. Auto-pickup on every step past big piles (measured: cheap now)
 

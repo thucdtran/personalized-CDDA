@@ -42,6 +42,7 @@
 #include "creature.h"
 #include "damage.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "dialogue.h"
 #include "disease.h"
 #include "effect.h"
@@ -999,10 +1000,12 @@ void DynamicDataLoader::finalize_loaded_data()
             {
                 _( "Tileset" ), []()
                 {
-                    // Graphics must be loaded on the main thread; a background data
-                    // load leaves this to the main thread when its result is used.
+                    // Textures must be created on the main thread; a background data
+                    // load parses the tileset and bakes its images here and leaves the
+                    // textures to the main thread when its result is used.
                     if( background_load::on_worker() ) {
                         background_load::defer_tileset_load();
+                        background_load::prepare_tileset_on_worker();
                     } else {
                         load_tileset();
                     }
@@ -1017,20 +1020,28 @@ void DynamicDataLoader::finalize_loaded_data()
 
     if( !get_option<bool>( "SKIP_VERIFICATION" ) ) {
         std::vector<std::string> runtime_itypes;
-        if( load_cache::verification_stamp_matches( runtime_itypes ) ) {
-            // The same data, binary and options were verified without errors before.
+        std::vector<debug_error_record::debugmsg_entry> stamped_errors;
+        if( load_cache::verification_stamp_matches( runtime_itypes, stamped_errors ) ) {
+            // The same data, binary and options were verified before.
             // Verification can create placeholder item types for building ids; make
             // the same ones so the loaded data matches a verified load.
             for( const std::string &id : runtime_itypes ) {
                 item_controller->find_template( itype_id( id ) );
             }
+            // Verification changes a little data when it finds errors; do the same.
+            Skill::redo_check_side_effects();
+            scenario::redo_check_side_effects();
             DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Verifying skipped: "
-                                       "unchanged since a clean verification";
+                                       "unchanged since an earlier verification ("
+                                       << stamped_errors.size() << " errors reported again)";
+            // What verification reported then, reported again in the same order.
+            debug_error_record::replay( stamped_errors );
         } else {
             std::set<itype_id> types_before;
             for( const itype *t : item_controller->all() ) {
                 types_before.insert( t->get_id() );
             }
+            debug_error_record::recorder errors;
             check_consistency();
             std::vector<std::string> created;
             for( const itype *t : item_controller->all() ) {
@@ -1038,7 +1049,7 @@ void DynamicDataLoader::finalize_loaded_data()
                     created.push_back( t->get_id().str() );
                 }
             }
-            load_cache::record_verification( created );
+            load_cache::record_verification( created, errors );
         }
     }
     load_cache::end_finalize();

@@ -248,13 +248,31 @@ void tileset_cache::loader::copy_surface_to_texture( const SDL_Surface_Ptr &surf
     }
 }
 
-void tileset_cache::loader::create_textures_from_tile_atlas( const SDL_Surface_Ptr &tile_atlas,
-        const point &offset, const tile_value_targets &targets,
-        const atlas_replay_quarantine::gate &abandon_gate )
+namespace
+{
+// The six color-filter variants, in upload order: the color pixel function's name
+// (memory: the memory map mode) and whether the bake plan bakes it.
+std::array<std::pair<std::string, bool>, 6> variant_filters( const atlas_bake_plan &plan,
+        const std::string &memory_map_mode )
+{
+    return {{
+            { "color_pixel_none", plan.normal },
+            { "color_pixel_grayscale", plan.shadow },
+            { "color_pixel_nightvision", plan.night },
+            { "color_pixel_overexposed", plan.overexposed },
+            { memory_map_mode, plan.memory },
+            { "color_pixel_silhouette", plan.silhouette }
+        }
+    };
+}
+} // namespace
+
+baked_atlas_chunk tileset_cache::loader::bake_chunk( const SDL_Surface_Ptr &tile_atlas,
+        const point &offset ) const
 {
     cata_assert( tile_atlas );
-    cata_assert( targets.normal && targets.shadow && targets.night && targets.overexposed
-                 && targets.memory && targets.silhouette );
+    baked_atlas_chunk chunk;
+    chunk.pos = offset;
 
     // Compute per-sprite opaque bounds once from the unfiltered atlas.
     // Color filter variants preserve the alpha channel, so rescanning is unnecessary.
@@ -262,8 +280,8 @@ void tileset_cache::loader::create_textures_from_tile_atlas( const SDL_Surface_P
     // texture is uploaded from the same 32-bit surface so shader variants sample
     // the same concrete RGBA pixels as the pre-baked variants; paletted fallback
     // atlases are not reliable shader sources on every GPU backend.
-    SDL_Surface_Ptr scan_surf = create_surface_32( tile_atlas->w, tile_atlas->h );
-    throwErrorIf( BlitSurface( tile_atlas, nullptr, scan_surf, nullptr ) != 0,
+    chunk.scan = create_surface_32( tile_atlas->w, tile_atlas->h );
+    throwErrorIf( BlitSurface( tile_atlas, nullptr, chunk.scan, nullptr ) != 0,
                   "SDL_BlitSurface failed" );
 
     const rect_range<SDL_Rect> scan_range( sprite_width, sprite_height,
@@ -271,38 +289,53 @@ void tileset_cache::loader::create_textures_from_tile_atlas( const SDL_Surface_P
                                                    tile_atlas->h / sprite_height ) );
     // one entry per sprite of this chunk, however far down the atlas it sits
     const int chunk_cols = tile_atlas->w / sprite_width;
-    std::vector<SDL_Rect> opaque_bounds( static_cast<size_t>( chunk_cols ) *
-                                         ( tile_atlas->h / sprite_height ), SDL_Rect{ 0, 0, 0, 0 } );
+    chunk.opaque_bounds.assign( static_cast<size_t>( chunk_cols ) *
+                                ( tile_atlas->h / sprite_height ), SDL_Rect{ 0, 0, 0, 0 } );
     for( const SDL_Rect rect : scan_range ) {
-        opaque_bounds[( rect.x / sprite_width ) + ( rect.y / sprite_height ) * chunk_cols] =
-            compute_opaque_rect( scan_surf, rect );
+        chunk.opaque_bounds[( rect.x / sprite_width ) + ( rect.y / sprite_height ) * chunk_cols] =
+            compute_opaque_rect( chunk.scan, rect );
     }
 
     /** perform color filter conversion here */
-    using tiles_pixel_color_entry = std::tuple<std::vector<texture>*, std::string, bool>;
-    std::array<tiles_pixel_color_entry, 6> tile_values_data = {{
-            { std::make_tuple( targets.normal, "color_pixel_none", bake_plan.normal ) },
-            { std::make_tuple( targets.shadow, "color_pixel_grayscale", bake_plan.shadow ) },
-            { std::make_tuple( targets.night, "color_pixel_nightvision", bake_plan.night ) },
-            { std::make_tuple( targets.overexposed, "color_pixel_overexposed", bake_plan.overexposed ) },
-            { std::make_tuple( targets.memory, memory_map_mode, bake_plan.memory ) },
-            { std::make_tuple( targets.silhouette, "color_pixel_silhouette", bake_plan.silhouette ) }
-        }
-    };
-    for( tiles_pixel_color_entry &entry : tile_values_data ) {
-        if( !std::get<2>( entry ) ) {
+    const auto filters = variant_filters( bake_plan, memory_map_mode );
+    for( size_t i = 0; i < filters.size(); ++i ) {
+        if( !filters[i].second ) {
             continue;
         }
-        std::vector<texture> *tile_values = std::get<0>( entry );
-        color_pixel_function_pointer color_pixel_function = get_color_pixel_function( std::get<1>
-                ( entry ) );
-        if( !color_pixel_function ) {
-            copy_surface_to_texture( scan_surf, offset, *tile_values, opaque_bounds, abandon_gate );
-        } else {
-            copy_surface_to_texture( apply_color_filter( tile_atlas, color_pixel_function ), offset,
-                                     *tile_values, opaque_bounds, abandon_gate );
+        color_pixel_function_pointer color_pixel_function = get_color_pixel_function( filters[i].first );
+        if( color_pixel_function ) {
+            chunk.filtered[i] = apply_color_filter( tile_atlas, color_pixel_function );
         }
     }
+    return chunk;
+}
+
+void tileset_cache::loader::upload_baked_chunk( const baked_atlas_chunk &chunk,
+        const tile_value_targets &targets, const atlas_replay_quarantine::gate &abandon_gate )
+{
+    cata_assert( targets.normal && targets.shadow && targets.night && targets.overexposed
+                 && targets.memory && targets.silhouette );
+    const std::array<std::vector<texture> *, 6> tile_values = {{
+            targets.normal, targets.shadow, targets.night, targets.overexposed, targets.memory,
+            targets.silhouette
+        }
+    };
+    const auto filters = variant_filters( bake_plan, memory_map_mode );
+    for( size_t i = 0; i < filters.size(); ++i ) {
+        if( !filters[i].second ) {
+            continue;
+        }
+        // no color pixel function: the variant is the 32-bit copy itself
+        copy_surface_to_texture( chunk.filtered[i] ? chunk.filtered[i] : chunk.scan, chunk.pos,
+                                 *tile_values[i], chunk.opaque_bounds, abandon_gate );
+    }
+}
+
+void tileset_cache::loader::create_textures_from_tile_atlas( const SDL_Surface_Ptr &tile_atlas,
+        const point &offset, const tile_value_targets &targets,
+        const atlas_replay_quarantine::gate &abandon_gate )
+{
+    upload_baked_chunk( bake_chunk( tile_atlas, offset ), targets, abandon_gate );
 }
 
 void tileset_cache::loader::read_image_dimensions( const cata_path &img_path,
@@ -310,7 +343,7 @@ void tileset_cache::loader::read_image_dimensions( const cata_path &img_path,
 {
     cata_assert( sprite_width > 0 );
     cata_assert( sprite_height > 0 );
-    const SDL_Surface_Ptr tile_atlas = load_image( img_path.generic_u8string().c_str() );
+    SDL_Surface_Ptr tile_atlas = load_image( img_path.generic_u8string().c_str() );
     cata_assert( tile_atlas );
     tile_atlas_width = tile_atlas->w;
 
@@ -329,12 +362,34 @@ void tileset_cache::loader::read_image_dimensions( const cata_path &img_path,
     ts.append_atlas_descriptor( std::move( desc ) );
 
     size = expected_tilecount;
+    if( decoded_out != nullptr ) {
+        decoded_out->push_back( std::move( tile_atlas ) );
+    }
 }
 
 atlas_upload_interrupt tileset_cache::loader::load( const std::string &tileset_id,
         const bool precheck, const bool pump_events, const bool terrain,
         const uint64_t renderer_instance_generation, const uint64_t gpu_textures_generation,
         const atlas_upload_poll &poll, atlas_replay_quarantine *const quarantine )
+{
+    if( parse( tileset_id, precheck, pump_events, terrain ) ) {
+        // A precheck loads no textures; still record the generations so the
+        // metadata-only bundle is cache-fresh until the next renderer epoch.
+        ts.set_upload_generations( renderer_instance_generation, gpu_textures_generation );
+        return atlas_upload_interrupt::none;
+    }
+
+    const std::optional<atlas_bake_plan> plan = resolve_atlas_bake_plan( memory_map_mode );
+    if( !plan ) {
+        return atlas_upload_interrupt::shader_boundary_lost;
+    }
+    return upload_atlases( ts, renderer, memory_map_mode, filter_fingerprint, *plan,
+                           ts.get_atlas_descriptors(), renderer_instance_generation,
+                           gpu_textures_generation, pump_events, poll, quarantine );
+}
+
+bool tileset_cache::loader::parse( const std::string &tileset_id, const bool precheck,
+                                   const bool pump_events, const bool terrain )
 {
     std::string json_conf;
     std::string layering;
@@ -400,10 +455,7 @@ atlas_upload_interrupt tileset_cache::loader::load( const std::string &tileset_i
 
     if( precheck ) {
         config.allow_omitted_members();
-        // A precheck loads no textures; still record the generations so the
-        // metadata-only bundle is cache-fresh until the next renderer epoch.
-        ts.set_upload_generations( renderer_instance_generation, gpu_textures_generation );
-        return atlas_upload_interrupt::none;
+        return true;
     }
 
     ts.clear();
@@ -509,14 +561,7 @@ atlas_upload_interrupt tileset_cache::loader::load( const std::string &tileset_i
 
         load_layers( layer_config );
     }
-
-    const std::optional<atlas_bake_plan> plan = resolve_atlas_bake_plan( memory_map_mode );
-    if( !plan ) {
-        return atlas_upload_interrupt::shader_boundary_lost;
-    }
-    return upload_atlases( ts, renderer, memory_map_mode, filter_fingerprint, *plan,
-                           ts.get_atlas_descriptors(), renderer_instance_generation,
-                           gpu_textures_generation, pump_events, poll, quarantine );
+    return false;
 }
 
 void tileset_cache::loader::parse_atlases( const JsonObject &config,
@@ -590,7 +635,8 @@ void tileset_cache::loader::parse_atlases( const JsonObject &config,
 
     // allows a tileset to override the order of mutation images being applied to a character
     if( config.has_array( "overlay_ordering" ) ) {
-        load_overlay_ordering_into_array( config, tileset_mutation_overlay_ordering );
+        load_overlay_ordering_into_array( config, overlay_ordering_target != nullptr ?
+                                          *overlay_ordering_target : tileset_mutation_overlay_ordering );
     }
 
     // offset should be the total number of sprites loaded from every tileset image
@@ -1022,7 +1068,8 @@ atlas_upload_interrupt tileset_cache::loader::upload_atlases( tileset &ts,
         const uint64_t gpu_textures_generation,
         const bool pump_events,
         const atlas_upload_poll &poll,
-        atlas_replay_quarantine *const quarantine )
+        atlas_replay_quarantine *const quarantine,
+        const std::vector<std::optional<baked_atlas>> *const prebaked )
 {
     const std::chrono::steady_clock::time_point upload_started = std::chrono::steady_clock::now();
     int total = 0;
@@ -1088,15 +1135,21 @@ atlas_upload_interrupt tileset_cache::loader::upload_atlases( tileset &ts,
     targets.memory = &cand_memory;
     targets.silhouette = &cand_silhouette;
 
-    for( const atlas_replay_descriptor &desc : descriptors ) {
+    int prebaked_count = 0;
+    for( size_t i = 0; i < descriptors.size(); ++i ) {
+        const atlas_replay_descriptor &desc = descriptors[i];
         if( poll ) {
             const atlas_upload_interrupt interrupt = poll();
             if( interrupt != atlas_upload_interrupt::none ) {
                 return interrupt;
             }
         }
-        const atlas_upload_interrupt interrupt =
-            uploader.upload_one_atlas( desc, targets, pump_events, abandon_gate, poll );
+        const bool baked = prebaked != nullptr && i < prebaked->size() && ( *prebaked )[i];
+        prebaked_count += baked ? 1 : 0;
+        const atlas_upload_interrupt interrupt = baked ?
+                uploader.upload_baked_atlas( desc, *( *prebaked )[i], targets, pump_events, abandon_gate,
+                                             poll ) :
+                uploader.upload_one_atlas( desc, targets, pump_events, abandon_gate, poll );
         if( interrupt != atlas_upload_interrupt::none ) {
             return interrupt;
         }
@@ -1158,19 +1211,17 @@ atlas_upload_interrupt tileset_cache::loader::upload_atlases( tileset &ts,
                                << " mode=" << memory_map_mode
                                << " gen=" << renderer_instance_generation << "/"
                                << gpu_textures_generation
+                               << " prebaked=" << prebaked_count << "/" << descriptors.size()
                                << " ms=" << elapsed_ms;
     committed = true;
     return atlas_upload_interrupt::none;
 }
 
-atlas_upload_interrupt tileset_cache::loader::upload_one_atlas( const atlas_replay_descriptor &desc,
-        const tile_value_targets &targets, const bool pump_events,
-        const atlas_replay_quarantine::gate &abandon_gate, const atlas_upload_poll &poll )
+SDL_Surface_Ptr tileset_cache::loader::decode_atlas( const atlas_replay_descriptor &desc,
+        SDL_Surface_Ptr decoded )
 {
-    cata_assert( desc.sprite_width > 0 );
-    cata_assert( desc.sprite_height > 0 );
-
-    SDL_Surface_Ptr tile_atlas = load_image( desc.image_path_u8.c_str() );
+    SDL_Surface_Ptr tile_atlas = decoded ? std::move( decoded ) :
+                                 load_image( desc.image_path_u8.c_str() );
     cata_assert( tile_atlas );
 
     if( desc.color_key_r >= 0 && desc.color_key_r <= 255
@@ -1181,15 +1232,16 @@ atlas_upload_interrupt tileset_cache::loader::upload_one_atlas( const atlas_repl
                       "SDL_SetColorKey failed" );
         throwErrorIf( SetSurfaceRLE( tile_atlas, 1 ), "SDL_SetSurfaceRLE failed" );
     }
+    return tile_atlas;
+}
 
-    int max_tex_w = 0;
-    int max_tex_h = 0;
-    throwErrorIf( !GetRendererMaxTextureSize( renderer, &max_tex_w, &max_tex_h ),
-                  "GetRendererMaxTextureSize failed" );
+std::pair<int, int> tileset_cache::loader::chunk_limits( const atlas_replay_descriptor &desc,
+        int max_tex_w, int max_tex_h, const bool software )
+{
     // Software rendering stores textures as surfaces with run-length encoding, which makes
     // extracting a part in the middle of the texture slow. Therefore this "simulates" that the
     // renderer only supports one tile per texture.
-    if( IsRendererSoftware( renderer ) ) {
+    if( software ) {
         max_tex_w = desc.sprite_width;
         max_tex_h = desc.sprite_height;
     }
@@ -1221,7 +1273,15 @@ atlas_upload_interrupt tileset_cache::loader::upload_one_atlas( const atlas_repl
         throwErrorIf( max_tex_h < desc.sprite_height,
                       "Maximal texture height is smaller than tile height" );
     }
+    return { max_tex_w, max_tex_h };
+}
 
+atlas_upload_interrupt tileset_cache::loader::for_each_chunk( const SDL_Surface_Ptr &tile_atlas,
+        const atlas_replay_descriptor &desc, const std::pair<int, int> &limits,
+        const std::function<atlas_upload_interrupt( const SDL_Surface_Ptr &, const point & )> &fn )
+{
+    const int max_tex_w = limits.first;
+    const int max_tex_h = limits.second;
     // Number of tiles in each dimension that fits into a (maximal) SDL texture.
     // If the tile atlas contains more than that, we have to split it.
     const int max_tile_xcount = max_tex_w / desc.sprite_width;
@@ -1235,20 +1295,7 @@ atlas_upload_interrupt tileset_cache::loader::upload_one_atlas( const atlas_repl
         point( divide_round_up( tile_atlas->w, max_tex_w ),
                divide_round_up( tile_atlas->h, max_tex_h ) ) );
 
-    // Mirror the per-atlas state that create_textures_from_tile_atlas reads
-    // off the loader instance.
-    sprite_width = desc.sprite_width;
-    sprite_height = desc.sprite_height;
-    offset = desc.atlas_offset;
-    tile_atlas_width = tile_atlas->w;
-
     for( const SDL_Rect sub_rect : output_range ) {
-        if( poll ) {
-            const atlas_upload_interrupt interrupt = poll();
-            if( interrupt != atlas_upload_interrupt::none ) {
-                return interrupt;
-            }
-        }
         cata_assert( sub_rect.x % desc.sprite_width == 0 );
         cata_assert( sub_rect.y % desc.sprite_height == 0 );
         cata_assert( sub_rect.w % desc.sprite_width == 0 );
@@ -1271,9 +1318,100 @@ atlas_upload_interrupt tileset_cache::loader::upload_one_atlas( const atlas_repl
         const SDL_Surface_Ptr &surf_to_use = smaller_surf ? smaller_surf : tile_atlas;
         cata_assert( surf_to_use );
 
-        create_textures_from_tile_atlas( surf_to_use, point( sub_rect.x, sub_rect.y ), targets,
-                                         abandon_gate );
+        const atlas_upload_interrupt interrupt = fn( surf_to_use, point( sub_rect.x, sub_rect.y ) );
+        if( interrupt != atlas_upload_interrupt::none ) {
+            return interrupt;
+        }
+    }
+    return atlas_upload_interrupt::none;
+}
 
+atlas_upload_interrupt tileset_cache::loader::upload_one_atlas( const atlas_replay_descriptor &desc,
+        const tile_value_targets &targets, const bool pump_events,
+        const atlas_replay_quarantine::gate &abandon_gate, const atlas_upload_poll &poll )
+{
+    cata_assert( desc.sprite_width > 0 );
+    cata_assert( desc.sprite_height > 0 );
+
+    SDL_Surface_Ptr tile_atlas = decode_atlas( desc );
+
+    int max_tex_w = 0;
+    int max_tex_h = 0;
+    throwErrorIf( !GetRendererMaxTextureSize( renderer, &max_tex_w, &max_tex_h ),
+                  "GetRendererMaxTextureSize failed" );
+    const std::pair<int, int> limits = chunk_limits( desc, max_tex_w, max_tex_h,
+                                       IsRendererSoftware( renderer ) );
+
+    // Mirror the per-atlas state that create_textures_from_tile_atlas reads
+    // off the loader instance.
+    sprite_width = desc.sprite_width;
+    sprite_height = desc.sprite_height;
+    offset = desc.atlas_offset;
+    tile_atlas_width = tile_atlas->w;
+
+    return for_each_chunk( tile_atlas, desc, limits, [&]( const SDL_Surface_Ptr & surf_to_use,
+    const point & pos ) {
+        if( poll ) {
+            const atlas_upload_interrupt interrupt = poll();
+            if( interrupt != atlas_upload_interrupt::none ) {
+                return interrupt;
+            }
+        }
+        create_textures_from_tile_atlas( surf_to_use, pos, targets, abandon_gate );
+        if( pump_events ) {
+            inp_mngr.pump_events();
+        }
+        return atlas_upload_interrupt::none;
+    } );
+}
+
+baked_atlas tileset_cache::loader::bake_atlas( const atlas_replay_descriptor &desc,
+        SDL_Surface_Ptr decoded, const std::pair<int, int> &limits )
+{
+    cata_assert( desc.sprite_width > 0 );
+    cata_assert( desc.sprite_height > 0 );
+    const SDL_Surface_Ptr tile_atlas = decode_atlas( desc, std::move( decoded ) );
+    baked_atlas baked;
+    baked.tile_atlas_width = tile_atlas->w;
+    sprite_width = desc.sprite_width;
+    sprite_height = desc.sprite_height;
+    for_each_chunk( tile_atlas, desc, limits, [&]( const SDL_Surface_Ptr & surf_to_use,
+    const point & pos ) {
+        baked.chunks.push_back( bake_chunk( surf_to_use, pos ) );
+        return atlas_upload_interrupt::none;
+    } );
+    return baked;
+}
+
+uint64_t tileset_cache::loader::baked_bytes_estimate( const int w, const int h ) const
+{
+    uint64_t surfaces = 1;
+    for( const std::pair<std::string, bool> &f : variant_filters( bake_plan, memory_map_mode ) ) {
+        if( f.second && get_color_pixel_function( f.first ) ) {
+            ++surfaces;
+        }
+    }
+    return surfaces * static_cast<uint64_t>( w ) * static_cast<uint64_t>( h ) * 4;
+}
+
+atlas_upload_interrupt tileset_cache::loader::upload_baked_atlas(
+    const atlas_replay_descriptor &desc, const baked_atlas &baked,
+    const tile_value_targets &targets, const bool pump_events,
+    const atlas_replay_quarantine::gate &abandon_gate, const atlas_upload_poll &poll )
+{
+    // as upload_one_atlas(), with the decoding and baking already done
+    sprite_width = desc.sprite_width;
+    sprite_height = desc.sprite_height;
+    offset = desc.atlas_offset;
+    tile_atlas_width = baked.tile_atlas_width;
+    for( const baked_atlas_chunk &chunk : baked.chunks ) {
+        if( poll ) {
+            const atlas_upload_interrupt interrupt = poll();
+            if( interrupt != atlas_upload_interrupt::none ) {
+                return interrupt;
+            }
+        }
+        upload_baked_chunk( chunk, targets, abandon_gate );
         if( pump_events ) {
             inp_mngr.pump_events();
         }

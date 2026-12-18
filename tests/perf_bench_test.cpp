@@ -4,14 +4,19 @@
 //                                     8 hours of waiting, pulping 200 corpses,
 //                                     hungry NPCs at a 20k stockpile, city and
 //                                     fight turns, armed NPC followers
-//                                     fighting, auto-pickup past a stockpile,
+//                                     fighting, followers catching up on load,
+//                                     followers settling while the avatar
+//                                     sleeps, auto-pickup past a stockpile,
 //                                     e-devices full of files, a long craft
 //                                     next to a stockpile (plain, with UPS
 //                                     items on, with lifting help), waiting
 //                                     with UPS items on
 //   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k,
 //                                     inventory and examine with e-devices
-//   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
+//   ./tests/cata_test "bench_load"    reloading the bubble from a saved world;
+//                                     loading a 10k-event stats log and the
+//                                     achievement tracker
+//   ./tests/cata_test "bench_mre"     2,000 sealed MREs on shelves: load, items, wait, craft
 //   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
 // CATA_BENCH_ONLY=id1,id2 runs only those scenes (ids as printed).
 //
@@ -32,10 +37,12 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "achievement.h"
 #include "activity_actor_definitions.h"
 #include "advanced_inv.h"
 #include "advanced_inv_area.h"
@@ -45,10 +52,13 @@
 #include "calendar.h"
 #include "cata_catch.h"
 #include "character.h"
+#include "clzones.h"
 #include "coordinates.h"
 #include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
 #include "effect_on_condition.h"
+#include "event.h"
+#include "event_bus.h"
 #include "creature_tracker.h"
 #include "faction.h"
 #include "field.h"
@@ -56,6 +66,9 @@
 #include "avatar_action.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "json.h"
+#include "json_loader.h"
+#include "item_group.h"
 #include "item_factory.h"
 #include "item_location.h"
 #include "map.h"
@@ -67,6 +80,7 @@
 #include "monster.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npctalk.h"
 #include "options_helpers.h"
 #include "overmapbuffer.h"
 #include "pickup.h"
@@ -80,6 +94,7 @@
 #include "rng.h"
 #include "scent_map.h"
 #include "skill.h"
+#include "stats_tracker.h"
 #include "temp_crafting_inventory.h"
 #include "type_id.h"
 #include "weather.h"
@@ -91,23 +106,31 @@
 #define BENCH_HAS_EOC_PROFILE 1
 #endif
 
+static const efftype_id effect_lying_down( "lying_down" );
+static const efftype_id effect_sleep( "sleep" );
+
 static const faction_id faction_your_followers( "your_followers" );
 
 static const field_type_str_id field_fd_dust( "fd_dust" );
 static const field_type_str_id field_fd_fire( "fd_fire" );
 
+static const furn_str_id furn_f_bed( "f_bed" );
+
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_UPS_off( "UPS_off" );
 static const itype_id itype_angle_grinder( "angle_grinder" );
 static const itype_id itype_anvil_scavenged( "anvil_scavenged" );
+static const itype_id itype_ax( "ax" );
 static const itype_id itype_battery( "battery" );
 static const itype_id itype_battery_ups( "battery_ups" );
+static const itype_id itype_blanket( "blanket" );
 static const itype_id itype_engine_block_large( "engine_block_large" );
 static const itype_id itype_flashlight_on( "flashlight_on" );
 static const itype_id itype_hammer( "hammer" );
 static const itype_id itype_heavy_battery_cell( "heavy_battery_cell" );
 static const itype_id itype_heavy_plus_battery_cell( "heavy_plus_battery_cell" );
 static const itype_id itype_jack( "jack" );
+static const itype_id itype_pillow( "pillow" );
 static const itype_id itype_wearable_light_on( "wearable_light_on" );
 static const itype_id itype_wrench( "wrench" );
 static const itype_id itype_backpack( "backpack" );
@@ -151,7 +174,10 @@ static const ter_str_id ter_t_door_o( "t_door_o" );
 static const ter_str_id ter_t_flat_roof( "t_flat_roof" );
 static const ter_str_id ter_t_floor( "t_floor" );
 static const ter_str_id ter_t_pavement( "t_pavement" );
+static const ter_str_id ter_t_tree( "t_tree" );
 static const ter_str_id ter_t_window_empty( "t_window_empty" );
+
+static const zone_type_id zone_type_CHOP_TREES( "CHOP_TREES" );
 
 namespace
 {
@@ -495,6 +521,44 @@ item ups_powered( const itype_id &id, bool on )
     return it;
 }
 
+// MRE scenes (bench_mre): the craft scene puts MRE racks where the 20k stockpile goes
+bool craft_next_to_mres = false;
+
+int mre_count()
+{
+    const char *n_env = std::getenv( "CATA_BENCH_MRE_COUNT" );
+    return n_env ? std::max( 1, std::atoi( n_env ) ) : 2000;
+}
+
+// racks in rows of 8 west of c, 50 MREs each; returns the MREs placed
+int mre_shelves( const tripoint_bub_ms &c, int n )
+{
+    map &here = get_map();
+    rng_set_engine_seed( 4242 );
+    const int per_rack = 50;
+    const int racks = std::max( 1, ( mre_count() + per_rack - 1 ) / per_rack );
+    int placed = 0;
+    for( int r = 0; r < racks; ++r ) {
+        const tripoint_bub_ms p = c + tripoint( -2 - r % 8, -3 + ( r / 8 ) * 2, 0 );
+        here.furn_set( p, furn_str_id( "f_rack" ) );
+        for( int i = 0; i < per_rack && placed < n; ++i ) {
+            for( item &it : item_group::items_from( item_group_id( "MRE" ), calendar::turn ) ) {
+                here.add_item( p, it );
+            }
+            ++placed;
+        }
+    }
+    return placed;
+}
+
+void mre_scene()
+{
+    plain_scene();
+    calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+    mre_shelves( get_avatar().pos_bub(), mre_count() );
+    get_map().build_map_cache( 0, true );
+}
+
 // The avatar next to (in the middle of) a 20k stockpile. ups: wears a
 // switched-on headlamp and carries a switched-on flashlight, both running from
 // a carried UPS, and an angle grinder with the UPS mod. Otherwise the grinder
@@ -504,7 +568,12 @@ void ups_scene( bool ups )
     plain_scene();
     avatar &u = get_avatar();
     const tripoint_bub_ms c = u.pos_bub();
-    stockpile( c, 20000, 6 );
+    if( craft_next_to_mres ) {
+        calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+        mre_shelves( c, mre_count() );
+    } else {
+        stockpile( c, 20000, 6 );
+    }
     u.worn.wear_item( u, item( itype_backpack ), false, false );
     if( ups ) {
         item pack( itype_UPS_off );
@@ -1039,6 +1108,157 @@ TEST_CASE( "bench_turns", "[.][bench]" )
                 "6 armed follower NPCs, " + std::to_string( placed ) + " zombies closing in" );
         report_tail( "npc_fight_turn", ms, "armed followers fighting" );
     }
+    if( wanted( "npc_catchup_load" ) ) {
+        // upstream #77406 (npc::move -> regen_ai_cache thousands of times when
+        // NPCs load after a long absence), #67505, #88869: 6 followers told to
+        // chop 120 trees (a zone job, so on_load grants them the missed moves),
+        // unloaded, 12 hours pass, loaded back. Times the load and the first 20
+        // turns after it; the first turn spends the pile. (After 2 days or more
+        // they load exhausted and fall asleep at once: no pile is spent.)
+        plain_scene();
+        map &here = get_map();
+        avatar &u = get_avatar();
+        const tripoint_bub_ms c = u.pos_bub();
+        zone_manager &mgr = zone_manager::get_manager();
+        for( int i = 0; i < 120; ++i ) {
+            const tripoint_bub_ms p = c + point( 6 + 2 * ( i % 12 ), -15 + 3 * ( i / 12 ) );
+            here.ter_set( p, ter_t_tree );
+            mgr.add( "chop", zone_type_CHOP_TREES, faction_your_followers, false, true,
+                     here.get_abs( p ), here.get_abs( p ), nullptr, true );
+        }
+        mgr.cache_data();
+        std::vector<npc *> crew;
+        for( int i = 0; i < 6; ++i ) {
+            const tripoint_bub_ms spot = c + point( 3 + i, 1 );
+            npc &guy = spawn_npc( spot.xy(), "test_talker" );
+            clear_character( guy, true );
+            guy.setpos( here, spot );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.set_hunger( 0 );
+            guy.set_thirst( 0 );
+            guy.set_stored_kcal( guy.get_healthy_kcal() );
+            guy.worn.wear_item( guy, item( itype_backpack ), false, false );
+            guy.set_skill_level( skill_fabrication, 4 );
+            guy.i_add( item( itype_ax ) );
+            guy.i_add( item( itype_can_beans ) );
+            guy.i_add( item( itype_bottle_plastic ) );
+            crew.push_back( &guy );
+        }
+        here.build_map_cache( 0, true );
+        rng_set_engine_seed( 4242 );
+        for( npc *guy : crew ) {
+            talk_function::do_chop_trees( *guy );
+        }
+        // a few turns on the job, then everyone leaves the bubble for 12 hours
+        for( int t = 0; t < 5; ++t ) {
+            keep_avatar_alive();
+            g->do_turn();
+        }
+        bench_compat::unload_npcs();
+        calendar::turn += 12_hours;
+        keep_avatar_alive();
+        std::vector<double> ms;
+        const bench_clock::time_point t_load = bench_clock::now();
+        g->load_npcs();
+        const double load_ms = ms_since( t_load );
+        // rested and fed, as a camp crew back from a meal: they spend the pile
+        // on the job instead of going to sleep
+        for( npc &guy : g->all_npcs() ) {
+            guy.set_hunger( 0 );
+            guy.set_thirst( 0 );
+            guy.set_sleepiness( 0 );
+            guy.set_stored_kcal( guy.get_healthy_kcal() );
+        }
+        for( int t = 0; t < 20; ++t ) {
+            keep_avatar_alive();
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            ms.push_back( ms_since( t0 ) );
+        }
+        int chopped = 0;
+        for( int i = 0; i < 120; ++i ) {
+            const tripoint_bub_ms p = c + point( 6 + 2 * ( i % 12 ), -15 + 3 * ( i / 12 ) );
+            chopped += here.ter( p ) == ter_t_tree ? 0 : 1;
+        }
+        report( "npc_catchup_trees", chopped, "trees",
+                "catch-up: trees chopped (of 120) once the followers have caught up" );
+        report( "npc_catchup_onload", load_ms, "ms",
+                "catch-up: game::load_npcs() for 6 followers 12 hours later (on_load)" );
+        report( "npc_catchup_load", load_ms + std::accumulate( ms.begin(), ms.end(), 0.0 ), "ms",
+                "6 tree-chopping followers loaded 12 hours later: load + first 20 turns" );
+        ms.insert( ms.begin(), load_ms );
+        report_tail( "npc_catchup_load", ms, "catch-up load and first 20 turns" );
+        clear_npcs();
+        mgr.clear();
+    }
+    if( wanted( "npc_sleep_turn" ) ) {
+        // upstream #85342: sleeping near busy followers. 6 tired followers,
+        // allowed to sleep, a few beds and a 5k mixed stockpile in reach;
+        // the avatar falls asleep. 600 turns (10 minutes) timed.
+        plain_scene();
+        map &here = get_map();
+        avatar &u = get_avatar();
+        const tripoint_bub_ms c = u.pos_bub();
+        for( int i = 0; i < 3; ++i ) {
+            here.furn_set( c + point( -6 + 3 * i, 6 ), furn_f_bed );
+        }
+        stockpile( c + point( 8, -8 ), 5000, 4 );
+        here.add_item( c + point( 4, 6 ), item( itype_pillow ) );
+        here.add_item( c + point( 5, 6 ), item( itype_blanket ) );
+        for( int i = 0; i < 6; ++i ) {
+            const tripoint_bub_ms spot = c + point( -3 + i, 2 );
+            npc &guy = spawn_npc( spot.xy(), "test_talker" );
+            clear_character( guy, true );
+            guy.setpos( here, spot );
+            guy.set_fac( faction_your_followers );
+            guy.set_attitude( NPCATT_FOLLOW );
+            guy.set_mission( NPC_MISSION_NULL );
+            guy.rules.set_flag( ally_rule::allow_sleep );
+            guy.set_hunger( 0 );
+            guy.set_thirst( 0 );
+            guy.set_stored_kcal( guy.get_healthy_kcal() );
+            guy.set_sleepiness( 350 + 20 * i );
+            guy.worn.wear_item( guy, item( itype_backpack ), false, false );
+            guy.i_add( item( itype_can_beans ) );
+        }
+        here.build_map_cache( 0, true );
+        rng_set_engine_seed( 4242 );
+        std::vector<double> ms;
+        u.add_effect( effect_lying_down, 1_hours );
+        u.add_effect( effect_sleep, 1_hours );
+        for( int t = 0; t < 600; ++t ) {
+            u.set_all_parts_hp_to_max();
+            u.set_stored_kcal( u.get_healthy_kcal() );
+            u.set_thirst( 0 );
+            if( !u.has_effect( effect_sleep ) ) {
+                u.add_effect( effect_lying_down, 1_hours );
+                u.add_effect( effect_sleep, 1_hours );
+            }
+            const bench_clock::time_point t0 = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            ms.push_back( ms_since( t0 ) );
+        }
+        int asleep = 0;
+        for( npc &guy : g->all_npcs() ) {
+            asleep += guy.has_effect( effect_sleep ) ? 1 : 0;
+        }
+        u.remove_effect( effect_sleep );
+        u.remove_effect( effect_lying_down );
+        report( "npc_sleep_asleep", asleep, "NPCs",
+                "sleeping followers: followers asleep after 10 minutes, of 6" );
+        report( "npc_sleep_turn", median( ms ), "ms per turn",
+                "6 tired followers settling while the avatar sleeps; beds, 5k stockpile" );
+        report_tail( "npc_sleep_turn", ms, "sleeping followers" );
+        clear_npcs();
+    }
     for( const int scale : {
              1, 0
          } ) {
@@ -1426,6 +1646,129 @@ TEST_CASE( "bench_menus", "[.][bench]" )
     }
 }
 
+// The save's stats and achievement trackers (upstream #46782: the achievement
+// tracker's deserialize was 40% of a 13 s load). A long-played character's
+// event log is simulated: 10k recorded events (OMTs entered all over a 160x160
+// area, moves over varied terrain, kills of varied monsters); the log is saved
+// and then loaded back the way game::unserialize does (stats tracker, then
+// achievements tracker).
+namespace
+{
+std::string bench_achievements_saved( std::string &achievements_json )
+{
+    event_bus b;
+    stats_tracker s;
+    b.subscribe( &s );
+    achievements_tracker a( s, []( const achievement *, bool ) {}, []( const achievement *, bool ) {},
+                            true );
+    b.subscribe( &a );
+    const character_id u_id = get_player_character().getID();
+    const time_point turn_before = calendar::turn;
+    calendar::turn = calendar::start_of_game;
+    b.send<event_type::game_start>( "bench" );
+    b.send<event_type::game_avatar_new>( true, false, u_id, "Bench", "CUSTOM_PROFESSION" );
+
+    std::vector<oter_id> oters;
+    for( const char *o : { "field", "forest", "forest_thick", "forest_water", "road_ns",
+                           "road_ew", "house_01_north", "s_gas_north", "lake_surface" } ) {
+        if( oter_str_id( o ).is_valid() ) {
+            oters.emplace_back( o );
+        }
+    }
+    std::vector<ter_id> ters;
+    for( const char *t : { "t_grass", "t_dirt", "t_pavement", "t_floor", "t_grass_long",
+                           "t_shrub", "t_sidewalk", "t_carpet_red", "t_water_sh", "t_dirtfloor",
+                           "t_grass_dead", "t_concrete", "t_thconc_floor", "t_underbrush" } ) {
+        if( ter_str_id( t ).is_valid() ) {
+            ters.emplace_back( t );
+        }
+    }
+    std::vector<mtype_id> mons;
+    for( const char *m : { "mon_zombie", "mon_zombie_fat", "mon_zombie_cop", "mon_zombie_dog",
+                           "mon_zombie_brute", "mon_zombie_soldier", "mon_zombie_tough",
+                           "mon_zombie_child", "mon_zombie_runner", "mon_dog", "mon_zombie_hulk",
+                           "mon_zombie_fireman", "mon_zombie_hazmat", "mon_zombie_rot",
+                           "mon_zombie_crawler", "mon_zombie_smoker", "mon_zombie_screecher",
+                           "mon_zombie_electric", "mon_zombie_acidic", "mon_boomer" } ) {
+        if( mtype_id( m ).is_valid() ) {
+            mons.emplace_back( m );
+        }
+    }
+    const move_mode_id walk( "walk" );
+    const move_mode_id run( "run" );
+    const mtype_id no_mount;
+    std::mt19937 rng( 1234 );
+    // The first OMT is never entered again, so "return to your roots"
+    // (achievement_return_to_first_omt, #46782) is still pending and its
+    // watchers are built on every load.
+    b.send<event_type::avatar_enters_omt>( tripoint( 500, 500, 0 ), oters[0] );
+    tripoint omt( 0, 0, 0 );
+    for( int i = 0; i < 10000; ++i ) {
+        calendar::turn += 30_minutes;
+        switch( i % 3 ) {
+            case 0: {
+                omt.x = std::clamp( omt.x + static_cast<int>( rng() % 9 ) - 4, -80, 80 );
+                omt.y = std::clamp( omt.y + static_cast<int>( rng() % 9 ) - 4, -80, 80 );
+                b.send<event_type::avatar_enters_omt>( omt, oters[rng() % oters.size()] );
+                break;
+            }
+            case 1:
+                b.send<event_type::avatar_moves>( no_mount, ters[rng() % ters.size()],
+                                                  rng() % 4 == 0 ? run : walk, false,
+                                                  static_cast<int>( rng() % 3 ) - 1 );
+                break;
+            default:
+                b.send<event_type::character_kills_monster>( u_id, mons[rng() % mons.size()],
+                        static_cast<int>( rng() % 20 ) );
+                break;
+        }
+    }
+    calendar::turn = turn_before;
+    std::ostringstream ach;
+    JsonOut ja( ach );
+    a.serialize( ja );
+    achievements_json = ach.str();
+    std::ostringstream st;
+    JsonOut js( st );
+    s.serialize( js );
+    return st.str();
+}
+
+void bench_achievements_load()
+{
+    std::string ach_json;
+    const std::string stats_json = bench_achievements_saved( ach_json );
+    std::vector<double> stats_ms;
+    std::vector<double> ach_ms;
+    std::vector<double> total_ms;
+    for( int i = 0; i < 21; ++i ) {
+        stats_tracker s;
+        achievements_tracker a( s, []( const achievement *, bool ) {},
+        []( const achievement *, bool ) {}, true );
+        const bench_clock::time_point t0 = bench_clock::now();
+        s.deserialize( json_loader::from_string( stats_json ).get_object() );
+        const double t_stats = ms_since( t0 );
+        const bench_clock::time_point t1 = bench_clock::now();
+        a.deserialize( json_loader::from_string( ach_json ).get_object() );
+        const double t_ach = ms_since( t1 );
+        stats_ms.push_back( t_stats );
+        ach_ms.push_back( t_ach );
+        total_ms.push_back( t_stats + t_ach );
+    }
+    const std::string label = "load a 10k-event stats log and the achievement tracker";
+    report( "achievements_load", median( total_ms ), "ms", label );
+    report( "achievements_load.stats", median( stats_ms ), "ms",
+            "  of which: stats_tracker::deserialize" );
+    report( "achievements_load.tracker", median( ach_ms ), "ms",
+            "  of which: achievements_tracker::deserialize" );
+    report( "achievements_load.p50", percentile( total_ms, 0.50 ), "ms per load", label + ": p50" );
+    report( "achievements_load.p95", percentile( total_ms, 0.95 ), "ms per load", label + ": p95" );
+    report( "achievements_load.p99", percentile( total_ms, 0.99 ), "ms per load", label + ": p99" );
+    report( "achievements_load.max", *std::max_element( total_ms.begin(), total_ms.end() ),
+            "ms per load", label + ": max" );
+}
+} // namespace
+
 TEST_CASE( "bench_load", "[.][bench]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
@@ -1448,6 +1791,9 @@ TEST_CASE( "bench_load", "[.][bench]" )
         }
         report( "world_load", median( ms ), "ms",
                 "reload the bubble's submaps from a saved world (town, 20k items)" );
+    }
+    if( wanted( "achievements_load" ) ) {
+        bench_achievements_load();
     }
 }
 
@@ -1594,6 +1940,8 @@ TEST_CASE( "bench_eoc", "[.][bench]" )
             }
             const bench_clock::time_point tt = bench_clock::now();
             avatar_action::move( u, here, tripoint_rel_ms::east );
+            // never the input loop (a TILES build has no tile context in tests)
+            u.set_moves( 0 );
             try {
                 g->do_turn();
             } catch( const std::runtime_error & ) {
@@ -1663,4 +2011,120 @@ TEST_CASE( "bench_wait_digest", "[.][bench]" )
     printf( "BENCH|wait_digest_%dh|%d|monsters|digest %016llx after %d hours\n", hours, monsters,
             static_cast<unsigned long long>( h ), hours );
     fflush( stdout );
+}
+
+// Nested containers in bulk (upstream #50932): 2,000 sealed MREs (package ->
+// small bag / plastic bag -> zipper bag -> food, three levels) on 40 display
+// racks next to the avatar. tools/perf/NESTED_CONTAINERS.md.
+//   mre_load            the bubble's submaps reloaded from the save one day later
+//   mre_load_empty      the same with the racks empty (the cost of the MREs is the difference)
+//                       (entering the area: deserialise + catch-up processing)
+//   mre_items           map::process_items() alone, per turn (2 x 10 minutes)
+//   mre_wait_8h_wall    8 hours of waiting next to them (CATA_BENCH_WAIT_HOURS)
+//   mre_craft_turn      crafting a scavenged anvil next to them (as craft_20k_turn)
+// CATA_BENCH_MRE_COUNT changes the number of MREs.
+
+TEST_CASE( "bench_mre", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const std::string n_label = std::to_string( mre_count() ) + " sealed MREs on shelves";
+    if( wanted( "mre_load" ) || wanted( "mre_load_empty" ) ) {
+        // mre_load_empty: the same racks without MREs (what the MREs add)
+        const char *r_env = std::getenv( "CATA_BENCH_MRE_LOAD_REPS" );
+        const int reps = r_env ? std::max( 1, std::atoi( r_env ) ) : 5;
+        for( const bool empty : { false, true } ) {
+            const char *id = empty ? "mre_load_empty" : "mre_load";
+            if( !wanted( id ) ) {
+                continue;
+            }
+            plain_scene();
+            calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+            mre_shelves( get_avatar().pos_bub(), empty ? 0 : mre_count() );
+            map &here = get_map();
+            const tripoint_abs_sm origin = here.get_abs_sub();
+            const time_point saved = calendar::turn;
+            // one untimed round first: it generates and saves what the test world
+            // didn't have yet (overmaps, submaps), so every timed round reads the
+            // same saved submaps
+            REQUIRE( g->save() );
+            MAPBUFFER.clear();
+            here.load( origin, true );
+            calendar::turn = saved;
+            REQUIRE( g->save() );
+            std::vector<double> ms;
+            for( int i = 0; i < reps; ++i ) {
+                calendar::turn = saved + 1_days;
+                const bench_clock::time_point t0 = bench_clock::now();
+                MAPBUFFER.clear();
+                here.load( origin, true );
+                ms.push_back( ms_since( t0 ) );
+            }
+            calendar::turn = saved;
+            report( id, median( ms ), "ms", "reload the bubble's submaps a day after saving, " +
+                    ( empty ? std::string( "the same racks, empty" ) : n_label ) );
+        }
+    }
+    if( wanted( "mre_items" ) ) {
+        mre_scene();
+        map &here = get_map();
+        for( int t = 0; t < 600; ++t ) {
+            calendar::turn += 1_turns;
+            here.process_items();
+        }
+        std::vector<double> ms;
+        for( int t = 0; t < 1200; ++t ) {
+            calendar::turn += 1_turns;
+            const bench_clock::time_point t0 = bench_clock::now();
+            here.process_items();
+            ms.push_back( ms_since( t0 ) );
+        }
+        report( "mre_items", mean( ms ), "ms per turn",
+                "map::process_items() alone, " + n_label + " (mean)" );
+        report_tail( "mre_items", ms, "process_items next to MREs" );
+    }
+    if( wanted( "mre_wait_8h_wall" ) ) {
+        mre_scene();
+        const char *h_env = std::getenv( "CATA_BENCH_WAIT_HOURS" );
+        const int hours = h_env ? std::max( 1, std::atoi( h_env ) ) : 8;
+        avatar &u = get_avatar();
+        const time_point end_turn = calendar::turn + time_duration::from_hours( hours );
+        u.assign_activity( wait_activity_actor( time_duration::from_hours( hours ) ) );
+        int n = 0;
+        std::vector<double> turn_ms;
+        const bench_clock::time_point t0 = bench_clock::now();
+        while( calendar::turn < end_turn && n < hours * 3600 + 600 ) {
+            u.set_all_parts_hp_to_max();
+            u.set_stored_kcal( u.get_healthy_kcal() );
+            u.set_thirst( 0 );
+            u.set_sleepiness( 0 );
+            if( !u.activity ) {
+                u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
+            }
+            const bench_clock::time_point tt = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            turn_ms.push_back( ms_since( tt ) );
+            ++n;
+        }
+        const double wall = ms_since( t0 );
+        report( "mre_wait_8h_wall", wall / 1000.0, "s", std::to_string( hours ) +
+                " hours of waiting next to " + n_label + " (wall time)" );
+        report( "mre_wait_8h_turn", wall / std::max( 1, n ), "ms per turn",
+                std::to_string( hours ) + " hours of waiting next to MREs: mean per turn" );
+        report_tail( "mre_wait_8h_turn", turn_ms, "waiting next to MREs" );
+    }
+    if( wanted( "mre_craft_turn" ) ) {
+        craft_next_to_mres = true;
+        std::vector<double> ms;
+        const int done = craft_scene( craft_kind::plain, 60000, ms );
+        craft_next_to_mres = false;
+        report( "mre_craft_wall", std::accumulate( ms.begin(), ms.end(), 0.0 ) / 1000.0, "s",
+                "crafting a scavenged anvil next to " + n_label + ": the whole craft (wall time)" );
+        report( "mre_craft_turns", ms.size(), "turns", "game turns the craft took" );
+        report( "mre_craft_turn", mean( ms ), "ms per turn", "crafting next to MREs (mean)" );
+        report_tail( "mre_craft_turn", ms, "crafting next to MREs" );
+        CHECK( done == 1 );
+    }
 }

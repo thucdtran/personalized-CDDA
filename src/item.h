@@ -264,6 +264,11 @@ class item : public item_assign_hook
         const item_uid &uid() const {
             return uid_;
         }
+        /**
+         * Draws new uids for this item and everything in it, in the order a copy
+         * of it would (copying an item draws fresh uids; moving keeps them): for an
+         * item moved where the original code copied it (nested_load_fastpath.h). */
+        void renumber_uids_as_copied();
 
         /**
          * Filter converting this instance to another type preserving all other aspects

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "debug_error_record.h"
 #include "type_id.h"
 
 class cata_path;
@@ -19,13 +20,18 @@ struct mapgen_arguments;
  * load depends on (see compute_key()); when anything changes the key changes and
  * nothing old is used.
  *
- *  - Verification stamp: after a load whose verification step reported no error at
- *    all, the key is recorded.  A later load with the same key skips verification.
- *    Off with CATA_NO_VERIFY_STAMP=1, for --check-mods, and while recording or
- *    replaying input.
+ *  - Verification stamp: after a load's verification step ran, the key is recorded
+ *    with the errors (debugmsgs) verification reported.  A later load with the same
+ *    key skips verification and reports those errors again, in the same order.  If
+ *    verification logged an error that can't be replayed (a plain D_ERROR log line),
+ *    no stamp is written.  Off with CATA_NO_VERIFY_STAMP=1, for --check-mods, and
+ *    while recording or replaying input.  CATA_NO_STAMP_ERROR_REPLAY=1: the old rule,
+ *    a stamp only after a load that reported no error at all (stamps written after a
+ *    load with errors are then ignored).
  *  - Blueprint census: the terrain/furniture counts behind faction camp blueprint
- *    requirements, for computations that drew no random numbers.  Off with
- *    CATA_NO_BLUEPRINT_CACHE=1.
+ *    requirements, for computations that drew no random numbers and reported no
+ *    error.  Off with CATA_NO_BLUEPRINT_CACHE=1.  Written after any load that
+ *    finished (with CATA_NO_STAMP_ERROR_REPLAY=1, only after one without errors).
  */
 namespace load_cache
 {
@@ -52,10 +58,31 @@ std::optional<std::string> current_key();
  * Whether verification can be skipped: a stamp exists for the current key.
  * @param runtime_itypes set to the runtime item types that verification created
  * when the stamp was recorded, so they can be recreated.
+ * @param errors set to the debugmsgs verification reported then, to report again.
  */
-bool verification_stamp_matches( std::vector<std::string> &runtime_itypes );
-/** Verification just ran without any error; record the stamp. */
-void record_verification( const std::vector<std::string> &runtime_itypes );
+bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
+                                 std::vector<debug_error_record::debugmsg_entry> &errors );
+/** Verification just ran to the end, reporting @p errors; record the stamp. */
+void record_verification( const std::vector<std::string> &runtime_itypes,
+                          const debug_error_record::recorder &errors );
+
+/**
+ * Load error pop-ups once (CATA_NO_LOAD_ERRORS_ONCE: every time).  The debugmsg
+ * pop-ups of a data load (its errors and the errors replayed with the verification
+ * stamp) are collected while it runs (debug_error_record::deferred_prompts, only while
+ * the switch is on) and shown when it ends only if they were not shown before for the
+ * same key; the key directory then records that they were (errors_shown.json).  The
+ * errors are logged every time; errors during play are not affected.
+ */
+extern bool load_error_popups_once;
+bool load_error_popups_shown( const std::string &key );
+/** Record that the load error pop-ups were shown for @p key. */
+void note_load_error_popups_shown( const std::string &key );
+/** Whether a load with @p key shows its error pop-ups (switch off, no key, or first). */
+bool load_error_popups_due( const std::optional<std::string> &key );
+/** At the end of a load: show @p prompts, or drop them if shown before for @p key. */
+void finish_load_error_popups( debug_error_record::deferred_prompts &prompts,
+                               const std::optional<std::string> &key );
 
 std::optional<ter_furn_census> find_census( const update_mapgen_id &id,
         const mapgen_arguments &args );
@@ -63,6 +90,10 @@ void store_census( const update_mapgen_id &id, const mapgen_arguments &args,
                    const ter_furn_census &census );
 
 // For tests.
+/** Whether this load skipped verification because of a stamp. */
+bool stamp_used_this_load();
+/** This program's executable, as used in the key (also for starting a child process). */
+std::optional<std::string> executable_path_for_testing();
 /** Compute the key from the current inputs now, without storing it. */
 std::optional<std::string> compute_key_now();
 /** Undo the last note_data_path(). */
