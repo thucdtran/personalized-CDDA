@@ -57,6 +57,8 @@ extern bool reachability_sky_shortcut;        // creature_tracker.cpp (option)
 extern bool food_no_material_default_heat;    // item.cpp (option)
 #if defined(TILES)
 extern bool tint_overlay_off;                 // cata_tiles.cpp
+bool sdl_fast_param_checks();                 // sdltiles.cpp
+void set_sdl_fast_param_checks( bool fast );
 #endif
 namespace background_load
 {
@@ -484,6 +486,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_OM_TILE_CACHE", "Disable overmap tile graphic cache",
                    "Tiles: the overmap resolves every tile graphic the slow way (tools/perf/OVERMAP_UI.md).  Entries depend on the tileset only.",
                    om_tile_cache_disabled(), 0, now ),
+        PERF_BOOL_FN( "CATA_NO_SDL_FAST_PARAM_CHECKS", "Full SDL parameter checks",
+                      "Tiles: SDL looks every texture it draws up in its object table (the default SDL level).  Off: quick checks only, same picture (tools/perf/MAP_ZOOM.md).",
+                      !sdl_fast_param_checks(), []( bool full ) { set_sdl_fast_param_checks( !full ); }, 0, now ),
         as( role::check, PERF_BOOL( "CATA_OM_TILE_CACHE_VERIFY", "Verify overmap tile graphic cache",
                    "Check: every overmap tile cache hit is resolved the slow way too (debugmsg on a difference).",
                    om_tile_cache_verify(), 0, now ) ),

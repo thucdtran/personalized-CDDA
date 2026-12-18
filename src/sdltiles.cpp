@@ -454,8 +454,37 @@ static bool only_spirv_shader_artifacts_present()
 // Create an SDL renderer for the window with no render target. software picks
 // the software backend (renderer_name ignored), else accelerated. Null on
 // failure. Deferring the target lets recreation rebind variant_pass first.
+// Personal fork (tools/perf/MAP_ZOOM.md): SDL's parameter checks. At its
+// default level SDL looks every texture it is handed up in its global object
+// table (a locked hash lookup) to confirm it is a live texture: one lookup per
+// sprite drawn, and the table holds every texture of the tileset (~112k with
+// UltimateCataclysm). Level "1" keeps the quick checks (null) and skips the
+// lookup; valid calls draw exactly the same. CATA_NO_SDL_FAST_PARAM_CHECKS=1
+// keeps the full checks, which also reject a texture used after it was freed.
+static bool &sdl_fast_param_checks_flag()
+{
+    static bool fast = []() {
+        const char *v = std::getenv( "CATA_NO_SDL_FAST_PARAM_CHECKS" );
+        return !( v != nullptr && std::string( v ) == "1" );
+    }();
+    return fast;
+}
+
+bool sdl_fast_param_checks()
+{
+    return sdl_fast_param_checks_flag();
+}
+
+void set_sdl_fast_param_checks( const bool fast )
+{
+    sdl_fast_param_checks_flag() = fast;
+    // the hint can be set at any time and takes effect at once
+    SDL_SetHint( SDL_HINT_INVALID_PARAM_CHECKS, fast ? "1" : "2" );
+}
+
 static SDL_Renderer_Ptr create_game_renderer( const std::string &renderer_name, bool software )
 {
+    set_sdl_fast_param_checks( sdl_fast_param_checks() );
     if( software ) {
         return CreateRenderer( ::window, nullptr, true, false );
     }
@@ -2349,21 +2378,21 @@ std::unique_ptr<cata_tiles> renderer_recovery_test_support::make_test_tiles(
 }
 
 std::unique_ptr<cata_tiles> renderer_recovery_test_support::make_loaded_tiles(
-    const std::string &tileset_id, const int zoom )
+    const std::string &tileset_id, const int zoom, const bool overmap )
 {
     std::unique_ptr<cata_tiles> tiles = std::make_unique<cata_tiles>( renderer, geometry, ts_cache );
-    if( !reload_tiles( *tiles, tileset_id, zoom ) ) {
+    if( !reload_tiles( *tiles, tileset_id, zoom, overmap ) ) {
         return nullptr;
     }
     return tiles;
 }
 
 bool renderer_recovery_test_support::reload_tiles( cata_tiles &tiles,
-        const std::string &tileset_id, const int zoom )
+        const std::string &tileset_id, const int zoom, const bool overmap )
 {
     try {
         tiles.load_tileset( tileset_id, /*precheck=*/false, /*force=*/true,
-                            /*pump_events=*/false, /*terrain=*/true );
+                            /*pump_events=*/false, /*terrain=*/overmap );
     } catch( const std::exception &err ) {
         fprintf( stderr, "reload_tiles: %s\n", err.what() );
         return false;
