@@ -75,6 +75,31 @@ std::string start_refusal( const WORLD *world, bool after_game );
  * the switches and test mode say (false if a result is already pending).
  */
 bool start_for_testing( WORLD *world );
+// Kill switch (CATA_NO_BG_LOAD_NEW_WORLD): data for a world that has no saves is
+// loaded in the background too.  The main menu's background load also starts for a
+// last-played world without saves (a new character in it), and the world creation
+// screen starts one for the world being made (speculate_for_new_world()), from a copy
+// of it, restarted whenever its mods or options change; game::setup() uses the result
+// when the world created has the same load inputs (load_cache key).  Off: only the
+// last-played world, and only if it has saves.
+extern bool new_world;
+/**
+ * World creation screen, at each input: make sure a background load runs for a copy
+ * of @p world as it is now (mods, options).  Returns true while an outdated worker is
+ * being stopped: call again soon (input timeout) to start the new one.
+ */
+bool speculate_for_new_world( const WORLD &world );
+/** Tests: speculate_for_new_world() whatever test mode says. */
+bool speculate_for_testing( const WORLD &world );
+/** Whether the pending background load is a speculative one for a world being made. */
+bool speculating();
+/**
+ * Stop a speculative background load and drop its result (waits for the worker,
+ * which stops at its next file or loading step).  No-op if none is pending.
+ */
+void cancel_speculative();
+/** Worker: throw if its load was cancelled (called between files and loading steps). */
+void check_cancelled();
 /** Main menu: wait for the worker to finish (no-op if none). */
 void wait();
 /** Whether a worker has been started and not yet waited for. */

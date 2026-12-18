@@ -5000,6 +5000,8 @@ You or NPC is teleported to `target_var` coordinates
 | "fail_message" | optional | string or [variable object](#variable-object) | message, that would be printed, if teleportation was failed, like if coordinates contained creature or impassable obstacle (like wall) |
 | "force" | optional | boolean | default false; if true, teleportation can't fail - any creature, that stand on target coordinates, would be brutally telefragged, and if impassable obstacle occur, the closest point would be picked instead. For the vehicle, collision test will be skipped. |
 | "force_safe" | optional | boolean | default false; if true, teleportation cannot^(tm) fail.  If there is a creature or obstacle at the target coordinate, the closest passable point within 5 horizontal tiles is picked instead.  If there is no point, the creature remains where they are. |
+| "safe_floor" | optional | boolean | default false; if true, land on the nearest tile (same z as the target, within `safe_floor_radius`) that has a floor, is passable, and is part of a walkable area reaching the edge of the loaded map, so not inside a wall, over open air or in a sealed pocket.  Does nothing if the creature already stands on such a tile at the target.  If no such tile is in range, the nearest tile of the biggest walkable area found is used.  Creatures and obstacles are handled as with `force_safe`.  The target must be inside the loaded map. |
+| "safe_floor_radius" | optional | int | default 60; how far `safe_floor` searches. |
 
 ##### Valid talkers:
 

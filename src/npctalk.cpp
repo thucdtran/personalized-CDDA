@@ -7049,11 +7049,40 @@ talk_effect_fun_t::func f_teleport( const JsonObject &jo, std::string_view membe
 
     bool force = jo.get_bool( "force", false );
     bool force_safe = jo.get_bool( "force_safe", false );
+    // "safe_floor": land on the nearest walkable floor tile (same z) that is not
+    // a sealed pocket; do nothing if the creature already stands on one there.
+    const int safe_floor_radius = jo.get_int( "safe_floor_radius", 60 );
+    const bool safe_floor = jo.get_bool( "safe_floor", false );
 
     return [is_npc, target_var, fail_message, success_message, force,
-            force_safe]( dialogue const & d ) {
+            force_safe, safe_floor, safe_floor_radius]( dialogue const & d ) {
         tripoint_abs_ms target_pos = read_var_value( target_var, d ).tripoint();
         Creature *teleporter = d.actor( is_npc )->get_creature();
+        if( teleporter && safe_floor ) {
+            // Search a map centred on the target, so whether a walkable area is
+            // sealed is judged over a full reality bubble around it and not cut
+            // short by wherever the current bubble happens to end.
+            map search_map;
+            search_map.load( project_to<coords::sm>( target_pos ) - point( HALF_MAPSIZE, HALF_MAPSIZE ),
+                             false );
+            const std::optional<tripoint_bub_ms> spot = teleport::find_safe_floor( search_map,
+                    search_map.get_bub( target_pos ), safe_floor_radius );
+            if( !spot ) {
+                // Nothing walkable at all in range: leave the creature where it is.
+                return;
+            }
+            const tripoint_abs_ms spot_abs = search_map.get_abs( *spot );
+            if( spot_abs == teleporter->pos_abs() ) {
+                return;
+            }
+            if( teleport::teleport_to_point( *teleporter, get_map().get_bub( spot_abs ), true, false, false,
+                                             false, true ) ) {
+                teleporter->add_msg_if_player( success_message.evaluate( d ) );
+            } else {
+                teleporter->add_msg_if_player( fail_message.evaluate( d ) );
+            }
+            return;
+        }
         if( teleporter ) {
             if( teleport::teleport_to_point( *teleporter, get_map().get_bub( target_pos ), true, false,
                                              false, force, force_safe ) ) {
