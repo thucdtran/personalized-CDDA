@@ -35,6 +35,7 @@
 #include "bodypart.h"
 #include "butchery.h"
 #include "butchery_requirements.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_assert.h"
@@ -55,6 +56,7 @@
 #include "debug.h"
 #include "dialogue.h"
 #include "effect_on_condition.h"
+#include "efile_fastpath.h"
 #include "enum_conversions.h"
 #include "enums.h"
 #include "event.h"
@@ -3968,6 +3970,8 @@ void efile_activity_actor::start( player_activity &act, Character &who )
     }
 
     if( !processed_edevices_remain() ) {
+        // nothing changes while the total is summed
+        const efile_fastpath::memo_scope memo;
         const time_duration total_time = total_processing_time( used_edevice, target_edevices,
                                          selected_efiles, action_type, who, computer_low_skill );
         act.moves_total = to_moves<int>( total_time );
@@ -4274,6 +4278,37 @@ std::vector<item_location> efile_activity_actor::filter_edevice_efiles(
     return filtered_efiles;
 }
 
+namespace
+{
+// efile_fastpath memo tables (see efile_fastpath.h); valid for one generation
+struct efile_memo {
+    uint64_t generation = 0;
+    // e-device -> the types of the files on it
+    std::map<const item *, std::unordered_set<itype_id>> device_types;
+    // the nearby e-storage devices find_external_transfer_estorage can use,
+    // in Character::nearby() order, before the file-size test; with their free memory
+    struct estorage_candidate {
+        item_location loc;
+        units::ememory remaining;
+    };
+    std::map<const Character *, std::vector<estorage_candidate>> estorage;
+
+    void refresh() {
+        if( generation != efile_fastpath::memo_generation() ) {
+            generation = efile_fastpath::memo_generation();
+            device_types.clear();
+            estorage.clear();
+        }
+    }
+};
+efile_memo &get_efile_memo()
+{
+    static efile_memo memo;
+    memo.refresh();
+    return memo;
+}
+} // namespace
+
 item_location efile_activity_actor::find_external_transfer_estorage( Character &p,
         const item_location &efile, const item_location &ed1, const item_location &ed2 )
 {
@@ -4282,6 +4317,53 @@ item_location efile_activity_actor::find_external_transfer_estorage( Character &
         return fastest_edevice;
     }
     units::ememory largest_efile_size = efile->ememory_size();
+    if( efile_fastpath::memo_active() ) {
+        // The same scan as below, done once per scope: the candidates in the order
+        // nearby() finds them, then the size test per file. The filter has no
+        // effect on which items nearby() visits.
+        efile_memo &memo = get_efile_memo();
+        auto found = memo.estorage.find( &p );
+        const auto list_candidates = [&]() {
+            std::vector<efile_memo::estorage_candidate> cands;
+            // the original filter asks remaining_ememory() before is_tool()
+            const std::function<bool( item_location )> cand_func = [&]( item_location it ) {
+                return it->is_browsed() &&
+                       !edevice_has_use( it.get_item() ) &&
+                       it->is_estorage();
+            };
+            for( item_location &loc : p.nearby( cand_func, PICKUP_RANGE ) ) {
+                const units::ememory remaining = loc->remaining_ememory();
+                if( loc->is_tool() ) {
+                    cands.push_back( { loc, remaining } );
+                }
+            }
+            return cands;
+        };
+        if( found == memo.estorage.end() ) {
+            found = memo.estorage.emplace( &p, list_candidates() ).first;
+        } else if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const std::vector<efile_memo::estorage_candidate> fresh = list_candidates();
+                bool same = fresh.size() == found->second.size();
+                for( size_t i = 0; same && i < fresh.size(); ++i ) {
+                    same = fresh[i].loc.get_item() == found->second[i].loc.get_item() &&
+                           fresh[i].remaining == found->second[i].remaining;
+                }
+                if( !same ) {
+                    cache_verify::mismatch( "e-file memo", "storage candidates",
+                                            string_format( "%d candidates remembered, %d now", found->second.size(), fresh.size() ) );
+                }
+            } );
+        }
+        const units::ememory fastest_rate = 0_KB;
+        for( const efile_memo::estorage_candidate &c : found->second ) {
+            if( c.remaining >= largest_efile_size && c.loc->type->tool->etransfer_rate > fastest_rate ) {
+                fastest_edevice = c.loc;
+            }
+        }
+        return fastest_edevice;
+    }
     //search for fastest, large-enough, browsed, non-tool, estorage device in radius or on person
     units::ememory fastest_rate = 0_KB;
     const std::function<bool( item_location )> func = [&]( item_location it ) {
@@ -4543,6 +4625,31 @@ bool efile_activity_actor::efile_action_is_from( efile_action action_type )
 bool efile_activity_actor::efile_skip_copy( const efile_transfer &transfer, const item &efile )
 {
     auto check_for_file = [&efile]( const item_location & edevice ) {
+        if( efile_fastpath::memo_active() ) {
+            // the types of the files on the device, listed once per scope
+            efile_memo &memo = get_efile_memo();
+            auto found = memo.device_types.find( edevice.get_item() );
+            const auto list_types = [&]() {
+                std::unordered_set<itype_id> types;
+                for( const item *i : edevice->efiles() ) {
+                    types.insert( i->typeId() );
+                }
+                return types;
+            };
+            if( found == memo.device_types.end() ) {
+                found = memo.device_types.emplace( edevice.get_item(), list_types() ).first;
+            } else if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    if( list_types() != found->second ) {
+                        cache_verify::mismatch( "e-file memo", "device file types",
+                                                string_format( "%s: %d file types remembered, %d now", edevice->typeId().str(),
+                                                        found->second.size(), list_types().size() ) );
+                    }
+                } );
+            }
+            return found->second.count( efile.typeId() ) > 0;
+        }
         for( const item *i : edevice->efiles() ) {
             if( i->typeId() == efile.typeId() ) {
                 return true;

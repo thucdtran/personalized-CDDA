@@ -24,6 +24,7 @@
 #include "debug.h"
 #include "dialogue.h"
 #include "dialogue_helpers.h"
+#include "eoc_fastpath.h"
 #include "math_parser_diag.h"
 #include "math_parser_diag_value.h"
 #include "math_parser_func.h"
@@ -403,8 +404,23 @@ func_diag::func_diag( eval_f const &fe_, ass_f const &fa_, char s, std::vector<t
 template<bool at_runtime>
 void func_diag::_update_diag_args( const_dialogue const *d ) const
 {
+    // Fast path (eoc_fastpath::path::math_args): the visitor reads the argument by
+    // reference instead of copying it (and its strings) on every evaluation.
+    const bool by_ref = eoc_fastpath::enabled( eoc_fastpath::path::math_args );
     for( std::size_t i = 0; i < params_dyn.size(); i++ ) {
         thingie const &thing = params_dyn[i];
+        if( by_ref ) {
+            std::visit( overloaded{
+                [&thing, this, i, d]( auto const & v )
+                {
+                    if constexpr( at_runtime ^ v_is_static<decltype( v )> ) {
+                        params[i] = _get_diag_value( *d, thing );
+                    }
+                },
+            },
+            thing.data );
+            continue;
+        }
         std::visit( overloaded{
             [thing, this, i, d]( auto const & v )
             {
@@ -421,7 +437,20 @@ void func_diag::_update_diag_args( const_dialogue const *d ) const
 template<bool at_runtime>
 void func_diag::_update_diag_kwargs( const_dialogue const *d ) const
 {
+    const bool by_ref = eoc_fastpath::enabled( eoc_fastpath::path::math_args );
     for( std::map<std::string, thingie>::value_type const &blorg : kwargs_dyn ) {
+        if( by_ref ) {
+            std::visit( overloaded{
+                [this, &blorg, d]( auto const & v )
+                {
+                    if constexpr( at_runtime ^ v_is_static<decltype( v )> ) {
+                        kwargs.kwargs[ blorg.first ] = _get_diag_value( *d, blorg.second );
+                    }
+                },
+            },
+            blorg.second.data );
+            continue;
+        }
         std::visit( overloaded{
             [this, blorg, d]( auto const & v )
             {

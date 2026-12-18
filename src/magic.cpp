@@ -2470,9 +2470,13 @@ void known_magic::learn_spell( const spell_type *sp, Character &guy, bool force 
                     trait_cancel += ".";
                 }
             }
-            if( !guy.is_avatar() || query_yn(
-                    _( "Learning this spell will make you a\n\n%s: %s\n\nand lock you out of\n\n%s\n\nContinue?" ),
-                    sp->spell_class->name(), guy.mutation_desc( sp->spell_class ), trait_cancel ) ) {
+            // A class that locks nothing out (e.g. with the Unlocked Magic mod) says so.
+            const bool locks_out = !sp->spell_class->cancels.empty();
+            if( !guy.is_avatar() || ( locks_out ? query_yn(
+                                          _( "Learning this spell will make you a\n\n%s: %s\n\nand lock you out of\n\n%s\n\nContinue?" ),
+                                          sp->spell_class->name(), guy.mutation_desc( sp->spell_class ), trait_cancel ) :
+                                      query_yn( _( "Learning this spell will make you a\n\n%s: %s\n\nContinue?" ),
+                                                sp->spell_class->name(), guy.mutation_desc( sp->spell_class ) ) ) ) {
                 guy.set_mutation( sp->spell_class );
                 guy.on_mutation_gain( sp->spell_class );
                 guy.add_msg_if_player( guy.mutation_desc( sp->spell_class ) );

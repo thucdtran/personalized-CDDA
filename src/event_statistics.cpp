@@ -1,6 +1,7 @@
 #include "event_statistics.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <list>
 #include <map>
 #include <memory>
@@ -348,6 +349,94 @@ struct new_field {
     }
 };
 
+} // namespace
+
+namespace achievements_load
+{
+bool fastpath = std::getenv( "CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH" ) == nullptr;
+
+namespace
+{
+struct transformation_memo {
+    int depth = 0;
+    const stats_tracker *stats = nullptr;
+    std::map<string_id<event_transformation>, event_multiset> sets;
+};
+
+transformation_memo &memo()
+{
+    static transformation_memo m;
+    return m;
+}
+} // namespace
+
+load_scope::load_scope()
+{
+    ++memo().depth;
+}
+
+load_scope::~load_scope()
+{
+    transformation_memo &m = memo();
+    if( --m.depth == 0 ) {
+        m.sets.clear();
+        m.stats = nullptr;
+    }
+}
+
+void invalidate( const stats_tracker &stats )
+{
+    transformation_memo &m = memo();
+    if( m.stats == &stats ) {
+        m.sets.clear();
+        m.stats = nullptr;
+    }
+}
+
+long &computed_count()
+{
+    static long n = 0;
+    return n;
+}
+
+long &reused_count()
+{
+    static long n = 0;
+    return n;
+}
+} // namespace achievements_load
+
+namespace
+{
+// The transformation's events as event_transformation::value gives them,
+// remembered for the open load_scope; nullptr when there is none (or the fast
+// path is off). One tracker at a time: a different one starts afresh.
+const event_multiset *memo_get( stats_tracker &stats, const string_id<event_transformation> &id )
+{
+    achievements_load::transformation_memo &m = achievements_load::memo();
+    if( !achievements_load::fastpath || m.depth == 0 ) {
+        return nullptr;
+    }
+    if( m.stats != &stats ) {
+        m.sets.clear();
+        m.stats = &stats;
+    }
+    auto it = m.sets.find( id );
+    if( it != m.sets.end() ) {
+        ++achievements_load::reused_count();
+        return &it->second;
+    }
+    // computing it may remember the transformations it is built on (map
+    // insertion keeps references valid), but never this one
+    event_multiset computed = id->value( stats );
+    ++achievements_load::computed_count();
+    if( m.stats != &stats ) {
+        // an event was recorded meanwhile (it never is during a load): do not keep it
+        return nullptr;
+    }
+    return &m.sets.emplace( id, std::move( computed ) ).first->second;
+}
+
 // Interface to abstract the two possible sources of event_multisets:
 // event_types and event_transformations
 struct event_source {
@@ -356,6 +445,11 @@ struct event_source {
     virtual ~event_source() = default;
 
     virtual event_multiset get( stats_tracker &stats ) const = 0;
+    // The source's events without a copy where possible: an event type's own
+    // set, or a transformation remembered in the open load_scope. Otherwise (and
+    // always with the fast path off) the set is built into scratch, as get does.
+    virtual const event_multiset &get_ref( stats_tracker &stats,
+                                           event_multiset &scratch ) const = 0;
     virtual std::string debug_description() const = 0;
     virtual bool is_game_start() const = 0;
     virtual void add_watcher( stats_tracker &stats, event_multiset_watcher *watcher ) const = 0;
@@ -371,6 +465,15 @@ struct event_type_event_source : event_source {
 
     event_multiset get( stats_tracker &stats ) const override {
         return stats.get_events( type );
+    }
+
+    const event_multiset &get_ref( stats_tracker &stats,
+                                   event_multiset &scratch ) const override {
+        if( achievements_load::fastpath ) {
+            return stats.get_events( type );
+        }
+        scratch = get( stats );
+        return scratch;
     }
 
     std::string debug_description() const override {
@@ -406,6 +509,15 @@ struct event_transformation_event_source : event_source {
 
     event_multiset get( stats_tracker &stats ) const override {
         return stats.get_events( transformation );
+    }
+
+    const event_multiset &get_ref( stats_tracker &stats,
+                                   event_multiset &scratch ) const override {
+        if( const event_multiset *remembered = memo_get( stats, transformation ) ) {
+            return *remembered;
+        }
+        scratch = get( stats );
+        return scratch;
     }
 
     std::string debug_description() const override {
@@ -476,7 +588,7 @@ struct event_transformation_impl : public event_transformation::impl {
     struct state : stats_tracker_multiset_state, event_multiset_watcher {
         state( const event_transformation_impl *trans, stats_tracker &stats ) :
             transformation_( trans ),
-            data_( trans->initialize( stats ) ),
+            data_( trans->initial_data( stats ) ),
             cached_value_constraints_( trans->make_cached_value_constraints( this, stats ) ) {
             cata_assert( cached_value_constraints_.size() == trans->constraints_.size() );
             trans->source_->add_watcher( stats, this );
@@ -640,11 +752,21 @@ struct event_transformation_impl : public event_transformation::impl {
     event_multiset initialize(
         const std::list<updatable_value_constraint> &cached_value_constraints,
         stats_tracker &stats ) const {
-        return initialize( source_->get( stats ).counts(), cached_value_constraints, stats );
+        event_multiset scratch;
+        return initialize( source_->get_ref( stats, scratch ).counts(), cached_value_constraints,
+                           stats );
     }
 
     event_multiset initialize( stats_tracker &stats ) const override {
         return initialize( make_cached_value_constraints( nullptr, stats ), stats );
+    }
+
+    // What initialize( stats ) gives: event_transformation::value is exactly that.
+    event_multiset initial_data( stats_tracker &stats ) const {
+        if( const event_multiset *remembered = memo_get( stats, id_ ) ) {
+            return *remembered;
+        }
+        return initialize( stats );
     }
 
     void check( const std::string &name ) const override {
@@ -763,7 +885,8 @@ struct event_statistic_count : event_statistic::impl {
     cata::clone_ptr<event_source> source;
 
     cata_variant value( stats_tracker &stats ) const override {
-        int count = source->get( stats ).count();
+        event_multiset scratch;
+        int count = source->get_ref( stats, scratch ).count();
         return cata_variant::make<cata_variant_type::int_>( count );
     }
 
@@ -866,7 +989,8 @@ struct event_statistic_total : event_statistic_field_summary<true> {
     using event_statistic_field_summary::event_statistic_field_summary;
 
     cata_variant value( stats_tracker &stats ) const override {
-        int total = source->get( stats ).total( field );
+        event_multiset scratch;
+        int total = source->get_ref( stats, scratch ).total( field );
         return cata_variant::make<cata_variant_type::int_>( total );
     }
 
@@ -916,7 +1040,8 @@ struct event_statistic_maximum : event_statistic_field_summary<true> {
     using event_statistic_field_summary::event_statistic_field_summary;
 
     cata_variant value( stats_tracker &stats ) const override {
-        int maximum = source->get( stats ).maximum( field );
+        event_multiset scratch;
+        int maximum = source->get_ref( stats, scratch ).maximum( field );
         return cata_variant::make<cata_variant_type::int_>( maximum );
     }
 
@@ -969,7 +1094,8 @@ struct event_statistic_minimum : event_statistic_field_summary<true> {
     using event_statistic_field_summary::event_statistic_field_summary;
 
     cata_variant value( stats_tracker &stats ) const override {
-        int minimum = source->get( stats ).minimum( field );
+        event_multiset scratch;
+        int minimum = source->get_ref( stats, scratch ).minimum( field );
         return cata_variant::make<cata_variant_type::int_>( minimum );
     }
 
@@ -1028,7 +1154,10 @@ struct event_statistic_unique_value : event_statistic_field_summary<false> {
     using event_statistic_field_summary::event_statistic_field_summary;
 
     cata_variant value( stats_tracker &stats ) const override {
-        const event_multiset::summaries_type summaries = source->get( stats ).counts();
+        event_multiset scratch;
+        const event_multiset &events = source->get_ref( stats, scratch );
+        // the original copied the summaries; a copy iterates in the same order
+        const event_multiset::summaries_type &summaries = events.counts();
         if( summaries.size() != 1 ) {
             return cata_variant();
         }
@@ -1049,7 +1178,8 @@ struct event_statistic_unique_value : event_statistic_field_summary<false> {
         }
 
         void init( stats_tracker &stats ) {
-            count = stat->source->get( stats ).count();
+            event_multiset scratch;
+            count = stat->source->get_ref( stats, scratch ).count();
             value = stat->value( stats );
         }
 
@@ -1100,7 +1230,8 @@ struct event_statistic_first_value : event_statistic_field_summary<false> {
     using event_statistic_field_summary::event_statistic_field_summary;
 
     cata_variant value( stats_tracker &stats ) const override {
-        const event_multiset &events = source->get( stats );
+        event_multiset scratch;
+        const event_multiset &events = source->get_ref( stats, scratch );
         const std::optional<event_multiset::summaries_type::value_type> d = events.first();
         if( d ) {
             auto it = d->first.find( field );
@@ -1120,7 +1251,8 @@ struct event_statistic_first_value : event_statistic_field_summary<false> {
         }
 
         void init( stats_tracker &stats ) {
-            count = stat->source->get( stats ).count();
+            event_multiset scratch;
+            count = stat->source->get_ref( stats, scratch ).count();
             value = stat->value( stats );
         }
 
@@ -1169,7 +1301,8 @@ struct event_statistic_last_value : event_statistic_field_summary<false> {
     using event_statistic_field_summary::event_statistic_field_summary;
 
     cata_variant value( stats_tracker &stats ) const override {
-        const event_multiset &events = source->get( stats );
+        event_multiset scratch;
+        const event_multiset &events = source->get_ref( stats, scratch );
         const std::optional<event_multiset::summaries_type::value_type> d = events.last();
         if( d ) {
             auto it = d->first.find( field );

@@ -208,7 +208,8 @@ npc_trip npc::route_trip( const npc_trip_spec &spec, const npc_reach_policy *pol
         return da != db ? da < db : trig_dist( pos, a ) < trig_dist( pos, b );
     } );
     map &here = get_map();
-    const std::function<bool( const tripoint_bub_ms & )> avoid = get_path_avoid();
+    // nothing changes between these searches: one memo serves them all
+    const std::function<bool( const tripoint_bub_ms & )> avoid = memoized_avoid( get_path_avoid() );
     for( const tripoint_bub_ms &goal : goals ) {
         std::vector<tripoint_bub_ms> walk = here.route( pos, pathfinding_target::point( goal ),
                                             get_pathfinding_settings( spec.no_bashing ),

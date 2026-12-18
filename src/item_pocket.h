@@ -35,6 +35,7 @@ class item;
 class map;
 class pocket_data;
 struct iteminfo;
+struct itype;
 
 class item_pocket
 {
@@ -346,11 +347,17 @@ class item_pocket
         // tries to put an item in the pocket. returns false if failure
         ret_val<item *> insert_item( const item &it, bool into_bottom = false,
                                      bool restack_charges = true, bool ignore_contents = false );
+        // the same, moving the item in (it is left as it was when it doesn't fit);
+        // the item and its contents then draw new uids as a copy would have
+        ret_val<item *> insert_item( item &&it, bool into_bottom = false,
+                                     bool restack_charges = true, bool ignore_contents = false );
         /**
           * adds an item to the pocket with no checks
           * may create a new pocket
           */
         void add( const item &it, item **ret = nullptr );
+        // item::renumber_uids_as_copied() for every item in here, in copy order
+        void renumber_uids_as_copied();
         void add( const item &it, int copies, std::vector<item *> &added );
         bool can_unload_liquid() const;
 
@@ -483,6 +490,9 @@ class item_pocket
             }
         };
     private:
+        template<typename Item>
+        ret_val<item *> insert_item_impl( Item &&it, bool into_bottom, bool restack_charges,
+                                          bool ignore_contents );
         mutable contents_sums sums_cache; // NOLINT(cata-serialize)
         // the sums: cached ones, computing them first if needed; nullptr when the cache is off
         const contents_sums *cached_sums() const;
@@ -560,6 +570,10 @@ class pocket_data
         units::volume raw_volume_capacity = max_volume_for_container;
         // max volume of stuff the pocket can hold
         units::volume volume_capacity() const;
+        // vol <= volume_capacity(), for an item of own_type (exact; with
+        // nested_load_fastpath on, without the ammo type scan when the item's own
+        // ammo type already settles it)
+        bool volume_fits( const units::volume &vol, const itype &own_type ) const;
         // max volume of item that can be contained, otherwise it spills
         std::optional<units::volume> max_item_volume = std::nullopt;
         // min volume of item that can be contained, otherwise it spills

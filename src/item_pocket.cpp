@@ -10,12 +10,14 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
 #include "ammo.h"
 #include "body_part_set.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_path.h"
 #include "cata_utility.h"
@@ -37,6 +39,7 @@
 #include "item_factory.h"
 #include "item_location.h"
 #include "item_lookup_reference.h"
+#include "nested_load_fastpath.h"
 #include "itype.h"
 #include "json.h"
 #include "json_loader.h"
@@ -355,19 +358,21 @@ item_pocket::contents_sums item_pocket::compute_sums() const
 
 void item_pocket::verify_sums() const
 {
+    cache_verify::checked();
     contents_sums fresh = compute_sums();
     if( fresh.volume != sums_cache.volume || fresh.weight != sums_cache.weight ||
         fresh.modified_weight != sums_cache.modified_weight ||
         fresh.charge_items != sums_cache.charge_items ) {
         ++pocket_sum_cache::verify_failures;
-        debugmsg( "pocket sum cache out of date: volume %d/%d ml, weight %d/%d mg, "
-                  "modified weight %d/%d mg, charge items %d/%d (cached/fresh)",
-                  to_milliliter( sums_cache.volume ), to_milliliter( fresh.volume ),
-                  static_cast<int>( to_milligram( sums_cache.weight ) ),
-                  static_cast<int>( to_milligram( fresh.weight ) ),
-                  static_cast<int>( to_milligram( sums_cache.modified_weight ) ),
-                  static_cast<int>( to_milligram( fresh.modified_weight ) ),
-                  sums_cache.charge_items, fresh.charge_items );
+        cache_verify::report( pocket_sum_cache::verify, "pocket sums", "sums",
+                              string_format( "pocket sum cache out of date: volume %d/%d ml, weight %d/%d mg, "
+                                      "modified weight %d/%d mg, charge items %d/%d (cached/fresh)",
+                                      to_milliliter( sums_cache.volume ), to_milliliter( fresh.volume ),
+                                      static_cast<int>( to_milligram( sums_cache.weight ) ),
+                                      static_cast<int>( to_milligram( fresh.weight ) ),
+                                      static_cast<int>( to_milligram( sums_cache.modified_weight ) ),
+                                      static_cast<int>( to_milligram( fresh.modified_weight ) ),
+                                      sums_cache.charge_items, fresh.charge_items ) );
         fresh.epoch = sums_cache.epoch;
         sums_cache = fresh;
     }
@@ -378,8 +383,10 @@ const item_pocket::contents_sums *item_pocket::valid_sums() const
     if( !pocket_sum_cache::active() || sums_cache.epoch != pocket_sum_cache::epoch ) {
         return nullptr;
     }
-    if( pocket_sum_cache::verify ) {
-        verify_sums();
+    if( pocket_sum_cache::verify || cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            verify_sums();
+        } );
     }
     return &sums_cache;
 }
@@ -394,8 +401,10 @@ const item_pocket::contents_sums *item_pocket::cached_sums() const
         sums_cache.epoch = pocket_sum_cache::epoch;
         return &sums_cache;
     }
-    if( pocket_sum_cache::verify ) {
-        verify_sums();
+    if( pocket_sum_cache::verify || cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            verify_sums();
+        } );
     }
     return &sums_cache;
 }
@@ -671,6 +680,13 @@ bool item_pocket::is_restricted() const
     return !data->get_flag_restrictions().empty() || !data->ammo_restriction.empty();
 }
 
+void item_pocket::renumber_uids_as_copied()
+{
+    for( item &it : contents ) {
+        it.renumber_uids_as_copied();
+    }
+}
+
 std::list<item *> item_pocket::all_items_top()
 {
     std::list<item *> items;
@@ -884,13 +900,17 @@ units::mass item_pocket::item_weight_modifier() const
     }
     const uint64_t epoch = item_weight_epoch::value;
     if( cached_weight_modifier_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() ) {
-            const units::mass fresh = item_weight_modifier_uncached();
-            if( fresh != cached_weight_modifier ) {
-                debugmsg( "cached item_weight_modifier %d mg != %d mg recomputed",
-                          static_cast<int>( to_milligram( cached_weight_modifier ) ),
-                          static_cast<int>( to_milligram( fresh ) ) );
-            }
+        if( item_weight_epoch::cache_verify() || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const units::mass fresh = item_weight_modifier_uncached();
+                if( fresh != cached_weight_modifier ) {
+                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "weight_modifier",
+                                          string_format( "cached item_weight_modifier %d mg != %d mg recomputed",
+                                                  static_cast<int>( to_milligram( cached_weight_modifier ) ),
+                                                  static_cast<int>( to_milligram( fresh ) ) ) );
+                }
+            } );
         }
         return cached_weight_modifier;
     }
@@ -1715,12 +1735,15 @@ ret_val<item_pocket::contain_code> item_pocket::is_compatible( const item &it ) 
         return ret_val<item_pocket::contain_code>::make_failure(
                    contain_code::ERR_TOO_BIG, _( "item is too big" ) );
     }
-    if( it.length() > data->max_item_length ) {
+    // item::length() walks the item's contents; the fast path asks once
+    const bool once = nested_load_fastpath::enabled;
+    const units::length length = once ? it.length() : 0_mm;
+    if( ( once ? length : it.length() ) > data->max_item_length ) {
         return ret_val<item_pocket::contain_code>::make_failure(
                    contain_code::ERR_TOO_BIG, _( "item is too long" ) );
     }
 
-    if( it.length() < data->min_item_length ) {
+    if( ( once ? length : it.length() ) < data->min_item_length ) {
         return ret_val<item_pocket::contain_code>::make_failure(
                    contain_code::ERR_TOO_SMALL, _( "item is too short" ) );
     }
@@ -1809,7 +1832,7 @@ ret_val<item_pocket::contain_code> item_pocket::_can_contain( const item &it,
             return ret_val<item_pocket::contain_code>::make_failure(
                        contain_code::ERR_TOO_HEAVY, _( "item is too heavy" ) );
         }
-        if( it.volume() > volume_capacity() ) {
+        if( !data->volume_fits( it.volume(), *it.type ) ) {
             return ret_val<item_pocket::contain_code>::make_failure(
                        contain_code::ERR_TOO_BIG, _( "item is too big" ) );
         }
@@ -2558,6 +2581,20 @@ weight_tracked<std::list<item>> &item_pocket::edit_contents()
 ret_val<item *> item_pocket::insert_item( const item &it,
         const bool into_bottom, bool restack_charges, bool ignore_contents )
 {
+    return insert_item_impl( it, into_bottom, restack_charges, ignore_contents );
+}
+
+ret_val<item *> item_pocket::insert_item( item &&it,
+        const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
+    return insert_item_impl( std::move( it ), into_bottom, restack_charges, ignore_contents );
+}
+
+// Item is const item & (copied in) or item (moved in; left as it was on failure).
+template<typename Item>
+ret_val<item *> item_pocket::insert_item_impl( Item &&it,
+        const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
     ret_val<item_pocket::contain_code> containable = can_contain( it, ignore_contents );
 
     if( !containable.success() ) {
@@ -2576,14 +2613,26 @@ ret_val<item *> item_pocket::insert_item( const item &it,
     const uint64_t epoch_inserted = item_weight_epoch::value;
     item *inserted = nullptr;
     pocket_sum_cache::invalidate_all();
+    // read before `it` may be moved from
+    const bool restack_it = restack_charges && it.count_by_charges();
+    std::optional<units::volume> it_volume;
+    std::optional<units::mass> it_weight;
+    if( bulk_fill_volume ) {
+        it_volume = it.volume();
+        it_weight = it.weight();
+    }
     if( !into_bottom ) {
-        contents.untracked().push_front( it );
+        contents.untracked().push_front( std::forward<Item>( it ) );
         inserted = &contents.untracked().front();
     } else {
-        contents.untracked().push_back( it );
+        contents.untracked().push_back( std::forward<Item>( it ) );
         inserted = &contents.untracked().back();
     }
-    if( restack_charges && it.count_by_charges() ) {
+    if constexpr( std::is_same_v<Item, item> ) {
+        // the original code copied the item in here, which draws new uids
+        inserted->renumber_uids_as_copied();
+    }
+    if( restack_it ) {
         inserted = restack( inserted );
     }
     if( sum_current && item_weight_epoch::value == epoch_inserted ) {
@@ -2596,8 +2645,8 @@ ret_val<item *> item_pocket::insert_item( const item &it,
     if( bulk_fill_volume ) {
         // restack conserves total volume/weight, so the inserted item's own
         // contribution is the delta regardless of any merge.
-        *bulk_fill_volume += it.volume();
-        *bulk_fill_weight += it.weight();
+        *bulk_fill_volume += *it_volume;
+        *bulk_fill_weight += *it_weight;
     }
     return ret_val<item *>::make_success( inserted );
 }
@@ -2726,13 +2775,17 @@ units::mass item_pocket::contains_weight() const
     }
     const uint64_t epoch = item_weight_epoch::value;
     if( cached_contains_weight_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() ) {
-            const units::mass fresh = contains_weight_uncached();
-            if( fresh != cached_contains_weight ) {
-                debugmsg( "cached contains_weight %d mg != %d mg recomputed",
-                          static_cast<int>( to_milligram( cached_contains_weight ) ),
-                          static_cast<int>( to_milligram( fresh ) ) );
-            }
+        if( item_weight_epoch::cache_verify() || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const units::mass fresh = contains_weight_uncached();
+                if( fresh != cached_contains_weight ) {
+                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "contains_weight",
+                                          string_format( "cached contains_weight %d mg != %d mg recomputed",
+                                                  static_cast<int>( to_milligram( cached_contains_weight ) ),
+                                                  static_cast<int>( to_milligram( fresh ) ) ) );
+                }
+            } );
         }
         return cached_contains_weight;
     }
@@ -2928,6 +2981,16 @@ bool item_pocket::ok_for_solids( const item_pocket &pocket )
     return pocket.empty() || pocket.contains_phase( phase_id::SOLID );
 }
 
+bool nested_load_fastpath::enabled = std::getenv( "CATA_NO_NESTED_LOAD_FASTPATH" ) == nullptr;
+
+// the volume max_count rounds of one ammo type take (one term of the maximum
+// in volume_capacity())
+static units::volume ammo_volume_term( const itype &ammo_type, int max_count )
+{
+    int stack_size = ammo_type.stack_size ? ammo_type.stack_size : 1;
+    return 1_ml * divide_round_up( ammo_type.volume * max_count / 1_ml, stack_size );
+}
+
 units::volume pocket_data::volume_capacity() const
 {
     if( ammo_restriction.empty() ) {
@@ -2941,13 +3004,24 @@ units::volume pocket_data::volume_capacity() const
     // Figure out which has the greatest volume and calculate on that basis
     units::volume max_total_volume = 0_ml;
     for( const auto *ammo_type : ammo_types ) {
-        int stack_size = ammo_type->stack_size ? ammo_type->stack_size : 1;
         int max_count = ammo_restriction.at( ammo_type->ammo->type );
-        units::volume this_volume =
-            1_ml * divide_round_up( ammo_type->volume * max_count / 1_ml, stack_size );
+        units::volume this_volume = ammo_volume_term( *ammo_type, max_count );
         max_total_volume = std::max( max_total_volume, this_volume );
     }
     return max_total_volume;
+}
+
+bool pocket_data::volume_fits( const units::volume &vol, const itype &own_type ) const
+{
+    if( nested_load_fastpath::enabled && !ammo_restriction.empty() && own_type.ammo ) {
+        // volume_capacity() is the maximum over every ammo type the pocket takes;
+        // when the item's own type is one of them, its term is a lower bound
+        const auto iter = ammo_restriction.find( own_type.ammo->type );
+        if( iter != ammo_restriction.end() && vol <= ammo_volume_term( own_type, iter->second ) ) {
+            return true;
+        }
+    }
+    return vol <= volume_capacity();
 }
 
 void item_pocket::favorite_settings::clear()

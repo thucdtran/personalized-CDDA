@@ -1,0 +1,230 @@
+[
+  {
+    "type": "mutation",
+    "id": "ALCHEMIST",
+    "copy-from": "ALCHEMIST",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "ANIMIST",
+    "copy-from": "ANIMIST",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "ARTIFICER",
+    "copy-from": "ARTIFICER",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "BIOMANCER",
+    "copy-from": "BIOMANCER",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "BIOTEK",
+    "copy-from": "BIOTEK",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "BLOOD_MAGE",
+    "copy-from": "BLOOD_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "BOREAL_MAGE",
+    "copy-from": "BOREAL_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "CLEANSING_FLAME",
+    "copy-from": "CLEANSING_FLAME",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "CRUSADER",
+    "copy-from": "CRUSADER",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "DRUID",
+    "copy-from": "DRUID",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "EARTHSHAPER",
+    "copy-from": "EARTHSHAPER",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "EARTH_ELEMENTAL",
+    "copy-from": "EARTH_ELEMENTAL",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "FIRE_ELEMENTAL",
+    "copy-from": "FIRE_ELEMENTAL",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "FORCE_MAGE",
+    "copy-from": "FORCE_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "GAIAS_CHOSEN",
+    "copy-from": "GAIAS_CHOSEN",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "GLACIER_MAGE",
+    "copy-from": "GLACIER_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "GOLEMANCER",
+    "copy-from": "GOLEMANCER",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "GRAVITY_MAGE",
+    "copy-from": "GRAVITY_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "ICE_ELEMENTAL",
+    "copy-from": "ICE_ELEMENTAL",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "ILLUSIONIST",
+    "copy-from": "ILLUSIONIST",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "KELVINIST",
+    "copy-from": "KELVINIST",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "MAGNETISM_MAGE",
+    "copy-from": "MAGNETISM_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "MAGUS",
+    "copy-from": "MAGUS",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "OVERCLOCKER",
+    "copy-from": "OVERCLOCKER",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "PERMAFROST_MAGE",
+    "copy-from": "PERMAFROST_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "RADIATION_MAGE",
+    "copy-from": "RADIATION_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "SHAMAN",
+    "copy-from": "SHAMAN",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "SHAPESHIFTER",
+    "copy-from": "SHAPESHIFTER",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "SOULFIRE",
+    "copy-from": "SOULFIRE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "STORMCALLER",
+    "copy-from": "STORMCALLER",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "STORMSHAPER",
+    "copy-from": "STORMSHAPER",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "STORM_ELEMENTAL",
+    "copy-from": "STORM_ELEMENTAL",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "SUN_MAGE",
+    "copy-from": "SUN_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "TECHNOMANCER",
+    "copy-from": "TECHNOMANCER",
+    "cancels": [  ]
+  },
+  {
+    "type": "mutation",
+    "id": "TUNDRA_MAGE",
+    "copy-from": "TUNDRA_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "VOID_MAGE",
+    "copy-from": "VOID_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "VULCANIST",
+    "copy-from": "VULCANIST",
+    "cancels": [ "MAGIC_EMPTY" ]
+  },
+  {
+    "type": "mutation",
+    "id": "WITHER_MAGE",
+    "copy-from": "WITHER_MAGE",
+    "cancels": [ "MAGIC_EMPTY" ]
+  }
+]

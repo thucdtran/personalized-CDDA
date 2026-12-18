@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "avatar.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -164,11 +165,16 @@ void map::add_light_from_items( const tripoint_bub_ms &p, const item_stack &item
 
 // CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
 // view for a recast (tools/perf/FOV.md)
+bool perf_fov_trace = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
+
 static bool fov_trace()
 {
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
+    return perf_fov_trace;
 }
+
+// flat fields (field.h): the transparency build reads entries from the block's
+// arrays (own kill switch for A/B: CATA_NO_FLAT_TRANSPARENCY=1)
+bool flat_transparency_enabled = std::getenv( "CATA_NO_FLAT_TRANSPARENCY" ) == nullptr;
 
 // CATA_PERF_FOV_TILE=x,y,z also prints what is on that tile at each build
 static bool fov_trace_what( const point_bub_ms &p, const int zlev )
@@ -287,9 +293,8 @@ bool map::build_transparency_cache( const int zlev )
                 continue;
             }
             // flat fields (field.h): read entries from the block's arrays
-            // (own kill switch for A/B: CATA_NO_FLAT_TRANSPARENCY=1)
-            static const bool flat_transparency = std::getenv( "CATA_NO_FLAT_TRANSPARENCY" ) == nullptr;
-            const field_block *const fblk = flat_transparency ? cur_submap->get_field_block() : nullptr;
+            const field_block *const fblk = flat_transparency_enabled ? cur_submap->get_field_block() :
+                                            nullptr;
             std::array<const field_type *, field_block::max_slots> slot_types{};
             for( int sx = 0; sx < SEEX; ++sx ) {
                 for( int sy = 0; sy < SEEY; ++sy ) {
@@ -705,6 +710,9 @@ void map::build_sunlight_cache( const int from_z )
 
     // true if no light reaches this level, i.e. there were no lit tiles on the above level (light level <= inside_light_level)
     bool fully_inside = false;
+    // Verify caches (see the incremental pass below)
+    bool verify_incremental = false;
+    bool incremental_fully_inside = false;
 
     // fully_outside and fully_inside define following states:
     // initially: fully_outside=true, fully_inside=false  (fast fill)
@@ -791,7 +799,13 @@ void map::build_sunlight_cache( const int from_z )
             }
             // what the state was built against, so the next pass can use it
             sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
-            continue;
+            if( !cache_verify::on() ) {
+                continue;
+            }
+            // Verify caches: the full pass below, into the scratch buffer, must
+            // give what the incremental pass left
+            verify_incremental = true;
+            incremental_fully_inside = fully_inside;
         }
 
         auto &lm = keep_unchanged ? *scratch_storage : map_cache.sun_lm;
@@ -860,6 +874,19 @@ void map::build_sunlight_cache( const int from_z )
                     }
                 }
             }
+        }
+        if( verify_incremental ) {
+            verify_incremental = false;
+            cache_verify::checked();
+            if( fully_inside != incremental_fully_inside ||
+                std::memcmp( &lm[0][0], &map_cache.sun_lm[0][0],
+                             sizeof( four_quadrants ) * MAPSIZE_X * MAPSIZE_Y ) != 0 ) {
+                cache_verify::mismatch( "incremental sunlight", "sun_lm",
+                                        string_format( "level %d: the incremental pass differs from a full one (fully inside %d/%d)",
+                                                zlev, incremental_fully_inside, fully_inside ) );
+            }
+            fully_inside = incremental_fully_inside;
+            continue;
         }
         if( !keep_unchanged || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
             map_cache.natural_light_level_cache != natural ||

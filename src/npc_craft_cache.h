@@ -14,6 +14,7 @@
 // Each gives exactly the same results as the original code, which is kept and runs when this is
 // false. tests/npc_craft_cache_equivalence_test.cpp runs both and compares them.
 // The environment variable CATA_NO_NPC_CRAFT_CACHE=1 starts with it off.
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,30 @@ class flag_memo_scope
         flag_memo memo;
         flag_memo *previous = nullptr;
         bool active = false;
+};
+
+// Food nutrient memo (fast path, its own kill switch: CATA_NO_NUTRIENT_MEMO=1 starts it off).
+// Character::compute_effective_nutrients, for food it computes without components (the default
+// nutrients), reads only the character and these parts of the item: its type, its own and
+// inherited flags, its materials (the type's, except for corpses), its comestible data (the
+// type's, except for in-progress crafts) and its relative rot (only above 1.0). While a
+// nutrient_memo_scope is alive the answer is remembered per (character, type, own flags,
+// inherited flags) for items with no components that are not corpses, not crafts and not
+// past their rot limit. Open it only around code that changes neither the characters asked
+// about nor any item flags: a pure scan (npc::find_nearby_food). Does nothing when off.
+extern bool nutrient_memo_enabled;
+struct nutrient_memo;
+extern nutrient_memo *active_nutrient_memo;
+class nutrient_memo_scope
+{
+    public:
+        nutrient_memo_scope();
+        ~nutrient_memo_scope();
+        nutrient_memo_scope( const nutrient_memo_scope & ) = delete;
+        nutrient_memo_scope &operator=( const nutrient_memo_scope & ) = delete;
+    private:
+        std::unique_ptr<nutrient_memo> memo;
+        nutrient_memo *previous = nullptr;
 };
 } // namespace npc_craft_cache
 

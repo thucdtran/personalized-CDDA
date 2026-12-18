@@ -200,6 +200,12 @@ TEST_CASE( "overmap_safe_scan_matches_full", "[overmap][perf_equivalence]" )
     restore_on_out_of_scope restore_fast( overmap_safe_scan_fast );
     const point_abs_om home = project_to<coords::om>( get_avatar().pos_abs_sm().xy() );
     overmap &om = overmap_buffer.get( home + point( 1, 1 ) );
+    // evac_center is GLOBALLY_UNIQUE and worldgen has usually placed it
+    // already (it sits near the start), so placing it again here would log
+    // "placed more than once". Forget the earlier placement first: the forced
+    // placement records it again, so the global state the scan sees is the
+    // same either way.
+    overmap_buffer.global_state.placed_unique_specials.erase( overmap_special_id( "evac_center" ) );
     om.place_special_forced( overmap_special_id( "evac_center" ), tripoint_om_omt( 90, 90, 0 ),
                              om_direction::type::north );
     int checked = 0;

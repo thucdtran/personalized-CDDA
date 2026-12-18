@@ -187,10 +187,16 @@ int compare_lists_over_turns( const int turns, const bool open_doors )
         if( open_doors && t % 3 == 1 ) {
             // a door opening or closing joins or splits zones
             map &here = get_map();
+            // As in play, a door doesn't close on a creature standing in it. A creature
+            // left inside a closed door is in no zone; it keeps a stale zone number whose
+            // sign then decides whether it floods again, so two queries an invalidation
+            // apart differ in the original and the fast flood alike.
             const tripoint_bub_ms door( 20 + ( t % 3 ) * 30 + 4, 25, 0 );
-            here.ter_set( door, here.ter( door ) == ter_str_id( "t_door_c" ) ?
-                          ter_str_id( "t_door_o" ) : ter_str_id( "t_door_c" ) );
-            rebuild_caches();
+            const bool closing = here.ter( door ) != ter_str_id( "t_door_c" );
+            if( !closing || get_creature_tracker().creature_at<Creature>( door, true ) == nullptr ) {
+                here.ter_set( door, closing ? ter_str_id( "t_door_c" ) : ter_str_id( "t_door_o" ) );
+                rebuild_caches();
+            }
         }
         const std::vector<Creature *> creatures = all_creatures();
         const zone_snapshot ref = query_all( creatures, false );

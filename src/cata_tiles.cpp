@@ -23,6 +23,7 @@
 
 #include "action.h"
 #include "avatar.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_assert.h"
@@ -450,6 +451,38 @@ bool service_mode2_upload_interrupt( const atlas_upload_interrupt interrupt,
     return recovered;
 }
 
+std::optional<tileset_prepare_request> cata_tiles::prepare_request( const std::string &tileset_id,
+        const bool terrain ) const
+{
+    const renderer_texture_generations gens = renderer_coordinator.texture_generations();
+    // load_tileset() would keep the bound tileset
+    if( tileset_ptr && tileset_ptr->get_tileset_id() == tileset_id
+        && tileset_ptr->get_renderer_instance_generation_at_upload() == gens.instance
+        && tileset_ptr->get_gpu_textures_generation_at_upload() == gens.textures
+        && tileset_ptr->get_memory_map_mode_at_upload() == memory_map_mode
+        && tileset_ptr->get_filter_fingerprint_at_upload()
+        == compute_tileset_filter_fingerprint( memory_map_mode ) ) {
+        return std::nullopt;
+    }
+    tileset_prepare_request r;
+    r.tileset_id = tileset_id;
+    r.terrain = terrain;
+    r.memory_map_mode = memory_map_mode;
+    r.filter_fingerprint = compute_tileset_filter_fingerprint( memory_map_mode );
+    // or take it from the cache
+    if( cache.has_fresh( tileset_cache_key{ tileset_id, memory_map_mode, r.filter_fingerprint },
+                         gens.instance, gens.textures ) ) {
+        return std::nullopt;
+    }
+    // Bake only if the renderer can tell what an upload would do now; the load
+    // checks it still does.
+    if( GetRendererMaxTextureSize( renderer, &r.max_tex_w, &r.max_tex_h ) ) {
+        r.software = IsRendererSoftware( renderer );
+        r.plan = resolve_atlas_bake_plan( memory_map_mode );
+    }
+    return r;
+}
+
 void cata_tiles::load_tileset( const std::string &tileset_id, const bool precheck,
                                const bool force, const bool pump_events, const bool terrain )
 {
@@ -498,6 +531,9 @@ void cata_tiles::load_tileset( const std::string &tileset_id, const bool prechec
         }
         if( interrupt == atlas_upload_interrupt::none ) {
             tileset_ptr = loaded;
+            // remembered tile graphics belong to the old tileset
+            om_resolve_cache_.clear();
+            om_resolve_tileset_.reset();
             published = true;
             break;
         }
@@ -581,11 +617,12 @@ static std::map<tripoint_bub_ms, int> display_npc_attack_potential()
 }
 
 // CATA_DISABLE_TINT_OVERLAY turns only the colored-light tint overlay off;
-// memory comparison can hold everything else in the draw equal. Read once.
+// memory comparison can hold everything else in the draw equal.
+bool tint_overlay_off = std::getenv( "CATA_DISABLE_TINT_OVERLAY" ) != nullptr;
+
 static bool tint_overlay_disabled()
 {
-    static const bool disabled = std::getenv( "CATA_DISABLE_TINT_OVERLAY" ) != nullptr;
-    return disabled;
+    return tint_overlay_off;
 }
 
 void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int width, int height,
@@ -2810,6 +2847,77 @@ std::unordered_set<std::string> cata_tiles::get_all_portrait_tile_ids( bool male
     return tileset_ptr->get_all_portrait_tile_ids( male );
 }
 
+namespace
+{
+struct om_resolve_switch_values {
+    bool disabled = false;
+    bool verify = false;
+};
+// the overmap tile cache's env switches, read once at the first draw_om
+// (tools/perf/OVERMAP_UI.md); the perf switch menu changes them
+om_resolve_switch_values &om_resolve_switches()
+{
+    static om_resolve_switch_values values = []() {
+        const auto is_one = []( const char *name ) {
+            const char *v = std::getenv( name );
+            return v != nullptr && std::string( v ) == "1";
+        };
+        return om_resolve_switch_values{ is_one( "CATA_NO_OM_TILE_CACHE" ),
+                                         is_one( "CATA_OM_TILE_CACHE_VERIFY" ) };
+    }();
+    return values;
+}
+} // namespace
+
+// perf_switches.cpp (CATA_NO_OM_TILE_CACHE, CATA_OM_TILE_CACHE_VERIFY): entries
+// are a function of the tileset only, so either can change at any frame boundary
+bool &om_tile_cache_disabled()
+{
+    return om_resolve_switches().disabled;
+}
+
+bool &om_tile_cache_verify()
+{
+    return om_resolve_switches().verify;
+}
+
+bool cata_tiles::om_resolve_begin_frame()
+{
+    if( om_resolve_switches().disabled || !om_resolve_enabled_ || !tileset_ptr ) {
+        return false;
+    }
+    // load_tileset empties the cache; this also catches a tileset bound any
+    // other way (an expired or different tileset never matches)
+    if( om_resolve_tileset_.lock() != tileset_ptr ) {
+        om_resolve_cache_.clear();
+        om_resolve_tileset_ = tileset_ptr;
+    }
+    om_resolve_season_ = season_of_year( calendar::turn );
+    return true;
+}
+
+void cata_tiles::om_resolve_verify( const om_resolve_entry &cached, const om_resolve_entry &slow,
+                                    const std::string &id ) const
+{
+    bool same = cached.what == slow.what && cached.rota_out == slow.rota_out;
+    if( same && cached.what == om_resolve_entry::kind::found ) {
+        om_resolve_entry c = cached;
+        om_resolve_entry l = slow;
+        same = &c.res->tile() == &l.res->tile() && &c.res->id() == &l.res->id();
+    }
+    if( same && cached.what == om_resolve_entry::kind::ascii ) {
+        same = cached.generic_id == slow.generic_id;
+    }
+    cache_verify::checked();
+    if( !same ) {
+        ++om_resolve_verify_failures_;
+        cache_verify::report( om_resolve_switches().verify || om_resolve_verify_forced_,
+                              "overmap tile graphic", "lookup",
+                              string_format( "'%s' (rotation %d) remembered differently from its lookup", id,
+                                      cached.rota_in ) );
+    }
+}
+
 bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEGORY category,
         const std::string &subcategory, const tripoint_bub_ms &pos,
         int subtile, int rota, lit_level ll, int retract,
@@ -2876,18 +2984,72 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
             tt = &res -> tile();
         }
     }
+    // overmap tile resolution cache (om_resolve_entry in cata_tiles.h): a
+    // remembered id skips the lookups and fallback below and lands where
+    // they would
+    om_resolve_entry *om_new = nullptr;
+    // verify mode: a hit is resolved again into om_slow and compared
+    const om_resolve_entry *om_verify = nullptr;
+    std::optional<om_resolve_entry> om_slow;
+    bool om_skip_fallback = false;
+    if( !res && om_resolve_active_ && intensity_level <= 0 && variant.empty() &&
+        ( category == TILE_CATEGORY::OVERMAP_TERRAIN ||
+          category == TILE_CATEGORY::OVERMAP_VISION_LEVEL ) ) {
+        std::vector<om_resolve_entry> &entries = om_resolve_cache_[id];
+        const om_resolve_entry *hit = nullptr;
+        for( const om_resolve_entry &e : entries ) {
+            if( e.category == category && e.rota_in == rota && e.season == om_resolve_season_ ) {
+                hit = &e;
+                break;
+            }
+        }
+        if( hit == nullptr ) {
+            entries.emplace_back();
+            om_new = &entries.back();
+        } else if( om_resolve_switches().verify || om_resolve_verify_forced_ || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                om_verify = hit;
+                om_new = &om_slow.emplace();
+            } );
+        } else if( hit->what == om_resolve_entry::kind::found ) {
+            res = hit->res;
+            tt = &res->tile();
+        } else if( hit->what == om_resolve_entry::kind::ascii ) {
+            return draw_from_id_string_internal( hit->generic_id, pos, subtile, hit->rota_out,
+                                                 ll, retract, nv_color_active, height_3d );
+        } else {
+            rota = hit->rota_out;
+            om_skip_fallback = true;
+        }
+        if( om_new ) {
+            om_new->category = category;
+            om_new->rota_in = rota;
+            om_new->season = om_resolve_season_;
+        }
+    }
+    const auto om_recorded = [&]() {
+        if( om_verify ) {
+            om_resolve_verify( *om_verify, *om_slow, id );
+        }
+    };
+
     // if a tile with intensity hasn't already been found then fall back to a base tile
     if( !res ) {
         res = find_tile_looks_like( id, category, variant );
         if( res ) {
             tt = &res -> tile();
+            if( om_new ) {
+                om_new->what = om_resolve_entry::kind::found;
+                om_new->res = res;
+                om_recorded();
+            }
         }
     }
 
     map &here = get_map();
     const std::string &found_id = res ? res->id() : id;
 
-    if( !tt ) {
+    if( !tt && !om_skip_fallback ) {
         // Use fog overlay as fallback for transparent terrain
         if( category == TILE_CATEGORY::TERRAIN && !here.dont_draw_lower_floor( tripoint_bub_ms( pos ) ) ) {
             draw_zlevel_overlay( tripoint_bub_ms( pos ), ll, height_3d );
@@ -3067,15 +3229,32 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
                 rota = 0;
             }
             if( tileset_ptr->find_tile_type( generic_id ) ) {
+                if( om_new ) {
+                    om_new->what = om_resolve_entry::kind::ascii;
+                    om_new->generic_id = generic_id;
+                    om_new->rota_out = rota;
+                    om_recorded();
+                }
                 return draw_from_id_string_internal( generic_id, pos, subtile, rota,
                                                      ll, retract, nv_color_active, height_3d );
             }
             // Try again without color this time (using default color).
             generic_id = get_ascii_tile_id( sym, -1, -1 );
             if( tileset_ptr->find_tile_type( generic_id ) ) {
+                if( om_new ) {
+                    om_new->what = om_resolve_entry::kind::ascii;
+                    om_new->generic_id = generic_id;
+                    om_new->rota_out = rota;
+                    om_recorded();
+                }
                 return draw_from_id_string_internal( generic_id, pos, subtile, rota,
                                                      ll, retract, nv_color_active, height_3d );
             }
+        }
+        if( om_new ) {
+            om_new->what = om_resolve_entry::kind::none;
+            om_new->rota_out = rota;
+            om_recorded();
         }
     }
 
@@ -4840,14 +5019,54 @@ std::shared_ptr<const tileset> tileset_cache::load_tileset( const std::string &t
         }
     }
 
+    // Work prepared ahead for this load (background_load.h): parsed already, and
+    // atlases baked if the renderer still answers as it did then.
+    std::shared_ptr<prepared_tileset> prep;
+    if( !precheck ) {
+        for( auto it = prepared_.begin(); it != prepared_.end(); ++it ) {
+            const tileset_prepare_request &r = ( *it )->request;
+            if( r.tileset_id == tileset_id && r.terrain == terrain &&
+                r.memory_map_mode == memory_map_mode && r.filter_fingerprint == key.filter_fingerprint ) {
+                prep = *it;
+                prepared_.erase( it );
+                break;
+            }
+        }
+    }
+
     // Build the candidate in isolation and publish only on a fully successful
     // upload, so an interrupted load never replaces the live bundle in the
     // cache or in any consumer.
-    std::shared_ptr<tileset> candidate = std::make_shared<tileset>();
+    std::shared_ptr<tileset> candidate = prep ? prep->ts : std::make_shared<tileset>();
     loader loader( *candidate, renderer, memory_map_mode, key.filter_fingerprint );
-    const atlas_upload_interrupt interrupt =
-        loader.load( tileset_id, precheck, pump_events, terrain,
-                     current_renderer_instance_gen, current_gpu_textures_gen, poll, quarantine );
+    atlas_upload_interrupt interrupt = atlas_upload_interrupt::none;
+    if( prep ) {
+        // What parsing would have put there (the caller cleared it).
+        tileset_mutation_overlay_ordering = prep->overlay_ordering;
+        const std::optional<atlas_bake_plan> plan = resolve_atlas_bake_plan( memory_map_mode );
+        if( !plan ) {
+            interrupt = atlas_upload_interrupt::shader_boundary_lost;
+        } else {
+            int max_tex_w = 0;
+            int max_tex_h = 0;
+            const bool limits_known = GetRendererMaxTextureSize( renderer, &max_tex_w, &max_tex_h );
+            const std::optional<atlas_bake_plan> &baked_plan = prep->request.plan;
+            const bool bakes_valid = limits_known && baked_plan &&
+                                     max_tex_w == prep->request.max_tex_w && max_tex_h == prep->request.max_tex_h &&
+                                     IsRendererSoftware( renderer ) == prep->request.software &&
+                                     bake_plan_summary( *baked_plan ) == bake_plan_summary( *plan );
+            interrupt = loader::upload_atlases( *candidate, renderer, memory_map_mode,
+                                                key.filter_fingerprint, *plan, candidate->get_atlas_descriptors(),
+                                                current_renderer_instance_gen, current_gpu_textures_gen, pump_events, poll,
+                                                quarantine, bakes_valid ? &prep->baked : nullptr );
+        }
+        // The baked surfaces are no longer needed (a retry after an interrupt
+        // parses and decodes again).
+        prep.reset();
+    } else {
+        interrupt = loader.load( tileset_id, precheck, pump_events, terrain,
+                                 current_renderer_instance_gen, current_gpu_textures_gen, poll, quarantine );
+    }
     if( interrupt != atlas_upload_interrupt::none ) {
         if( out_interrupt ) {
             *out_interrupt = interrupt;
@@ -4859,6 +5078,58 @@ std::shared_ptr<const tileset> tileset_cache::load_tileset( const std::string &t
     // load() recorded the generations on the bundle during upload.
     track_bundle( key, candidate );
     return candidate;
+}
+
+bool tileset_cache::has_fresh( const tileset_cache_key &key,
+                               const uint64_t current_renderer_instance_gen, const uint64_t current_gpu_textures_gen ) const
+{
+    // as load_tileset() decides, for a load that is not a precheck
+    const std::shared_ptr<tileset> fresh = find_fresh_cached( key, current_renderer_instance_gen,
+                                           current_gpu_textures_gen );
+    return fresh && !fresh->get_tileset_id().empty();
+}
+
+std::shared_ptr<prepared_tileset> tileset_cache::prepare( const tileset_prepare_request &req,
+        uint64_t &budget_bytes )
+{
+    std::shared_ptr<prepared_tileset> prep = std::make_shared<prepared_tileset>();
+    prep->request = req;
+    prep->ts = std::make_shared<tileset>();
+    // parsing and baking need no renderer
+    static const SDL_Renderer_Ptr no_renderer;
+    std::vector<SDL_Surface_Ptr> decoded;
+    loader l( *prep->ts, no_renderer, req.memory_map_mode, req.filter_fingerprint );
+    l.overlay_ordering_target = &prep->overlay_ordering;
+    l.decoded_out = &decoded;
+    l.parse( req.tileset_id, /*precheck=*/false, /*pump_events=*/false, req.terrain );
+    const std::vector<atlas_replay_descriptor> &descriptors = prep->ts->get_atlas_descriptors();
+    prep->baked.resize( descriptors.size() );
+    if( !req.plan || decoded.size() != descriptors.size() ) {
+        return prep;
+    }
+    l.set_bake_plan( *req.plan );
+    for( size_t i = 0; i < descriptors.size(); ++i ) {
+        const uint64_t bytes = l.baked_bytes_estimate( decoded[i]->w, decoded[i]->h );
+        if( bytes > budget_bytes ) {
+            // over the budget: the main thread decodes and bakes this one itself
+            continue;
+        }
+        budget_bytes -= bytes;
+        prep->baked_bytes += bytes;
+        prep->baked[i] = l.bake_atlas( descriptors[i], std::move( decoded[i] ),
+                                       loader::chunk_limits( descriptors[i], req.max_tex_w, req.max_tex_h, req.software ) );
+    }
+    return prep;
+}
+
+void tileset_cache::offer_prepared( std::vector<std::shared_ptr<prepared_tileset>> prepared )
+{
+    prepared_ = std::move( prepared );
+}
+
+void tileset_cache::drop_prepared()
+{
+    prepared_.clear();
 }
 
 void tileset_cache::release_live_atlases()

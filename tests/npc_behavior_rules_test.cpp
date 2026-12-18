@@ -41,10 +41,18 @@ static shared_ptr_fast<npc> setup_generic_rules_test( ally_rule rule_to_test,
         update_mapgen_id update_mapgen_id_to_apply )
 {
     map &here = get_map();
+    // The test site is mapgen'd one overmap tile north of the avatar. Earlier tests
+    // can leave the map shifted or the avatar elsewhere, which moves the site (and
+    // the route to it) or pushes it out of the reality bubble: start from where a
+    // fresh game puts them
+    if( here.get_abs_sub() != tripoint_abs_sm::zero ) {
+        here.load( tripoint_abs_sm::zero, false );
+    }
     clear_map_without_vision();
     clear_vehicles();
     clear_avatar();
     Character &player = get_player_character();
+    player.setpos( here, tripoint_bub_ms( 60, 60, 0 ) );
     tripoint_bub_ms next_to = player.pos_bub() + point::north;
     REQUIRE( next_to != player.pos_bub() );
     shared_ptr_fast<npc> guy = make_shared_fast<npc>();

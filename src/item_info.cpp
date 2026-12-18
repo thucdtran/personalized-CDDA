@@ -38,6 +38,7 @@
 #include "dialogue.h"
 #include "dispersion.h"
 #include "enum_traits.h"
+#include "efile_fastpath.h"
 #include "enums.h"
 #include "fault.h"
 #include "flag.h"
@@ -3034,13 +3035,44 @@ void item::tool_info( std::vector<iteminfo> &info, const iteminfo_query *parts, 
         std::vector<std::string> known_recipe_list;
         std::vector<std::string> learnable_recipe_list;
         std::vector<std::string> unlearnable_recipe_list;
+        // Each list is searched for every recipe of every e-book, which is
+        // quadratic with thousands of e-books. With the fast path a set of each
+        // list's entries answers the search; the lists come out the same.
+        const bool fast = efile_fastpath::enabled();
+        std::unordered_set<std::string> known_set;
+        std::unordered_set<std::string> learnable_set;
+        std::unordered_set<std::string> unlearnable_set;
+        const auto listed = [fast]( const std::vector<std::string> &list,
+        const std::unordered_set<std::string> &set, const std::string & s ) {
+            return fast ? set.count( s ) > 0 :
+                   list.end() != std::find( list.begin(), list.end(), s );
+        };
+        const auto add = [fast]( std::vector<std::string> &list, std::unordered_set<std::string> &set,
+        std::string s ) {
+            if( fast ) {
+                set.insert( s );
+            }
+            list.emplace_back( std::move( s ) );
+        };
         std::vector<const item *> book_list = ebooks();
         int total_ebooks = book_list.size();
+        // knows_recipe() rechecks the learned-recipe cache against every skill on
+        // each call; nothing changes the character in this loop, so after the
+        // first call (made where the original makes it) the set is reused.
+        const recipe_subset *learned = nullptr;
 
         for( const item *ebook : book_list ) {
             const islot_book &book = *ebook->type->book;
             for( const islot_book::recipe_with_description_t &elem : book.recipes ) {
-                const bool knows_it = player_character.knows_recipe( elem.recipe );
+                bool knows_it;
+                if( fast ) {
+                    if( learned == nullptr ) {
+                        learned = &player_character.get_learned_recipes();
+                    }
+                    knows_it = learned->contains( elem.recipe );
+                } else {
+                    knows_it = player_character.knows_recipe( elem.recipe );
+                }
                 const bool can_learn = player_character.get_skill_level( elem.recipe->skill_used ) >=
                                        elem.skill_level;
                 // If the player knows it, they recognize it even if it's not clearly stated.
@@ -3052,23 +3084,21 @@ void item::tool_info( std::vector<iteminfo> &info, const iteminfo_query *parts, 
                 // real name to avoid confusing the player.
                 const std::string name = elem.recipe->result_name( /*decorated=*/true );
 
+                // (the known list is searched for the bare name but stores it in
+                // bold, so known recipes repeat; kept as it is)
                 if( knows_it ) {
-                    std::string recipe_formated = "<bold>" + name + "</bold>";
-                    if( known_recipe_list.end() == std::find( known_recipe_list.begin(), known_recipe_list.end(),
-                            name ) ) {
-                        known_recipe_list.emplace_back( "<bold>" + name + "</bold>" );
+                    if( !listed( known_recipe_list, known_set, name ) ) {
+                        add( known_recipe_list, known_set, "<bold>" + name + "</bold>" );
                     }
                 } else if( !can_learn ) {
                     std::string recipe_formated = "<color_brown>" + elem.name() + "</color>";
-                    if( unlearnable_recipe_list.end() == std::find( unlearnable_recipe_list.begin(),
-                            unlearnable_recipe_list.end(), recipe_formated ) ) {
-                        unlearnable_recipe_list.emplace_back( recipe_formated );
+                    if( !listed( unlearnable_recipe_list, unlearnable_set, recipe_formated ) ) {
+                        add( unlearnable_recipe_list, unlearnable_set, recipe_formated );
                     }
                 } else {
                     std::string recipe_formated = "<dark>" + elem.name() + "</dark>";
-                    if( learnable_recipe_list.end() == std::find( learnable_recipe_list.begin(),
-                            learnable_recipe_list.end(), recipe_formated ) ) {
-                        learnable_recipe_list.emplace_back( "<dark>" + elem.name() + "</dark>" );
+                    if( !listed( learnable_recipe_list, learnable_set, recipe_formated ) ) {
+                        add( learnable_recipe_list, learnable_set, "<dark>" + elem.name() + "</dark>" );
                     }
                 }
             }

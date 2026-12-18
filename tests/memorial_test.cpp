@@ -96,6 +96,11 @@ static void check_memorial(
 
 TEST_CASE( "memorials", "[memorial]" )
 {
+    // the dummy monster is spawned next to the avatar: nothing earlier tests left
+    // there may stand in its way. Before the logs are cleared, since a leftover NPC
+    // dying is an event they record
+    clear_creatures();
+    clear_npcs();
     memorial_logger &m = get_memorial();
     m.clear();
     clear_map_without_vision();

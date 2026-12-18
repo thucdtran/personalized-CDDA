@@ -23,6 +23,7 @@
 #include "avatar_action.h"
 #include "bionics.h"
 #include "bonuses.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -2652,6 +2653,34 @@ float Character::fine_detail_vision_mod( const tripoint_bub_ms &p ) const
     }
 
     return std::min( own_light, ambient_light );
+}
+
+std::function<float( const tripoint_bub_ms & )> Character::fine_detail_vision_mod_for_tiles()
+const
+{
+    // the same steps as fine_detail_vision_mod(), split where p comes in
+    if( is_blind() ||
+        ( ( has_effect( effect_boomered ) || has_effect( effect_darkness ) ) &&
+          !has_trait( trait_PER_SLIME_OK ) ) ) {
+        return []( const tripoint_bub_ms & ) {
+            return 11.0f;
+        };
+    }
+    const float own_light = std::max( 1.0f, LIGHT_AMBIENT_LIT - active_light() - 2.0f );
+    const tripoint_bub_ms own_p = pos_bub();
+    const tripoint_bub_ms avatar_p = get_avatar().pos_bub();
+    const bool avatar = is_avatar();
+    const map &here = get_map();
+    return [own_light, own_p, avatar_p, avatar, &here]( const tripoint_bub_ms & p ) {
+        const tripoint_bub_ms check_p = p.is_invalid() ? own_p : p;
+        float ambient_light{};
+        if( avatar || check_p.z() == avatar_p.z() ) {
+            ambient_light = std::max( 1.0f, LIGHT_AMBIENT_LIT - here.ambient_light_at( check_p ) + 1.0f );
+        } else {
+            ambient_light = 1.0f;
+        }
+        return std::min( own_light, ambient_light );
+    };
 }
 
 units::energy Character::get_power_level() const
@@ -7576,6 +7605,16 @@ bool Character::has_flag( const json_character_flag &flag ) const
     if( memo != nullptr && memo->who == this ) {
         for( const std::pair<json_character_flag, bool> &known : memo->answers ) {
             if( known.first == flag ) {
+                if( cache_verify::on() ) {
+                    cache_verify::check( [&]() {
+                        cache_verify::checked();
+                        if( compute() != known.second ) {
+                            cache_verify::mismatch( "NPC flag memo", "has_flag",
+                                                    string_format( "%s, flag %s: remembered %d", get_name(), flag.str(),
+                                                            known.second ) );
+                        }
+                    } );
+                }
                 return known.second;
             }
         }

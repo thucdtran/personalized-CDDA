@@ -1,0 +1,23 @@
+[
+  {
+    "type": "MOD_INFO",
+    "id": "contained_fungus",
+    "name": "Contained Fungus",
+    "authors": [ "thucdtran" ],
+    "description": "Fungus stays where the world generated it.  Fungal fields, fungaloids, towers and fungal zombies still appear, and their spores still infect you and turn zombies into fungal zombies, but at runtime fungus no longer converts terrain or furniture (spores, fungal haze and trails leave the ground alone) and no longer creates new monsters (no spores, blossoms, fungal walls, hedgerows or tendrils).  Young fungaloids still grow up.",
+    "category": "rebalance",
+    "dependencies": [ "dda" ]
+  },
+  {
+    "type": "EXTERNAL_OPTION",
+    "name": "FUNGAL_TERRAIN_SPREAD",
+    "stype": "bool",
+    "value": false
+  },
+  {
+    "type": "EXTERNAL_OPTION",
+    "name": "FUNGAL_SPAWNING",
+    "stype": "bool",
+    "value": false
+  }
+]

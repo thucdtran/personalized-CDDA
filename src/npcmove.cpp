@@ -3595,7 +3595,7 @@ bool npc::update_path( const tripoint_bub_ms &p, const bool no_bashing, bool for
 
     std::vector<tripoint_bub_ms> new_path = get_map().route( pos_bub(), pathfinding_target::point( p ),
                                             get_pathfinding_settings( no_bashing ),
-                                            get_path_avoid() );
+                                            memoized_avoid( get_path_avoid() ) );
     if( new_path.empty() ) {
         if( !ai_cache.sound_alerts.empty() ) {
             ai_cache.sound_alerts.erase( ai_cache.sound_alerts.begin() );
@@ -6696,6 +6696,10 @@ std::vector<npc::scored_item> npc::find_nearby_food( consume_filter filter )
     if( fast ) {
         flag_memo.emplace( *this );
     }
+    // the food's default nutrients (will_eat asks for them twice per food, for this NPC and for
+    // the default character) depend only on the item's type and flags for most food, and the
+    // scan changes neither: remember them for the scan (own switch, CATA_NO_NUTRIENT_MEMO=1)
+    const npc_craft_cache::nutrient_memo_scope nutrient_memo;
     for( const tripoint_bub_ms &p : closest_points_first( pos_bub(), 6 ) ) {
         if( fast && !here.veh_at( p ) ) {
             const map_stack stack = here.i_at( p );

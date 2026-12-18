@@ -19,6 +19,7 @@
 #include "avatar.h"
 #include "bionics.h"
 #include "butchery.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_assert.h"
 #include "cata_utility.h"
@@ -400,6 +401,20 @@ item::item( const recipe *rec, int qty, item &component )
 
 item::item( const item & ) = default;
 item::item( item && ) noexcept = default;
+
+// The defaulted copy constructor copies the members in declaration order:
+// components, then contents (the pockets' items, then the additional pockets),
+// then uid_. Each copied item draws its uid after everything inside it.
+void item::renumber_uids_as_copied()
+{
+    for( item_components::type_vector_pair &tvp : components ) {
+        for( item &it : tvp.second ) {
+            it.renumber_uids_as_copied();
+        }
+    }
+    contents.renumber_uids_as_copied();
+    uid_ = item_uid( generate_next_item_uid() );
+}
 item::~item() = default;
 item &item::operator=( const item & ) = default;
 item &item::operator=( item && ) noexcept = default;
@@ -2232,7 +2247,25 @@ units::mass linkage_weight( const itype_id &link, int charges )
     }
     // the prototype is in no container and nothing caches it: no epoch bump
     proto->charges.set_untracked( charges );
-    return proto->weight();
+    const units::mass w = proto->weight();
+    if( cache_verify::on() && cache_verify::main_thread() ) {
+        cache_verify::check( [&]() {
+            cache_verify::checked();
+            units::mass fresh;
+            {
+                cache_verify::rng_kept keep;
+                item links( link );
+                links.charges = charges;
+                fresh = links.weight();
+            }
+            if( fresh != w ) {
+                cache_verify::mismatch( "belt linkage prototype", "weight",
+                                        string_format( "%s x%d: prototype %d mg, fresh item %d mg", link.str(), charges,
+                                                static_cast<int>( to_milligram( w ) ), static_cast<int>( to_milligram( fresh ) ) ) );
+            }
+        } );
+    }
+    return w;
 }
 } // namespace
 
@@ -2630,6 +2663,39 @@ void item::unset_flags()
 
 uint64_t item::combined_hot_flags() const
 {
+    if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            // the hot bits mirror the type's, own and inherited flag sets
+            cache_verify::checked();
+            uint64_t ty = 0;
+            if( type ) {
+                for( const flag_id &f : type->item_tags ) {
+                    ty |= hot_bit_for( f );
+                }
+            }
+            uint64_t own = 0;
+            for( const flag_id &f : item_tags ) {
+                own |= hot_bit_for( f );
+            }
+            uint64_t inh = 0;
+            const FlagsSetType &inherited = inherited_tags_cache;
+            for( const flag_id &f : inherited ) {
+                inh |= hot_bit_for( f );
+            }
+            if( ty != ( type ? type->hot_flag_bits : 0 ) || own != hot_flags_own ||
+                inh != hot_flags_inherited ) {
+                cache_verify::mismatch( "item hot flag bits", "bits",
+                                        string_format( "%s: type %llx/%llx own %llx/%llx inherited %llx/%llx (cached/fresh)",
+                                                typeId().str(),
+                                                static_cast<unsigned long long>( type ? type->hot_flag_bits : 0 ),
+                                                static_cast<unsigned long long>( ty ),
+                                                static_cast<unsigned long long>( hot_flags_own ),
+                                                static_cast<unsigned long long>( own ),
+                                                static_cast<unsigned long long>( hot_flags_inherited ),
+                                                static_cast<unsigned long long>( inh ) ) );
+            }
+        } );
+    }
     return ( type ? type->hot_flag_bits : 0 ) | hot_flags_own | hot_flags_inherited;
 }
 
@@ -3812,6 +3878,9 @@ void item::mark_chapter_as_read( Character &u )
     u.book_chapters[typeId()] = std::max( 0, get_remaining_chapters( u ) - 1 );
 }
 
+// CATA_NO_SAVED_RECIPES_FASTPATH=1: get_saved_recipes() parses an absent variable anyway
+bool saved_recipes_fastpath = std::getenv( "CATA_NO_SAVED_RECIPES_FASTPATH" ) == nullptr;
+
 std::set<recipe_id> item::get_saved_recipes() const
 {
     if( is_broken_on_active() ) {
@@ -3826,8 +3895,7 @@ std::set<recipe_id> item::get_saved_recipes() const
     // Every item in reach is asked this whenever the crafting menu's recipe set is
     // built; almost none carry saved recipes. Without the variable get_var() returns
     // "", which yields no recipes. CATA_NO_SAVED_RECIPES_FASTPATH=1 parses it anyway.
-    static const bool fastpath = std::getenv( "CATA_NO_SAVED_RECIPES_FASTPATH" ) == nullptr;
-    if( fastpath && !has_var( "EIPC_RECIPES" ) ) {
+    if( saved_recipes_fastpath && !has_var( "EIPC_RECIPES" ) ) {
         return {};
     }
     std::set<recipe_id> result;
@@ -5550,6 +5618,7 @@ std::string item::tname( const itype_id &id, unsigned int quantity,
                                   ( segments[tname::segments::TYPE] ? 2 : 0 ) |
                                   ( segments[tname::segments::CUSTOM_ITEM_SUFFIX] ? 4 : 0 ) };
         const int lang = detail::get_current_language_version();
+        std::optional<std::string> cached;
         {
             std::lock_guard<std::mutex> lock( type_tname_mutex );
             if( type_tname_language != lang ) {
@@ -5558,8 +5627,28 @@ std::string item::tname( const itype_id &id, unsigned int quantity,
             }
             const auto it = type_tname_cache.find( key );
             if( it != type_tname_cache.end() ) {
-                return it->second;
+                if( !cache_verify::on() || !cache_verify::main_thread() ) {
+                    return it->second;
+                }
+                cached = it->second;
             }
+        }
+        if( cached ) {
+            // Verify caches: the name a temporary item gives (lock released: tname may
+            // ask for other type names)
+            cache_verify::checked();
+            std::string fresh;
+            {
+                cache_verify::rng_kept keep;
+                item item_temp( id );
+                fresh = item_temp.tname( quantity, segments );
+            }
+            if( fresh != *cached ) {
+                cache_verify::mismatch( "type tname", "name",
+                                        string_format( "%s x%u: cached \"%s\", fresh \"%s\"", id.str(), quantity,
+                                                *cached, fresh ) );
+            }
+            return *cached;
         }
         item item_temp( id );
         std::string name = item_temp.tname( quantity, segments );

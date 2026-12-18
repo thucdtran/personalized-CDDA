@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "cache_verify.h"
 #include "cata_path.h"
 #include "cata_utility.h"
 #include "debug.h"
@@ -304,6 +305,7 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
     size_t stored_size = 0;
 
     const bool compressed = world_generator->active_world->has_compression_enabled();
+    const zzip *stored_in = nullptr;
     if( compressed ) {
         cata_path zzip_name = dirname;
         zzip_name += zzip_suffix;
@@ -318,6 +320,7 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
             throw std::runtime_error( "Failed opening compressed save file " +
                                       zzip_name.generic_u8string() );
         }
+        stored_in = &*z;
         file_exists = z->has_file( filename.get_relative_path().filename() );
         if( file_exists ) {
             stored_size = z->get_entry_size( filename.get_relative_path().filename() );
@@ -409,6 +412,27 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
             // The file already holds exactly these bytes.
             job.write = false;
             save_accel::quad_counters().skipped++;
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    // read back what is stored and compare
+                    cache_verify::checked();
+                    std::string stored;
+                    if( stored_in != nullptr ) {
+                        const std::vector<std::byte> bytes = stored_in->get_file(
+                                filename.get_relative_path().filename() );
+                        stored.assign( reinterpret_cast<const char *>( bytes.data() ), bytes.size() );
+                    } else {
+                        stored = read_whole_file( filename ).value_or( std::string() );
+                    }
+                    if( stored != job.content ) {
+                        cache_verify::mismatch( "save skip-unchanged hashes", "map quad",
+                                                string_format( "%s: hash says unchanged, but the stored %d bytes differ from the %d to save; written anyway",
+                                                        filename.generic_u8string(), stored.size(), job.content.size() ) );
+                        job.write = true;
+                        save_accel::quad_counters().skipped--;
+                    }
+                } );
+            }
         }
     }
     return job;

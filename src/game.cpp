@@ -50,6 +50,8 @@
 #include "auto_pickup.h"
 #include "avatar.h"
 #include "background_load.h"
+#include "debug_error_record.h"
+#include "load_cache.h"
 #include "avatar_action.h"
 #include "basecamp.h"
 #include "bionics.h"
@@ -59,6 +61,7 @@
 #include "body_status_ui.h"
 #include "butchery_requirements.h"
 #include "butchery.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "cata_imgui.h"
 #include "cata_path.h"
@@ -690,11 +693,18 @@ void game::reenter_fullscreen()
 void game::setup()
 {
     new_game = true;
+    background_load::note_game_setup();
     // The data may already have been loaded in the background at the main menu.
     if( background_load::take_prepared( world_generator->active_world ) ) {
         calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
         calendar::set_season_length( ::get_option<int>( "SEASON_LENGTH" ) );
     } else {
+        // The load's error pop-ups are shown at its end, once per load inputs
+        // (load_cache::load_error_popups_once).
+        std::optional<debug_error_record::deferred_prompts> load_popups;
+        if( load_cache::load_error_popups_once ) {
+            load_popups.emplace();
+        }
         {
             static_popup popup;
             popup.message( "%s", _( "Please wait while the world data loads…\nLoading core data" ) );
@@ -712,6 +722,9 @@ void game::setup()
 
         world_generator->get_mod_manager().check_mods_list( world_generator->active_world );
         load_world_modfiles();
+        if( load_popups ) {
+            load_cache::finish_load_error_popups( *load_popups, load_cache::current_key() );
+        }
     }
     // Panel manager needs JSON data to be loaded before init
     panel_manager::get_manager().init();
@@ -1728,6 +1741,18 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
                 }
             }
         }
+    }
+    if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            // the run-wise scan and its terrain memo against the tile-by-tile original
+            cache_verify::checked();
+            const units::temperature_delta fresh = get_heat_radiation_reference( location );
+            if( fresh != temp_mod ) {
+                cache_verify::mismatch( "heat radiation scan", "terrain memo",
+                                        string_format( "at %s: fast %g, original %g (kelvin)", location.to_string(),
+                                                units::to_kelvin_delta( temp_mod ), units::to_kelvin_delta( fresh ) ) );
+            }
+        } );
     }
     return temp_mod;
 }

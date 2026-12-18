@@ -1,6 +1,7 @@
 #include "crafting_gui_helpers.h"
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <chrono>
 #include <cstdlib>
@@ -11,10 +12,12 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "input_context.h"
 #include "calendar.h"
@@ -170,6 +173,17 @@ static bool craftable_now( Character &crafter, const recipe &recp, const recipe_
                &crafter, inv, filter, batch_size, flags_for( camp_crafting ) );
 }
 
+// Verify caches: an availability's three lazy answers as the eager path found
+// them at construction, by recipe, crafter, batch size and camp crafting
+// (kept out of the class so its size and layout stay as they were)
+static std::map<std::tuple<const recipe *, const Character *, int, bool>, std::array<bool, 3>>
+        &secondary_at_construction()
+{
+    static std::map<std::tuple<const recipe *, const Character *, int, bool>, std::array<bool, 3>>
+            table;
+    return table;
+}
+
 availability::availability( Character &_crafter, const recipe *recp, int batch_size,
                             bool camp_crafting, temp_crafting_inventory *inventory_override ) :
     crafter( _crafter )
@@ -196,6 +210,18 @@ availability::availability( Character &_crafter, const recipe *recp, int batch_s
     this->camp_crafting = camp_crafting;
     gate_npc_cannot_craft = gate.npc_cannot_craft;
     gate_base_requirements = gate.base_requirements;
+    if( lazy_enabled() && cache_verify::on() && cache_verify::main_thread() ) {
+        cache_verify::check( [&]() {
+            // what the eager path would have found now, without its draws
+            const rng_engines_snapshot kept = rng_snapshot_engines();
+            availability eager = *this;
+            eager.compute_secondary( false );
+            rng_restore_engines( kept );
+            secondary_at_construction()[ { rec, &crafter, batch_size, camp_crafting }] = {
+                eager.would_use_rotten_, eager.would_use_favorite_, eager.apparently_craftable_
+            };
+        } );
+    }
     if( !lazy_enabled() ) {
         compute_secondary( false );
     } else if( !is_nested ) {
@@ -278,6 +304,24 @@ void availability::compute_secondary( bool rng_neutral ) const
     }
     if( before ) {
         rng_restore_engines( *before );
+    }
+    if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            auto &table = secondary_at_construction();
+            const auto found = table.find( { rec, &crafter, batch_size, camp_crafting } );
+            if( found == table.end() ) {
+                return;
+            }
+            cache_verify::checked();
+            const std::array<bool, 3> was = found->second;
+            table.erase( found );
+            const std::array<bool, 3> now{ would_use_rotten_, would_use_favorite_, apparently_craftable_ };
+            if( now != was ) {
+                cache_verify::mismatch( "crafting lazy availability", "secondary",
+                                        string_format( "%s: rotten/favorite/apparently craftable at construction %d%d%d, later %d%d%d",
+                                                rec->ident().str(), was[0], was[1], was[2], now[0], now[1], now[2] ) );
+            }
+        } );
     }
 }
 
@@ -871,6 +915,18 @@ int64_t crafting_session_caches::expected_time_to_craft( const Character &crafte
     const auto key = std::make_tuple( &crafter, &r, batch_size );
     const auto found = expected_moves.find( key );
     if( found != expected_moves.end() ) {
+        if( cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                cache_verify::rng_kept keep;
+                const int64_t fresh = crafter.expected_time_to_craft( r, batch_size );
+                if( fresh != found->second ) {
+                    cache_verify::mismatch( "crafting estimate cache", "time",
+                                            string_format( "%s x%d: remembered %d moves, fresh %d", r.ident().str(), batch_size,
+                                                    found->second, fresh ) );
+                }
+            } );
+        }
         return found->second;
     }
     const int64_t moves = crafter.expected_time_to_craft( r, batch_size );
@@ -886,6 +942,17 @@ float crafting_session_caches::recipe_success_chance( const Character &crafter, 
     const auto key = std::make_pair( &crafter, &r );
     const auto found = success_chances.find( key );
     if( found != success_chances.end() ) {
+        if( cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                cache_verify::rng_kept keep;
+                const float fresh = crafter.recipe_success_chance( r );
+                if( fresh != found->second ) {
+                    cache_verify::mismatch( "crafting estimate cache", "success chance",
+                                            string_format( "%s: remembered %g, fresh %g", r.ident().str(), found->second, fresh ) );
+                }
+            } );
+        }
         return found->second;
     }
     const float chance = crafter.recipe_success_chance( r );
@@ -979,6 +1046,20 @@ recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes
     }
     if( !cut_short ) {
         by_term[*term] = found;
+        if( base != nullptr && cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                // narrowed from an earlier term's matches: filtering everything gives the same
+                cache_verify::checked();
+                const recipe_subset fresh = filter_recipes( available_recipes, qry, crafter, nullptr );
+                const std::set<const recipe *> a( found.begin(), found.end() );
+                const std::set<const recipe *> b( fresh.begin(), fresh.end() );
+                if( a != b ) {
+                    cache_verify::mismatch( "crafting incremental filter", "matches",
+                                            string_format( "\"%s\": %d narrowed, %d filtered in full", std::string( qry ),
+                                                    a.size(), b.size() ) );
+                }
+            } );
+        }
     }
     return recipe_subset( available_recipes, found );
 }
@@ -1243,17 +1324,33 @@ std::vector<iteminfo> recipe_result_info( const recipe &rec, Character &crafter,
 // crafting inventory does not change while the menu is open.  It used to be rebuilt
 // for every list and every expanded nested group.  CATA_NO_SORT_CONTEXT_CACHE=1
 // rebuilds it every time, as before.
+bool sort_context_cache_enabled = std::getenv( "CATA_NO_SORT_CONTEXT_CACHE" ) == nullptr;
+
 static const crafting_cost_context &session_sort_context( const Character &crafter,
         crafting_session_caches &session )
 {
-    static const bool cached = std::getenv( "CATA_NO_SORT_CONTEXT_CACHE" ) == nullptr;
-    if( !cached ) {
+    if( !sort_context_cache_enabled ) {
         session.sort_contexts.erase( &crafter );
     }
     auto found = session.sort_contexts.find( &crafter );
     if( found == session.sort_contexts.end() ) {
         found = session.sort_contexts.emplace( &crafter,
                                                crafting_cost_context{ crafter.book_bonuses_nearby(), {} } ).first;
+    } else if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            // book bonuses nearby, asked again: the same factor for every proficiency
+            cache_verify::checked();
+            const book_proficiency_bonuses fresh = crafter.book_bonuses_nearby();
+            for( const proficiency &p : proficiency::get_all() ) {
+                if( fresh.fail_factor( p.prof_id() ) != found->second.books.fail_factor( p.prof_id() ) ||
+                    fresh.time_factor( p.prof_id() ) != found->second.books.time_factor( p.prof_id() ) ) {
+                    cache_verify::mismatch( "crafting sort context", "book bonuses",
+                                            string_format( "%s: proficiency %s factors differ", crafter.get_name(),
+                                                    p.prof_id().str() ) );
+                    break;
+                }
+            }
+        } );
     }
     return found->second;
 }

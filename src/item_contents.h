@@ -465,10 +465,19 @@ class item_contents
         void read_mods( const item_contents &read_input );
         void combine( const item_contents &read_input, bool convert = false, bool into_bottom = false,
                       bool restack_charges = true, bool ignore_contents = false );
+        // the same, moving items out of read_input instead of copying them; for
+        // a read_input that is thrown away afterwards (item::deserialize)
+        void combine_moving( item_contents &read_input, bool convert = false, bool into_bottom = false,
+                             bool restack_charges = true, bool ignore_contents = false );
+        // item::renumber_uids_as_copied() for everything in here, in copy order
+        void renumber_uids_as_copied();
 
         void serialize( JsonOut &json ) const;
         void deserialize( const JsonObject &data );
     private:
+        template<typename Input>
+        void combine_impl( Input &read_input, bool convert, bool into_bottom, bool restack_charges,
+                           bool ignore_contents );
         /**
          * Find the best pocket of type pk_type the item will fit in.
          * @return nullptr if none is found.

@@ -17,6 +17,7 @@
 
 #include "auto_note.h"
 #include "avatar.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_assert.h"
 #include "cata_path.h"
@@ -48,6 +49,7 @@
 #include "overmap_connection.h"
 #include "overmap_map_data_cache.h"
 #include "overmap_noise.h"
+#include "overmap_terrain_epoch.h"
 #include "overmap_types.h"
 #include "overmapbuffer.h"
 #include "path_info.h"
@@ -249,18 +251,25 @@ tripoint displace( cube_direction d )
     cata_fatal( "Invalid cube_direction" );
 }
 
+uint64_t overmap_terrain_epoch::value = 0;
+
 // *** BEGIN overmap FUNCTIONS ***
 overmap::overmap( const point_abs_om &p ) : loc( p )
 {
+    overmap_terrain_epoch::bump();
     settings = overmap_buffer.get_overmap_region( tripoint_abs_om( p, 0 ) );
     init_layers();
     hordes.set_location( loc );
 }
 
-overmap::~overmap() = default;
+overmap::~overmap()
+{
+    overmap_terrain_epoch::bump();
+}
 
 void overmap::populate( overmap_special_batch &enabled_specials )
 {
+    const overmap_terrain_epoch::scope terrain_changes;
 
     const region_settings_feature_flag &overmap_feature_flag = settings->overmap_feature_flag;
     const bool should_blacklist = !overmap_feature_flag.blacklist.empty();
@@ -317,6 +326,7 @@ static map_data_summary passable_omt{ ~impassable_omt.passable, true };
 
 void overmap::init_layers()
 {
+    overmap_terrain_epoch::bump();
     for( int k = 0; k < OVERMAP_LAYERS; ++k ) {
         const oter_id tid = get_default_terrain( k - OVERMAP_DEPTH );
         map_layer &l = layer[k];
@@ -330,6 +340,7 @@ void overmap::init_layers()
 
 void overmap::ter_set( const tripoint_om_omt &p, const oter_id &id )
 {
+    overmap_terrain_epoch::bump();
     if( !inbounds( p ) ) {
         /// TODO: Add a debug message reporting this, but currently there are way too many place that would trigger it.
         return;
@@ -929,6 +940,7 @@ void overmap::set_scent( const tripoint_abs_omt &loc, const scent_trace &new_sce
 void overmap::generate( const std::vector<const overmap *> &neighbor_overmaps,
                         overmap_special_batch &enabled_specials )
 {
+    const overmap_terrain_epoch::scope terrain_changes;
     dbg( D_INFO ) << "overmap::generate start…";
     const oter_id omt_outside_defined_omap = static_cast<oter_id>
             ( get_option<std::string>( "OUTSIDE_DEFINED_OMAP_OMT" ) );
@@ -3840,6 +3852,17 @@ overmap::save_job overmap::prepare_save() const
         std::error_code ec;
         const std::uintmax_t size = std::filesystem::file_size( plrfilename.get_unrelative_path(), ec );
         job.write_view = ec || size != job.view.size();
+        if( !job.write_view && cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                if( read_whole_file( plrfilename ).value_or( std::string() ) != job.view ) {
+                    cache_verify::mismatch( "save skip-unchanged hashes", "overmap view",
+                                            string_format( "%s: hash says unchanged, but the stored file differs; written anyway",
+                                                    plrfilename.generic_u8string() ) );
+                    job.write_view = true;
+                }
+            } );
+        }
     }
     if( saved_terrain_hash && saved_terrain_hash->first == save_accel::content_hash( job.terrain ) ) {
         const std::string terfilename = overmapbuffer::terrain_filename( loc );
@@ -3851,12 +3874,36 @@ overmap::save_job overmap::prepare_save() const
                                                     ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path() );
                 job.write_terrain = !z || z->get_entry_size( std::filesystem::u8path( terfilename ) ) !=
                                     saved_terrain_hash->second;
+                if( !job.write_terrain && cache_verify::on() ) {
+                    cache_verify::check( [&]() {
+                        cache_verify::checked();
+                        const std::vector<std::byte> bytes = z->get_file( std::filesystem::u8path( terfilename ) );
+                        if( std::string( reinterpret_cast<const char *>( bytes.data() ), bytes.size() ) != job.terrain ) {
+                            cache_verify::mismatch( "save skip-unchanged hashes", "overmap terrain",
+                                                    string_format( "%s: hash says unchanged, but the stored entry differs; written anyway",
+                                                            terfilename ) );
+                            job.write_terrain = true;
+                        }
+                    } );
+                }
             }
         } else if( saved_terrain_hash->second == job.terrain.size() ) {
             std::error_code ec;
             const std::uintmax_t size = std::filesystem::file_size( ( PATH_INFO::current_dimension_save_path()
                                         / terfilename ).get_unrelative_path(), ec );
             job.write_terrain = ec || size != job.terrain.size();
+            if( !job.write_terrain && cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    if( read_whole_file( PATH_INFO::current_dimension_save_path() / terfilename ).value_or(
+                            std::string() ) != job.terrain ) {
+                        cache_verify::mismatch( "save skip-unchanged hashes", "overmap terrain",
+                                                string_format( "%s: hash says unchanged, but the stored file differs; written anyway",
+                                                        terfilename ) );
+                        job.write_terrain = true;
+                    }
+                } );
+            }
         }
     }
     return job;

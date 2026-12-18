@@ -59,6 +59,7 @@
 #include "flag.h"
 #include "flat_set.h" // IWYU pragma: keep
 #include "flexbuffer_json.h"
+#include "fungal_effects.h"
 #include "game.h"
 #include "game_constants.h"
 #include "game_inventory.h"
@@ -700,7 +701,7 @@ std::optional<int> iuse::fungicide( Character *p, item_location &, const tripoin
                     if( !critter.make_fungus() ) {
                         critter.die( &here, p ); // counts as kill by player
                     }
-                } else {
+                } else if( fungal_effects::spawning_enabled() ) {
                     g->place_critter_at( mon_spore, dest );
                 }
                 spore_count--;

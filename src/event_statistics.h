@@ -37,6 +37,36 @@ using event_fields_type = std::unordered_map<std::string, cata_variant_type>;
 // For details on how watching values is implemented, see the comment in
 // event_statistics.cpp.
 
+// Personal fork (tools/perf/ACHIEVEMENTS_LOAD.md): loading a save builds every
+// achievement's watchers, and each watcher used to copy its source event set and
+// recompute every event_transformation it depends on, again for every statistic
+// that uses it (upstream #46782). With the fast path on (the default;
+// CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1 turns it off), event sets are read in
+// place rather than copied, and while a load_scope is open each transformation
+// is computed at most once per stats_tracker; the remembered results are dropped
+// when the scope closes (or as soon as the tracker records an event). The
+// results are exactly those of the original code, which still runs with the
+// switch off (tests/achievements_load_equivalence_test.cpp).
+namespace achievements_load
+{
+extern bool fastpath;
+
+class load_scope
+{
+    public:
+        load_scope();
+        ~load_scope();
+        load_scope( const load_scope & ) = delete;
+        load_scope &operator=( const load_scope & ) = delete;
+};
+
+// a tracker's events changed: anything remembered about it is stale
+void invalidate( const stats_tracker &stats );
+// transformations computed / reused from the memo since start (tests)
+long &computed_count();
+long &reused_count();
+} // namespace achievements_load
+
 // A transformation from one multiset of events to another
 class event_transformation
 {

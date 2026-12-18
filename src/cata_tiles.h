@@ -599,6 +599,25 @@ class tileset
 // the "color_pixel_custom" memory map mode.
 uint64_t compute_tileset_filter_fingerprint( const std::string &memory_map_mode );
 
+// What a tileset load would need that the renderer must answer, asked on the main
+// thread so that the rest (parsing the tileset's JSON, decoding and baking its atlas
+// images) can be done ahead on the background data load's worker (background_load.h,
+// sdltiles.h tileset_prefetch).  Only creating the textures is then left for the main
+// thread.  Without a plan the atlases are parsed but not baked.
+struct tileset_prepare_request {
+    std::string tileset_id;
+    bool terrain = false;
+    std::string memory_map_mode;
+    uint64_t filter_fingerprint = 0;
+    std::optional<atlas_bake_plan> plan;
+    // the renderer's texture limits, as GetRendererMaxTextureSize() reports them
+    int max_tex_w = 0;
+    int max_tex_h = 0;
+    bool software = false;
+};
+// The prepared work (tileset_loader.h).
+struct prepared_tileset;
+
 struct tileset_cache_key {
     std::string tileset_id;
     std::string memory_preset;
@@ -644,14 +663,30 @@ class tileset_cache
                 uint64_t renderer_instance_gen, uint64_t gpu_textures_gen,
                 const atlas_upload_poll &poll, atlas_replay_quarantine &quarantine );
 
+        /**
+         * Parse @p req's tileset and decode and bake its atlases (while @p budget_bytes,
+         * reduced by what the baked surfaces take, allows) without a renderer; safe off
+         * the main thread.  Throws on the errors a load would throw.
+         */
+        static std::shared_ptr<prepared_tileset> prepare( const tileset_prepare_request &req,
+                uint64_t &budget_bytes );
+        /** Let the next loads of these tilesets use the prepared work (main thread). */
+        void offer_prepared( std::vector<std::shared_ptr<prepared_tileset>> prepared );
+        /** Forget prepared work that no load used. */
+        void drop_prepared();
+        /** Whether a load of @p key would be answered from the cache. */
+        bool has_fresh( const tileset_cache_key &key, uint64_t current_renderer_instance_gen,
+                        uint64_t current_gpu_textures_gen ) const;
+
         // True if any live uploaded bundle fails bundle_needs_repair against
         // applied mode and fingerprint and shader availability. Also visits
         // superseded entries: their holders still draw them.
         bool any_live_bundle_needs_repair( const std::string &applied_mode,
                                            uint64_t applied_fingerprint,
                                            bool shader_variants_available ) const;
-    private:
+        // Parses, bakes and uploads one tileset (tileset_loader.h).
         class loader;
+    private:
         friend struct renderer_recovery_test_support;
 
         // return the latest live bundle at the key that no later publish superseded,
@@ -683,6 +718,8 @@ class tileset_cache
         // the one collection behind lookup, release and replay
         // equal keys may repeat
         std::vector<live_entry> live_;
+        // offered by offer_prepared(), used by at most one load each
+        std::vector<std::shared_ptr<prepared_tileset>> prepared_;
 };
 
 
@@ -1267,12 +1304,74 @@ class cata_tiles
         // Set during draw() when any tile with animated=true is rendered.
         bool has_animated_tiles_ = false;
 
+        // Personal fork (tools/perf/OVERMAP_UI.md): which tile graphic an
+        // overmap terrain or vision level id draws with, remembered while the
+        // same tileset stays loaded. A zoomed-out overmap draws ~500k tiles a
+        // frame from a few hundred ids; with a sparse tileset (ASCIITiles) each
+        // one otherwise repeats the failed lookups, looks_like chain and ASCII
+        // fallback. The answer is a function of the loaded tileset and the key
+        // (id, category, rotation, season) only; no game state is remembered.
+        // Emptied on every tileset load or change.
+        // Kill switch CATA_NO_OM_TILE_CACHE=1; CATA_OM_TILE_CACHE_VERIFY=1
+        // resolves every hit the slow way too and reports a difference.
+        struct om_resolve_entry {
+            enum class kind : uint8_t { found, ascii, none };
+            TILE_CATEGORY category = TILE_CATEGORY::NONE;
+            int rota_in = 0;
+            season_type season = season_type::NUM_SEASONS;
+            kind what = kind::none;
+            // found: the tile find_tile_looks_like returned
+            std::optional<tile_lookup_res> res;
+            // ascii: the fallback tile id it draws instead
+            std::string generic_id;
+            // the rotation after the fallback adjusted it (ascii, none)
+            int rota_out = 0;
+        };
+        std::unordered_map<std::string, std::vector<om_resolve_entry>> om_resolve_cache_;
+        // the tileset the cache was filled from
+        std::weak_ptr<const tileset> om_resolve_tileset_;
+        // season of the frame being drawn (part of the key)
+        season_type om_resolve_season_ = season_type::NUM_SEASONS;
+        // true while draw_om draws with the cache on
+        bool om_resolve_active_ = false;
+        // tests turn it off to compare (the env switches are read in
+        // om_resolve_switches(), cata_tiles.cpp)
+        bool om_resolve_enabled_ = true;
+        mutable int om_resolve_verify_failures_ = 0;
+        // verify mode without the env switch (tests)
+        bool om_resolve_verify_forced_ = false;
+        // check the cache against the bound tileset; true when it may be used
+        // for this frame
+        bool om_resolve_begin_frame();
+        // a remembered entry and what the slow way just resolved disagree
+        void om_resolve_verify( const om_resolve_entry &cached, const om_resolve_entry &slow,
+                                const std::string &id ) const;
+
         pimpl<pixel_minimap> minimap;
 
     public:
         // True if the last draw() rendered any animated tiles.
         bool has_animated_tiles() const {
             return has_animated_tiles_;
+        }
+        void set_om_resolve_cache_enabled( const bool on ) {
+            om_resolve_enabled_ = on;
+            om_resolve_cache_.clear();
+        }
+        void set_om_resolve_verify( const bool on ) {
+            om_resolve_verify_forced_ = on;
+        }
+        // mismatches CATA_OM_TILE_CACHE_VERIFY=1 found so far (tests)
+        int om_resolve_verify_failures() const {
+            return om_resolve_verify_failures_;
+        }
+        // ids remembered by the overmap tile resolution cache (tests, benches)
+        size_t om_resolve_cache_size() const {
+            size_t n = 0;
+            for( const auto &e : om_resolve_cache_ ) {
+                n += e.second.size();
+            }
+            return n;
         }
 
         // True if the minimap rendered critters with blinking beacons.
@@ -1290,6 +1389,18 @@ class cata_tiles
         void set_draw_cache_dirty();
 
         std::string memory_map_mode = "color_pixel_sepia";
+
+        /**
+         * What load_tileset( @p tileset_id, ..., @p terrain ) would need prepared, or
+         * nothing if it would not load (already bound or cached).  Main thread.
+         */
+        std::optional<tileset_prepare_request> prepare_request( const std::string &tileset_id,
+                bool terrain ) const;
 };
+
+// The overmap tile cache's switches (CATA_NO_OM_TILE_CACHE, CATA_OM_TILE_CACHE_VERIFY),
+// read from the environment at the first draw_om; perf_switches.cpp changes them.
+bool &om_tile_cache_disabled();
+bool &om_tile_cache_verify();
 
 #endif // CATA_SRC_CATA_TILES_H

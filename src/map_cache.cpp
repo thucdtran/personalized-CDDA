@@ -19,10 +19,12 @@ This file is for the most important map cache operations only.
 #include <vector>
 
 #include "avatar.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "character.h"
 #include "coordinates.h"
 #include "debug.h"
+#include "field.h"
 #include "flat_set.h"
 #include "game.h"
 #include "game_constants.h"
@@ -45,6 +47,8 @@ This file is for the most important map cache operations only.
 
 #if defined(TILES)
 #include "sdltiles.h"
+#include "weather.h"
+#include "weather_type.h"
 #endif
 
 static const efftype_id effect_boomered( "boomered" );
@@ -55,10 +59,12 @@ static const field_type_str_id field_fd_clairvoyant( "fd_clairvoyant" );
 
 // CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
 // view for a recast (tools/perf/FOV.md)
+// lightmap.cpp (CATA_PERF_FOV_TRACE)
+extern bool perf_fov_trace;
+
 static bool fov_trace()
 {
-    static const bool on = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
-    return on;
+    return perf_fov_trace;
 }
 
 static level_cache nullcache; // Dummy cache for z-levels outside bounds
@@ -240,6 +246,58 @@ void map::build_scene_caches()
     // after vehicles, which mark their own tiles inside and opaque
     for( int z = minz; z <= maxz; z++ ) {
         build_transparency_cache( z );
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                // Every submap rebuilt from scratch must change nothing: the caches
+                // kept across map shifts and per-submap dirty bits were up to date.
+                cache_verify::checked();
+                level_cache &ch = get_cache( z );
+                const auto light_before = ch.transparency_cache;
+                const auto sight_before = ch.sight_cache;
+                const auto wo_before = ch.transparent_cache_wo_fields;
+                const auto sight_wo_before = ch.sight_cache_wo_fields;
+                const auto outside_consumed = ch.transparency_outside;
+                const float built_penalty = ch.built_sight_penalty;
+                const bool outside_rewritten = ch.outside_rewritten;
+                ch.transparency_cache_dirty.set();
+                if( build_transparency_cache( z ) ) {
+                    std::string first;
+                    int count = 0;
+                    for( int x = 0; x < MAPSIZE_X; ++x ) {
+                        for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                            if( light_before[x][y] == ch.transparency_cache[x][y] &&
+                                sight_before[x][y] == ch.sight_cache[x][y] &&
+                                wo_before[x][y] == ch.transparent_cache_wo_fields[x][y] &&
+                                sight_wo_before[x][y] == ch.sight_cache_wo_fields[x][y] ) {
+                                continue;
+                            }
+                            if( count++ == 0 ) {
+                                const tripoint_bub_ms p( x, y, z );
+                                std::string fields;
+                                for( const auto &fd : field_at( p ) ) {
+                                    fields += fd.first.id().str() + ":" + std::to_string( fd.second.get_field_intensity() ) + " ";
+                                }
+                                first = string_format( "built with sight penalty %g, now %g; outside as last read %d, "
+                                                       "outside rewritten since %d; first at %s (ter %s, furn %s, fields %s, vehicle %d, outside %d): "
+                                                       "light %g -> %g, sight %g -> %g, wo_fields %d -> %d, sight_wo_fields %d -> %d",
+                                                       built_penalty, get_weather().weather_id->sight_penalty,
+                                                       outside_consumed[x][y] ? 1 : 0, outside_rewritten ? 1 : 0,
+                                                       p.to_string(), ter( p ).id().str(), furn( p ).id().str(), fields,
+                                                       veh_at( p ) ? 1 : 0, ch.outside_cache[x][y] ? 1 : 0,
+                                                       light_before[x][y], ch.transparency_cache[x][y], sight_before[x][y],
+                                                       ch.sight_cache[x][y], wo_before[x][y] ? 1 : 0,
+                                                       ch.transparent_cache_wo_fields[x][y] ? 1 : 0,
+                                                       sight_wo_before[x][y] ? 1 : 0, ch.sight_cache_wo_fields[x][y] ? 1 : 0 );
+                            }
+                        }
+                    }
+                    cache_verify::mismatch( "transparency cache", "rebuild",
+                                            string_format( "level %d, map at %s, turn %d: a full rebuild changed %d tiles the incremental one kept; %s",
+                                                    z, abs_sub.to_string(), to_turns<int>( calendar::turn - calendar::turn_zero ), count,
+                                                    first ) );
+                }
+            } );
+        }
     }
     scene_build_pending = false;
 }

@@ -19,6 +19,7 @@
 #include "addiction.h"
 #include "avatar.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -336,6 +337,69 @@ static nutrients compute_default_effective_nutrients( const item &comest,
     return ret;
 }
 
+bool npc_craft_cache::nutrient_memo_enabled = std::getenv( "CATA_NO_NUTRIENT_MEMO" ) == nullptr;
+
+struct npc_craft_cache::nutrient_memo {
+    struct entry {
+        const Character *who;
+        const itype *type;
+        item::FlagsSetType own;
+        item::FlagsSetType inherited;
+        nutrients value;
+    };
+    std::vector<entry> entries;
+};
+
+npc_craft_cache::nutrient_memo *npc_craft_cache::active_nutrient_memo = nullptr;
+
+npc_craft_cache::nutrient_memo_scope::nutrient_memo_scope()
+{
+    if( !nutrient_memo_enabled ) {
+        return;
+    }
+    memo = std::make_unique<nutrient_memo>();
+    previous = active_nutrient_memo;
+    active_nutrient_memo = memo.get();
+}
+
+npc_craft_cache::nutrient_memo_scope::~nutrient_memo_scope()
+{
+    if( memo ) {
+        active_nutrient_memo = previous;
+    }
+}
+
+// compute_default_effective_nutrients( comest, you ), remembered while a nutrient_memo_scope
+// is alive (see npc_craft_cache.h for what the key covers and why)
+static nutrients default_effective_nutrients_memo( const item &comest, const Character &you )
+{
+    npc_craft_cache::nutrient_memo *memo = npc_craft_cache::active_nutrient_memo;
+    if( memo == nullptr || !comest.components.empty() || comest.is_corpse() || comest.is_craft() ||
+        comest.get_relative_rot() > 1.0f ) {
+        return compute_default_effective_nutrients( comest, you );
+    }
+    for( const npc_craft_cache::nutrient_memo::entry &e : memo->entries ) {
+        if( e.who == &you && e.type == comest.type && e.own == comest.get_flags() &&
+            e.inherited == comest.get_inherited_flags() ) {
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    const nutrients fresh = compute_default_effective_nutrients( comest, you );
+                    if( !( fresh == e.value ) ) {
+                        cache_verify::mismatch( "NPC nutrient memo", "nutrients",
+                                                string_format( "%s for %s: remembered %d kcal, fresh %d kcal (or vitamins differ)",
+                                                        comest.typeId().str(), you.get_name(), e.value.kcal(), fresh.kcal() ) );
+                    }
+                } );
+            }
+            return e.value;
+        }
+    }
+    nutrients value = compute_default_effective_nutrients( comest, you );
+    memo->entries.push_back( { &you, comest.type, comest.get_flags(), comest.get_inherited_flags(), value } );
+    return value;
+}
+
 extern nutrients default_character_compute_effective_nutrients( const item &comest )
 {
     static npc dummy;
@@ -375,7 +439,7 @@ nutrients Character::compute_effective_nutrients( const item &comest ) const
         }
         return tally / comest.recipe_charges;
     } else {
-        return compute_default_effective_nutrients( comest, *this );
+        return default_effective_nutrients_memo( comest, *this );
     }
 }
 

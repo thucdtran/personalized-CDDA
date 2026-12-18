@@ -29,6 +29,7 @@
 #include "damage.h"
 #include "debug.h"
 #include "display.h"
+#include "efile_fastpath.h"
 #include "enums.h"
 #include "faction.h"
 #include "flag.h"
@@ -1801,6 +1802,83 @@ drop_locations game_menus::inv::edevice_select( Character &who, item_location &u
     }
 }
 
+inventory_selector::header_stats game_menus::inv::efile_select_stats( Character &who,
+        const item_location &used_edevice, const std::vector<item_location> &target_edevices,
+        const item_location &to_edevice, efile_action action,
+        const std::vector<std::pair<item_location, int>> &locs )
+{
+    const bool wiping = action == EF_WIPE;
+    const int available_charges = to_edevice->ammo_remaining( );
+    std::vector<item_location> efiles;
+    efiles.reserve( locs.size() );
+    for( const auto &drop : locs ) {
+        for( int i = 0; i < drop.second; i++ ) {
+            efiles.emplace_back( drop.first );
+        }
+    }
+    time_duration required_time = efile_activity_actor::total_processing_time( used_edevice,
+                                  target_edevices, efiles,
+                                  action, who, who.get_skill_level( skill_computer ) < 1 );
+    units::ememory total_memory;
+    bool edevice_slow_transfer = false;
+    for( const item_location &efile : efiles ) {
+        item_location efile_parent_device = efile.parent_item();
+        if( !wiping ) {
+            if( efile_activity_actor::edevices_compatible( to_edevice, efile_parent_device ) !=
+                efile_activity_actor::edevice_compatible::ECOMPAT_FAST ) {
+                if( !efile_activity_actor::find_external_transfer_estorage( who, efile,
+                        to_edevice, efile_parent_device ) ) {
+                    edevice_slow_transfer = true;
+                }
+            }
+        }
+        efile_transfer transfer( to_edevice, efile_parent_device );
+        required_time += efile_activity_actor::efile_processing_time( efile, transfer, action,
+                         who, who.get_skill_level( skill_computer ) < 1 );
+        total_memory += efile->ememory_size();
+    }
+    const int required_charges = required_time / efile_activity_actor::charge_per_transfer_time;
+
+    auto int_to_str = []( int val ) -> std::string {
+        return string_format( "%d", val );
+    };
+    const units::ememory memory_max = wiping ? to_edevice->total_ememory() :
+                                      to_edevice->remaining_ememory();
+    const bool over_memory_limit = total_memory > memory_max;
+    std::string total_memory_str = units::display( total_memory );
+    const std::string ememory = string_format( "%s / %s", over_memory_limit ?
+                                colorize( total_memory_str, c_red ) : total_memory_str, units::display( memory_max ) );
+    const std::string charges = string_join( display_stat( "", required_charges,
+                                available_charges,
+                                int_to_str ), "" );
+    const std::string time_label = !edevice_slow_transfer ?
+                                   _( "Estimated time:" ) :
+                                   colorize( _( "Estimated time (slow!):" ), c_yellow );
+    const std::string time = colorize( to_string( required_time, true ),
+                                       c_light_gray );
+    return inventory_selector::convert_stats_to_header_stats( inventory_selector::stats{ {
+            {{ _( "Processed / Available Memory: " ), ememory }},
+            {{ _( "Charges" ), charges }},
+            {{ time_label, time}}
+        } } );
+}
+
+inventory_selector::header_stats game_menus::inv::efile_select_stats_cache::operator()(
+    const std::vector<std::pair<item_location, int>> &locs )
+{
+    // The original sum is quadratic in the selected files, and the menu asks for
+    // it several times per key press, scrolling included.
+    if( !efile_fastpath::enabled() ) {
+        return efile_select_stats( who, used_edevice, target_edevices, to_edevice, action, locs );
+    }
+    if( !cached_stats || locs != cached_locs ) {
+        const efile_fastpath::memo_scope memo;
+        cached_stats = efile_select_stats( who, used_edevice, target_edevices, to_edevice, action, locs );
+        cached_locs = locs;
+    }
+    return *cached_stats;
+}
+
 drop_locations game_menus::inv::efile_select( Character &who, item_location &used_edevice,
         const std::vector<item_location> &target_edevices, efile_action action, bool from_used_edevice )
 {
@@ -1821,60 +1899,10 @@ drop_locations game_menus::inv::efile_select( Character &who, item_location &use
         return loc.is_efile() && ( !copying || loc->is_ecopiable() );
     } );
 
-    const int available_charges = to_edevice->ammo_remaining( );
-    auto make_raw_stats = [&]( const std::vector<std::pair<item_location, int>> &locs ) {
-        std::vector<item_location> efiles;
-        efiles.reserve( locs.size() );
-        for( const auto &drop : locs ) {
-            for( int i = 0; i < drop.second; i++ ) {
-                efiles.emplace_back( drop.first );
-            }
-        }
-        time_duration required_time = efile_activity_actor::total_processing_time( used_edevice,
-                                      target_edevices, efiles,
-                                      action, who, who.get_skill_level( skill_computer ) < 1 );
-        units::ememory total_memory;
-        bool edevice_slow_transfer = false;
-        for( const item_location &efile : efiles ) {
-            item_location efile_parent_device = efile.parent_item();
-            if( !wiping ) {
-                if( efile_activity_actor::edevices_compatible( to_edevice, efile_parent_device ) !=
-                    efile_activity_actor::edevice_compatible::ECOMPAT_FAST ) {
-                    if( !efile_activity_actor::find_external_transfer_estorage( who, efile,
-                            to_edevice, efile_parent_device ) ) {
-                        edevice_slow_transfer = true;
-                    }
-                }
-            }
-            efile_transfer transfer( to_edevice, efile_parent_device );
-            required_time += efile_activity_actor::efile_processing_time( efile, transfer, action,
-                             who, who.get_skill_level( skill_computer ) < 1 );
-            total_memory += efile->ememory_size();
-        }
-        const int required_charges = required_time / efile_activity_actor::charge_per_transfer_time;
-
-        auto int_to_str = []( int val ) -> std::string {
-            return string_format( "%d", val );
-        };
-        const units::ememory memory_max = wiping ? to_edevice->total_ememory() :
-                                          to_edevice->remaining_ememory();
-        const bool over_memory_limit = total_memory > memory_max;
-        std::string total_memory_str = units::display( total_memory );
-        const std::string ememory = string_format( "%s / %s", over_memory_limit ?
-                                    colorize( total_memory_str, c_red ) : total_memory_str, units::display( memory_max ) );
-        const std::string charges = string_join( display_stat( "", required_charges,
-                                    available_charges,
-                                    int_to_str ), "" );
-        const std::string time_label = !edevice_slow_transfer ?
-                                       _( "Estimated time:" ) :
-                                       colorize( _( "Estimated time (slow!):" ), c_yellow );
-        const std::string time = colorize( to_string( required_time, true ),
-                                           c_light_gray );
-        return inventory_selector::convert_stats_to_header_stats( inventory_selector::stats{ {
-                {{ _( "Processed / Available Memory: " ), ememory }},
-                {{ _( "Charges" ), charges }},
-                {{ time_label, time}}
-            } } );
+    // the menu asks for its header stats several times per redraw, scrolling included
+    efile_select_stats_cache stats_cache( who, used_edevice, target_edevices, to_edevice, action );
+    auto make_raw_stats = [&stats_cache]( const std::vector<std::pair<item_location, int>> &locs ) {
+        return stats_cache( locs );
     };
 
     std::string action_name = efile_activity_actor::efile_action_name( action );

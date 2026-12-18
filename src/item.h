@@ -264,6 +264,11 @@ class item : public item_assign_hook
         const item_uid &uid() const {
             return uid_;
         }
+        /**
+         * Draws new uids for this item and everything in it, in the order a copy
+         * of it would (copying an item draws fresh uids; moving keeps them): for an
+         * item moved where the original code copied it (nested_load_fastpath.h). */
+        void renumber_uids_as_copied();
 
         /**
          * Filter converting this instance to another type preserving all other aspects
@@ -2187,6 +2192,10 @@ class item : public item_assign_hook
 
         /** returns read-only set of flags of this item (not including flags from item type or gunmods) */
         const FlagsSetType &get_flags() const;
+        // flags this item inherits from its contents (see update_inherited_flags)
+        const FlagsSetType &get_inherited_flags() const {
+            return inherited_tags_cache;
+        }
 
         /** returns read-only set of flags of this item that will add prefixes to this item. */
         const FlagsSetType &get_prefix_flags() const;

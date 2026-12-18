@@ -23,6 +23,7 @@
 #include "avatar.h"
 #include "basecamp.h"
 #include "butchery.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -61,6 +62,7 @@
 #include "messages.h"
 #include "mtype.h"
 #include "npc.h"
+#include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
 #include "options.h"
 #include "overmapbuffer.h"
@@ -2343,6 +2345,27 @@ bool are_requirements_nearby(
             fill_requirement_inventory_with( temp_inv, you, src_loc, [&]( map & here ) {
                 for( const tripoint_bub_ms &elem : loot_spots ) {
                     const auto tile = keep ? cache->tiles.find( elem ) : cache->tiles.end();
+                    if( tile != cache->tiles.end() && cache_verify::on() ) {
+                        cache_verify::check( [&]() {
+                            // the tile sorted out again: the same items, in the same order
+                            cache_verify::checked();
+                            std::vector<const item *> fresh;
+                            for_each_spot_item( here, mgr, you, elem, rules, [&]( const item & it ) {
+                                return item_matters( it, cache->rel );
+                            }, [&]( item &, const auto & loc ) {
+                                fresh.push_back( loc().get_item() );
+                            } );
+                            std::vector<const item *> kept;
+                            for( const item_location &loc : tile->second ) {
+                                kept.push_back( loc.get_item() );
+                            }
+                            if( fresh != kept ) {
+                                cache_verify::mismatch( "zone job requirement scan", "tile items",
+                                                        string_format( "requirement %s at %s: %d items remembered, %d now",
+                                                                needed_things.str(), elem.to_string(), kept.size(), fresh.size() ) );
+                            }
+                        } );
+                    }
                     if( tile != cache->tiles.end() ) {
                         for( const item_location &loc : tile->second ) {
                             temp_inv.add_item_loc( loc );
@@ -4192,15 +4215,30 @@ std::unordered_set<tripoint_abs_ms> occupied_construction_sites( const Character
     return sites;
 }
 
+} // namespace multi_activity_actor
+
+bool npc_ai_perf::dark_prune_hoist = std::getenv( "CATA_NO_DARK_PRUNE_HOIST" ) == nullptr;
+
+namespace multi_activity_actor
+{
+
 void prune_dark_locations( Character &you, std::unordered_set<tripoint_abs_ms> &src_set,
                            const activity_id &act_id )
 {
     map &here = get_map();
     bool src_set_empty = src_set.empty();
+    // blindness, effects and own light are the same for every tile: nothing
+    // changes in this loop but the set (npc_ai_perf::dark_prune_hoist, kill
+    // switch CATA_NO_DARK_PRUNE_HOIST=1)
+    const std::function<float( const tripoint_bub_ms & )> vision_mod = npc_ai_perf::dark_prune_hoist ?
+            you.fine_detail_vision_mod_for_tiles() :
+    [&you]( const tripoint_bub_ms & p ) {
+        return you.fine_detail_vision_mod( p );
+    };
 
     for( auto src_set_iter = src_set.begin(); src_set_iter != src_set.end(); ) {
         const tripoint_bub_ms set_pt = here.get_bub( *src_set_iter );
-        if( you.fine_detail_vision_mod( set_pt ) > LIGHT_AMBIENT_DIM ) {
+        if( vision_mod( set_pt ) > LIGHT_AMBIENT_DIM ) {
             src_set_iter = src_set.erase( src_set_iter );
             continue;
         }

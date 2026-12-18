@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -13,6 +14,7 @@
 #include <unordered_map>
 
 #include "bonuses.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cartesian_product.h"
@@ -23,6 +25,7 @@
 #include "color.h"
 #include "crafting_gui.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "effect_on_condition.h"
 #include "enum_traits.h"
 #include "flag.h"
@@ -839,9 +842,12 @@ static cata::value_ptr<parameterized_build_reqs> calculate_all_blueprint_reqs(
         if( !census ) {
             // Only results that drew no random numbers are cached: they depend on the
             // data alone, and skipping them later leaves the random streams as they were.
+            // Nor results that reported an error: a cache hit would not report it.
             const rng_state_snapshot rng_before = rng_snapshot_state();
+            const uint64_t errors_before = debug_error_record::thread_error_count();
             census = get_changed_ids_from_update( id, args );
-            if( rng_snapshot_state() == rng_before ) {
+            if( rng_snapshot_state() == rng_before &&
+                debug_error_record::thread_error_count() == errors_before ) {
                 load_cache::store_census( id, args, *census );
             }
         }
@@ -1881,6 +1887,20 @@ std::string recipe::result_name( const bool decorated ) const
                 it->second.name == name_ ) {
                 name = it->second.value;
             }
+        }
+        if( !name.empty() && cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                std::string fresh;
+                {
+                    cache_verify::rng_kept keep;
+                    fresh = result_name_uncached();
+                }
+                if( fresh != name ) {
+                    cache_verify::mismatch( "recipe result name", "name",
+                                            string_format( "%s: cached \"%s\", fresh \"%s\"", ident().str(), name, fresh ) );
+                }
+            } );
         }
         if( name.empty() ) {
             name = result_name_uncached();

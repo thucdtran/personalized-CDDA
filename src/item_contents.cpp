@@ -749,6 +749,23 @@ void item_contents::read_mods( const item_contents &read_input )
 void item_contents::combine( const item_contents &read_input, const bool convert,
                              const bool into_bottom, bool restack_charges, bool ignore_contents )
 {
+    combine_impl( read_input, convert, into_bottom, restack_charges, ignore_contents );
+}
+
+void item_contents::combine_moving( item_contents &read_input, const bool convert,
+                                    const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
+    combine_impl( read_input, convert, into_bottom, restack_charges, ignore_contents );
+}
+
+// Input is const item_contents (the items are copied in) or item_contents (the
+// items that go into a pocket of the same type are moved; read_input is spent).
+template<typename Input>
+void item_contents::combine_impl( Input &read_input, const bool convert,
+                                  const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
+    constexpr bool moving = !std::is_const_v<Input>;
+    using pocket_ref = std::conditional_t<moving, item_pocket &, const item_pocket &>;
     std::list<item_pocket> mismatched_pockets;
     std::vector<item> uninserted_items;
     size_t pocket_index = 0;
@@ -757,7 +774,7 @@ void item_contents::combine( const item_contents &read_input, const bool convert
         add_pocket( pocket );
     }
 
-    for( const item_pocket &pocket : read_input.contents ) {
+    for( pocket_ref pocket : read_input.contents ) {
         if( pocket_index < contents.size() ) {
             if( convert ) {
                 if( pocket.is_type( pocket_type::MIGRATION ) ||
@@ -799,9 +816,16 @@ void item_contents::combine( const item_contents &read_input, const bool convert
                 continue;
             }
 
-            for( const item *it : pocket.all_items_top() ) {
-                const ret_val<item *> inserted = current_pocket_iter->insert_item( *it,
-                                                 into_bottom, restack_charges, ignore_contents );
+            for( auto *it : pocket.all_items_top() ) {
+                ret_val<item *> inserted = ret_val<item *>::make_failure( nullptr );
+                if constexpr( moving ) {
+                    // a failed insert leaves *it as it was
+                    inserted = current_pocket_iter->insert_item( std::move( *it ),
+                               into_bottom, restack_charges, ignore_contents );
+                } else {
+                    inserted = current_pocket_iter->insert_item( *it,
+                               into_bottom, restack_charges, ignore_contents );
+                }
                 if( !inserted.success() ) {
                     uninserted_items.push_back( *it );
                     DebugLog( DebugLevel::D_WARNING, DebugClass::D_GAME ) <<
@@ -835,6 +859,16 @@ void item_contents::combine( const item_contents &read_input, const bool convert
 
     for( const item &uninserted_item : uninserted_items ) {
         insert_item( uninserted_item, pocket_type::MIGRATION, ignore_contents );
+    }
+}
+
+void item_contents::renumber_uids_as_copied()
+{
+    for( item_pocket &pocket : contents ) {
+        pocket.renumber_uids_as_copied();
+    }
+    for( item &it : additional_pockets ) {
+        it.renumber_uids_as_copied();
     }
 }
 
