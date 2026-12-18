@@ -136,8 +136,22 @@ Now the stamp is written after any load whose verification ran to the end:
   error, and the census file is written after any load (before: only after loads
   without errors).
 
+Measured (4-vCPU cloud VM, `cata_test` start: DDA + Magiclysm + MoM + Xedra
+Evolved, with an inactive mod in the user mods folder whose `modinfo.json` fails
+the text style check; wall time to the end of a trivial test, 5 interleaved
+runs each, warm cache):
+
+| | median | runs |
+|---|---|---|
+| stamp + replay (default) | 15.3 s | 14.9, 15.0, 15.3, 15.6, 15.6 |
+| `CATA_NO_STAMP_ERROR_REPLAY=1` | 19.7 s | 19.4, 19.5, 19.7, 20.1, 20.3 |
+
+The difference is the verification step (median 4.4 s here), which every start
+paid before. The modinfo error is reported once by every run either way.
+
 `CATA_NO_STAMP_ERROR_REPLAY=1` restores the old rule: no stamp (and no census
-file) after a load with any error, and a stamp that has errors is not used.
+file) after a load with any error, and a stamp written after a load with errors
+(`"clean_load": false`) is not used.
 Tested by `verification_stamp_replays_errors`
 (`tests/load_cache_error_replay_test.cpp`): four child test processes load a mod
 with a `modinfo.json` style error, a scenario with a duplicate profession and a

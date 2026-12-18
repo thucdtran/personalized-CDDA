@@ -26,8 +26,8 @@ struct mapgen_arguments;
  *    verification logged an error that can't be replayed (a plain D_ERROR log line),
  *    no stamp is written.  Off with CATA_NO_VERIFY_STAMP=1, for --check-mods, and
  *    while recording or replaying input.  CATA_NO_STAMP_ERROR_REPLAY=1: the old rule,
- *    a stamp only after a load that reported no error at all (stamps with errors are
- *    then ignored).
+ *    a stamp only after a load that reported no error at all (stamps written after a
+ *    load with errors are then ignored).
  *  - Blueprint census: the terrain/furniture counts behind faction camp blueprint
  *    requirements, for computations that drew no random numbers and reported no
  *    error.  Off with CATA_NO_BLUEPRINT_CACHE=1.  Written after any load that

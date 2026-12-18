@@ -438,6 +438,7 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
     bool matched = false;
     std::vector<std::string> ids;
     std::vector<debug_error_record::debugmsg_entry> msgs;
+    bool clean = true;
     try {
         read_from_file_optional_json( key_dir( *s.key ) / "verified.json", [&]( const JsonValue & jv ) {
             JsonObject jo = jv.get_object();
@@ -449,6 +450,7 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
             }
             // Absent in stamps written before errors were recorded: those were
             // written only after loads without errors.
+            clean = jo.get_bool( "clean_load", true );
             if( jo.has_array( "errors" ) ) {
                 for( JsonObject e : jo.get_array( "errors" ) ) {
                     msgs.push_back( { e.get_string( "file" ), e.get_string( "line" ),
@@ -462,9 +464,9 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
         DebugLog( D_INFO, D_MAIN ) << "load_cache: ignoring unreadable stamp: " << e.what();
         return false;
     }
-    if( matched && !stamp_error_replay_enabled && !msgs.empty() ) {
-        // The old rule: skip only what verified without errors.
-        DebugLog( D_INFO, D_MAIN ) << "load_cache: stamp has errors and error replay is off";
+    if( matched && !stamp_error_replay_enabled && !clean ) {
+        // The old rule: a stamp only from a load without any error.
+        DebugLog( D_INFO, D_MAIN ) << "load_cache: stamp from a load with errors, error replay is off";
         return false;
     }
     if( matched ) {
@@ -489,6 +491,9 @@ void record_verification( const std::vector<std::string> &runtime_itypes,
         jsout.start_object();
         jsout.member( "key", *s.key );
         jsout.member( "runtime_itypes", runtime_itypes );
+        // Whether the load reported no error at all (before and during verification):
+        // only such stamps are used with CATA_NO_STAMP_ERROR_REPLAY=1.
+        jsout.member( "clean_load", !debug_has_error_been_observed() );
         jsout.member( "errors" );
         jsout.start_array();
         for( const debug_error_record::debugmsg_entry &e : errors.debugmsgs ) {
