@@ -2,17 +2,22 @@
 """Generate data/mods/Unlocked_Magic from the magic mods' own trait data.
 
 Personal-fork mod: removes the "pick one" locks between magic schools,
-attunements and classes, and adds a codex item per supported mod that adds or
-removes any of them. Rerun after the magic mods change:
+attunements and classes.  Everything is still learned the mods' own way
+(spellbooks, the attunement altar, the dream riddles); only the rule that one
+choice shuts out the others is gone.  The EOC overrides are copies of the
+mods' own definitions with only the lock changed.  Rerun after the magic mods
+change:
 
     python3 tools/unlocked_magic/generate.py
 
-Arcana isn't in this repository; its classes are listed below by hand.
+Mind Over Matter's paths and Arcana's schools don't lock each other out, so
+they need nothing here.
 """
+import copy
 import glob
 import json
 import os
-import re
+import shutil
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(REPO, 'data', 'mods', 'Unlocked_Magic')
@@ -37,75 +42,103 @@ def mod_dir(name):
     return os.path.join(REPO, 'data', 'mods', name)
 
 
-# Per supported mod: which traits are classes, which opt-out traits a class
-# replaces when granted, and menu groups.
+def load_by_id(path):
+    with open(path, encoding='utf-8') as f:
+        return {e['id']: e for e in json.load(f) if 'id' in e}
+
+
+# Per supported mod: which traits are classes (their mutual cancels are
+# dropped) and which of the mod's own learning EOCs are loosened.
 def magiclysm():
     base = mod_dir('Magiclysm')
     t = load_traits(glob.glob(os.path.join(base, 'mutations', 'magic_classes', '*.json')))
-    schools = [i for i in t if i != 'SPELLCASTING_DEFAULT_TRAIT' and 'prereqs' not in t[i]]
-    attune = [i for i in t if 'prereqs' in t[i]]
-    return {
-        'mod': 'magiclysm', 'tag': 'MAGICLYSM', 'title': 'Magiclysm',
-        'traits': t,
-        'groups': [('Schools', schools), ('Attunements', attune)],
-        'replaces': {},
-    }
+    classes = [i for i in t if i != 'SPELLCASTING_DEFAULT_TRAIT']
+    attune = {i for i in t if 'prereqs' in t[i]}
+    # The attunement altar offers an attunement only to a mage with no other
+    # attunement.  Keep every other requirement (both schools, 12 spells and
+    # 200 levels in each, a mastery proficiency, not Magic Empty).
+    eocs = load_by_id(os.path.join(base, 'effect_on_conditions', 'attunement_choices.json'))
+    out = []
+    for i, e in sorted(eocs.items()):
+        if not i.startswith('EOC_GIVE_ATTUNEMENT_'):
+            continue
+        e = copy.deepcopy(e)
+        n = 0
+        for c in e['condition']['and']:
+            lst = c.get('not', {}).get('u_has_any_trait') if isinstance(c, dict) else None
+            if lst and attune & set(lst):
+                c['not']['u_has_any_trait'] = [x for x in lst if x not in attune]
+                n += 1
+        assert n == 1, i
+        out.append(e)
+    return {'mod': 'magiclysm', 'traits': t, 'classes': classes, 'eocs': out}
+
+
+def both(a, b):
+    return "u_has_trait('%s') + u_has_trait('%s')" % (a, b)
 
 
 def xedra():
     base = mod_dir('Xedra_Evolved')
     t = load_traits([os.path.join(base, 'mutations', 'classes.json')])
     classes = [i for i in t if 'ATTUNEMENT' in t[i].get('flags', [])]
-    return {
-        'mod': 'xedra_evolved', 'tag': 'XEDRA', 'title': 'Xedra Evolved',
-        'traits': t,
-        'groups': [('Classes', classes)],
-        'replaces': {'XE_NETHER_SORCERY': ['XE_NO_NETHER_SORCERY']},
-    }
+    give = load_by_id(os.path.join(base, 'eocs', 'give_a_class_eoc.json'))
+    riddles = load_by_id(os.path.join(base, 'eocs', 'eoc_riddles.json'))
+    pairs = {'eater_dreamer_sequence': ('EATER', 'DREAMER'),
+             'inventor_dreamsmith_sequence': ('INVENTOR', 'DREAMSMITH')}
+    out = []
 
+    # The dreams come while you lack a class of either pair, not only while
+    # you have none of them.
+    e = copy.deepcopy(give['EOC_XE_ALLOW_MAGIC_SEQUENCE'])
+    assert 'EATER' in json.dumps(e['condition']['and'][0])
+    e['condition']['and'][0] = {'or': [{'math': ['%s < 2' % both(*p)]} for p in pairs.values()]}
+    out.append(e)
 
-def mindovermatter():
-    base = mod_dir('MindOverMatter')
-    t = load_traits([os.path.join(base, 'mutations', 'traits.json')])
-    paths = [i for i in t if t[i].get('cancels') == ['PSYCHIC_KNACK']]
-    return {
-        'mod': 'mindovermatter', 'tag': 'MOM', 'title': 'Mind Over Matter',
-        'traits': t,
-        'groups': [('Psionic paths', paths)],
-        # granting a path wakes a latent psion, as the mod itself does
-        'replaces': {p: ['PSYCHIC_KNACK'] for p in paths},
-        # paths don't lock each other out; nothing to unlock
-        'no_overrides': True,
-    }
+    # On waking, start the sequence of a pair you don't fully have yet, also
+    # after an earlier sequence finished (it leaves the counter at -99999).
+    e = copy.deepcopy(give['EOC_XE_ALLOW_GIVING_CLASS'])
+    assert len(e['effect']) == 2
+    for branch, (var, pair) in zip(e['effect'], pairs.items()):
+        assert pair[0] in json.dumps(branch['if'])
+        branch['if'] = {'and': [{'math': ['%s < 2' % both(*pair)]},
+                                {'math': ['allow_sequence == 1']}] +
+                               [{'math': ['%s <= 0' % v]} for v in pairs]}
+        branch['then'] = [{'math': ['allow_sequence = 0']}, {'math': ['%s = 1' % var]}]
+    out.append(e)
 
+    # The nightly dreams carry on while you lack either class of the pair.
+    for cid, (a, b) in (('EOC_XE_MAGIC_SEQUENCE_EATER_DREAMER_COUNTER', pairs['eater_dreamer_sequence']),
+                        ('EOC_XE_MAGIC_SEQUENCE_INVENTOR_DREAMSMITH_COUNTER',
+                         pairs['inventor_dreamsmith_sequence'])):
+        e = copy.deepcopy(give[cid])
+        k = [x for x in e['effect'] if 'if' in x]
+        assert len(k) == 1 and a in json.dumps(k[0]['if'])
+        k[0]['if'] = {'math': ['%s < 2' % both(a, b)]}
+        out.append(e)
 
-def arcana():
-    names = {
-        'PATTERN_SORCERY': 'Pattern Sorcery',
-        'VEIL_PARAGON_SORCERY': 'Arcane Blessing',
-        'ARCANA_BLOOD_MAGIC': 'Blood Magic',
-        'ARCANA_SUMMONING': 'Evocation',
-        'ARCANA_SANGUINE_MARKS': 'Sanguine Marks',
-        'ARCANA_BRIARWITCH': 'Briarwitchery',
-    }
-    t = {i: {'id': i, 'name': n} for i, n in names.items()}
-    return {
-        'mod': 'Arcana', 'tag': 'ARCANA', 'title': 'Arcana',
-        'traits': t,
-        'groups': [('Schools', list(names))],
-        'replaces': {'ARCANA_BLOOD_MAGIC': ['ARCANA_NO_BLOOD_MAGIC'],
-                     'ARCANA_SUMMONING': ['ARCANA_NO_SUMMONING']},
-        # Arcana's schools don't lock each other out
-        'no_overrides': True,
-    }
+    # The final riddle offers both classes; with one already, it gives the other.
+    for rid, (a, b) in (('EOC_XE_RUN_RIDDLE_EATER_DREAMER', ('EATER', 'DREAMER')),
+                        ('EOC_XE_RUN_RIDDLE_INVENTOR_DREAMSMITH', ('INVENTOR', 'DREAMSMITH'))):
+        e = copy.deepcopy(riddles[rid])
+        assert 'weighted_list_eocs' in e['effect']
+        for c in (a, b):
+            assert 'EOC_XE_GIVE_CLASS_' + c in give or 'EOC_XE_GIVE_CLASS_' + c in riddles
+        e['effect'] = [{
+            'if': {'u_has_trait': b},
+            'then': {'run_eocs': ['EOC_XE_GIVE_CLASS_' + a]},
+            'else': {'if': {'u_has_trait': a},
+                     'then': {'run_eocs': ['EOC_XE_GIVE_CLASS_' + b]},
+                     'else': e['effect']},
+        }]
+        out.append(e)
+    return {'mod': 'xedra_evolved', 'traits': t, 'classes': classes, 'eocs': out}
 
 
 def overrides(spec):
     """copy-from each class trait, dropping the other classes from its cancels."""
-    if spec.get('no_overrides'):
-        return []
     t = spec['traits']
-    classes = {i for _, ids in spec['groups'] for i in ids}
+    classes = set(spec['classes'])
     out = []
     for i in sorted(classes):
         cancels = t[i].get('cancels', [])
@@ -113,100 +146,6 @@ def overrides(spec):
         if kept != cancels:
             out.append({'type': 'mutation', 'id': i, 'copy-from': i, 'cancels': kept})
     return out
-
-
-def eoc_id(spec, *parts):
-    return '_'.join(['EOC_UNLOCKED_MAGIC', spec['tag']] + [re.sub(r'\W', '_', p).upper() for p in parts])
-
-
-def codex(spec):
-    t = spec['traits']
-    tag = spec['tag']
-    item_id = 'unlocked_magic_codex_' + tag.lower()
-    var = 'unlocked_magic_codex_' + tag.lower() + '_given'
-    objs = []
-
-    def grant_effects(i):
-        eff = [{'u_add_trait': i}]
-        for r in spec['replaces'].get(i, []):
-            eff.insert(0, {'u_lose_trait': r})
-        return eff
-
-    all_ids = []
-    groups_menu = []
-    for gname, ids in spec['groups']:
-        toggles = []
-        for i in ids:
-            n = name_of(t[i])
-            tid = eoc_id(spec, 'TOGGLE', i)
-            objs.append({
-                'type': 'effect_on_condition', 'id': tid,
-                'effect': [{
-                    'if': {'u_has_trait': i},
-                    'then': [{'u_lose_trait': i},
-                             {'u_message': 'You let go of %s.' % n, 'type': 'neutral'}],
-                    'else': grant_effects(i) + [
-                        {'u_message': 'You now have %s.' % n, 'type': 'good'}],
-                }],
-            })
-            toggles.append((tid, n))
-            all_ids.append(i)
-        gid = eoc_id(spec, 'MENU', gname)
-        objs.append({
-            'type': 'effect_on_condition', 'id': gid,
-            'effect': [{
-                'run_eoc_selector': [x[0] for x in toggles],
-                'names': ['%s (add or remove)' % x[1] for x in toggles],
-                'descriptions': ['Adds %s if you don\'t have it, removes it if you do.  Adding also '
-                                 'teaches its starting spells.' % x[1] for x in toggles],
-                'title': '%s: %s' % (spec['title'], gname),
-                'allow_cancel': True,
-            }],
-        })
-        groups_menu.append((gid, gname))
-
-    grant_all = eoc_id(spec, 'GRANT_ALL')
-    eff = []
-    for i in all_ids:
-        eff.append({'if': {'not': {'u_has_trait': i}}, 'then': grant_effects(i)})
-    eff.append({'u_message': 'Every %s class is now yours.' % spec['title'], 'type': 'good'})
-    objs.append({'type': 'effect_on_condition', 'id': grant_all, 'effect': eff})
-
-    menu = eoc_id(spec, 'MENU')
-    objs.append({
-        'type': 'effect_on_condition', 'id': menu,
-        'effect': [{
-            'run_eoc_selector': [g[0] for g in groups_menu] + [grant_all],
-            'names': [g[1] for g in groups_menu] + ['Grant everything'],
-            'descriptions': ['Pick which %s to add or remove.' % g[1].lower() for g in groups_menu] +
-                            ['Adds every %s class you don\'t have yet.' % spec['title']],
-            'title': 'Codex of %s' % spec['title'],
-            'allow_cancel': True,
-        }],
-    })
-    objs.append({
-        'type': 'ITEM', 'id': item_id, 'category': 'books',
-        'name': {'str': 'codex of %s' % spec['title'], 'str_pl': 'codices of %s' % spec['title']},
-        'description': 'A personal codex with every %s class and attunement in it.  Use it to add '
-                       'or remove any of them; none of them lock out the others.' % spec['title'],
-        'weight': '100 g', 'volume': '250 ml', 'price': '0 cent',
-        'material': ['paper'], 'symbol': '?', 'color': 'light_blue',
-        'use_action': {'type': 'effect_on_conditions',
-                       'description': 'Choose classes',
-                       'effect_on_conditions': [menu]},
-    })
-    # one codex per character, also for saves started before the mod
-    objs.append({
-        'type': 'effect_on_condition', 'id': eoc_id(spec, 'GIVE_CODEX'),
-        'recurrence': ['1 s', '1 s'],
-        'global': False,
-        'condition': {'math': ['u_%s == 0' % var]},
-        'deactivate_condition': {'math': ['u_%s == 1' % var]},
-        'effect': [{'u_spawn_item': item_id},
-                   {'math': ['u_%s = 1' % var]},
-                   {'u_message': 'A codex of %s appears in your hands.' % spec['title'], 'type': 'good'}],
-    })
-    return objs
 
 
 def write(path, data):
@@ -217,23 +156,25 @@ def write(path, data):
 
 
 def main():
+    if os.path.isdir(OUT):
+        shutil.rmtree(OUT)
     write(os.path.join(OUT, 'modinfo.json'), [{
         'type': 'MOD_INFO', 'id': 'unlocked_magic',
         'name': 'Unlocked Magic (personal)',
         'authors': ['personal fork'],
-        'description': 'Magic schools, attunements and classes no longer lock each other out, '
-                       'and a codex per magic mod adds or removes any of them.  Supports '
-                       'Magiclysm, Xedra Evolved, Mind Over Matter and Arcana.  Load it after them.',
+        'description': 'Magic schools, attunements and classes no longer lock each other out.  '
+                       'You still learn them the usual way: opposing Magiclysm schools, more '
+                       'than one attunement at the altar, and both Dreamer and Eater (and both '
+                       'Dreamsmith and Mad Genius) through further dream riddles.',
         'category': 'content',
         'dependencies': ['dda'],
     }])
-    for spec in (magiclysm(), xedra(), mindovermatter(), arcana()):
+    for spec in (magiclysm(), xedra()):
         d = os.path.join(OUT, 'mod_interactions', spec['mod'])
         ov = overrides(spec)
-        if ov:
-            write(os.path.join(d, 'unlocked_traits.json'), ov)
-        write(os.path.join(d, 'codex.json'), codex(spec))
-        print(spec['mod'], 'classes', sum(len(g[1]) for g in spec['groups']), 'overrides', len(ov))
+        write(os.path.join(d, 'unlocked_traits.json'), ov)
+        write(os.path.join(d, 'unlocked_learning.json'), spec['eocs'])
+        print(spec['mod'], 'trait overrides', len(ov), 'eoc overrides', len(spec['eocs']))
 
 
 if __name__ == '__main__':
