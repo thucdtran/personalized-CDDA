@@ -110,10 +110,14 @@ bool connected( const map &here, const tripoint_bub_ms &start, int &region )
 landing_result classify()
 {
     landing_result r;
-    map &here = get_map();
     avatar &u = get_avatar();
     r.end = u.pos_abs();
-    const tripoint_bub_ms p = u.pos_bub( here );
+    // Judge the landing on a map centred on the avatar, so a walkable area is
+    // only called connected if it runs at least ~60 tiles out in some direction
+    // (a sealed room is never that big).
+    map here;
+    here.load( project_to<coords::sm>( r.end ) - point( HALF_MAPSIZE, HALF_MAPSIZE ), false );
+    const tripoint_bub_ms p = here.get_bub( r.end );
     r.ter = here.ter( p ).id().str();
     if( here.has_furn( p ) ) {
         r.ter += "+" + here.furn( p ).id().str();

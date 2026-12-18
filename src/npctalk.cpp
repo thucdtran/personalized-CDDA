@@ -7057,22 +7057,24 @@ talk_effect_fun_t::func f_teleport( const JsonObject &jo, std::string_view membe
         tripoint_abs_ms target_pos = read_var_value( target_var, d ).tripoint();
         Creature *teleporter = d.actor( is_npc )->get_creature();
         if( teleporter && safe_floor ) {
-            map &here = get_map();
-            const tripoint_bub_ms want = here.get_bub( target_pos );
-            if( !here.inbounds( want ) ) {
-                debugmsg( "safe_floor teleport target %s is outside the loaded map", target_pos.to_string() );
-                return;
-            }
-            const std::optional<tripoint_bub_ms> spot = teleport::find_safe_floor( here, want,
-                    safe_floor_radius );
+            // Search a map centred on the target, so whether a walkable area is
+            // sealed is judged over a full reality bubble around it and not cut
+            // short by wherever the current bubble happens to end.
+            map search_map;
+            search_map.load( project_to<coords::sm>( target_pos ) - point( HALF_MAPSIZE, HALF_MAPSIZE ),
+                             false );
+            const std::optional<tripoint_bub_ms> spot = teleport::find_safe_floor( search_map,
+                    search_map.get_bub( target_pos ), safe_floor_radius );
             if( !spot ) {
                 debugmsg( "No safe floor within %d tiles of %s", safe_floor_radius, target_pos.to_string() );
                 return;
             }
-            if( *spot == teleporter->pos_bub( here ) ) {
+            const tripoint_abs_ms spot_abs = search_map.get_abs( *spot );
+            if( spot_abs == teleporter->pos_abs() ) {
                 return;
             }
-            if( teleport::teleport_to_point( *teleporter, *spot, true, false, false, false, true ) ) {
+            if( teleport::teleport_to_point( *teleporter, get_map().get_bub( spot_abs ), true, false, false,
+                                             false, true ) ) {
                 teleporter->add_msg_if_player( success_message.evaluate( d ) );
             } else {
                 teleporter->add_msg_if_player( fail_message.evaluate( d ) );
