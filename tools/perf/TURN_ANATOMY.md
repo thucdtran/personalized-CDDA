@@ -13,6 +13,8 @@ RNG draws, heap allocations and more). It reports them per turn stage, per
 monster and per command, along with the time each stage took. Callgrind was
 run on the same scenes as an exact cross-check.
 
+Line numbers (`file.cpp:123`) refer to commit 93347141, the base of this branch. The census hooks shift a few lines in the instrumented files: `do_turn.cpp` by up to ~50.
+
 Machine-readable output for every scene (JSON plus CSV) is in
 [`census/`](census/). [§6](#6-running-the-census) says how to run it, on
 Linux and on the Mac, in tests or in a real game.
@@ -177,6 +179,86 @@ After the loop: `cleanup_dead`, `despawn_nonlocal_monsters` (stage `mon_despawn`
    - `execute_action` → movement through **`update_path`** (:3577) → `map::route` with the NPC's `path_avoids` (`npc.cpp:3836`), wrapped in the route avoid memo (`CATA_NO_NPC_ROUTE_MEMO`).
 3. `npc_update_body` (every 10 s) and `review_rest` (memoised once per turn).
 
+
+## 2c. Why each stage exists, what it touches, and what forces the order
+
+This section is for learning the engine: the game rule behind each stage,
+what it reads and writes, and what has to happen before it.
+
+There are two kinds of ordering constraint:
+
+- **Data order.** A stage reads something an earlier stage wrote this turn.
+- **RNG order.** Every stage that draws random numbers takes them from one
+  world engine. Moving a drawing stage past another drawing stage changes
+  every later draw, and with it the game.
+
+The census shows which stages draw. These stages draw in every scene:
+`sound_markers`, `fields`, `process_sounds`, `mon_process_turn`, `mon_move`,
+`mon_field`, `npc_turn` and `avatar_turn` (2 per turn: `item::process`, the
+effect rolls). `update_weather`, `items` and `mon_despawn` draw occasionally.
+
+These stages draw **nothing** in any scene: `scent`, `floor_cache`,
+`falling`, `vehmove` (parked cars), `map_cache`, `mon_info`, `bodytemp`,
+`morale`, `sfx`. They are constrained only by data order.
+
+| stage | the game rule it implements | reads | writes | must come after | order forced by |
+|---|---|---|---|---|---|
+| world_misc | scheduled world events (timed events, missions, hordes moving on the overmap) | calendar, overmap | overmap hordes, missions, event queue | calendar += 1 | RNG (horde moves) |
+| avatar_update_body | your body over time: stomach, thirst, stamina, vitamins | avatar | avatar needs, effects | calendar | data: later stages read needs. EOC hooks may draw |
+| update_weather | weather changes on a schedule; wind steers fire and smoke | calendar, weather generator | weather, wind, temperature | calendar | data: fields read wind and temperature this turn |
+| avatar_activity | your ongoing activity advances one turn (wait, craft, read ...) | avatar, items, map | moves, items, activity | update_body | RNG and data: it can create sounds, items, fields |
+| sound_markers | NPCs and you register last turn's sounds *before* NPCs move ("or they hear themselves talking", do_turn.cpp:636) | last turn's sound list | NPC sound alerts, markers to draw | — | rule: the comment above; RNG (speech) |
+| player_input | your action (the only stage waiting for you) | everything | anything | sound markers, so you see the sounds | rule: you act before the world advances |
+| scent | your scent diffuses; monsters track it | scent grid, blockers | scent grid | your action (you moved) | data: monsters read scent this turn. No RNG, so it could run anywhere between player_input and monmove |
+| floor_cache | which tiles have floors (falling, vision through z) | terrain | floor cache | player_input (bashing, digging) | data: falling and map_cache read it ("we need floor cache before checking falling", do_turn.cpp:758) |
+| falling | items and creatures without support fall | floor and support caches | items, creatures | floor_cache | data |
+| vehmove | vehicles move with their momentum | vehicles | vehicle positions, map | falling | RNG when driving (collisions); data: fields and monsters see moved vehicles |
+| fields | fire spreads and burns, gas drifts, fields decay | fields, terrain, items (fuel), wind | fields, terrain, items, sounds | weather (wind), vehmove | **RNG** (~37 draws per fire entry); data: monsters and FOV read fields |
+| items | rot, temperature, battery drain, active tools | active items, temperature | items | fields (fire heats and destroys items) | data |
+| explosions | queued explosions go off | explosion queue | map, creatures, fields | fields, items (both can queue explosions) | data, RNG |
+| process_sounds | last turn's sounds reach monsters: wander targets, anger | sound list, monster positions | monster wander targets, morale; then clears the list | everything that makes sounds this turn | **RNG** (hearing rolls). The *previous* turn's sounds are used: sounds made later in this turn wait for next turn's pass |
+| map_cache | rebuild what changed: transparency, outside, floors, vehicles, your FOV | terrain, fields, vehicles, your position | caches | fields, vehmove, items, explosions (they change transparency) | data: monsters' sight and reachability read these caches ("update vision caches for monsters", do_turn.cpp:787) |
+| monmove (mon_*) | each monster plans and acts in turn; then NPCs | caches, scent, sounds, creature positions | creature positions, attacks, fields, sounds, items | map_cache, scent, process_sounds | **RNG, and creature order** (`all_monsters()` order; the reachability flood's creature order, see [REACHABILITY_ORDER.md](REACHABILITY_ORDER.md)) |
+| overmap_npc | NPCs off the map travel | overmap | NPC positions | monmove | RNG |
+| emit_fields | furniture and terrain emit fields (vents, fire pits) | emitter lists | fields | monmove ("required after monsters move and fields emit", do_turn.cpp:806) | data |
+| mon_info | the danger list, safe mode | creatures, your sight | UI state, safe-mode stop | monmove, emit_fields | data only (no RNG): must see this turn's monster positions |
+| avatar_turn | your effects tick, carried items process, mutations and bionics, **queued and recurring EOCs**, your moves are refilled | avatar, EOC queue | avatar, global EOC state | monmove (monsters attacked you this turn) | RNG (effects, EOCs); rule: you get your moves back at the end |
+| weather_effects | rain fills containers, wets you, decays outdoor fields and scent | weather, outside cache | fields, scent, you | avatar_turn | data. Draws only in rain |
+| bodytemp | body temperature and wetness | fire nearby, clothes, weather | effects (hot/cold), morale | weather_effects | data. Its effect events run EOCs (no RNG drawn in these scenes) |
+| morale, sfx | morale per minute, sounds and music | avatar | morale, audio | — | none: historical position |
+
+**Dependency graph** (an arrow means "must come before"; ⟲ marks stages that draw random numbers):
+
+```
+calendar+1 → world_misc⟲ → avatar_update_body → update_weather → avatar_activity⟲
+  → sound_markers⟲ → player_input⟲ ─┬→ scent ──────────────────────────────┐
+                                    ├→ floor_cache → falling → vehmove⟲ ─┐ │
+                                    │      fields⟲ ← update_weather (wind) │ │
+                                    │   vehmove → fields⟲ → items → explosions⟲
+                                    │                          ↓            │
+                                    │   (sounds of this turn) process_sounds⟲
+                                    │                          ↓            │
+                                    └────────────→ map_cache ←─┘            │
+                                                      ↓                     │
+                                        monmove⟲ (monsters, then NPCs) ←────┘
+                                                      ↓
+                    overmap_npc⟲ → emit_fields → mon_info → avatar_turn⟲
+                                   → weather_effects → bodytemp → morale → sfx
+```
+
+**Where the order is only historical.** These moves would keep the game exactly the same:
+
+- `scent` could run anywhere after `player_input` and before `monmove`.
+- `floor_cache` could merge into `map_cache` (it rebuilds the same dirty levels again).
+- `bodytemp`, `morale` and `sfx` could run anywhere after `avatar_turn`.
+- `mon_info` is pinned only to "after monsters and emitted fields".
+
+**Where it is forced.**
+
+- The RNG chain forces this order: world_misc → avatar_activity → sound markers → your action → vehicles → fields → explosions → process_sounds → monsters → NPCs → overmap NPCs → avatar_turn.
+- Inside `monmove`, the order of monsters is forced, both the order of `all_monsters()` and the reachability flood's creature order.
+- `map_cache` before `monmove` is forced by data, not by RNG.
+
 ----
 
 ## 3. What the census counted
@@ -194,6 +276,8 @@ After the loop: `cleanup_dead`, `despawn_nonlocal_monsters` (stage `mon_despawn`
 - *No instruction counts on this VM.* It has no hardware performance counters, so the `instructions` fields are 0 here. Callgrind supplied the instruction shares ([§3.4](#34-cross-check-with-callgrind)). On the Mac the census reads retired instructions through `proc_pid_rusage`; check `"instructions_available": true` in the JSON.
 
 ### 3.1 Per scene: where a turn goes
+
+The scene files in `census/dda/` were later rerun with the redundancy counters of [§5b](#5b-condensing-the-theoretical-minimum-next-to-what-we-do). The counts are the same; times differ by run-to-run noise (quiet town 2.64 → 2.78 ms). The tables below are from the first run.
 
 **Vanilla.** `ms` is per turn. *RNG*, *allocs* and *EOCs* are per turn. *mon* is monsters given a turn, per game turn.
 
@@ -436,6 +520,126 @@ The ranking is by expected gain on the scenes above.
 - sounds: 0.1 ms per turn, ~1,300 hear checks with 170 monsters;
 - weather;
 - EOCs outside bodytemp: 1–5 per turn vanilla.
+
+
+----
+
+## 5b. Condensing: the theoretical minimum next to what we do
+
+For each stage this section asks: what would a perfect implementation, with
+the same rules and the same random numbers, have to do? It then compares
+that with what the game does.
+
+- The **condensation ratio** is actual ÷ minimum.
+- The evidence is the census counts. Three counters were added for this: `sees_distinct` / `sees_repeat_last_turn`, `map_sees_distinct`, and `path_len` / `path_found` / `path_failed` / `path_distinct`. They are in the rerun scene files in `census/dda/` and in `wait_1h_redundancy.json`.
+- Where a minimum can't be counted, it is an estimate, marked ≈ with the reasoning given.
+
+Each opportunity is labelled by how far it is from something we could ship:
+
+- **D**: exact, within one turn.
+- **E**: exact, with memory across turns (an experimental cache).
+- **R**: needs a restructure but stays exact (fused passes, data layout, incremental algorithms).
+- **≠**: changes behaviour. Theory only; ruled out for shipping.
+
+### Per stage
+
+| stage / operation | actual (per turn) | minimum (per turn) | ratio | why the gap | label |
+|---|---|---|---:|---|---|
+| **Reachability flood** (fight, burning town + monsters) | 174k tiles, 1 flood per turn | the tiles whose connectivity the change can affect. For a door toggled 30+ tiles away: the door tile and its neighbours, ≈10–100 tiles, *if* the zone labels survive the turn | ≈ 2,000–17,000× | the whole bubble (21 levels) is re-flooded because the zone cache has a single dirty bit | **E** (keep labels, update locally). **R** (incremental connectivity: merge is a union; a split is a local BFS bounded by the component). Creature order must come out as the full flood's ([REACHABILITY_ORDER.md](REACHABILITY_ORDER.md)), so the order has to be re-derived, not the flood skipped |
+| Reachability queries | 100–270 `flood_fill_zone` calls (1 flood) | 1 per zone per change | — | all but one are O(1) checks already | — |
+| **A\* (monsters, quiet town)** | 279 nodes, 2,187 edges, 8.3 searches (5.6 straight-line) | the tiles on the returned paths: 3.4. For a search that gives up, 0 if we knew it would | **82×** nodes ÷ path tiles | dogs search toward an unreachable avatar every turn; each gives up at `max_length` after ~900 nodes | **E** (remember "unreachable from here" until the map or the target changes). **D**: none |
+| **A\* (NPCs, follower fight)** | 1,017 nodes, 7,912 edges, 2.0 searches | 2.6 path tiles | **390×** | NPCs re-plan every turn; 0.4 of 2 searches fail outright | **E** (path reuse while target and map are unchanged). **R** (hierarchical / jump-point A\*: same shortest path, fewer nodes; ties must break the same way) |
+| A\* edges per node | 7.8 | 8 (the neighbours) | 1× | — | — |
+| **`sees( Creature )`** (quiet town) | 971 calls | 774 distinct (observer, target, positions) tuples this turn. Of the calls, 423 repeat a tuple asked last turn with both creatures in the same place | 1.25× within a turn; ≈ 1.8× across turns (if light and transparency didn't change) | the same pair is asked by plan, then by move, attacks, `mon_info` | **D** (per-turn memo of (observer, target) answers, invalidated when either moves or the caches change). **E** across turns |
+| `sees` (8-hour wait) | 323 calls | 196 distinct; **284 calls (88%) repeat last turn's question with both at the same positions** | 1.65× within; ≈ 8× across | idle monsters re-ask the same question every turn | **E** |
+| `sees` (fight / NPC fight) | 527 / 456 | 342 / 256 distinct | 1.5× / 1.8× | | **D** |
+| `map::sees` lines | 578 calls, 538 distinct (quiet town); 2,840 tiles walked | distinct lines, each walked once: 538 | 1.07× within a turn | the LRU (`map_sees_cached`) already catches most repeats (296 of 578) | — |
+| **`can_move_to`** (8-hour wait) | 1,199 per turn, 12 per monster turn | ≈ 1–2 per monster turn that actually moves (35 steps per turn) | ≈ 10–30× | `try_to_move` asks all 26 neighbours, the step choice asks ~5 candidates again, A\* asks again; nothing is reused within a monster's turn | **D** (memo of the 26 neighbours per monster step) |
+| **`PARROT_AT_DANGER` draws** (8-hour wait) | ~90 draws per zombie turn, O(monsters²) per turn | the same draws (they are game semantics) | 1× on draws | the draws are the floor; the work around each one (zone visit, `shared_ptr` copy, `is_present`) is ~as costly again | **D** (cheaper visits, ≈2× on that 11%). **≠**: one geometric draw per call keeps the odds and changes the stream: 90 → 1 draw |
+| **Fields: random numbers** (burning town) | 186,096 draws | the same | 1× | fire rules roll per neighbour | **≠** only (batch the rolls) |
+| **Fields: everything else** (burning town) | 31,578 entries, 10,097 processor calls, 10,560 allocations, 12.3 ms | entries × a few hundred instructions + the draws ≈ 3–4 ms | ≈ 3–4× | allocations per entry, a type dispatch per processor, per-entry neighbour lookups through `get_field` | **D** (no allocations). **R** (struct-of-arrays fire kernel like the gas kernel, [FLAT_FIELDS_RESULTS.md](FLAT_FIELDS_RESULTS.md)) |
+| **Transparency cache** (burning town) | 77 submaps rebuilt (11,000 tiles) | tiles whose transparency inputs changed: the fire and smoke tiles that changed opacity, ≈ a few hundred | ≈ 20–50× | dirty tracking is per submap (144 tiles) | **R** (dirty tiles). Overlaps the map-caches E thread |
+| FOV recast (walking) | 1 full shadowcast per step (`map_cache` 79% of a step on an empty map) | a step changes the view only at its edges, but shadowcasting has no exact incremental form | ≈ 1–2× | — | — |
+| **Heap allocations** | 3.3k (fight) – 20.5k (burning town + monsters) per turn; 870 per turn idle | ≈ 0 (pooled or stack scratch) | ∞ | `std::vector` / `std::string` temporaries in hot loops (fields, monster moves, bodytemp 60 per turn, EOC dialogues) | **D** |
+| **EOC activations from re-added effects** (modded burning town) | 599 per turn from `bodytemp` | 0 if "hot" stayed on instead of expiring and being re-added each turn | ∞ | `add_effect( hot, 1_turns )` every turn per body part → "gains effect" events | **≠** (mods listen to those events) |
+| Scent | ≤ 81×81 tiles per turn | the same (diffusion changes every cell every turn until it settles) | 1× | — | — |
+| Sounds | 1,343 hear checks (170 monsters × ~8 clusters) | the same, minus monsters out of range | ≈ 1× | the distance prune is already there | — |
+| Avatar per turn (`update_body`, `bodytemp`, `process_turn`) | ≈ 0.1 ms, 60+ allocations | ≈ 0.02 ms | ≈ 5× | allocations, string-id effect lookups (`has_effect` 4.4% of the quiet town), per-body-part maps | **D** |
+
+### Passes over the reality bubble per turn
+
+The bubble is 365,904 tiles. In a normal turn the game makes very few passes
+over all of it. Nearly everything is dirty-limited already.
+
+| pass | how many tiles | when |
+|---|---|---|
+| reachability flood | 172–174k (all levels, half the bubble) | on any passability change; every turn in the bench's fight and burning scenes |
+| `decay_fields_and_scent` (rain) | all outside tiles on all levels | every turn while it rains |
+| `mark_turn_light_dirty`, vision transparency | per level, cheap | every turn |
+| transparency / outside / floor caches | dirty submaps only (0–77 submaps) | every turn |
+| fields | submaps with fields only (37–174 submaps) | every turn |
+| items | the active-item list only | every turn |
+| scent | ≤ 6,561 tiles | every turn |
+| FOV | tiles in view, shadowcast | when you or the scene changed |
+| lightmap, sunlight | full levels | **at draw time**, when dirty |
+
+So **fusing passes** buys little; there are only one or two real full sweeps.
+The candidates:
+
+- `floor_cache` into `map_cache`: the same dirty levels are walked twice.
+- The rain decay into the field pass, which already visits field submaps: **R**, small.
+
+The big ratios are in *repeated questions* (A\*, `sees`, `can_move_to`) and
+in *one over-wide recomputation* (the flood).
+
+### Data touched (estimates from the counts)
+
+Sizes are from the data structures; not measured.
+
+| work | bytes touched | note |
+|---|---|---|
+| one reachability flood | ≈ 174k tiles × (terrain + furniture ids, flag lookups, the occupied bitset) ≈ **3–6 MB** | larger than L2, so the flood is memory-bound |
+| one turn of fire | ≈ 31.6k entries × ~64 B, plus neighbours ≈ **2–4 MB** | |
+| one idle monster turn | 12 `can_move_to` × (tile + fields + vehicle lookup), 1 `sees`, 4 special-attack slots ≈ **2–5 kB** | ~100 monsters: under 0.5 MB, fits in cache |
+| one A\* search that gives up (dog) | 900 nodes × the pathfinding layer arrays ≈ **0.2–0.5 MB** | |
+
+### Theoretical floors for whole turns
+
+Floors use the same rules and the same random numbers. Each is the work that
+can't be avoided, at the per-operation costs measured above. One RNG draw
+costs ≈ 37 instructions (callgrind: 114 M Ir / 3.07 M draws) ≈ 10–15 ns.
+
+| scene | actual (census build) | floor (exact: D + E + R) | ratio | what's left at the floor |
+|---|---:|---:|---:|---|
+| quiet town, 150 monsters | 2.78 ms | ≈ 0.6–0.8 ms | ≈ 4× | 10k draws (≈ 0.15 ms), one decision per monster (≈ 0.15 ms), `sees` for changed tuples (≈ 0.1–0.2 ms), avatar (≈ 0.05 ms), sounds (0.05 ms) |
+| fight (68 monsters, a door toggling) | 7.51 ms | ≈ 0.8–1.2 ms | ≈ 7× | without the 5.2 ms flood, the plans and moves of 64 monsters, sight, melee |
+| burning town | 14.25 ms | ≈ 3.5–4.5 ms | ≈ 3.5× | 186k draws (≈ 2–3 ms), 31.6k field entries of minimal work (≈ 0.6–1 ms), transparency for changed tiles (≈ 0.1 ms) |
+| burning town + 200 monsters | 27.13 ms | ≈ 5–6.5 ms | ≈ 4.5× | the two above, plus 173 monsters |
+| 6 NPCs fighting | 4.76 ms | ≈ 1.2–1.8 ms | ≈ 3× | NPC decisions (danger assessment over 40 monsters), paths only on change |
+| 8-hour wait, quiet town | 1.26 ms × 28,800 = 36 s | ≈ 0.25–0.4 ms × 28,800 ≈ 7–12 s | ≈ 3–5× | 7.7k draws per turn (mostly `PARROT_AT_DANGER`), idle monster decisions |
+
+**If behaviour changes were allowed (theory only, ≠):**
+
+- Batching fire's rolls and drawing once per `PARROT_AT_DANGER` call would remove most of the draws: the burning town ≈ 1.5–2 ms, the 8-hour wait ≈ 0.15 ms per turn.
+- Simulating far monsters at a coarser grain would take the quiet town's floor below 0.3 ms.
+
+None of this is proposed for shipping.
+
+### What to build first (by gain ÷ distance from shipping)
+
+1. **E: the reachability flood kept across turns, updated locally.**
+   - Gain: the largest single ratio (≥ 2,000×) and 5 ms per triggering turn.
+   - The hard part is keeping the exact creature order.
+   - Coordinate with the monster-turns E thread.
+2. **D: a per-monster-step memo for `can_move_to` and target lookups (`attack_target`, special attacks).**
+   - Gain: roughly 10–30× on those calls, 5–10% of every monster-heavy turn.
+   - Purely within one turn.
+3. **E: "unreachable" and "path unchanged" memos for A\*.**
+   - Gain: 82× (monsters) and 390× (NPCs) node ratios. NPC turns would roughly halve.
+4. **D: allocation-free fire, monster moves and bodytemp.**
+   - Gain: 10–20k allocations per turn removed, 0.5–1.5 ms in burning scenes.
+5. **D: a `sees` memo within the turn** (1.25–1.8×), then **E** across turns (≈ 8× when idle).
+6. **D: cheaper `PARROT_AT_DANGER` visits** with the same draws (≈ 5% of quiet turns).
 
 ----
 

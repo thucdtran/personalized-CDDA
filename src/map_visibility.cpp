@@ -260,6 +260,9 @@ bool map::sees( const tripoint_bub_ms &F, const tripoint_bub_ms &T, const int ra
                 int &bresenham_slope, bool with_fields, bool allow_cached, los_trace trace ) const
 {
     CATA_OP_COUNT( map_sees );
+    CATA_OP_KEY( map_sees_distinct, num, op_census::pack( F.x(), F.y(), F.z() ),
+                 op_census::pack( T.x(), T.y(), T.z() ), static_cast<uint32_t>( range ),
+                 ( with_fields ? 2 : 0 ) + ( trace == los_trace::optical ? 1 : 0 ) );
     ensure_scene_caches();
     if( skew_vision_scene_stamp != last_scene_change ) {
         for( lru_cache_t &cache : skew_vision_caches ) {

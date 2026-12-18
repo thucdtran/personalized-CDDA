@@ -606,6 +606,10 @@ static bool majority_rule( const bool a_vote, const bool b_vote, const bool c_vo
 bool Creature::sees( const map &here, const Creature &critter ) const
 {
     CATA_OP_COUNT( sees_call );
+    CATA_OP_KEY( sees_distinct, sees_repeat_last_turn, reinterpret_cast<uintptr_t>( this ),
+                 reinterpret_cast<uintptr_t>( &critter ),
+                 op_census::pack( pos_abs().x(), pos_abs().y(), pos_abs().z() ),
+                 op_census::pack( critter.pos_abs().x(), critter.pos_abs().y(), critter.pos_abs().z() ) );
     const Character *ch = critter.as_character();
 
     const tripoint_bub_ms pos = pos_bub( here );

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <unordered_set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -219,6 +220,18 @@ struct matrix {
     }
 };
 
+struct key_hash {
+    size_t operator()( const std::array<uint64_t, 5> &k ) const {
+        uint64_t h = 1469598103934665603ULL;
+        for( const uint64_t v : k ) {
+            h ^= v;
+            h *= 1099511628211ULL;
+        }
+        return static_cast<size_t>( h );
+    }
+};
+using key_set = std::unordered_set<std::array<uint64_t, 5>, key_hash>;
+
 struct turn_rec {
     int turn = 0;
     uint64_t time_ns = 0;
@@ -271,6 +284,8 @@ struct state {
     std::array<uint64_t, num_ops> turn_start_ops{};
     std::array<uint64_t, num_stages> turn_start_stage_ns{};
     std::vector<turn_rec> per_turn;
+    key_set keys_now;
+    key_set keys_last;
 
     // monster scope
     bool in_monster = false;
@@ -523,6 +538,11 @@ turn_scope::turn_scope() : prev( 0 )
     ++s.turn_depth;
     if( s.turn_depth == 1 && counting() ) {
         add( op::turns );
+        {
+            pause_counting pause;
+            s.keys_last.swap( s.keys_now );
+            s.keys_now.clear();
+        }
         s.turn_start_ops = s.m.op_totals();
         s.turn_start_stage_ns = s.m.time_ns;
         skip();
@@ -552,6 +572,29 @@ turn_scope::~turn_scope()
         }
         s.per_turn.push_back( r );
         skip();
+    }
+}
+
+void note_key( op distinct, op repeat, uint64_t a, uint64_t b, uint64_t c, uint64_t d )
+{
+    if( t_row == nullptr ) {
+        return;
+    }
+    state &s = st();
+    uint64_t *row = t_row;
+    const std::array<uint64_t, 5> key{ static_cast<uint64_t>( distinct ), a, b, c, d };
+    bool fresh = false;
+    bool again = false;
+    {
+        pause_counting pause;
+        fresh = s.keys_now.insert( key ).second;
+        again = repeat != op::num && s.keys_last.count( key ) != 0;
+    }
+    if( fresh ) {
+        row[static_cast<int>( distinct )] += 1;
+    }
+    if( again ) {
+        row[static_cast<int>( repeat )] += 1;
     }
 }
 

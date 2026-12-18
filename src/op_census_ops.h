@@ -100,13 +100,20 @@
     X( sees_los_false, "of those, the light/LOS check said no" ) \
     X( sees_point, "Creature::sees( point ) calls" ) \
     X( sees_seen_cache, "sees( point ) answered from the avatar's seen cache (target is the avatar)" ) \
+    X( sees_distinct, "distinct (observer, target) pairs asked this turn (sees( Creature ))" ) \
+    X( sees_repeat_last_turn, "sees( Creature ) asked for a pair also asked last turn with both at the same positions" ) \
     X( map_sees, "map::sees (line of sight by bresenham)" ) \
     X( map_sees_cached, "map::sees answered from its skew-vision LRU cache" ) \
+    X( map_sees_distinct, "distinct (from, to, range) lines asked of map::sees this turn" ) \
     X( map_sees_tiles, "tiles walked by map::sees" ) \
     X( path_route, "map::route calls (A* pathfinding)" ) \
     X( path_node, "pathfinding nodes expanded" ) \
     X( path_edge, "neighbour tiles examined by A* (avoid + cost checks)" ) \
     X( path_straight, "routes answered by the straight-line shortcut" ) \
+    X( path_found, "A* searches that found a path" ) \
+    X( path_failed, "A* searches that ran out of nodes without a path" ) \
+    X( path_len, "tiles on the paths A* returned (the useful part of the search)" ) \
+    X( path_distinct, "distinct (from, to) A* searches this turn" ) \
     X( reach_query, "reachability zone lookups (flood_fill_zone calls)" ) \
     X( reach_flood, "reachability flood fills actually run (first monster of a zone)" ) \
     X( reach_tile, "tiles visited by reachability flood fills" ) \

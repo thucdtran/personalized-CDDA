@@ -558,6 +558,8 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
         const std::function<bool( const tripoint_bub_ms & )> &avoid ) const
 {
     CATA_OP_COUNT( path_route );
+    CATA_OP_KEY( path_distinct, num, op_census::pack( f.x(), f.y(), f.z() ),
+                 op_census::pack( target.center.x(), target.center.y(), target.center.z() ), 0, 0 );
     /* TODO: If the origin or destination is out of bound, figure out the closest
      * in-bounds point and go to that, then to the real origin/destination.
      */
@@ -760,6 +762,10 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
         }
 
         std::reverse( ret.begin(), ret.end() );
+        CATA_OP_COUNT( path_found );
+        CATA_OP_ADD( path_len, ret.size() );
+    } else {
+        CATA_OP_COUNT( path_failed );
     }
 
     return ret;

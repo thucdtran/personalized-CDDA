@@ -96,6 +96,19 @@ class turn_scope
         int prev;
 };
 
+/**
+ * Redundancy probes: counts @p distinct the first time key (a, b, c, d) is seen in
+ * this turn, and @p repeat when key was also seen last turn (pass op::num to skip).
+ */
+void note_key( op distinct, op repeat, uint64_t a, uint64_t b, uint64_t c, uint64_t d );
+/** A position as one key word. */
+inline uint64_t pack( int x, int y, int z )
+{
+    return ( static_cast<uint64_t>( static_cast<uint32_t>( x ) & 0xfffffU ) << 40 ) |
+           ( static_cast<uint64_t>( static_cast<uint32_t>( y ) & 0xfffffU ) << 20 ) |
+           ( static_cast<uint64_t>( static_cast<uint32_t>( z ) & 0xfffffU ) );
+}
+
 /** Around one monster's turn in monmove(): per-monster distributions. */
 void monster_begin( const monster &m );
 void monster_end( const monster &m );
@@ -132,6 +145,10 @@ bool instructions_available();
 #define CATA_OP_STAGE( name ) \
     ::op_census::stage_scope CATA_OP_STAGE_CAT( op_census_stage_, __LINE__ )( ::op_census::stage::name )
 #define CATA_OP_TURN() ::op_census::turn_scope op_census_turn_scope
+#define CATA_OP_KEY( distinct, repeat, a, b, c, d ) \
+    ::op_census::note_key( ::op_census::op::distinct, ::op_census::op::repeat, \
+                           static_cast<uint64_t>( a ), static_cast<uint64_t>( b ), \
+                           static_cast<uint64_t>( c ), static_cast<uint64_t>( d ) )
 #define CATA_OP_MONSTER_BEGIN( m ) ::op_census::monster_begin( m )
 #define CATA_OP_MONSTER_END( m ) ::op_census::monster_end( m )
 #define CATA_OP_ONLY( ... ) __VA_ARGS__
@@ -142,6 +159,7 @@ bool instructions_available();
 #define CATA_OP_ADD( name, n ) static_cast<void>( 0 )
 #define CATA_OP_STAGE( name ) static_cast<void>( 0 )
 #define CATA_OP_TURN() static_cast<void>( 0 )
+#define CATA_OP_KEY( distinct, repeat, a, b, c, d ) static_cast<void>( 0 )
 #define CATA_OP_MONSTER_BEGIN( m ) static_cast<void>( 0 )
 #define CATA_OP_MONSTER_END( m ) static_cast<void>( 0 )
 #define CATA_OP_ONLY( ... )
