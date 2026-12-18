@@ -1628,21 +1628,24 @@ TEST_CASE( "bench_menus", "[.][bench]" )
     for( const pile k : {
              pile::identical, pile::distinct
          } ) {
-        const char *id = k == pile::identical ? "pickup_16k_identical" : "pickup_16k_distinct";
+        // distinct items: 500, a big realistic pile (16k labelled rods is no real tile)
+        const bool same = k == pile::identical;
+        const char *id = same ? "pickup_16k_identical" : "pickup_500_distinct";
+        const int count = same ? n : 500;
         if( !wanted( id ) ) {
             continue;
         }
         plain_scene();
         map &here = get_map();
         const tripoint_bub_ms p = get_avatar().pos_bub() + tripoint::east;
-        for( int i = 0; i < n; ++i ) {
+        for( int i = 0; i < count; ++i ) {
             here.add_item( p, pile_item( k, i ) );
         }
         report( id, time_op( [&]() {
             pickup_selector ps( get_avatar() );
             ps.add_map_items( p );
-        } ), "ms", std::string( "pickup menu, 16k " ) +
-        ( k == pile::identical ? "identical" : "distinct" ) + " items on one tile" );
+        } ), "ms", same ? "pickup menu, 16k identical items on one tile" :
+        "pickup menu, 500 distinct items on one tile" );
     }
 }
 
