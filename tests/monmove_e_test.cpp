@@ -268,22 +268,65 @@ struct counts {
     std::string memo;
 };
 
+bool same( const trace &a, const trace &b )
+{
+    return a.per_turn == b.per_turn && a.next_rolls == b.next_rolls;
+}
+
+size_t first_difference( const trace &a, const trace &b )
+{
+    size_t first = 0;
+    while( first < a.per_turn.size() && first < b.per_turn.size() &&
+           a.per_turn[first] == b.per_turn[first] ) {
+        ++first;
+    }
+    return first;
+}
+
+// Some scenes don't always replay with everything off: about one run in three
+// of the fight scene differs from the previous one from the first turn (it
+// depends on memory layout, as the open finding in SWITCHES.md; it happens
+// with batch E off on both sides). So: two runs off must agree first (up to
+// four tries), and a run on that differs from them is compared with a fresh
+// run off too before it counts as a difference.
 counts compare( const std::function<void()> &build, const edit_fn &edit, int turns, unsigned seed )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
     engines_at_start() = rng_snapshot_engines();
     // warm-up: the first scene of a process carries lazily built state
     play( build, edit, turns, mode::off, seed );
-    const trace off = play( build, edit, turns, mode::off, seed );
-    const trace off2 = play( build, edit, turns, mode::off, seed );
+    trace off = play( build, edit, turns, mode::off, seed );
+    int tries = 1;
+    for( ; tries <= 4; ++tries ) {
+        const trace again = play( build, edit, turns, mode::off, seed );
+        if( same( off, again ) ) {
+            break;
+        }
+        off = again;
+    }
+    CAPTURE( tries );
+    REQUIRE( tries <= 4 );
+    // a run that differs from `off` is played again with everything off: if
+    // that one differs from `off` too, the scene didn't replay, not the mode
+    const auto matches_off = [&]( const trace & t ) {
+        if( same( off, t ) ) {
+            return true;
+        }
+        const trace again = play( build, edit, turns, mode::off, seed );
+        if( !same( off, again ) && same( again, t ) ) {
+            WARN( "the scene didn't replay with everything off either; compared with the newer run" );
+            return true;
+        }
+        CAPTURE( first_difference( off, t ) );
+        return false;
+    };
     route_fail_memo::reset_counts();
     reachability_rows_floods = 0;
     const trace on = play( build, edit, turns, mode::on, seed );
     counts c;
     c.memo_hits = route_fail_memo::hits();
     c.row_floods = reachability_rows_floods;
-    const std::string memo = route_fail_memo::summary();
-    c.memo = memo;
+    c.memo = route_fail_memo::summary();
     cache_verify::reset_counts();
     const trace verified = play( build, edit, turns, mode::verify, seed );
     const long open = cache_verify::open_findings();
@@ -291,6 +334,14 @@ counts compare( const std::function<void()> &build, const edit_fn &edit, int tur
     const long checks = cache_verify::check_count();
     const std::string summary = cache_verify::summary();
     cache_verify::reset_counts();
+    CAPTURE( off.monsters, c.memo, summary );
+    CHECK( matches_off( on ) );
+    CHECK( matches_off( verified ) );
+    if( open > 0 ) {
+        WARN( "open finding (tools/perf/SWITCHES.md): " << cache_verify::open_findings_summary() );
+    }
+    CHECK( mismatches == 0 );
+    CHECK( checks > 0 );
     // leave no monsters, no fields, no vehicles, and an avatar with no wounds
     // and no killer (clear_avatar keeps it: a later test whose fire kills the
     // avatar would read a monster that is gone)
@@ -299,27 +350,6 @@ counts compare( const std::function<void()> &build, const edit_fn &edit, int tur
     clear_avatar();
     clear_vehicles();
     clear_map_without_vision( -OVERMAP_DEPTH, OVERMAP_HEIGHT );
-    CAPTURE( off.monsters, memo, summary );
-    size_t first = 0;
-    while( first < off.per_turn.size() && first < off2.per_turn.size() &&
-           off.per_turn[first] == off2.per_turn[first] ) {
-        ++first;
-    }
-    CAPTURE( first );
-    REQUIRE( off.per_turn == off2.per_turn );
-    REQUIRE( off.next_rolls == off2.next_rolls );
-    for( size_t t = 0; t < off.per_turn.size(); ++t ) {
-        CAPTURE( t );
-        CHECK( off.per_turn[t] == on.per_turn[t] );
-        CHECK( off.per_turn[t] == verified.per_turn[t] );
-    }
-    CHECK( off.next_rolls == on.next_rolls );
-    CHECK( off.next_rolls == verified.next_rolls );
-    if( open > 0 ) {
-        WARN( "open finding (tools/perf/SWITCHES.md): " << cache_verify::open_findings_summary() );
-    }
-    CHECK( mismatches == 0 );
-    CHECK( checks > 0 );
     return c;
 }
 

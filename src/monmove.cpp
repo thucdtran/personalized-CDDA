@@ -237,6 +237,11 @@ bool monster_perf::any_impassable_field_type()
     return cached_field_type_facts().any_impassable;
 }
 
+const std::vector<char> &monster_perf::impassable_field_types()
+{
+    return cached_field_type_facts().impassable;
+}
+
 bool monster_perf::on( fast f )
 {
     return !reference_paths && !fast_disabled()[static_cast<int>( f )];

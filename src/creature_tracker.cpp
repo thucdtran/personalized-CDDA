@@ -19,6 +19,7 @@
 #include "cata_assert.h"
 #include "debug.h"
 #include "flood_fill.h"
+#include "field.h"
 #include "flood_fill_rows.h"
 #include "game.h"
 #include "level_cache.h"
@@ -277,7 +278,12 @@ class reach_rows_cache
                             const int i = sx * MAPSIZE + sy;
                             l.sm[i] = sm;
                             l.stamp[i] = sm ? sm->ter_stamp() : 0;
-                            l.had_fields[i] = fields_matter && sm && sm->field_count > 0;
+                        }
+                    }
+                    for( int sx = 0; sx < MAPSIZE; ++sx ) {
+                        for( int sy = 0; sy < MAPSIZE; ++sy ) {
+                            const int i = sx * MAPSIZE + sy;
+                            l.had_fields[i] = fields_matter && impassable_field_on( l.sm[i] );
                         }
                     }
                     l.veh_rows = vehicle_rows( ch, z );
@@ -314,7 +320,7 @@ class reach_rows_cache
                             l.sm[i] = sm;
                             l.stamp[i] = stamp;
                         }
-                        const bool has_fields = fields_matter && sm && sm->field_count > 0;
+                        const bool has_fields = fields_matter && impassable_field_on( sm );
                         if( has_fields || l.had_fields[i] ) {
                             for( int y = sy * SEEY; y < ( sy + 1 ) * SEEY; ++y ) {
                                 l.h_ok.reset( y );
@@ -432,6 +438,31 @@ class reach_rows_cache
 
         static const submap *submap_at( map &here, int sx, int sy, int z ) {
             return here.maptile_at( tripoint_bub_ms( sx * SEEX, sy * SEEY, z ) ).wrapped_submap();
+        }
+
+        // Whether some tile of the submap holds a field of a type that can be
+        // impassable (only those can make map::passable() false: a tile's
+        // fields block only when their move costs add up below 0).
+        static bool impassable_field_on( const submap *sm ) {
+            if( sm == nullptr || sm->field_count == 0 ) {
+                return false;
+            }
+            const std::vector<char> &impassable = monster_perf::impassable_field_types();
+            for( int x = 0; x < SEEX; ++x ) {
+                for( int y = 0; y < SEEY; ++y ) {
+                    const field &f = sm->get_field( point_sm_ms( x, y ) );
+                    if( f.field_count() == 0 ) {
+                        continue;
+                    }
+                    for( const std::pair<const field_type_id, field_entry> &fe : f ) {
+                        const size_t t = static_cast<size_t>( fe.first.to_i() );
+                        if( t < impassable.size() && impassable[t] ) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         // the rows where map::veh_at() can find a vehicle
