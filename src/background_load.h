@@ -71,6 +71,19 @@ bool finished();
 // "Please wait" pop-up.
 extern bool progress_screen;
 
+// Kill switch (CATA_NO_BG_LOAD_EARLY_ERRORS): the worker's held error messages are
+// reported as soon as it finishes, while the player is still at the main menu
+// (report_if_finished()).  Off: when its result is used, after a save is picked.
+extern bool early_messages;
+/**
+ * Main menu: if the worker has finished and its result can be used, report its held
+ * log lines and messages now (the same messages, in the same order, as the result's
+ * use would; it then reports nothing more).  Returns whether it reported.  If the
+ * result is later not used after all (a different world or changed options), the
+ * foreground load reports its own messages.
+ */
+bool report_if_finished();
+
 /**
  * game::setup(): if data was prepared for @p world and is still valid, finish it on
  * this thread (held messages, tileset) and return true; the caller then skips loading.

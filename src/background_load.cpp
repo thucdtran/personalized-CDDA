@@ -45,6 +45,7 @@ namespace background_load
 bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
 bool browse_while_loading = std::getenv( "CATA_NO_BG_LOAD_BROWSE" ) == nullptr;
 bool progress_screen = std::getenv( "CATA_NO_BG_LOAD_PROGRESS" ) == nullptr;
+bool early_messages = std::getenv( "CATA_NO_BG_LOAD_EARLY_ERRORS" ) == nullptr;
 std::atomic<bool> worker_alive_flag{ false };
 
 namespace
@@ -74,6 +75,8 @@ struct state_t {
     std::string unusable_reason;
     std::optional<std::string> key;
     bool tileset_deferred = false;
+    // The held messages and log were reported when the worker finished.
+    bool reported = false;
     std::mutex held_mutex;
     std::vector<held_message> held_messages;
     std::ostringstream held_log_stream;
@@ -145,6 +148,7 @@ void start( WORLD *world )
     s.unusable = false;
     s.main_rng_drawn = false;
     s.worker_done = false;
+    s.reported = false;
     drop_held();
     loading_ui::background_load_started();
     // game::setup() runs with the world active; so does the worker.
@@ -200,6 +204,45 @@ bool finished()
     return state().worker_done.load();
 }
 
+namespace
+{
+
+// Write the worker's held log lines, then report its held messages, in order.
+void report_held( const char *log_heading )
+{
+    state_t &s = state();
+    std::vector<held_message> messages;
+    std::string log_text;
+    {
+        std::lock_guard<std::mutex> lock( s.held_mutex );
+        messages.swap( s.held_messages );
+        log_text = s.held_log_stream.str();
+        s.held_log_stream.str( std::string() );
+    }
+    DebugLog( D_INFO, D_MAIN ) << log_heading << log_text;
+    for( const held_message &m : messages ) {
+        realDebugmsg( m.filename.c_str(), m.line.c_str(), m.funcname.c_str(), m.text );
+    }
+}
+
+} // namespace
+
+bool report_if_finished()
+{
+    state_t &s = state();
+    if( !early_messages || !s.pending || s.reported || !s.worker_done ) {
+        return false;
+    }
+    join();
+    if( !s.loaded || s.unusable ) {
+        // Not usable: take_prepared() discards it and the foreground load reports.
+        return false;
+    }
+    s.reported = true;
+    report_held( "Background data load finished; its log follows:" );
+    return true;
+}
+
 bool take_prepared( const WORLD *world )
 {
     state_t &s = state();
@@ -229,17 +272,11 @@ bool take_prepared( const WORLD *world )
         DebugLog( D_INFO, D_MAIN ) << "Background data load not used: " << reason;
         return false;
     }
-    std::vector<held_message> messages;
-    std::string log_text;
-    {
-        std::lock_guard<std::mutex> lock( s.held_mutex );
-        messages.swap( s.held_messages );
-        log_text = s.held_log_stream.str();
-        s.held_log_stream.str( std::string() );
-    }
-    DebugLog( D_INFO, D_MAIN ) << "Background data load used; its log follows:" << log_text;
-    for( const held_message &m : messages ) {
-        realDebugmsg( m.filename.c_str(), m.line.c_str(), m.funcname.c_str(), m.text );
+    if( s.reported ) {
+        DebugLog( D_INFO, D_MAIN ) <<
+                                   "Background data load used (its log and messages were reported when it finished)";
+    } else {
+        report_held( "Background data load used; its log follows:" );
     }
 #if defined(TILES)
     if( s.tileset_deferred ) {

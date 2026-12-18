@@ -240,14 +240,24 @@ TEST_CASE( "background_load_child_report", "[.][bg_load_child]" )
         std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
     }
     background_load::wait();
+    // The main menu reports the worker's messages as soon as it finishes (unless
+    // CATA_NO_BG_LOAD_EARLY_ERRORS), then the result is used when a save is picked.
+    bool reported = false;
+    const std::string early = capture_debugmsg_during( [&]() {
+        reported = background_load::report_if_finished();
+    } );
     load_outcome bg;
     bool used = false;
-    bg.messages = capture_debugmsg_during( [&]() {
+    const std::string at_use = capture_debugmsg_during( [&]() {
         used = background_load::take_prepared( world );
     } );
+    bg.messages = early + at_use;
     bg.digest = background_load::load_digest( "loaded" );
 
     out << "used " << used << "\n";
+    out << "reported_early " << reported << "\n";
+    out << "early_messages_nonempty " << !early.empty() << "\n";
+    out << "messages_at_use_nonempty " << !at_use.empty() << "\n";
     out << "same_digest " << ( fg.digest == bg.digest ) << "\n";
     out << "same_messages " << ( fg.messages == bg.messages ) << "\n";
     out << "messages_nonempty " << !fg.messages.empty() << "\n";
@@ -280,4 +290,25 @@ TEST_CASE( "background_load_matches_foreground", "[background_load][load_equival
     // The waiting menu sees the worker's steps as they happen (B: progress screen).
     CHECK( report_value( report, "saw_files" ) == "1" );
     CHECK( report_value( report, "saw_finalizing" ) == "1" );
+    // C: the messages are all reported when the worker finishes, none at use.
+    CHECK( report_value( report, "reported_early" ) == "1" );
+    CHECK( report_value( report, "early_messages_nonempty" ) == "1" );
+    CHECK( report_value( report, "messages_at_use_nonempty" ) == "0" );
+}
+
+TEST_CASE( "background_load_messages_at_use_when_switched_off", "[background_load]" )
+{
+    const std::string report = run_child( "background_load_child_report",
+                                          "CATA_NO_BG_LOAD_EARLY_ERRORS=1" );
+    if( report.empty() ) {
+        WARN( "skipped: this program's path is unknown, no child test process" );
+        return;
+    }
+    CAPTURE( report );
+    CHECK( report_value( report, "used" ) == "1" );
+    CHECK( report_value( report, "same_digest" ) == "1" );
+    CHECK( report_value( report, "same_messages" ) == "1" );
+    CHECK( report_value( report, "reported_early" ) == "0" );
+    CHECK( report_value( report, "early_messages_nonempty" ) == "0" );
+    CHECK( report_value( report, "messages_at_use_nonempty" ) == "1" );
 }

@@ -587,8 +587,9 @@ void main_menu::load_char_templates()
 }
 
 // Wait for the background data load (background_load.h), if one runs, then restore
-// the active world as it was before the load started.
-static void wait_for_background_load()
+// the active world as it was before the load started, and report the worker's held
+// errors (unless @p report is false: leaving the menu to quit).
+static void wait_for_background_load( const bool report = true )
 {
     if( !background_load::running() ) {
         return;
@@ -602,7 +603,7 @@ static void wait_for_background_load()
         }
         loading_ui::end_background_progress();
         background_load::wait();
-    } else {
+    } else if( !background_load::finished() ) {
         static_popup popup;
         popup.message( "%s", _( "Please wait while the world data loads…" ) );
         // Two frames: the popup lays itself out in the first.
@@ -612,7 +613,12 @@ static void wait_for_background_load()
         }
         background_load::wait();
     }
+    background_load::wait();
     world_generator->set_active_world( nullptr );
+    if( report ) {
+        // The worker's errors, while still at the menu (no-op if off or already done).
+        background_load::report_if_finished();
+    }
 }
 
 // Main menu actions that need neither the game data nor change what a background load
@@ -739,14 +745,29 @@ bool main_menu::opening_screen()
     // Load the last-played world's data while the player looks at the menu.  The
     // menu waits for it before anything that needs the data or changes what the load
     // depends on (wait_for_background_load()), and always before returning.
-    on_out_of_scope wait_on_return( wait_for_background_load );
+    // Without reporting: a game start has waited already; this is leaving to quit.
+    on_out_of_scope wait_on_return( []() {
+        wait_for_background_load( false );
+    } );
     if( !start ) {
         background_load::start_for_last_world();
     }
 
     while( !start ) {
+        // While the worker runs, wake up now and then to report its errors as soon as
+        // it finishes (background_load::report_if_finished()).
+        if( background_load::running() && background_load::early_messages ) {
+            ctxt.set_timeout( 250 );
+        } else {
+            ctxt.reset_timeout();
+        }
         ui_manager::redraw();
         std::string action = ctxt.handle_input();
+        if( background_load::running() && background_load::finished() &&
+            background_load::early_messages ) {
+            // Finished while the player looks at the menu: report its errors now.
+            wait_for_background_load();
+        }
         input_event sInput = ctxt.get_raw_input();
 
         static const std::set<std::string> cursor_only_actions = {
