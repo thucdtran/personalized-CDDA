@@ -4454,30 +4454,36 @@ const pathfinding_settings &monster::get_pathfinding_settings() const
     return type->path_settings;
 }
 
+// The two halves of get_path_avoid(), also used separately by the failed-route
+// memo (route_fail_memo.h), which needs to know which half answered.
+bool monster_perf::path_avoid_tile( const monster &mon, const tripoint_bub_ms &p )
+{
+    map &here = get_map();
+    // If we can't move there and can't bash it, don't path through it.
+    // type->bash_skill is what bash_skill() returns, without copying the map
+    return !mon.can_move_to( p ) && ( !( monster_perf::reference_paths ? mon.bash_skill().empty() :
+                                         mon.type->bash_skill.empty() ) || !here.is_bashable( p ) );
+}
+
+bool monster_perf::path_avoid_creature( const monster &mon, const tripoint_bub_ms &p )
+{
+    // Avoid nearby creatures if we have the flag.
+    int radius;
+    if( mon.has_flag( mon_flag_PRIORITIZE_TARGETS ) ) {
+        radius = 2;
+    } else if( mon.has_flag( mon_flag_PATH_AVOID_DANGER ) ) {
+        radius = 1;
+    } else {
+        return false;
+    }
+    return rl_dist( p, mon.pos_bub() ) <= radius && get_creature_tracker().creature_at( p );
+}
+
 std::function<bool( const tripoint_bub_ms & )> monster::get_path_avoid() const
 {
     return [this]( const tripoint_bub_ms & p ) {
-        map &here = get_map();
-        // If we can't move there and can't bash it, don't path through it.
-        // type->bash_skill is what bash_skill() returns, without copying the map
-        if( !can_move_to( p ) && ( !( monster_perf::reference_paths ? bash_skill().empty() :
-                                      type->bash_skill.empty() ) || !here.is_bashable( p ) ) ) {
-            return true;
-        }
-
-        // Avoid nearby creatures if we have the flag.
-        int radius;
-        if( has_flag( mon_flag_PRIORITIZE_TARGETS ) ) {
-            radius = 2;
-        } else if( has_flag( mon_flag_PATH_AVOID_DANGER ) ) {
-            radius = 1;
-        } else {
-            return false;
-        }
-        if( rl_dist( p, pos_bub() ) <= radius && get_creature_tracker().creature_at( p ) ) {
-            return true;
-        }
-        return false;
+        return monster_perf::path_avoid_tile( *this, p ) ||
+               monster_perf::path_avoid_creature( *this, p );
     };
 }
 

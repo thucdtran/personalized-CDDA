@@ -48,6 +48,7 @@
 #include "map_scale_constants.h"
 #include "monster.h"
 #include "monster_perf.h"
+#include "route_fail_memo.h"
 #include "options_helpers.h"
 #include "perf.h"
 #include "player_helpers.h"
@@ -367,6 +368,11 @@ void set_compared_path( const std::string &which, bool fast )
         monster_perf::reference_paths = !fast;
         return;
     }
+    // batch E caches (tools/perf/MONMOVE_E.md): off by default, "fast" turns them on
+    if( which == "route_fail" ) {
+        route_fail_memo::set_enabled( fast );
+        return;
+    }
     for( int i = 0; i < static_cast<int>( monster_perf::fast::num ); ++i ) {
         const monster_perf::fast f = static_cast<monster_perf::fast>( i );
         if( which == monster_perf::name( f ) ) {
@@ -418,8 +424,16 @@ TEST_CASE( "perf_monster_turns_ab", "[.][perf][monsters]" )
                     // alternate which side runs first
                     const int side = ( k + r ) % 2;
                     set_compared_path( path, side == 1 );
+                    route_fail_memo::reset_counts();
                     const run_result res = run_scene( scene, n, turns, monster_perf::reference_paths );
+                    if( std::getenv( "CATA_PERF_MT_MEMO_COUNTS" ) ) {
+                        printf( "    side %d rep %d: failed-route memo: %s\n", side, r,
+                                route_fail_memo::summary().c_str() );
+                    }
                     set_compared_path( path, true );
+                    if( path == "route_fail" ) {
+                        route_fail_memo::set_enabled( route_fail_memo::default_enabled );
+                    }
                     monsters = res.monsters;
                     turn[side].insert( turn[side].end(), res.turn_each.begin(), res.turn_each.end() );
                     mon[side].insert( mon[side].end(), res.mon_each.begin(), res.mon_each.end() );

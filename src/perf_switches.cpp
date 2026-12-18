@@ -34,6 +34,7 @@
 #include "perf_hooks.h"
 #include "pocket_sum_cache.h"
 #include "recipe_dictionary.h"
+#include "route_fail_memo.h"
 #include "reconcile_walk.h"
 #include "save_accel.h"
 #include "scent_map.h"
@@ -115,6 +116,15 @@ entry changes_results( entry e )
 entry as( role r, entry e )
 {
     e.kind_of = r;
+    return e;
+}
+
+// A batch E cache: off by default on this branch until it has been played
+// with Verify caches on (its own header has the default; one line flips it).
+entry experimental( entry e )
+{
+    e.experimental = true;
+    e.flip_env = e.default_value != 0 ? "0" : "1";
     return e;
 }
 
@@ -270,6 +280,10 @@ std::vector<entry> build()
                             "will_move_to reads only the field types that can block a monster or be impassable.",
                             monster_perf::path_enabled( mf::field_facts ),
                             []( bool on ) { set_monster_path( mf::field_facts, on ); }, 1, now ), "field_facts" ),
+        experimental( PERF_BOOL_FN( "CATA_ROUTE_FAIL_MEMO", "Monster route: failed-route memo",
+                                    "Batch E (tools/perf/MONMOVE_E.md).  A monster whose search for a route failed after exploring everything it could reach does not search again from inside that area while nothing the search reads has changed (terrain, furniture, the pathfinding and outside caches, fields that can stop monsters, vehicles nearby, the monster's type and movement state).  The straight-line check still runs.  Off: every search runs.",
+                                    route_fail_memo::enabled, route_fail_memo::set_enabled,
+                                    route_fail_memo::default_enabled, flushed ) ),
         PERF_BOOL( "CATA_NO_FAST_REACHABILITY", "Fast reachability tile test",
                    "The reachability flood reads terrain and furniture straight from the submaps.  Same zones either way.",
                    reachability_fast_predicate, 1, now ),
@@ -651,6 +665,9 @@ void debug_menu()
             if( e.changes_results ) {
                 desc += "  Changes results (not an equivalence switch).";
             }
+            if( e.experimental ) {
+                desc += "  Experimental (batch E): off by default until played with Verify caches on.";
+            }
             if( !e.changeable() ) {
                 desc += e.when == applies::option ? "  Change it in Settings -> Debug." :
                         "  Read only at startup: set the environment variable and restart.";
@@ -662,6 +679,9 @@ void debug_menu()
                 label += " (restart)";
             } else if( e.when == applies::option ) {
                 label += " (option)";
+            }
+            if( e.experimental ) {
+                label += " (experimental)";
             }
             menu.addentry_col( idx, e.changeable(), -1, label, col, desc );
             ++idx;

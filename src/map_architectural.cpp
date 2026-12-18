@@ -31,6 +31,7 @@
 #include "line.h"
 #include "map_iterator.h"
 #include "map_shift_caches.h"
+#include "route_fail_memo.h"
 #include "mapdata.h"
 #include "messages.h"
 #include "monster.h"
@@ -819,6 +820,9 @@ void map::build_outside_cache( const int zlev )
         return;
     }
     level_cache &ch = *ch_lazy;
+    if( this == &reality_bubble() ) {
+        route_fail_memo::outside_cache_written( zlev );
+    }
 
     // Make a bigger cache to avoid bounds checking
     // We will later copy it to our regular cache

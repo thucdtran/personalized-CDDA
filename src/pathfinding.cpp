@@ -31,6 +31,7 @@
 #include "npc_ai_perf.h"
 #include "maptile_fwd.h"
 #include "point.h"
+#include "route_fail_memo.h"
 #include "submap.h"
 #include "trap.h"
 #include "veh_type.h"
@@ -610,6 +611,16 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
     clip_to_bounds( min.x(), min.y(), min.z() );
     clip_to_bounds( max.x(), max.y(), max.z() );
 
+    // batch E failed-route memo (route_fail_memo.h): a monster's search that
+    // must fail like an earlier one is skipped; otherwise it is traced
+    route_fail_memo::search_trace *const trace = route_fail_memo::active;
+    if( trace != nullptr ) {
+        if( route_fail_memo::before_search( *this, *trace, f, t, target.r, min, max ) ) {
+            return ret;
+        }
+        trace->searched = true;
+    }
+
     pf.reset( min.z(), max.z() );
 
     pf.add_point( 0, 0, f, f );
@@ -628,6 +639,7 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
 
         if( layer.gscore[parent_index] > max_length ) {
             // Shortest path would be too long, return empty vector
+            // (trace: not exhausted, so not remembered)
             return std::vector<tripoint_bub_ms>();
         }
 
@@ -638,6 +650,9 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
         }
 
         layer.closed[parent_index] = true;
+        if( trace != nullptr ) {
+            trace->mark_expanded( cur );
+        }
 
         const pathfinding_cache &pf_cache = get_pathfinding_cache_ref( cur.z() );
 
@@ -672,6 +687,9 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
             if( cost < 0 ) {
                 if( cost == PF_IMPASSABLE ) {
                     layer.closed[index] = true;
+                    if( trace != nullptr ) {
+                        trace->mark_blocked( p );
+                    }
                 }
                 continue;
             }
@@ -686,6 +704,9 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
                 const trap &ter_trp = terrain.trap.obj();
                 const trap &trp = ter_trp.is_benign() ? tile.get_trap_t() : ter_trp;
                 if( !trp.is_benign() && terrain.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ) {
+                    if( trace != nullptr ) {
+                        trace->other_level = true;
+                    }
                     // Warning: really expensive, needs a cache
                     tripoint_bub_ms below( p + tripoint::below );
                     if( valid_move( p, below, false, true ) ) {
@@ -707,6 +728,9 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
 
             // Bare NO_FLOOR tiles without a trap: try to climb down, then close.
             if( settings.avoid_traps && ( p_special & PathfindingFlag::Air ) ) {
+                if( trace != nullptr ) {
+                    trace->other_level = true;
+                }
                 tripoint_bub_ms below( p + tripoint::below );
                 if( valid_move( p, below, false, true ) ) {
                     if( !has_flag( ter_furn_flag::TFLAG_NO_FLOOR, below ) ) {
@@ -724,11 +748,17 @@ std::vector<tripoint_bub_ms> map::route( const tripoint_bub_ms &f,
 
         for_each_vertical_step( *this, cur, settings, min.z(), max.z(),
         [&]( const tripoint_bub_ms & dest, const int step_cost ) {
+            if( trace != nullptr ) {
+                trace->other_level = true;
+            }
             // cur's layer: the destination layer may hold stale gscore at parent_index
             const int new_g = layer.gscore[parent_index] + step_cost;
             pf.add_point( new_g, new_g + 2 * rl_dist( dest, t ), cur, dest );
         } );
     } while( !done && !pf.empty() );
+    if( trace != nullptr && !done ) {
+        trace->exhausted = true;
+    }
 
     if( done ) {
         ret.reserve( rl_dist( f, found_target ) * 2 );

@@ -3,6 +3,7 @@
 */
 
 #include "map.h" // IWYU pragma: associated
+#include "route_fail_memo.h"
 
 #include <algorithm>
 #include <array>
@@ -834,6 +835,9 @@ void map::update_pathfinding_cache( const tripoint_bub_ms &p ) const
         return;
     }
     pathfinding_cache &cache = get_pathfinding_cache( p.z() );
+    if( this == &reality_bubble() ) {
+        route_fail_memo::pf_cache_written( p.z() );
+    }
     PathfindingFlags cur_value = PathfindingFlag::Ground;
 
     const_maptile tile = maptile_at_internal( p );
@@ -906,6 +910,9 @@ void map::update_pathfinding_cache( const tripoint_bub_ms &p ) const
 void map::update_pathfinding_cache( int zlev ) const
 {
     pathfinding_cache &cache = get_pathfinding_cache( zlev );
+    if( this == &reality_bubble() ) {
+        route_fail_memo::pf_cache_written( zlev );
+    }
 
     if( cache.dirty ) {
         const int size = getmapsize();
