@@ -205,15 +205,77 @@ cast generation). Verify: the cell-by-cell scan on every scan
 The equivalence tag set (`[mapcache_e],[eoc_fastpath],[perf_equivalence],
 [flat_fields],[determinism],[load_equivalence],[scent],[npc_craft_cache],[lookup],
 [fire],[names],[zones],[light],[vision],[weight],[perf_switches],[nutrient_memo],
-[load_cache],[stats],[cache_verify],[random_actions]`): the same results as the
-base commit 93347141 built the same way. Two failures occur on both:
-`eoc_fastpaths_whole_run_matches_original` (its own "same scene twice" check
-fails about 2 runs in 10 on base and branch alike) and a segfault in
-`perf_draw_caches_burning_block` when run inside the whole set (passes alone).
+[load_cache],[stats],[cache_verify],[random_actions]`) on the final build: all
+300 test cases passed (497,105 assertions); the random-actions test warned about
+the known open transparency finding (SWITCHES.md), nothing else. Earlier runs
+of the same set hit two failures that the base commit 93347141, built the same
+way, hits as well: `eoc_fastpaths_whole_run_matches_original` (its own "same
+scene twice" check fails about 2 runs in 10 on base and branch alike) and a
+segfault in `perf_draw_caches_burning_block` inside the whole set (it passes
+alone; the segfault ends the run).
 
 ## 5. Numbers
 
-NUMBERS_PLACEHOLDER
+All on a 4-vCPU cloud VM (Linux, gcc 13, `-O2`, frame pointers), with the
+user's mods as above. "off" is both batch E switches off, "on" both on.
+
+**Real town, in-process A/B** (`CATA_MCE_AB=1`: the switches alternate every 20
+turns inside one run, so both modes see the same world; 400 turns per run, 5
+runs; the median over runs of each run's statistic; ms per turn):
+
+| scene | part | mean | p50 | p95 | p99 | max |
+|---|---|---|---|---|---|---|
+| standing, a puff of smoke every 3rd turn (`stand_smoke`) | build_map_cache | 1.556 → **0.596** (−62%) | 0.107 → 0.110 | 4.55 → **1.93** (−58%) | 5.24 → **2.19** (−58%) | 5.88 → **2.78** (−53%) |
+| | do_turn | 3.18 → **2.25** (−29%) | 1.97 → 1.92 | 6.39 → **3.81** (−41%) | 7.69 → **4.50** (−42%) | 8.21 → 5.28 (−36%) |
+| walking, mostly blocked in this town (`walk`) | build_map_cache | 0.955 → **0.538** (−44%) | 0.092 → 0.104 | 4.22 → **2.20** (−48%) | 5.13 → **2.98** (−42%) | 5.96 → 4.01 (−33%) |
+| | do_turn | 2.98 → **2.52** (−16%) | 1.70 → 1.83 | 9.69 → **5.81** (−40%) | 12.5 → **9.0** (−28%) | 15.8 → 10.4 (−34%) |
+| standing, quiet (`stand`) | build_map_cache | 0.281 → 0.242 (−14%) | 0.075 → 0.073 | see below | 5.17 → **3.33** (−36%) | 5.9 → 9.5 (+62%) |
+
+Run-to-run range of the means: stand_smoke off 1.40-2.33 / on 0.54-1.20, walk off
+0.77-1.67 / on 0.44-0.84: the gains are well outside the spread.
+
+- In the quiet scene the view is recast on only a few turns, so its p95 is set
+  by which 20-turn blocks those turns fall in: starting the alternation with
+  the caches on (`CATA_MCE_AB_PHASE=1`) flips it (off 3.39 / on 0.16, against
+  off 0.17 / on 1.05 the other way round), while the mean (−20 to −40%) and
+  p99 keep their sign.
+- The max of the quiet scene is the first logged cast of the session: the memo's
+  6 MB are allocated and the logs grow (8.2-9.4 ms against a 4.3-6 ms plain
+  cast). It happens once per session; later logged casts (stand_smoke, walk)
+  stay under the plain cast's max.
+- Walking with the avatar really moving every turn: every cast is plain (a new
+  tile each turn), so the memo costs nothing and saves nothing; the level reach
+  scan takes part of the 7% that `refresh_vision_levels` costs there.
+
+**Bench scenes** (`bench_turns`, interleaved across processes off/on/off/on, 3
+runs; 6 for quiet town; median ms per turn, change, and the off runs' spread):
+
+| scene | mean | p95 | p99 | max |
+|---|---|---|---|---|
+| quiet town (6 runs) | 2.84 → 2.95 (+4.1%, ±9%) | +0.7% | −1.5% | +3.0% |
+| fight | 7.03 → 7.11 (+1.1%, ±2%) | +10.7% (±6%) | +1.0% | −29% |
+| burning town | 12.87 → 12.73 (−1.1%, ±11%) | −8.3% | −7.0% | −4.4% |
+| burning town + 200 monsters | 22.72 → 21.17 (−6.8%, ±6%) | −13.6% | −6.7% | −4.3% |
+| 2 h wait (per turn) | 0.914 → 0.958 (+4.9%, ±5%) | +0.4% | −4.9% | −15% |
+
+None of these is outside its spread except the fight's p95; callgrind (below)
+shows the fight's `build_map_cache` doing fewer instructions with the memo, and
+`build_map_cache` is under 1% of a fight turn, so that is noise. A first
+3-run pass showed quiet town +25%; 6 more runs gave +4.1% inside the spread.
+
+**Instruction counts** (callgrind, system malloc build, `build_map_cache`
+inclusive over 43 turns, memo off → on; before the level reach scan):
+
+| scene | off | on | change |
+|---|---|---|---|
+| quiet town | 112,787,917 | 112,798,369 | +0.01% |
+| fight | 32,777,763 | 25,080,432 | −23.5% |
+| burning town | 479,564,363 | 484,954,387 | +1.1% |
+
+The burning town's +1.1% is the memo comparing inputs and backing off where
+smoke changes the view every turn; before the reach boxes and the back-off it
+was +5-6% of the whole turn.
+
 
 ## 6. Findings for the main session
 

@@ -6,7 +6,8 @@
 // Env: CATA_MCE_TURNS (default 300), CATA_MCE_SCENE=stand,stand_smoke,walk (default all)
 // Prints, per scene, ms per turn of game::do_turn and of its build_map_cache
 // phase: mean, p50, p95, p99, max. CATA_MCE_AB=1: the batch E caches off and
-// on in alternating blocks of 20 turns, reported apart.
+// on in alternating blocks of 20 turns, reported apart (CATA_MCE_AB_PHASE=1:
+// starting with them on). CATA_MCE_SLOW=1 prints turns over 20 ms.
 
 #include <algorithm>
 #include <chrono>
@@ -199,7 +200,9 @@ struct ab_times {
 void ab_turn( ab_times &ab, const int t, const int walk_dir, std::vector<double> &all,
               std::vector<double> &bmc )
 {
-    const int mode = ab_mode() ? ( t / 20 ) % 2 : -1;
+    // CATA_MCE_AB_PHASE=1 starts with the caches on
+    const int phase = std::getenv( "CATA_MCE_AB_PHASE" ) ? 1 : 0;
+    const int mode = ab_mode() ? ( t / 20 + phase ) % 2 : -1;
     if( mode >= 0 ) {
         set_batch_e( mode == 1 );
     }
