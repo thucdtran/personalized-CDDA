@@ -33,6 +33,34 @@ turn 8. Every turn's digest (fields, items and their weights, monsters, avatar,
 next random number) must match the unflipped run. Switches marked "changes
 results" are left out: they change the simulation on purpose.
 
+## Random-actions equivalence test
+
+`tests/random_actions_equivalence_test.cpp`: a populated map (a house with a
+table, a locker and stockpiled food, wood, cloth and ammo; a fire; a follower
+NPC; animals; a car) and a seeded run of random actions: pick up, drop, wield,
+eat, craft and disassemble (recipes made from components only), seal and open
+containers, bash and burn terrain, smash furniture, drive and damage the car,
+wait 10-60 turns (rot, thaw, fire, monsters and the NPC acting), walk, and save
+and reload the map. After every action the game runs a turn and the world is
+digested: next random number, avatar and NPC (position, HP, moves, stamina,
+kcal, effects, activity, inventory), map items (type, charges, damage, burn,
+rot, temperature, weight, contents, sealed pockets), fields, terrain and
+furniture, monsters, vehicles (position, speed, facing, every part's damage).
+
+Each seed runs three times: every fast path on, every fast path off (each
+registry entry with role `fast_path` set to its original code), and every fast
+path on with Verify caches. All three must give the same digest after every
+step, and Verify caches must find nothing new (open findings warn). On a
+difference it names the first step, the parts that differ, the last actions,
+and which fast path turned off alone reproduces the "off" run there.
+
+```
+./tests/cata_test "[random_actions]"                  120 steps, seed 1 (in the suite, ~1 min)
+./tests/cata_test "[random_actions_long]"             3000 steps, seeds 1, 2, 3
+CATA_RANDOM_ACTIONS_STEPS=n CATA_RANDOM_ACTIONS_SEEDS=4,5 ./tests/cata_test "[random_actions]"
+./tests/cata_test --mods=magiclysm,mindovermatter,xedra_evolved "[random_actions]"
+```
+
 ## Cost
 
 None measurable. `tools/perf/bench.sh --base d0e0caf6 --head 6be636d2 --reps 3`
