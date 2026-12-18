@@ -28,7 +28,7 @@ TEST_CASE( "npc_load_does_not_look_at_an_unloaded_map", "[npc][save]" )
     clear_map();
     clear_avatar();
     npc &guy = spawn_npc( point_bub_ms( 60, 60 ), "test_talker" );
-    guy.str_max = 1;
+    guy.set_str_base( 1 );
     guy.reset_stats();
     guy.set_wielded_item( item( itype_anvil ) );
     REQUIRE( guy.get_wielded_item()->weight() > guy.weight_capacity() );
