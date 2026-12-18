@@ -213,6 +213,10 @@ trace play( const std::function<void()> &build, const edit_fn &edit, int turns, 
         if( u.get_hp() < u.get_hp_max() / 2 ) {
             u.set_all_parts_hp_to_max();
         }
+        // the avatar can still die within a turn (with mods, harder hitters):
+        // that sets its killer, and a second death would read that monster
+        // after it is gone (check_dead_state passes the stored killer)
+        u.clear_killer();
         try {
             g->do_turn();
         } catch( const std::runtime_error & ) {
