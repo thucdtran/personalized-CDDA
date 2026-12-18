@@ -16,10 +16,12 @@
 
 #include "background_load.h"
 #include "cata_catch.h"
+#include "cata_scope_helpers.h"
 #include "debug.h"
 #include "game.h"
 #include "load_cache.h"
 #include "loading_ui.h"
+#include "mod_manager.h"
 #include "options.h"
 #include "rng.h"
 #include "string_id.h"
@@ -111,9 +113,9 @@ std::string report_value( const std::string &report, const std::string &key )
     return "";
 }
 
-// Runs the hidden test @p child_test in a child cata_test with the fixture mod and
-// returns its report (empty if it didn't run).
-std::string run_child( const std::string &child_test, const std::string &env = "" )
+// Runs the hidden test @p child_test in a child cata_test with the fixture mod in its
+// user directory and returns its report (empty if it didn't run).
+std::string run_child( const std::string &child_test )
 {
     const std::optional<std::string> exe = load_cache::executable_path_for_testing();
     if( !exe ) {
@@ -125,10 +127,9 @@ std::string run_child( const std::string &child_test, const std::string &env = "
     const std::filesystem::path out = user_dir.string() + ".out";
     const std::filesystem::path log = user_dir.string() + ".log";
     std::filesystem::remove( out );
-    const std::string cmd = "env " + env + " CATA_TEST_NO_TEST_DATA=1 CATA_BG_LOAD_OUT='" +
+    const std::string cmd = "env CATA_TEST_NO_TEST_DATA=1 CATA_BG_LOAD_OUT='" +
                             out.string() + "' '" + *exe + "' --rng-seed 1 --user-dir '" + user_dir.string() +
-                            "' --mods " + fixture_mod + " '" + child_test + "' > '" + log.string() + "' 2>&1";
-    // Exits with 1: the fixture's errors are logged while the test harness loads.
+                            "' '" + child_test + "' > '" + log.string() + "' 2>&1";
     const int status = std::system( cmd.c_str() );
     ( void )status;
     std::string report = read_file( out );
@@ -220,7 +221,8 @@ TEST_CASE( "background_load_shared_tables_threadsafe", "[background_load]" )
 // Run in a child process by background_load_matches_foreground: the data loaded on a
 // worker, while this thread watches its progress as the waiting main menu does, must be
 // the same as loading it in the foreground from the same random state, with the same
-// messages in the same order.
+// messages in the same order.  Twice: reporting the messages when the worker finishes
+// (CATA_NO_BG_LOAD_EARLY_ERRORS off) and when the result is used (on).
 TEST_CASE( "background_load_child_report", "[.][bg_load_child]" )
 {
     const char *out_path = std::getenv( "CATA_BG_LOAD_OUT" );
@@ -229,51 +231,71 @@ TEST_CASE( "background_load_child_report", "[.][bg_load_child]" )
     WORLD *world = world_generator->active_world;
     REQUIRE( world != nullptr );
     const unsigned int seed = 4242;
+    // The fixture mod (in the user directory) joins the world only now, so its errors
+    // come from these loads, not from the test harness's.
+    REQUIRE( mod_id( fixture_mod ).is_valid() );
+    world->active_mod_order.emplace_back( fixture_mod );
+    // The first load with it verifies the data and stamps it (load_cache); the loads
+    // compared all find the stamp, as a player's second start does.
+    load_in_foreground( seed );
 
     const load_outcome fg = load_in_foreground( seed );
+    out << "fg_messages_nonempty " << !fg.messages.empty() << "\n";
 
-    rng_set_engine_seed( seed );
-    REQUIRE( background_load::start_for_testing( world ) );
-    std::set<std::string> steps;
-    while( !background_load::finished() ) {
-        steps.insert( loading_ui::background_progress_text() );
-        std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
-    }
-    background_load::wait();
-    // The main menu reports the worker's messages as soon as it finishes (unless
-    // CATA_NO_BG_LOAD_EARLY_ERRORS), then the result is used when a save is picked.
-    bool reported = false;
-    const std::string early = capture_debugmsg_during( [&]() {
-        reported = background_load::report_if_finished();
-    } );
-    load_outcome bg;
-    bool used = false;
-    const std::string at_use = capture_debugmsg_during( [&]() {
-        used = background_load::take_prepared( world );
-    } );
-    bg.messages = early + at_use;
-    bg.digest = background_load::load_digest( "loaded" );
+    restore_on_out_of_scope restore_early( background_load::early_messages );
+    for( const bool early : {
+             true, false
+         } ) {
+        background_load::early_messages = early;
+        const std::string sfx = early ? "_early" : "_at_use";
+        rng_set_engine_seed( seed );
+        REQUIRE( background_load::start_for_testing( world ) );
+        // Menu sounds draw cosmetic numbers meanwhile (a world draw would discard it).
+        out << "ui_cosmetic_pending" << sfx << " " << background_load::ui_draws_cosmetic() << "\n";
+        std::set<std::string> steps;
+        while( !background_load::finished() ) {
+            steps.insert( loading_ui::background_progress_text() );
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        }
+        background_load::wait();
+        // The main menu reports the worker's messages as soon as it finishes (unless
+        // CATA_NO_BG_LOAD_EARLY_ERRORS), then the result is used when a save is picked.
+        bool reported = false;
+        const std::string when_done = capture_debugmsg_during( [&]() {
+            reported = background_load::report_if_finished();
+        } );
+        load_outcome bg;
+        bool used = false;
+        const std::string at_use = capture_debugmsg_during( [&]() {
+            used = background_load::take_prepared( world );
+        } );
+        bg.messages = when_done + at_use;
+        out << "ui_cosmetic_after" << sfx << " " << background_load::ui_draws_cosmetic() << "\n";
+        bg.digest = background_load::load_digest( "loaded" );
 
-    out << "used " << used << "\n";
-    out << "reported_early " << reported << "\n";
-    out << "early_messages_nonempty " << !early.empty() << "\n";
-    out << "messages_at_use_nonempty " << !at_use.empty() << "\n";
-    out << "same_digest " << ( fg.digest == bg.digest ) << "\n";
-    out << "same_messages " << ( fg.messages == bg.messages ) << "\n";
-    out << "messages_nonempty " << !fg.messages.empty() << "\n";
-    bool saw_files = false;
-    bool saw_finalizing = false;
-    for( const std::string &step : steps ) {
-        saw_files |= step.find( "Loading files" ) != std::string::npos;
-        saw_finalizing |= step.find( "Finalizing" ) != std::string::npos;
+        out << "used" << sfx << " " << used << "\n";
+        out << "reported_when_done" << sfx << " " << reported << "\n";
+        out << "messages_when_done" << sfx << " " << !when_done.empty() << "\n";
+        out << "messages_at_use" << sfx << " " << !at_use.empty() << "\n";
+        out << "same_digest" << sfx << " " << ( fg.digest == bg.digest ) << "\n";
+        out << "same_messages" << sfx << " " << ( fg.messages == bg.messages ) << "\n";
+        bool saw_files = false;
+        bool saw_finalizing = false;
+        for( const std::string &step : steps ) {
+            saw_files |= step.find( "Loading files" ) != std::string::npos;
+            saw_finalizing |= step.find( "Finalizing" ) != std::string::npos;
+        }
+        out << "saw_files" << sfx << " " << saw_files << "\n";
+        out << "saw_finalizing" << sfx << " " << saw_finalizing << "\n";
+        if( fg.digest != bg.digest || fg.messages != bg.messages ) {
+            out << "fg_digest\n" << fg.digest << "bg_digest\n" << bg.digest;
+            out << "fg_messages\n" << fg.messages << "\nbg_messages\n" << bg.messages << "\n";
+        }
     }
-    out << "progress_steps " << steps.size() << "\n";
-    out << "saw_files " << saw_files << "\n";
-    out << "saw_finalizing " << saw_finalizing << "\n";
-    out << "fg_digest\n" << fg.digest << "bg_digest\n" << bg.digest;
-    out << "fg_messages\n" << fg.messages << "\nbg_messages\n" << bg.messages << "\n";
 }
 
+// The child loads the data four times (twice in the foreground, then twice in the
+// background), each time with the test's data already loaded: what the main menu does back from a game (E).
 TEST_CASE( "background_load_matches_foreground", "[background_load][load_equivalence]" )
 {
     const std::string report = run_child( "background_load_child_report" );
@@ -283,32 +305,49 @@ TEST_CASE( "background_load_matches_foreground", "[background_load][load_equival
         return;
     }
     CAPTURE( report );
-    CHECK( report_value( report, "used" ) == "1" );
-    CHECK( report_value( report, "same_digest" ) == "1" );
-    CHECK( report_value( report, "same_messages" ) == "1" );
-    CHECK( report_value( report, "messages_nonempty" ) == "1" );
-    // The waiting menu sees the worker's steps as they happen (B: progress screen).
-    CHECK( report_value( report, "saw_files" ) == "1" );
-    CHECK( report_value( report, "saw_finalizing" ) == "1" );
-    // C: the messages are all reported when the worker finishes, none at use.
-    CHECK( report_value( report, "reported_early" ) == "1" );
-    CHECK( report_value( report, "early_messages_nonempty" ) == "1" );
-    CHECK( report_value( report, "messages_at_use_nonempty" ) == "0" );
+    CHECK( report_value( report, "fg_messages_nonempty" ) == "1" );
+    for( const std::string sfx : {
+             "_early", "_at_use"
+         } ) {
+        CAPTURE( sfx );
+        CHECK( report_value( report, "used" + sfx ) == "1" );
+        CHECK( report_value( report, "same_digest" + sfx ) == "1" );
+        CHECK( report_value( report, "same_messages" + sfx ) == "1" );
+        // B: the waiting menu sees the worker's steps as they happen.
+        CHECK( report_value( report, "saw_files" + sfx ) == "1" );
+        CHECK( report_value( report, "saw_finalizing" + sfx ) == "1" );
+        // E: menu sounds keep off the world engine only while a result is pending.
+        CHECK( report_value( report, "ui_cosmetic_pending" + sfx ) == "1" );
+        CHECK( report_value( report, "ui_cosmetic_after" + sfx ) == "0" );
+    }
+    // C: all messages when the worker finishes, none when the result is used...
+    CHECK( report_value( report, "reported_when_done_early" ) == "1" );
+    CHECK( report_value( report, "messages_when_done_early" ) == "1" );
+    CHECK( report_value( report, "messages_at_use_early" ) == "0" );
+    // ... or, switched off, all when it is used.
+    CHECK( report_value( report, "reported_when_done_at_use" ) == "0" );
+    CHECK( report_value( report, "messages_when_done_at_use" ) == "0" );
+    CHECK( report_value( report, "messages_at_use_at_use" ) == "1" );
 }
 
-TEST_CASE( "background_load_messages_at_use_when_switched_off", "[background_load]" )
+// E: back at the main menu from a game, the menu starts the background load again
+// (CATA_NO_BG_LOAD_AGAIN: only the first menu of a run does).
+TEST_CASE( "background_load_starts_again_after_a_game", "[background_load]" )
 {
-    const std::string report = run_child( "background_load_child_report",
-                                          "CATA_NO_BG_LOAD_EARLY_ERRORS=1" );
-    if( report.empty() ) {
-        WARN( "skipped: this program's path is unknown, no child test process" );
-        return;
+    WORLD world( "background_load_test_world" );
+    world.active_mod_order = { mod_id( "dda" ) };
+    CHECK( background_load::start_refusal( &world, false ) == "no world with saves" );
+    world.world_saves.push_back( save_t::from_save_id( "test_character" ) );
+    CHECK( background_load::start_refusal( &world, false ).empty() );
+    CHECK( background_load::start_refusal( &world, true ).empty() );
+    {
+        restore_on_out_of_scope restore( background_load::again_after_game );
+        background_load::again_after_game = false;
+        CHECK( background_load::start_refusal( &world, true ) ==
+               "back from a game (CATA_NO_BG_LOAD_AGAIN)" );
+        CHECK( background_load::start_refusal( &world, false ).empty() );
     }
-    CAPTURE( report );
-    CHECK( report_value( report, "used" ) == "1" );
-    CHECK( report_value( report, "same_digest" ) == "1" );
-    CHECK( report_value( report, "same_messages" ) == "1" );
-    CHECK( report_value( report, "reported_early" ) == "0" );
-    CHECK( report_value( report, "early_messages_nonempty" ) == "0" );
-    CHECK( report_value( report, "messages_at_use_nonempty" ) == "1" );
+    world.active_mod_order.emplace_back( "no_such_mod_for_background_load_test" );
+    CHECK( background_load::start_refusal( &world, true ) == "a mod is missing" );
+    CHECK( background_load::start_refusal( nullptr, false ) == "no world with saves" );
 }

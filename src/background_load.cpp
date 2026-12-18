@@ -48,6 +48,8 @@ bool browse_while_loading = std::getenv( "CATA_NO_BG_LOAD_BROWSE" ) == nullptr;
 bool progress_screen = std::getenv( "CATA_NO_BG_LOAD_PROGRESS" ) == nullptr;
 bool early_messages = std::getenv( "CATA_NO_BG_LOAD_EARLY_ERRORS" ) == nullptr;
 bool prepare_tileset = std::getenv( "CATA_NO_BG_LOAD_TILESET" ) == nullptr;
+bool again_after_game = std::getenv( "CATA_NO_BG_LOAD_AGAIN" ) == nullptr;
+bool cosmetic_menu_sounds = std::getenv( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS" ) == nullptr;
 std::atomic<bool> worker_alive_flag{ false };
 
 namespace
@@ -175,22 +177,56 @@ void start( WORLD *world )
 
 } // namespace
 
-void start_for_last_world()
+namespace
 {
-    state_t &s = state();
-    if( !enabled || test_mode || input_recorder::enabled() || s.pending ||
-        DynamicDataLoader::get_instance().is_data_finalized() ) {
-        return;
+// game::setup() ran in this run: the main menu is opening back from a game.
+bool game_set_up = false;
+} // namespace
+
+void note_game_setup()
+{
+    game_set_up = true;
+}
+
+std::string start_refusal( const WORLD *world, const bool after_game )
+{
+    if( !enabled ) {
+        return "switched off";
     }
-    WORLD *world = world_generator->get_world( world_generator->last_world_name );
+    if( input_recorder::enabled() ) {
+        return "recording or replaying input";
+    }
+    if( state().pending ) {
+        return "a result is pending";
+    }
+    if( after_game && !again_after_game ) {
+        return "back from a game (CATA_NO_BG_LOAD_AGAIN)";
+    }
     if( world == nullptr || world->world_saves.empty() ) {
-        return;
+        return "no world with saves";
     }
     for( const mod_id &m : world->active_mod_order ) {
         if( !m.is_valid() ) {
             // Loading would ask the player what to do about the missing mod.
-            return;
+            return "a mod is missing";
         }
+    }
+    return std::string();
+}
+
+void start_for_last_world()
+{
+    if( test_mode ) {
+        return;
+    }
+    // No last-played world (a first start with worlds copied in, or it was deleted):
+    // get_world() would report an error.
+    const std::string &last = world_generator->last_world_name;
+    WORLD *world = world_generator->has_world( last ) ? world_generator->get_world( last ) : nullptr;
+    const std::string refusal = start_refusal( world, game_set_up );
+    if( !refusal.empty() ) {
+        DebugLog( D_INFO, D_MAIN ) << "Background data load not started: " << refusal;
+        return;
     }
     start( world );
 }
@@ -348,6 +384,11 @@ void note_main_thread_rng_draw()
 bool watching_rng()
 {
     return state().pending.load( std::memory_order_relaxed );
+}
+
+bool ui_draws_cosmetic()
+{
+    return cosmetic_menu_sounds && watching_rng() && !on_worker();
 }
 
 void defer_tileset_load()

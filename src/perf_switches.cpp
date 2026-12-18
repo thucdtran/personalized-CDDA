@@ -62,6 +62,8 @@ extern bool browse_while_loading;
 extern bool progress_screen;
 extern bool early_messages;
 extern bool prepare_tileset;
+extern bool again_after_game;
+extern bool cosmetic_menu_sounds;
 } // namespace background_load
 namespace load_cache
 {
@@ -431,6 +433,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_TILESET", "Background load: prepare the tileset",
                    "The background load also parses the tileset and decodes and bakes its images (up to 384 MB), leaving only the texture upload for after a save is picked.  Off: the whole tileset load happens then.  Tiles builds only.  Applies the next time the main menu opens.",
                    background_load::prepare_tileset, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_AGAIN", "Background load: again after a game",
+                   "Back at the main menu from a game, the background load starts again, so loading a second time in the same run is as quick as the first.  Off: only the first main menu of a run starts one.  Applies the next time the main menu opens.",
+                   background_load::again_after_game, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS", "Background load: cosmetic menu sounds",
+                   "While a background load's result waits at the main menu, menu sound effects pick their variant with the cosmetic random engine.  Off: the world engine, whose use on the main thread discards the background load (with sound on, moving the cursor made the next load a full one).  Applies now.",
+                   background_load::cosmetic_menu_sounds, 1, now ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),

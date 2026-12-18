@@ -690,6 +690,7 @@ void game::reenter_fullscreen()
 void game::setup()
 {
     new_game = true;
+    background_load::note_game_setup();
     // The data may already have been loaded in the background at the main menu.
     if( background_load::take_prepared( world_generator->active_world ) ) {
         calendar::set_eternal_season( ::get_option<bool>( "ETERNAL_SEASON" ) );
