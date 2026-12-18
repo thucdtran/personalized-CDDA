@@ -18,7 +18,7 @@ This note covers drawing the overmap.
 
 `game::zoom_out_overmap()` halves `uistate.overmap_tileset_zoom` down to 4 (16 is
 1:1), so the last step draws a tile at a quarter of its size. `gfx/ASCIITileset` has
-10 px tiles, so that's **2.5 px per overmap tile**: a 1920×1080 view shows about
+10 px tiles, so that's **2 px per overmap tile** (10 × 4 / 16, rounded down): a 1920×1080 view shows about
 960×540 ≈ 520k overmap tiles, and 2560×1440 shows ≈ 920k. A 32 px tileset at the same
 zoom gives 8 px tiles, about 1/10 as many. That explains "ASCII lets you zoom out
 further".
@@ -182,19 +182,56 @@ Default scene (radius-200 reveal, scrolling 30 OMTs/frame into unexplored land,
 unseen tiles draw `unknown_terrain`, which ASCIITiles has, so there was nothing slow
 to skip. The gain grows with how much of the view is explored.
 
-## Not done: changes that would alter what is shown (your call)
+## Change: farthest zoom capped per tileset (visible, your decision)
 
-The remaining half of the frame is one `SDL_RenderTexture` per overmap tile, and only
-fewer draw calls removes it. Options:
+You chose "Cap max zoom". `src/overmap_zoom.h`: the overmap only zooms out while a
+tile stays at least **4 px** wide and high on screen
+(`overmap_zoom::min_tile_px`).
 
-1. **Stop zooming out at a minimum on-screen tile size** (e.g. 5–6 px). For
-   ASCIITiles the last step would be zoom 8 (5 px) instead of 4 (2.5 px): 4× fewer
-   tiles, about 4× faster, and a quarter of the renderer memory. The farthest zoom
-   shows less of the map.
-2. **Draw the farthest zoom as coloured cells** (one filled rect per tile in the
-   terrain's colour, or one texture per overmap updated when it changes). At 2–3 px a
-   glyph is unreadable anyway, but the picture changes.
-3. **Cap redraws while zoomed out** (redraw on input only, not on blink timeouts, at
+| overmap tileset | tile | farthest step before | farthest step now |
+|---|---|---|---|
+| ASCIITiles | 10 px | zoom 4 (2 px; 960×540 tiles on 1920×1080) | **zoom 8 (5 px; 384×216)** |
+| Larwick Overmap (yours) | 16 px | zoom 4 (4 px) | zoom 4, unchanged |
+| 32 px tilesets | 32 px | zoom 4 (8 px) | zoom 4, unchanged |
+
+- The floor is 4 px, not the 5 px I first suggested. At 5 px, Larwick would also lose
+  its last step, and the decision was about the ASCII case. `min_tile_px` is one
+  constant if you want it stricter.
+- The steps are otherwise the same: zooming out past the farthest step wraps to the
+  nearest (64), and zooming in from the nearest lands on the farthest step (now 8 for
+  ASCII instead of 4).
+- **Saved zoom:** `game::set_overmap_zoom` (save load) clamps a saved zoom the
+  tileset can't reach, so an ASCII save at 4 opens at 8. Switching overmap tilesets
+  in options clamps the same way.
+- Opt-out: **`CATA_NO_OM_ZOOM_CAP=1`** gives every tileset zoom 4 again. It's read
+  once, at the first zoom change or save load (`overmap_farthest_zoom()` in
+  game.cpp), so it is startup-only. Flipping it later would only take effect after a
+  restart; nothing breaks either way.
+- Tests: `overmap_zoom_steps_stop_at_the_tilesets_farthest` (`[overmap]`, every
+  build: the steps, the wrap, clamping, uncapped) and
+  `overmap_farthest_zoom_of_the_installed_tilesets` (`[tiles][overmap]`: ASCIITiles →
+  8 at 5 px, Larwick Overmap → 4).
+
+Effect at the farthest step with ASCIITiles, same 1920×1080 overmap area, fully
+explored view (`REVEAL=480 STEP=2 FRAMES=20`), interleaved, 3 reps, cache on:
+
+| farthest step | tiles drawn | p50 ms | p95 ms | p99 / max ms | RSS jump |
+|---|---|---|---|---|---|
+| zoom 4 (before) | 960×540 | 964 / 988 / 1056 | 1015 / 1025 / 1207 | 1039 / 1057 / 1261 | +81 MB |
+| zoom 8 (now) | 384×216 | 171 / 179 / 171 | 179 / 193 / 182 | 187 / 217 / 190 | +12 MB |
+
+That's about **5.7× faster per frame**, with a renderer high-water mark about 1/7
+the size. (The container was slower during this run than during the cache A/B above:
+zoom 4 measured 660–690 ms then. Only compare numbers within one table.)
+
+Bench: `CATA_PERF_OM_ZOOM=8 CATA_PERF_OM_W=384 CATA_PERF_OM_H=216` vs
+`CATA_PERF_OM_ZOOM=4 CATA_PERF_OM_W=960 CATA_PERF_OM_H=540`.
+
+### Still open (would change the picture further)
+
+1. **Draw the farthest zoom as coloured cells** (one filled rect per tile in the
+   terrain's colour, or one texture per overmap updated when it changes).
+2. **Cap redraws while zoomed out** (redraw on input only, not on blink timeouts, at
    zoom < 8): blinking overlays would freeze at that zoom.
 
 ## Measuring on the Mac (Apple Silicon)
@@ -214,7 +251,8 @@ the bench).
    Tiles digests must match with `CATA_PERF_OM_DIGEST=1` added.
 2. **The real game and the leak report (GPU/Metal).** Options → Graphics: overmap
    tileset ASCIITiles, "use tiles for overmap" on. Load a world, open the overmap,
-   zoom out to the last step and leave it open 30 s, close it, walk ~50 tiles. In a
+   zoom out to the last step (now 5 px; start with `CATA_NO_OM_ZOOM_CAP=1` to get the
+   old 2 px step that #88328 is about) and leave it open 30 s, close it, walk ~50 tiles. In a
    second terminal:
    ```bash
    while sleep 2; do ps -o rss=,command= -p $(pgrep -n cataclysm-tiles); done

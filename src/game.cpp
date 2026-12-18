@@ -174,6 +174,7 @@
 #include "output.h"
 #include "overmap.h"
 #include "overmap_ui.h"
+#include "overmap_zoom.h"
 #include "overmapbuffer.h"
 #include "panels.h"
 #include "past_achievements_info.h"
@@ -6506,14 +6507,26 @@ void game::zoom_out()
 #endif
 }
 
+#if defined(TILES)
+// farthest overmap zoom step the bound overmap tileset gets (overmap_zoom.h)
+static int overmap_farthest_zoom()
+{
+    static const bool uncapped = []() {
+        const char *v = std::getenv( "CATA_NO_OM_ZOOM_CAP" );
+        return v != nullptr && std::string( v ) == "1";
+    }();
+    if( !overmap_tilecontext || !overmap_tilecontext->is_valid() ) {
+        return overmap_zoom::farthest;
+    }
+    return overmap_tilecontext->overmap_farthest_zoom( !uncapped );
+}
+#endif
+
 void game::zoom_out_overmap()
 {
 #if defined(TILES)
-    if( uistate.overmap_tileset_zoom > MAXIMUM_ZOOM_LEVEL ) {
-        uistate.overmap_tileset_zoom /= 2;
-    } else {
-        uistate.overmap_tileset_zoom = 64;
-    }
+    uistate.overmap_tileset_zoom = overmap_zoom::zoom_out( uistate.overmap_tileset_zoom,
+                                   overmap_farthest_zoom() );
     overmap_tilecontext->set_draw_scale( uistate.overmap_tileset_zoom );
 #endif
 }
@@ -6533,11 +6546,8 @@ void game::zoom_in()
 void game::zoom_in_overmap()
 {
 #if defined(TILES)
-    if( uistate.overmap_tileset_zoom == 64 ) {
-        uistate.overmap_tileset_zoom = MAXIMUM_ZOOM_LEVEL;
-    } else {
-        uistate.overmap_tileset_zoom *= 2;
-    }
+    uistate.overmap_tileset_zoom = overmap_zoom::zoom_in( uistate.overmap_tileset_zoom,
+                                   overmap_farthest_zoom() );
     overmap_tilecontext->set_draw_scale( uistate.overmap_tileset_zoom );
 #endif
 }
@@ -6565,8 +6575,10 @@ void game::set_zoom( const int level )
 void game::set_overmap_zoom( const int level )
 {
 #if defined(TILES)
-    if( uistate.overmap_tileset_zoom != level ) {
-        uistate.overmap_tileset_zoom = level;
+    // a zoom saved with another tileset may be farther than this one gets
+    const int zoom = overmap_zoom::clamp( level, overmap_farthest_zoom() );
+    if( uistate.overmap_tileset_zoom != zoom ) {
+        uistate.overmap_tileset_zoom = zoom;
         overmap_tilecontext->set_draw_scale( uistate.overmap_tileset_zoom );
     }
 #else

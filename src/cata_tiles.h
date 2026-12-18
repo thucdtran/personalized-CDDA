@@ -31,6 +31,7 @@
 #include "cuboid_rectangle.h"
 #include "mapdata.h"
 #include "options.h"
+#include "overmap_zoom.h"
 #include "pimpl.h"
 #include "point.h"
 #include "sdl_geometry.h"
@@ -1327,6 +1328,16 @@ class cata_tiles
         // mismatches CATA_OM_TILE_CACHE_VERIFY=1 found so far (tests)
         int om_resolve_verify_failures() const {
             return om_resolve_verify_failures_;
+        }
+        // farthest overmap zoom step this context's tileset gets, capped or not
+        // (overmap_zoom.h)
+        int overmap_farthest_zoom( const bool capped ) const {
+            if( !tileset_ptr ) {
+                return overmap_zoom::farthest;
+            }
+            return overmap_zoom::farthest_for( tileset_ptr->get_tile_width(),
+                                               tileset_ptr->get_tile_height(),
+                                               tileset_ptr->get_tile_pixelscale(), capped );
         }
         // ids remembered by the overmap tile resolution cache (tests, benches)
         size_t om_resolve_cache_size() const {

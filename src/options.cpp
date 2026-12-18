@@ -38,6 +38,7 @@
 #include "translations.h"
 #include "try_parse_integer.h"
 #include "ui_manager.h"
+#include "uistate.h"
 #include "worldfactory.h"
 
 #if defined(__ANDROID__)
@@ -3480,6 +3481,8 @@ static void refresh_tiles( bool used_tiles_changed, bool pixel_minimap_height_ch
                                                /*pump_events=*/true, /*terrain=*/true );
             //game_ui::init_ui is called when zoom is changed
             g->reset_zoom();
+            // the new overmap tileset may not zoom out as far as the old one
+            g->set_overmap_zoom( uistate.overmap_tileset_zoom );
             g->mark_main_ui_adaptor_resize();
             overmap_tilecontext->do_tile_loading_report();
         } catch( const std::exception &err ) {

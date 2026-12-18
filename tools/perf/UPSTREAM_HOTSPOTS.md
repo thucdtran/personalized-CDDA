@@ -132,7 +132,8 @@ Score = reach (how many players hit it) × severity (how bad the stall is), each
   overmap in every build, tiles `draw_om` with ASCIITiles at zoom 4 in TILES builds). There is no
   per-frame memory growth in the fork, only a one-time high-water mark of 64–80 MB. An exact
   tileset-only tile graphic cache gives −20% per explored frame (`CATA_NO_OM_TILE_CACHE=1`). Half the frame
-  is one SDL call per tile; reducing that would change the view, which is left for you to decide.
+  is one SDL call per tile. At your request the farthest zoom is now capped at 4 px tiles, so
+  ASCIITiles stops at 5 px instead of 2 px (`CATA_NO_OM_ZOOM_CAP=1` restores it).
 
 ### 6. Aiming cursor (`get_limb_score`)
 
