@@ -39,6 +39,19 @@ enum class applies : int {
     option,
 };
 
+// What a switch is, for code that sets many at once (the random-actions test
+// turns every fast path off): a fast path's default is "on" (for an int, its
+// flip_env value is the "on" setting and the default "off", e.g. light threads).
+enum class role : int {
+    fast_path,
+    // verify modes and other self-checks
+    check,
+    // debug output, profiling, tooling
+    debug,
+    // a number that tunes, not a path (thread counts that change nothing, limits)
+    tuning,
+};
+
 // Where the current value came from.
 enum class origin : int {
     defaults,
@@ -69,6 +82,7 @@ struct entry {
     bool changes_results = false;
     // false: a knob with no environment variable (tests set it in code)
     bool from_env = true;
+    role kind_of = role::fast_path;
 
     // filled in by the registry
     int startup_value = 0;

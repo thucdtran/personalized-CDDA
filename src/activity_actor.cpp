@@ -34,6 +34,7 @@
 #include "bodypart.h"
 #include "butchery.h"
 #include "butchery_requirements.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_assert.h"
@@ -4315,7 +4316,7 @@ item_location efile_activity_actor::find_external_transfer_estorage( Character &
         // effect on which items nearby() visits.
         efile_memo &memo = get_efile_memo();
         auto found = memo.estorage.find( &p );
-        if( found == memo.estorage.end() ) {
+        const auto list_candidates = [&]() {
             std::vector<efile_memo::estorage_candidate> cands;
             // the original filter asks remaining_ememory() before is_tool()
             const std::function<bool( item_location )> cand_func = [&]( item_location it ) {
@@ -4329,7 +4330,24 @@ item_location efile_activity_actor::find_external_transfer_estorage( Character &
                     cands.push_back( { loc, remaining } );
                 }
             }
-            found = memo.estorage.emplace( &p, std::move( cands ) ).first;
+            return cands;
+        };
+        if( found == memo.estorage.end() ) {
+            found = memo.estorage.emplace( &p, list_candidates() ).first;
+        } else if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const std::vector<efile_memo::estorage_candidate> fresh = list_candidates();
+                bool same = fresh.size() == found->second.size();
+                for( size_t i = 0; same && i < fresh.size(); ++i ) {
+                    same = fresh[i].loc.get_item() == found->second[i].loc.get_item() &&
+                           fresh[i].remaining == found->second[i].remaining;
+                }
+                if( !same ) {
+                    cache_verify::mismatch( "e-file memo", "storage candidates",
+                                            string_format( "%d candidates remembered, %d now", found->second.size(), fresh.size() ) );
+                }
+            } );
         }
         const units::ememory fastest_rate = 0_KB;
         for( const efile_memo::estorage_candidate &c : found->second ) {
@@ -4604,12 +4622,24 @@ bool efile_activity_actor::efile_skip_copy( const efile_transfer &transfer, cons
             // the types of the files on the device, listed once per scope
             efile_memo &memo = get_efile_memo();
             auto found = memo.device_types.find( edevice.get_item() );
-            if( found == memo.device_types.end() ) {
+            const auto list_types = [&]() {
                 std::unordered_set<itype_id> types;
                 for( const item *i : edevice->efiles() ) {
                     types.insert( i->typeId() );
                 }
-                found = memo.device_types.emplace( edevice.get_item(), std::move( types ) ).first;
+                return types;
+            };
+            if( found == memo.device_types.end() ) {
+                found = memo.device_types.emplace( edevice.get_item(), list_types() ).first;
+            } else if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    if( list_types() != found->second ) {
+                        cache_verify::mismatch( "e-file memo", "device file types",
+                                                string_format( "%s: %d file types remembered, %d now", edevice->typeId().str(),
+                                                        found->second.size(), list_types().size() ) );
+                    }
+                } );
             }
             return found->second.count( efile.typeId() ) > 0;
         }

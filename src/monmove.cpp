@@ -19,6 +19,7 @@
 
 #include "behavior.h"
 #include "bionics.h"
+#include "cache_verify.h"
 #include "cata_assert.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -190,6 +191,18 @@ const field_type_facts &cached_field_type_facts()
     if( !factory.is_valid( version ) ) {
         facts = compute_field_type_facts();
         version = factory.get_version();
+    } else if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            cache_verify::checked();
+            const field_type_facts fresh = compute_field_type_facts();
+            if( fresh.blocks != facts.blocks || fresh.impassable != facts.impassable ||
+                fresh.any_blocks != facts.any_blocks || fresh.any_impassable != facts.any_impassable ) {
+                cache_verify::mismatch( "monster field type facts", "table",
+                                        string_format( "%d field types remembered, %d now; any_blocks %d/%d, any_impassable %d/%d",
+                                                facts.blocks.size(), fresh.blocks.size(), facts.any_blocks, fresh.any_blocks,
+                                                facts.any_impassable, fresh.any_impassable ) );
+            }
+        } );
     }
     return facts;
 }

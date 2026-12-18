@@ -229,6 +229,7 @@ const cata_variant &stats_tracker_multiset_state::get_value() const
 
 stats_tracker::~stats_tracker()
 {
+    achievements_load::invalidate( *this );
     unwatch_all();
 }
 
@@ -339,6 +340,7 @@ std::vector<const score *> stats_tracker::valid_scores() const
 
 void stats_tracker::clear()
 {
+    achievements_load::invalidate( *this );
     unwatch_all();
     data.clear();
     event_transformation_states.clear();
@@ -363,6 +365,7 @@ void stats_tracker::unwatch_all()
 void stats_tracker::notify( const cata::event &e )
 {
     const event_type type = e.type();
+    achievements_load::invalidate( *this );
     get_events( type ).add( e );
 
     auto it = event_type_watchers.find( type );

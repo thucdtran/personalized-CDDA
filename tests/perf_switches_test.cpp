@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "avatar.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_catch.h"
 #include "character.h"
@@ -59,6 +60,8 @@ static const field_type_str_id field_fd_smoke( "fd_smoke" );
 static const vproto_id vehicle_prototype_car( "car" );
 
 static const itype_id itype_2x4( "2x4" );
+static const itype_id itype_9mm( "9mm" );
+static const itype_id itype_backpack( "backpack" );
 static const itype_id itype_jeans( "jeans" );
 static const itype_id itype_rock( "rock" );
 static const itype_id itype_tshirt( "tshirt" );
@@ -448,8 +451,15 @@ TEST_CASE( "perf_switches_flip_mid_run", "[perf_switches]" )
         }
         CAPTURE( e.name );
         const int before = e.get();
+        cache_verify::reset_counts();
         const std::vector<turn_digest> run = run_scene( seed, turns, &e, turns / 3, 2 * turns / 3 );
         CHECK( e.get() == before );
+        // (CATA_VERIFY_CACHES itself checks every cache for four turns here)
+        CAPTURE( cache_verify::summary() );
+        if( cache_verify::open_findings() > 0 ) {
+            WARN( "open finding (tools/perf/SWITCHES.md): " << cache_verify::open_findings_summary() );
+        }
+        CHECK( cache_verify::mismatch_count() - cache_verify::open_findings() == 0 );
         REQUIRE( run.size() == reference.size() );
         for( size_t i = 0; i < run.size(); ++i ) {
             if( !( run[i] == reference[i] ) ) {
@@ -466,4 +476,91 @@ TEST_CASE( "perf_switches_flip_mid_run", "[perf_switches]" )
     // nothing above left the process in another state
     const std::vector<turn_digest> again = run_scene( seed, turns, nullptr, -1, -1 );
     CHECK( again == reference );
+}
+
+// Verify caches on for a whole run: every cache's answer is also worked out the
+// slow way. None may differ, and checking may not change the simulation (the
+// checks leave the random engines as they were).
+TEST_CASE( "verify_caches_finds_nothing_and_changes_nothing", "[perf_switches][cache_verify]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const unsigned int seed = 4242;
+    const int turns = 12;
+    run_scene( seed, turns, nullptr, -1, -1 );
+    const std::vector<turn_digest> reference = run_scene( seed, turns, nullptr, -1, -1 );
+    entry *v = perf_switches::find( "CATA_VERIFY_CACHES" );
+    REQUIRE( v != nullptr );
+    REQUIRE( perf_switches::set( *v, 1 ) );
+    cache_verify::reset_counts();
+    const std::vector<turn_digest> verified = run_scene( seed, turns, nullptr, -1, -1 );
+    perf_switches::reset_all();
+    CAPTURE( cache_verify::summary() );
+    if( cache_verify::open_findings() > 0 ) {
+        WARN( "open finding (tools/perf/SWITCHES.md): " << cache_verify::open_findings_summary() );
+    }
+    CHECK( cache_verify::mismatch_count() - cache_verify::open_findings() == 0 );
+    // it did check: fires, item weights, monsters, sunlight, transparency ...
+    CHECK( cache_verify::check_count() > 1000 );
+    CHECK( verified == reference );
+}
+
+// The check finds a stale cache: a contained item's charges changed behind the
+// weight cache's back (set_untracked() bumps nothing).
+TEST_CASE( "verify_caches_reports_a_stale_cache", "[perf_switches][cache_verify]" )
+{
+    item backpack( itype_backpack );
+    REQUIRE( backpack.put_in( item( itype_9mm, calendar::turn, 50 ),
+                              pocket_type::CONTAINER ).success() );
+    const units::mass before = backpack.weight();
+    item *ammo = nullptr;
+    for( item *it : backpack.all_items_top( pocket_type::CONTAINER ) ) {
+        ammo = it;
+    }
+    REQUIRE( ammo != nullptr );
+    REQUIRE( ammo->charges == 50 );
+    entry *v = perf_switches::find( "CATA_VERIFY_CACHES" );
+    REQUIRE( v != nullptr );
+    REQUIRE( perf_switches::set( *v, 1 ) );
+    cache_verify::reset_counts();
+    // cached: no mismatch
+    CHECK( backpack.weight() == before );
+    CHECK( cache_verify::mismatch_count() == 0 );
+    ammo->charges.set_untracked( 10 );
+    // the cache still answers with 50 rounds; the slow way counts 10
+    CHECK( backpack.weight() == before );
+    CHECK( cache_verify::mismatch_count() > 0 );
+    CHECK( cache_verify::summary().find( "item weight" ) != std::string::npos );
+    perf_switches::reset_all();
+    cache_verify::reset_counts();
+}
+
+// Which switch a verify mismatch depends on: the verified scene once per
+// runtime switch, that switch alone flipped from its startup value.
+//   ./tests/cata_test "verify_caches_bisect"
+TEST_CASE( "verify_caches_bisect", "[.][cache_verify]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const unsigned int seed = 4242;
+    const int turns = 12;
+    run_scene( seed, turns, nullptr, -1, -1 );
+    entry *v = perf_switches::find( "CATA_VERIFY_CACHES" );
+    REQUIRE( v != nullptr );
+    // CATA_BISECT_ONLY=name,name limits it to those switches
+    const char *only = std::getenv( "CATA_BISECT_ONLY" );
+    for( entry &e : perf_switches::all() ) {
+        if( !e.runtime() || &e == v ||
+            ( only != nullptr && ( "," + std::string( only ) + "," ).find( "," + std::string( e.name ) + "," ) ==
+              std::string::npos ) ) {
+            continue;
+        }
+        REQUIRE( perf_switches::set( e, other_value( e ) ) );
+        REQUIRE( perf_switches::set( *v, 1 ) );
+        cache_verify::reset_counts();
+        run_scene( seed, turns, nullptr, -1, -1 );
+        const long n = cache_verify::mismatch_count();
+        perf_switches::reset_all();
+        printf( "BISECT %s=%d: %ld mismatches %s\n", e.name, other_value( e ), n,
+                cache_verify::summary().c_str() );
+    }
+    cache_verify::reset_counts();
 }
