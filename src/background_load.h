@@ -67,6 +67,8 @@ void defer_tileset_load();
  * whether they are the same (tools/perf/bg-load-equivalence.sh).
  */
 void write_load_digest( const std::string &stage );
+/** The text write_load_digest() appends. */
+std::string load_digest( const std::string &stage );
 
 } // namespace background_load
 

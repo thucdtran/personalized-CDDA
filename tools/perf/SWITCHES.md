@@ -178,6 +178,7 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_NO_BG_LOAD=1` | on | Main menu loads the last world's data in the background | `background_load.cpp` `background_load::enabled`, startup; when the main menu starts a load | **next load**. Was `const` |
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
 | `CATA_NO_BLUEPRINT_CACHE=1` | on | Reuse parsed mapgen blueprints | same | **next load**. Was `const` |
+| `CATA_NO_STAMP_ERROR_REPLAY=1` | on | Write the verification stamp (and blueprint census) after loads that reported errors; a load using the stamp reports verification's errors again ([STARTUP.md](STARTUP.md)). Off: the old rule, no stamp after any error, and stamps written after loads with errors are not used | `load_cache.cpp` `stamp_error_replay_enabled`, startup; when verification would run | **next load** |
 
 ### Profiling and tooling
 
@@ -196,8 +197,8 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 83 entries in a console build (89 with TILES): 71 change in a
-running game (65 "now" + 6 "cache flushed"; 74 with TILES), 3 apply at the next
+**Totals:** 84 entries in a console build (90 with TILES): 71 change in a
+running game (65 "now" + 6 "cache flushed"; 74 with TILES), 4 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 4 of the
 changeable ones are code-only knobs. 70 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
