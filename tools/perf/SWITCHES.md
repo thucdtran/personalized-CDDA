@@ -234,6 +234,42 @@ the test: NPCs are now cleared before the map (a dying NPC dropped what the
 last run left it onto the fresh map), and the avatar's consumption history is
 reset (`clear_avatar()` keeps it).
 
+**Random actions, seed 1 on macOS arm64: all off and Verify caches differ
+from all on at step 92 (a 41-turn wait with fire), "(none alone)". Fixed in
+the test harness; not a fast path.** The probe showed every mode agreeing
+within one process; across processes the result followed whether the load
+verified the data (stamp miss) or not. Root cause, found by diffing
+`CATA_PROBE_TRACE` draw traces of two processes: `weather_generator::
+current_winddir` is a static, drawn from the world engine on the first weather
+update of the process and kept (changing only by `one_in( W * 2160 )`) across
+games. In tests that first update comes during loading, from whatever state
+the engine has then (verification draws on it, so the stamp changed it; on
+Linux it even varied per process), and later runs inherit the last run's
+direction. Wind direction steers fire spread, gas drift and the wind blocker
+rolls, so the same seed burned differently. Game behaviour (upstream) is kept;
+`run()` now resets the direction so each run draws it from its own seed, as a
+game's first update does. Two more leaks fixed there: the avatar's activity
+history (`clear_avatar()` keeps it; it set the first run's digestion apart,
+the old "first run differs at eat" finding) and the clock when
+`clear_avatar()` feeds the avatar (it ate at the previous run's end turn).
+`random_actions_runs_do_not_depend_on_leftover_state` disturbs all three
+between two runs of a seed and requires identical digests; it fails without
+each fix.
+
+The transparency open finding above is a separate thing: gas spreading from
+one submap into an existing entry of the same gas in a submap processed
+earlier in the pass (`gas_spread_to()`, `f != nullptr`) raises its intensity
+without `on_field_modified()`; traced once at (71,70,0) after processing
+(6,5,0). It happens identically in all modes of a process (it needs no
+switch); Verify caches repairs it. Not fixed (the fix changes what is seen).
+
+Probe tools: `CATA_PROBE_PLAN` (replay check_seed's runs), `CATA_PROBE_AT`,
+`CATA_PROBE_FLIP` (pair bisection), `CATA_PROBE_LIST`, `CATA_PROBE_STATE`
+(avatar, items, monsters, fields), `CATA_PROBE_STEPS` (every step's digest)
+and `CATA_PROBE_TRACE=file` (every world engine draw with offsets; symbolise
+with `addr2line -f -C -i -e tests/cata_test`). Compare processes one after
+another, not two at once in one checkout.
+
 ### A new cache
 
 1. List its inputs and every writer of those inputs in the table above, and what
