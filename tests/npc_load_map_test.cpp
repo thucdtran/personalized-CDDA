@@ -2,11 +2,13 @@
 #include <string>
 
 #include "cata_catch.h"
+#include "cata_scope_helpers.h"
 #include "character.h"
 #include "coordinates.h"
 #include "current_map.h"
 #include "debug.h"
 #include "flexbuffer_json.h"
+#include "game.h"
 #include "item.h"
 #include "json.h"
 #include "json_loader.h"
@@ -29,6 +31,9 @@ TEST_CASE( "npc_load_does_not_look_at_an_unloaded_map", "[npc][save]" )
 {
     clear_map();
     clear_avatar();
+    // A new game never counts lifting assists; this is a game in progress.
+    restore_on_out_of_scope restore_new_game( g->new_game );
+    g->new_game = false;
     npc &guy = spawn_npc( point_bub_ms( 60, 60 ), "test_talker" );
     guy.set_str_base( 1 );
     guy.reset_stats();
