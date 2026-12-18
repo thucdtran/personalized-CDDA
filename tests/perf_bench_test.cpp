@@ -1159,6 +1159,8 @@ TEST_CASE( "bench_eoc", "[.][bench]" )
             }
             const bench_clock::time_point tt = bench_clock::now();
             avatar_action::move( u, here, tripoint_rel_ms::east );
+            // never the input loop (a TILES build has no tile context in tests)
+            u.set_moves( 0 );
             try {
                 g->do_turn();
             } catch( const std::runtime_error & ) {
