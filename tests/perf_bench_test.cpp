@@ -13,7 +13,9 @@
 //                                     with UPS items on
 //   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k,
 //                                     inventory and examine with e-devices
-//   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
+//   ./tests/cata_test "bench_load"    reloading the bubble from a saved world;
+//                                     loading a 10k-event stats log and the
+//                                     achievement tracker
 //   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
 // CATA_BENCH_ONLY=id1,id2 runs only those scenes (ids as printed).
 //
@@ -34,10 +36,12 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "achievement.h"
 #include "activity_actor_definitions.h"
 #include "advanced_inv.h"
 #include "advanced_inv_area.h"
@@ -52,6 +56,8 @@
 #include "crafting_gui.h"
 #include "crafting_gui_helpers.h"
 #include "effect_on_condition.h"
+#include "event.h"
+#include "event_bus.h"
 #include "creature_tracker.h"
 #include "faction.h"
 #include "field.h"
@@ -59,6 +65,8 @@
 #include "avatar_action.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "json.h"
+#include "json_loader.h"
 #include "item_factory.h"
 #include "item_location.h"
 #include "map.h"
@@ -84,6 +92,7 @@
 #include "rng.h"
 #include "scent_map.h"
 #include "skill.h"
+#include "stats_tracker.h"
 #include "temp_crafting_inventory.h"
 #include "type_id.h"
 #include "weather.h"
@@ -1592,6 +1601,129 @@ TEST_CASE( "bench_menus", "[.][bench]" )
     }
 }
 
+// The save's stats and achievement trackers (upstream #46782: the achievement
+// tracker's deserialize was 40% of a 13 s load). A long-played character's
+// event log is simulated: 10k recorded events (OMTs entered all over a 160x160
+// area, moves over varied terrain, kills of varied monsters); the log is saved
+// and then loaded back the way game::unserialize does (stats tracker, then
+// achievements tracker).
+namespace
+{
+std::string bench_achievements_saved( std::string &achievements_json )
+{
+    event_bus b;
+    stats_tracker s;
+    b.subscribe( &s );
+    achievements_tracker a( s, []( const achievement *, bool ) {}, []( const achievement *, bool ) {},
+                            true );
+    b.subscribe( &a );
+    const character_id u_id = get_player_character().getID();
+    const time_point turn_before = calendar::turn;
+    calendar::turn = calendar::start_of_game;
+    b.send<event_type::game_start>( "bench" );
+    b.send<event_type::game_avatar_new>( true, false, u_id, "Bench", "CUSTOM_PROFESSION" );
+
+    std::vector<oter_id> oters;
+    for( const char *o : { "field", "forest", "forest_thick", "forest_water", "road_ns",
+                           "road_ew", "house_01_north", "s_gas_north", "lake_surface" } ) {
+        if( oter_str_id( o ).is_valid() ) {
+            oters.emplace_back( o );
+        }
+    }
+    std::vector<ter_id> ters;
+    for( const char *t : { "t_grass", "t_dirt", "t_pavement", "t_floor", "t_grass_long",
+                           "t_shrub", "t_sidewalk", "t_carpet_red", "t_water_sh", "t_dirtfloor",
+                           "t_grass_dead", "t_concrete", "t_thconc_floor", "t_underbrush" } ) {
+        if( ter_str_id( t ).is_valid() ) {
+            ters.emplace_back( t );
+        }
+    }
+    std::vector<mtype_id> mons;
+    for( const char *m : { "mon_zombie", "mon_zombie_fat", "mon_zombie_cop", "mon_zombie_dog",
+                           "mon_zombie_brute", "mon_zombie_soldier", "mon_zombie_tough",
+                           "mon_zombie_child", "mon_zombie_runner", "mon_dog", "mon_zombie_hulk",
+                           "mon_zombie_fireman", "mon_zombie_hazmat", "mon_zombie_rot",
+                           "mon_zombie_crawler", "mon_zombie_smoker", "mon_zombie_screecher",
+                           "mon_zombie_electric", "mon_zombie_acidic", "mon_boomer" } ) {
+        if( mtype_id( m ).is_valid() ) {
+            mons.emplace_back( m );
+        }
+    }
+    const move_mode_id walk( "walk" );
+    const move_mode_id run( "run" );
+    const mtype_id no_mount;
+    std::mt19937 rng( 1234 );
+    // The first OMT is never entered again, so "return to your roots"
+    // (achievement_return_to_first_omt, #46782) is still pending and its
+    // watchers are built on every load.
+    b.send<event_type::avatar_enters_omt>( tripoint( 500, 500, 0 ), oters[0] );
+    tripoint omt( 0, 0, 0 );
+    for( int i = 0; i < 10000; ++i ) {
+        calendar::turn += 30_minutes;
+        switch( i % 3 ) {
+            case 0: {
+                omt.x = std::clamp( omt.x + static_cast<int>( rng() % 9 ) - 4, -80, 80 );
+                omt.y = std::clamp( omt.y + static_cast<int>( rng() % 9 ) - 4, -80, 80 );
+                b.send<event_type::avatar_enters_omt>( omt, oters[rng() % oters.size()] );
+                break;
+            }
+            case 1:
+                b.send<event_type::avatar_moves>( no_mount, ters[rng() % ters.size()],
+                                                  rng() % 4 == 0 ? run : walk, false,
+                                                  static_cast<int>( rng() % 3 ) - 1 );
+                break;
+            default:
+                b.send<event_type::character_kills_monster>( u_id, mons[rng() % mons.size()],
+                        static_cast<int>( rng() % 20 ) );
+                break;
+        }
+    }
+    calendar::turn = turn_before;
+    std::ostringstream ach;
+    JsonOut ja( ach );
+    a.serialize( ja );
+    achievements_json = ach.str();
+    std::ostringstream st;
+    JsonOut js( st );
+    s.serialize( js );
+    return st.str();
+}
+
+void bench_achievements_load()
+{
+    std::string ach_json;
+    const std::string stats_json = bench_achievements_saved( ach_json );
+    std::vector<double> stats_ms;
+    std::vector<double> ach_ms;
+    std::vector<double> total_ms;
+    for( int i = 0; i < 21; ++i ) {
+        stats_tracker s;
+        achievements_tracker a( s, []( const achievement *, bool ) {},
+        []( const achievement *, bool ) {}, true );
+        const bench_clock::time_point t0 = bench_clock::now();
+        s.deserialize( json_loader::from_string( stats_json ).get_object() );
+        const double t_stats = ms_since( t0 );
+        const bench_clock::time_point t1 = bench_clock::now();
+        a.deserialize( json_loader::from_string( ach_json ).get_object() );
+        const double t_ach = ms_since( t1 );
+        stats_ms.push_back( t_stats );
+        ach_ms.push_back( t_ach );
+        total_ms.push_back( t_stats + t_ach );
+    }
+    const std::string label = "load a 10k-event stats log and the achievement tracker";
+    report( "achievements_load", median( total_ms ), "ms", label );
+    report( "achievements_load.stats", median( stats_ms ), "ms",
+            "  of which: stats_tracker::deserialize" );
+    report( "achievements_load.tracker", median( ach_ms ), "ms",
+            "  of which: achievements_tracker::deserialize" );
+    report( "achievements_load.p50", percentile( total_ms, 0.50 ), "ms per load", label + ": p50" );
+    report( "achievements_load.p95", percentile( total_ms, 0.95 ), "ms per load", label + ": p95" );
+    report( "achievements_load.p99", percentile( total_ms, 0.99 ), "ms per load", label + ": p99" );
+    report( "achievements_load.max", *std::max_element( total_ms.begin(), total_ms.end() ),
+            "ms per load", label + ": max" );
+}
+} // namespace
+
 TEST_CASE( "bench_load", "[.][bench]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
@@ -1614,6 +1746,9 @@ TEST_CASE( "bench_load", "[.][bench]" )
         }
         report( "world_load", median( ms ), "ms",
                 "reload the bubble's submaps from a saved world (town, 20k items)" );
+    }
+    if( wanted( "achievements_load" ) ) {
+        bench_achievements_load();
     }
 }
 

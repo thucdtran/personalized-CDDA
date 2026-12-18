@@ -363,6 +363,7 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
 | `CATA_NO_BLUEPRINT_CACHE=1` | on | Reuse parsed mapgen blueprints | same | **next load**. Was `const` |
 | `CATA_NO_STAMP_ERROR_REPLAY=1` | on | Write the verification stamp (and blueprint census) after loads that reported errors; a load using the stamp reports verification's errors again ([STARTUP.md](STARTUP.md)). Off: the old rule, no stamp after any error, and stamps written after loads with errors are not used | `load_cache.cpp` `stamp_error_replay_enabled`, startup; when verification would run | **next load** |
+| `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1` | on | Building the achievement watchers on load or game start: event sets read in place, each event transformation computed once per call instead of once per statistic using it ([ACHIEVEMENTS_LOAD.md](ACHIEVEMENTS_LOAD.md)) | `event_statistics.cpp` `achievements_load::fastpath`, startup; per `init_watchers` call and per statistic value | now: the remembered transformations live only inside one `init_watchers` call |
 
 ### Profiling and tooling
 

@@ -66,6 +66,7 @@
 #include "effect_source.h"
 #include "event.h"
 #include "event_bus.h"
+#include "event_statistics.h"
 #include "faction.h"
 #include "field.h"
 #include "field_type.h"
@@ -4987,6 +4988,7 @@ void stats_tracker::serialize( JsonOut &jsout ) const
 void stats_tracker::deserialize( const JsonObject &jo )
 {
     jo.allow_omitted_members();
+    achievements_load::invalidate( *this );
     jo.read( "data", data );
     for( std::pair<const event_type, event_multiset> &d : data ) {
         d.second.set_type( d.first );
