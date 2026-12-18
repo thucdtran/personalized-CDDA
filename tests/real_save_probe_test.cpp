@@ -127,6 +127,15 @@ TEST_CASE( "real_save_probe", "[.][real_save_probe]" )
     // idle, as while reading or waiting) and time each one.
     if( const char *turns_env = std::getenv( "CATA_PROBE_TURNS" ) ) {
         const int turns = std::atoi( turns_env );
+        // CATA_PROBE_GOTO=<overmap terrain id>: first move the avatar to the
+        // closest one already generated (e.g. evac_center_18, the refugee
+        // center's hall), as the travel/teleport would
+        if( const char *go = std::getenv( "CATA_PROBE_GOTO" ) ) {
+            const tripoint_abs_omt dest = overmap_buffer.find_closest( u.pos_abs_omt(), go, 400, false,
+                                          ot_match_type::type, true );
+            REQUIRE( !dest.is_invalid() );
+            g->place_player_overmap( dest );
+        }
         int npcs_in_bubble = 0;
         for( const npc &guy : g->all_npcs() ) {
             npcs_in_bubble += here.inbounds( guy.pos_abs() ) ? 1 : 0;
