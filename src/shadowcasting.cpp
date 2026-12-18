@@ -454,6 +454,10 @@ static void cast_horizontal_zlight_segment(
                         if constexpr( Log ) {
                             log->push_back( { zlight_cell( z_index, current.x(), current.y() ), last_intensity } );
                         }
+                    } else if constexpr( Log ) {
+                        // read but not written: logged as a read (a negative value
+                        // changes nothing when replayed)
+                        log->push_back( { zlight_cell( z_index, current.x(), current.y() ), -1.0f } );
                     }
 
                     if( !started_span ) {
@@ -646,6 +650,10 @@ static void cast_vertical_zlight_segment(
                         if constexpr( Log ) {
                             log->push_back( { zlight_cell( z_index, current.x(), current.y() ), last_intensity } );
                         }
+                    } else if constexpr( Log ) {
+                        // read but not written: logged as a read (a negative value
+                        // changes nothing when replayed)
+                        log->push_back( { zlight_cell( z_index, current.x(), current.y() ), -1.0f } );
                     }
 
                     if( !started_span ) {

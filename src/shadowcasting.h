@@ -149,7 +149,9 @@ void cast_zlight(
 
 // Personal fork, batch E (tools/perf/MAPCACHE_E.md): the sight cast's
 // cast_zlight split into its 24 segments, each logging the writes it makes.
-// One write: a cell (level index, x, y) and the value max-merged into it.
+// One write: a cell (level index, x, y) and the value max-merged into it. A
+// cell the segment read without writing (a floor hides it) is logged with a
+// negative value, so a log holds every cell its segment read.
 struct zlight_write {
     uint32_t cell;
     float value;

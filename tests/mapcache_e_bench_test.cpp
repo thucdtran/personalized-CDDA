@@ -71,6 +71,11 @@ void print_memo( const char *scene )
     printf( "MCE|%s|sight cast memo|plain %ld|logged %ld|incremental %ld|segments redone %ld\n", scene,
             now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3] );
     std::copy( std::begin( now ), std::end( now ), std::begin( last ) );
+    size_t writes = 0;
+    for( const std::vector<zlight_write> &l : m->logs ) {
+        writes += l.size();
+    }
+    printf( "MCE|%s|sight cast memo|logged writes %zu\n", scene, writes );
     fflush( stdout );
 }
 
