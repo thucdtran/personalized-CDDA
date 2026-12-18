@@ -6,7 +6,7 @@
     "authors": [
       "personal fork"
     ],
-    "description": "Magic schools, attunements and classes no longer lock each other out, and a codex per magic mod adds or removes any of them.  Supports Magiclysm, Xedra Evolved, Mind Over Matter and Arcana.  Load it after them.",
+    "description": "Magic schools, attunements and classes no longer lock each other out.  You still learn them the usual way: opposing Magiclysm schools, more than one attunement at the altar, and both Dreamer and Eater (and both Dreamsmith and Mad Genius) through further dream riddles.",
     "category": "content",
     "dependencies": [
       "dda"
