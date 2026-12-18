@@ -153,14 +153,13 @@ void cast_zlight(
 // cell the segment read without writing (a floor hides it) is logged with a
 // negative value, so a log holds every cell its segment read.
 struct zlight_write {
-    uint32_t cell;
     float value;
+    uint8_t z_index;
+    uint8_t x;
+    uint8_t y;
 };
+static_assert( MAPSIZE_X <= 256 && MAPSIZE_Y <= 256 && OVERMAP_LAYERS <= 256 );
 constexpr int zlight_segments = 24;
-constexpr uint32_t zlight_cell( const int z_index, const int x, const int y )
-{
-    return static_cast<uint32_t>( ( z_index * MAPSIZE_X + x ) * MAPSIZE_Y + y );
-}
 // Whether segment `segment` can read the input (transparency, or the floor that
 // gates a cell) of the cell at origin + rel. A superset of what it reads.
 bool zlight_segment_reads( int segment, const tripoint_rel_ms &rel );

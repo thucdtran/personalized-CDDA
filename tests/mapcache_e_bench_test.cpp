@@ -3,9 +3,10 @@
 // spawned monsters), standing still and walking one tile per turn.
 // Hidden ("[.]"); run explicitly:
 //   ./tests/cata_test "mapcache_e_bench"
-// Env: CATA_MCE_TURNS (default 300), CATA_MCE_SCENE=stand|walk|drive (default all)
+// Env: CATA_MCE_TURNS (default 300), CATA_MCE_SCENE=stand,stand_smoke,walk (default all)
 // Prints, per scene, ms per turn of game::do_turn and of its build_map_cache
-// phase: mean, p50, p95, p99, max.
+// phase: mean, p50, p95, p99, max. CATA_MCE_AB=1: the batch E caches off and
+// on in alternating blocks of 20 turns, reported apart.
 
 #include <algorithm>
 #include <chrono>
@@ -23,18 +24,21 @@
 #include "cata_catch.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
+#include "field.h"
 #include "game.h"
 #include "map.h"
 #include "map_helpers.h"
 #include "map_scale_constants.h"
 #include "overmapbuffer.h"
 #include "perf.h"
+#include "perf_switches.h"
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
 #include "seen_cast_memo.h"
 #include "options_helpers.h"
 
+static const field_type_str_id field_fd_smoke( "fd_smoke" );
 static const trait_id trait_DEBUG_NODMG( "DEBUG_NODMG" );
 
 namespace
@@ -82,7 +86,11 @@ void print_memo( const char *scene )
 bool wanted( const char *scene )
 {
     const char *only = std::getenv( "CATA_MCE_SCENE" );
-    return only == nullptr || std::string( only ).find( scene ) != std::string::npos;
+    if( only == nullptr ) {
+        return true;
+    }
+    const std::string list = std::string( "," ) + only + ",";
+    return list.find( std::string( "," ) + scene + "," ) != std::string::npos;
 }
 
 void keep_alive()
@@ -109,6 +117,8 @@ void go_to_town()
         centre = tripoint_abs_sm( town.abs_sm_pos.xy(), 0 );
     }
     g->place_player_overmap( project_to<coords::omt>( *centre ) );
+    printf( "MCE|town at %s, avatar at %s\n", centre->to_string().c_str(),
+            u.pos_abs().to_string().c_str() );
     // no damage: bodypart::add_or_worsen_wound reads a wound it removed when a
     // wound progresses twice in one hit (upstream bug, crashes the scene)
     if( !u.has_trait( trait_DEBUG_NODMG ) ) {
@@ -163,6 +173,64 @@ void turn( std::vector<double> &all, std::vector<double> &bmc, int walk_dir )
     bmc.push_back( ( cata_timer::compute_time_us_path( { "Game Turn", "build_map_cache" } ) - b0 ) / 1000.0 );
 }
 
+// CATA_MCE_AB=1: the batch E switches alternate every 20 turns within a run
+// (they don't change the simulation), and each turn's times go to the list of
+// the mode it ran in
+bool ab_mode()
+{
+    return std::getenv( "CATA_MCE_AB" ) != nullptr;
+}
+
+void set_batch_e( const bool on )
+{
+    for( perf_switches::entry &e : perf_switches::all() ) {
+        if( e.kind_of == perf_switches::role::experimental ) {
+            perf_switches::set( e, on ? 1 : 0 );
+        }
+    }
+}
+
+struct ab_times {
+    std::vector<double> all[2];
+    std::vector<double> bmc[2];
+};
+
+// one turn, in mode t / 20 % 2 when A/B
+void ab_turn( ab_times &ab, const int t, const int walk_dir, std::vector<double> &all,
+              std::vector<double> &bmc )
+{
+    const int mode = ab_mode() ? ( t / 20 ) % 2 : -1;
+    if( mode >= 0 ) {
+        set_batch_e( mode == 1 );
+    }
+    const seen_cast_memo *m0 = get_map().seen_cast_memo_state();
+    const long before[4] = { m0 ? m0->plain_casts : 0, m0 ? m0->logged_casts : 0, m0 ? m0->incremental_casts : 0, m0 ? m0->backed_off : 0 };
+    turn( all, bmc, walk_dir );
+    if( bmc.back() > 20.0 && std::getenv( "CATA_MCE_SLOW" ) ) {
+        const seen_cast_memo *m = get_map().seen_cast_memo_state();
+        printf( "MCE|slow turn %d mode %d: build_map_cache %.1f ms; casts plain %ld logged %ld incremental %ld backed off %ld\n",
+                t, mode, bmc.back(), m ? m->plain_casts - before[0] : 0, m ? m->logged_casts - before[1] : 0,
+                m ? m->incremental_casts - before[2] : 0, m ? m->backed_off - before[3] : 0 );
+    }
+    if( mode >= 0 && t >= 10 ) {
+        ab.all[mode].push_back( all.back() );
+        ab.bmc[mode].push_back( bmc.back() );
+    }
+}
+
+void print_ab( const char *scene, const ab_times &ab )
+{
+    if( !ab_mode() ) {
+        return;
+    }
+    const std::string off = std::string( scene ) + " off";
+    const std::string on = std::string( scene ) + " on";
+    print_row( off.c_str(), "do_turn", ab.all[0] );
+    print_row( on.c_str(), "do_turn", ab.all[1] );
+    print_row( off.c_str(), "build_map_cache", ab.bmc[0] );
+    print_row( on.c_str(), "build_map_cache", ab.bmc[1] );
+}
+
 } // namespace
 
 TEST_CASE( "mapcache_e_bench", "[.][mapcache_e_bench]" )
@@ -174,23 +242,54 @@ TEST_CASE( "mapcache_e_bench", "[.][mapcache_e_bench]" )
         go_to_town();
         std::vector<double> all;
         std::vector<double> bmc;
+        ab_times ab;
         for( int t = 0; t < turns + 10; ++t ) {
-            turn( all, bmc, 0 );
+            ab_turn( ab, t, 0, all, bmc );
         }
+        print_ab( "stand", ab );
         all.erase( all.begin(), all.begin() + 10 );
         bmc.erase( bmc.begin(), bmc.begin() + 10 );
         print_row( "stand", "do_turn", all );
         print_row( "stand", "build_map_cache", bmc );
         print_memo( "stand" );
     }
+    if( wanted( "stand_smoke" ) ) {
+        // standing, with a small change near the avatar every third turn (a
+        // puff of smoke coming and going, as over a chimney): the view is cast
+        // again from the same tile
+        go_to_town();
+        std::vector<double> all;
+        std::vector<double> bmc;
+        map &here = get_map();
+        ab_times ab;
+        for( int t = 0; t < turns + 10; ++t ) {
+            const tripoint_bub_ms puff = get_avatar().pos_bub( here ) + tripoint( 4, 3, 0 );
+            if( t % 3 == 0 ) {
+                if( here.get_field( puff, field_fd_smoke ) ) {
+                    here.remove_field( puff, field_fd_smoke );
+                } else {
+                    here.add_field( puff, field_fd_smoke, 3 );
+                }
+            }
+            ab_turn( ab, t, 0, all, bmc );
+        }
+        print_ab( "stand_smoke", ab );
+        all.erase( all.begin(), all.begin() + 10 );
+        bmc.erase( bmc.begin(), bmc.begin() + 10 );
+        print_row( "stand_smoke", "do_turn", all );
+        print_row( "stand_smoke", "build_map_cache", bmc );
+        print_memo( "stand_smoke" );
+    }
     if( wanted( "walk" ) ) {
         go_to_town();
         std::vector<double> all;
         std::vector<double> bmc;
+        ab_times ab;
         for( int t = 0; t < turns + 10; ++t ) {
             // 60 tiles out, 60 back
-            turn( all, bmc, ( t / 60 ) % 2 == 0 ? 1 : -1 );
+            ab_turn( ab, t, ( t / 60 ) % 2 == 0 ? 1 : -1, all, bmc );
         }
+        print_ab( "walk", ab );
         all.erase( all.begin(), all.begin() + 10 );
         bmc.erase( bmc.begin(), bmc.begin() + 10 );
         print_row( "walk", "do_turn", all );

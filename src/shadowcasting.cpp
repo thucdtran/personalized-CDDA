@@ -452,12 +452,12 @@ static void cast_horizontal_zlight_segment(
                         ( *output_caches[z_index] )[current.x()][current.y()] =
                             std::max( ( *output_caches[z_index] )[current.x()][current.y()], last_intensity );
                         if constexpr( Log ) {
-                            log->push_back( { zlight_cell( z_index, current.x(), current.y() ), last_intensity } );
+                            log->push_back( { last_intensity, static_cast<uint8_t>( z_index ), static_cast<uint8_t>( current.x() ), static_cast<uint8_t>( current.y() ) } );
                         }
                     } else if constexpr( Log ) {
                         // read but not written: logged as a read (a negative value
                         // changes nothing when replayed)
-                        log->push_back( { zlight_cell( z_index, current.x(), current.y() ), -1.0f } );
+                        log->push_back( { -1.0f, static_cast<uint8_t>( z_index ), static_cast<uint8_t>( current.x() ), static_cast<uint8_t>( current.y() ) } );
                     }
 
                     if( !started_span ) {
@@ -648,12 +648,12 @@ static void cast_vertical_zlight_segment(
                         ( *output_caches[z_index] )[current.x()][current.y()] =
                             std::max( ( *output_caches[z_index] )[current.x()][current.y()], last_intensity );
                         if constexpr( Log ) {
-                            log->push_back( { zlight_cell( z_index, current.x(), current.y() ), last_intensity } );
+                            log->push_back( { last_intensity, static_cast<uint8_t>( z_index ), static_cast<uint8_t>( current.x() ), static_cast<uint8_t>( current.y() ) } );
                         }
                     } else if constexpr( Log ) {
                         // read but not written: logged as a read (a negative value
                         // changes nothing when replayed)
-                        log->push_back( { zlight_cell( z_index, current.x(), current.y() ), -1.0f } );
+                        log->push_back( { -1.0f, static_cast<uint8_t>( z_index ), static_cast<uint8_t>( current.x() ), static_cast<uint8_t>( current.y() ) } );
                     }
 
                     if( !started_span ) {

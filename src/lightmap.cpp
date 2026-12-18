@@ -1804,18 +1804,16 @@ uint32_t segments_reading( const tripoint_bub_ms &origin, const int x, const int
 template<typename Grids>
 void replay_writes( const std::vector<zlight_write> &log, Grids &grids )
 {
-    constexpr uint32_t level_cells = MAPSIZE_X * MAPSIZE_Y;
     for( const zlight_write &w : log ) {
-        float *const level = [&]() -> float * {
+        float &cell = [&]() -> float & {
             if constexpr( std::is_pointer_v<typename Grids::value_type> )
             {
-                return &( *grids[w.cell / level_cells] )[0][0];
+                return ( *grids[w.z_index] )[w.x][w.y];
             } else
             {
-                return &grids[w.cell / level_cells][0][0];
+                return grids[w.z_index][w.x][w.y];
             }
         }();
-        float &cell = level[w.cell % level_cells];
         cell = std::max( cell, w.value );
     }
 }
@@ -1824,16 +1822,12 @@ void replay_writes( const std::vector<zlight_write> &log, Grids &grids )
 void add_reach( std::array<seen_cast_memo::box, OVERMAP_LAYERS> &reach,
                 const std::vector<zlight_write> &log )
 {
-    constexpr uint32_t level_cells = MAPSIZE_X * MAPSIZE_Y;
     for( const zlight_write &w : log ) {
-        seen_cast_memo::box &b = reach[w.cell / level_cells];
-        const int xy = static_cast<int>( w.cell % level_cells );
-        const int x = xy / MAPSIZE_Y;
-        const int y = xy % MAPSIZE_Y;
-        b.x0 = std::min( b.x0, x );
-        b.x1 = std::max( b.x1, x );
-        b.y0 = std::min( b.y0, y );
-        b.y1 = std::max( b.y1, y );
+        seen_cast_memo::box &b = reach[w.z_index];
+        b.x0 = std::min<int>( b.x0, w.x );
+        b.x1 = std::max<int>( b.x1, w.x );
+        b.y0 = std::min<int>( b.y0, w.y );
+        b.y1 = std::max<int>( b.y1, w.y );
     }
 }
 
