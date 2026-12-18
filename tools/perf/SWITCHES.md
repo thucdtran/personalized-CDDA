@@ -233,6 +233,32 @@ the test: NPCs are now cleared before the map (a dying NPC dropped what the
 last run left it onto the fresh map), and the avatar's consumption history is
 reset (`clear_avatar()` keeps it).
 
+**Random actions, seed 1 on macOS arm64: all off and Verify caches differ
+from all on at step 92 (a 41-turn wait with fire), "(none alone)".** Not
+reproduced on Linux, neither with g++/libstdc++ nor with clang/libc++ (seed 1
+takes another course there: libc++'s distributions, and arm64 FMA and Apple's
+libm change float results). What was found on the way:
+
+- One Linux run (libc++, seed 4, 150 steps, while other test processes ran and
+  memory ran out) failed the same way: 2x4s at (58,58,0) with burnt 0/1,
+  nails and splinters at (76,61,0), "differs again", "(none alone)". In that
+  log the two all-on reruns disagree with each other (the same items, stacked
+  in the other order), so it was not a fast path: the all-on run itself did
+  not repeat. The same seed passed in 10 later runs (concurrent, CPU load,
+  memory pressure, ASLR off with 9 heap layouts).
+- The transparency open finding above is not a fast path either and needs no
+  switch: gas spreading from one submap into an existing entry of the same gas
+  in a submap processed earlier in the pass (`gas_spread_to()`, the `f !=
+  nullptr` branch) raises its intensity without `on_field_modified()`.
+  Traced: processing submap (6,5,0) leaves (71,70,0) in (5,5,0) with smoke 2
+  and a kept transparency of no smoke. It happens identically in the all-on,
+  all-off and verified runs of a process; whether a process meets it at all
+  depends on heap layout (ASLR; with `setarch -R` it follows the layout).
+- Tools: `random_actions_order_probe` takes `CATA_PROBE_PLAN` (replay
+  check_seed's runs), `CATA_PROBE_AT`, `CATA_PROBE_FLIP` (pair bisection),
+  `CATA_PROBE_LIST`, `CATA_PROBE_STATE`. Don't run two probes or tests in one
+  checkout while comparing timings or failures.
+
 ### A new cache
 
 1. List its inputs and every writer of those inputs in the table above, and what

@@ -139,12 +139,23 @@ bool is_fast_path( const entry &e )
     return e.runtime() && !e.changes_results && e.kind_of == perf_switches::role::fast_path;
 }
 
-// every fast path on or off; `except` (if any) the other way
+// Diagnostics (random_actions_order_probe): fast paths flipped the other way
+// in every run, by name
+std::vector<std::string> &probe_flipped()
+{
+    static std::vector<std::string> names;
+    return names;
+}
+
+// every fast path on or off; `except` (if any) and probe_flipped() the other way
 void set_fast_paths( bool on, const entry *except = nullptr )
 {
+    const std::vector<std::string> &flipped = probe_flipped();
     for( entry &e : perf_switches::all() ) {
         if( is_fast_path( e ) ) {
-            REQUIRE( perf_switches::set( e, fast_path_value( e, &e == except ? !on : on ) ) );
+            const bool flip = &e == except ||
+                              std::find( flipped.begin(), flipped.end(), e.name ) != flipped.end();
+            REQUIRE( perf_switches::set( e, fast_path_value( e, flip ? !on : on ) ) );
         }
     }
 }
@@ -939,6 +950,10 @@ TEST_CASE( "random_actions_fast_paths_on_and_off_agree_long", "[.][random_action
 // at one step, to tell a fast-path difference from one that depends on what
 // ran before. CATA_PROBE_SEED, CATA_PROBE_STEP, CATA_PROBE_ORDER=fsfsvfs
 // (f fast, s slow, v verify), CATA_PROBE_BEFORE=n steps of seed 1 first.
+// CATA_PROBE_PLAN=f20,f120,s120,v120,f92,s92 replays check_seed()'s runs (mode
+// and steps each); CATA_PROBE_AT=n prints step n's digest; CATA_PROBE_FLIP=a,b
+// turns those fast paths the other way in every run (pairs, for bisection);
+// CATA_PROBE_LIST=1 lists the fast paths; CATA_PROBE_STATE=1 prints the world.
 TEST_CASE( "random_actions_order_probe", "[.][random_actions_probe]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
@@ -957,14 +972,69 @@ TEST_CASE( "random_actions_order_probe", "[.][random_actions_probe]" )
             run( 1, before, c == 's' ? run_mode::slow : c == 'v' ? run_mode::verify : run_mode::fast );
         }
     }
-    for( const char c : order ) {
+    if( std::getenv( "CATA_PROBE_LIST" ) ) {
+        for( const entry &e : perf_switches::all() ) {
+            if( is_fast_path( e ) ) {
+                printf( "FASTPATH %s\n", e.name );
+            }
+        }
+    }
+    // CATA_PROBE_FLIP=a,b,...: these fast paths the other way in every run
+    // (off in f and v runs, on in s runs)
+    if( const char *fl = std::getenv( "CATA_PROBE_FLIP" ) ) {
+        std::stringstream ss( fl );
+        std::string n;
+        while( std::getline( ss, n, ',' ) ) {
+            if( !n.empty() ) {
+                probe_flipped().push_back( n );
+            }
+        }
+    }
+    // CATA_PROBE_PLAN=f20,f150,s150,...: each run's mode and steps (instead
+    // of CATA_PROBE_ORDER and CATA_PROBE_STEP); every run is compared with the
+    // first at the steps both have
+    std::vector<std::pair<char, int>> plan;
+    if( const char *pl = std::getenv( "CATA_PROBE_PLAN" ) ) {
+        std::stringstream ss( pl );
+        std::string n;
+        while( std::getline( ss, n, ',' ) ) {
+            if( n.size() > 1 ) {
+                plan.emplace_back( n[0], std::atoi( n.c_str() + 1 ) );
+            }
+        }
+    } else {
+        for( const char c : order ) {
+            plan.emplace_back( c, step );
+        }
+    }
+    std::vector<step_digest> first;
+    for( const std::pair<char, int> &pc : plan ) {
+        const char c = pc.first;
         const run_mode m = c == 's' ? run_mode::slow : c == 'v' ? run_mode::verify : run_mode::fast;
         std::vector<std::string> state;
-        const std::vector<step_digest> d = run( seed, step, m, nullptr, -1, &state );
+        const std::vector<step_digest> d = run( seed, pc.second, m, nullptr, -1, &state );
+        if( first.empty() ) {
+            first = d;
+        }
         const avatar &u = get_avatar();
         const item_location w = const_cast<avatar &>( u ).get_wielded_item();
-        printf( "PROBE %c avatar %016llx rng %016llx wielded %s | %s\n", c,
-                static_cast<unsigned long long>( d.back().avatar ), static_cast<unsigned long long>( d.back().rng ),
-                w ? w->typeId().str().c_str() : "-", state.empty() ? "" : state.front().c_str() );
+        const std::vector<step_digest> common( first.begin(), first.begin() + std::min( first.size(),
+                                               d.size() ) );
+        const std::vector<step_digest> d_common( d.begin(), d.begin() + common.size() );
+        const int at = first_difference( common, d_common );
+        // CATA_PROBE_AT: the step whose digest is printed (default: the last)
+        const step_digest &pd = d[std::min<size_t>( env_int( "CATA_PROBE_AT", d.size() - 1 ), d.size() - 1 )];
+        printf( "PROBE %c%d avatar %016llx rng %016llx items %016llx fields %016llx wielded %s; first difference from the first run: %d %s | %s\n",
+                c, pc.second, static_cast<unsigned long long>( pd.avatar ),
+                static_cast<unsigned long long>( pd.rng ), static_cast<unsigned long long>( pd.items ),
+                static_cast<unsigned long long>( pd.fields ),
+                w ? w->typeId().str().c_str() : "-", at, at >= 0 && at < static_cast<int>( d.size() ) ?
+                first[at].differs_in( d[at] ).c_str() : "", state.empty() ? "" : state.front().c_str() );
+        if( std::getenv( "CATA_PROBE_STATE" ) ) {
+            for( const std::string &l : state ) {
+                printf( "STATE %c %s\n", c, l.c_str() );
+            }
+        }
     }
+    probe_flipped().clear();
 }
