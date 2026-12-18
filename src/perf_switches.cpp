@@ -52,6 +52,7 @@
 extern bool flat_transparency_enabled;        // lightmap.cpp
 extern bool perf_fov_trace;                   // lightmap.cpp
 extern bool seen_cast_memo_enabled;           // lightmap.cpp
+extern bool level_reach_scan_fast;            // map_visibility.cpp
 extern bool saved_recipes_fastpath;           // item.cpp
 extern bool sort_context_cache_enabled;       // crafting_gui_helpers.cpp
 extern bool reachability_fast_predicate;      // creature_tracker.cpp
@@ -254,6 +255,9 @@ std::vector<entry> build()
         as( role::experimental, PERF_BOOL( "CATA_SEEN_CAST_MEMO", "Sight cast memo (batch E, experimental)",
                                            "Experimental: while the avatar stays on one tile, a recast of its view redoes only the parts of the cast (of 24) that read a changed tile, and replays the rest.  Same view either way.  CATA_SEEN_CAST_MEMO=1 turns it on.",
                                            seen_cast_memo_enabled, mapcache_e_default_on ? 1 : 0, now ) ),
+        as( role::experimental, PERF_BOOL( "CATA_LEVEL_REACH_SCAN", "Level reach scan (batch E, experimental)",
+                                           "Experimental: the test whether the view reaches a level below the avatar ORs blocks of cells instead of testing each.  Same answer.  CATA_LEVEL_REACH_SCAN=1 turns it on.",
+                                           level_reach_scan_fast, mapcache_e_default_on ? 1 : 0, now ) ),
         as( role::debug, PERF_BOOL( "CATA_PERF_FOV_TRACE", "Trace field of view rebuilds",
                    "Debug: print to stderr what marks the avatar's field of view for a recast (tools/perf/FOV.md).",
                    perf_fov_trace, 0, now ) ),

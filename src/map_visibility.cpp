@@ -9,6 +9,7 @@
 #include <bitset>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "avatar.h"
+#include "cache_verify.h"
 #include "character.h"
 #include "coordinates.h"
 #include "creature.h"
@@ -30,11 +32,13 @@
 #include "line.h"
 
 #include "map_scale_constants.h"
+#include "mapcache_e.h"
 #include "mapdata.h"
 #include "mapgen_perf.h"
 #include "mdarray.h"
 #include "point.h"
 #include "scent_map.h"
+#include "string_formatter.h"
 #include "submap.h"
 #include "type_id.h"
 #include "veh_type.h"
@@ -524,6 +528,36 @@ int map::lowest_vision_level( const int zlev ) const
     return std::max( std::min( zlev, avatar_z - fov_3d_z_range ), -OVERMAP_DEPTH );
 }
 
+// Batch E (tools/perf/MAPCACHE_E.md), CATA_LEVEL_REACH_SCAN: the scan below
+// ORs the bits of blocks of cells (which vectorizes) and tests a block's cells
+// one by one only when a bit is set. A float above zero has a bit set, so the
+// answer is the same.
+bool level_reach_scan_fast = mapcache_e_switch( "CATA_LEVEL_REACH_SCAN" );
+
+static bool any_above_zero( const cata::mdarray<float, point_bub_ms> &grid )
+{
+    constexpr size_t n = static_cast<size_t>( MAPSIZE_X ) * MAPSIZE_Y;
+    constexpr size_t block = 256;
+    const float *const cells = &grid[0][0];
+    for( size_t i = 0; i < n; i += block ) {
+        const size_t end = std::min( n, i + block );
+        uint32_t bits = 0;
+        for( size_t j = i; j < end; ++j ) {
+            uint32_t b;
+            std::memcpy( &b, cells + j, sizeof( b ) );
+            bits |= b;
+        }
+        if( bits != 0 ) {
+            for( size_t j = i; j < end; ++j ) {
+                if( cells[j] > 0.0f ) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool map::level_reached_by_cast( const int zlev ) const
 {
     // every cast moves seen_cache_generation, so one scan per level per cast
@@ -532,6 +566,28 @@ bool map::level_reached_by_cast( const int zlev ) const
         level_reached_generation = seen_cache_generation;
     }
     int8_t &reached = level_reached[zlev + OVERMAP_DEPTH];
+    if( reached < 0 && level_reach_scan_fast ) {
+        const level_cache &ch = get_cache_ref( zlev );
+        reached = any_above_zero( ch.seen_cache ) || any_above_zero( ch.camera_cache ) ? 1 : 0;
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                bool slow = false;
+                for( int x = 0; x < MAPSIZE_X && !slow; ++x ) {
+                    for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                        if( ch.seen_cache[x][y] > 0.0f || ch.camera_cache[x][y] > 0.0f ) {
+                            slow = true;
+                            break;
+                        }
+                    }
+                }
+                if( slow != ( reached > 0 ) ) {
+                    cache_verify::mismatch( "level reach scan", "reached",
+                                            string_format( "level %d: fast %d, cell by cell %d", zlev, reached, slow ? 1 : 0 ) );
+                }
+            } );
+        }
+    }
     if( reached < 0 ) {
         reached = 0;
         const level_cache &ch = get_cache_ref( zlev );
