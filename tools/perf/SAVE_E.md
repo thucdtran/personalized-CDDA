@@ -336,3 +336,25 @@ MODS=magiclysm,xedra_evolved,mindovermatter,no_npc_food,personal_portal_storms,p
    `CATA_SAVE_E_MISSING=1 CATA_VERIFY_CACHES=1`, then walk into new ground,
    enter a large unexplored building, save, travel, load. Any difference shows in
    `debug.log` as `known-missing submaps / quad`.
+
+## Test status (Linux, this branch's last commit)
+
+The equivalence tag set ([eoc_fastpath], [perf_equivalence], [flat_fields],
+[determinism], [load_equivalence], [scent], [npc_craft_cache], [lookup], [fire],
+[names], [zones], [light], [vision], [weight], [perf_switches], [nutrient_memo],
+[load_cache], [stats], [cache_verify]) with `[save_e]~[perf]`: 304 of 304 test
+cases passed. Two errors are logged in that run and come from other tests: the
+deliberate stale-memo check in `eoc_near_om_verify_mode`, and
+`overmapbuffer::add_unique_special` (evac_center forced twice by tests that place
+it in the same process).
+
+Run again with `[save]~[perf]` added: 309 of 311 passed. The two failures do not
+involve this branch's code:
+
+- `save_accel_detached_compression_is_byte_identical` fails on its own too:
+  `std::bad_alloc` copying the `std::filesystem::path` that `GENERATE_COPY`
+  hands to the test body (a test bug; zzip and save_accel are unchanged here).
+- `eoc_fastpaths_whole_run_matches_original`: its reference run did not repeat
+  itself in that long run (avatar position 53 vs 52 after 1,800 turns, original
+  vs original again), so the comparison with the fast run says nothing. It
+  passed in the first full run and passes twice on its own.
