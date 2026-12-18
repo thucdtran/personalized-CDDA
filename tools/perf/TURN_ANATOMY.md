@@ -190,7 +190,7 @@ After the loop: `cleanup_dead`, `despawn_nonlocal_monsters` (stage `mon_despawn`
 
 **Two caveats on time.**
 
-- *Times are census-build times.* Census builds allocate with the C library instead of snmalloc (see [§7](#7-limits-and-caveats)), and the counters cost a little. A turn is 5–15% slower than in a normal build, and the shares between stages are what matter. Use `tools/perf/bench.sh` on normal builds for speed.
+- *Times are census-build times.* Census builds allocate with the C library instead of snmalloc (see [§7](#7-limits-and-caveats)), and the counters cost a little. Measured over 3 interleaved runs (medians of ms per turn), a census build is slower than a normal build: fight 6.93 → 7.30 ms (+5%), burning town 12.9 → 14.7 ms (+14%), quiet town 2.34 → 2.86 ms (+22%). The shares between stages are what matter. Use `tools/perf/bench.sh` on normal builds for speed.
 - *No instruction counts on this VM.* It has no hardware performance counters, so the `instructions` fields are 0 here. Callgrind supplied the instruction shares ([§3.4](#34-cross-check-with-callgrind)). On the Mac the census reads retired instructions through `proc_pid_rusage`; check `"instructions_available": true` in the JSON.
 
 ### 3.1 Per scene: where a turn goes
@@ -490,7 +490,7 @@ here. Build once with `CCACHE_NODIRECT=1`, or check that
    - Besides `profile-<time>.txt`, the game writes `<config dir>/perf/census-<time>.json` with the same stages, ops, per-monster distributions and top-10 monsters for exactly the turns you played.
    - `python3 tools/perf/census_report.py <that file>` turns it into tables.
 
-   The census build is ~5–15% slower than a normal build. Use it for counts and shares, not for absolute speed.
+   The census build is 5–22% slower than a normal build (§3). Use it for counts and shares, not for absolute speed.
 4. Back to normal: the same make line without `OP_CENSUS=1`.
 
 ----
