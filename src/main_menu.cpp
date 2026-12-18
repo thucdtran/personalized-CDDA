@@ -584,6 +584,49 @@ void main_menu::load_char_templates()
     std::sort( templates.begin(), templates.end(), localized_compare );
 }
 
+// Wait for the background data load (background_load.h), if one runs, then restore
+// the active world as it was before the load started.
+static void wait_for_background_load()
+{
+    if( !background_load::running() ) {
+        return;
+    }
+    {
+        static_popup popup;
+        popup.message( "%s", _( "Please wait while the world data loads…" ) );
+        // Two frames: the popup lays itself out in the first.
+        for( int frame = 0; frame < 2; ++frame ) {
+            ui_manager::redraw();
+            refresh_display();
+        }
+        background_load::wait();
+    }
+    world_generator->set_active_world( nullptr );
+}
+
+// Main menu actions that need neither the game data nor change what a background load
+// depends on, so they go ahead while it runs.  Of the actions the menu acts on, only
+// CONFIRM can need the data: on the Load tab it browses worlds and characters (which
+// reads only the world list and save files; load_game() waits when a save is picked),
+// on the text tabs it does nothing.  New games, settings (options), the world tab
+// (mods, deletion), help and the tutorial wait.  Moving the cursor, switching tabs
+// with hotkeys or the mouse, and the quit question don't (opening_screen() waits
+// before returning).
+static bool menu_action_leaves_background_load( const std::string &action, int sel1 )
+{
+    if( action != "CONFIRM" ) {
+        return true;
+    }
+    switch( static_cast<main_menu_opts>( sel1 ) ) {
+        case main_menu_opts::LOADCHAR:
+        case main_menu_opts::MOTD:
+        case main_menu_opts::CREDITS:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool main_menu::opening_screen()
 {
     // set holiday based on local system time
@@ -683,25 +726,8 @@ bool main_menu::opening_screen()
 #endif
 
     // Load the last-played world's data while the player looks at the menu.  The
-    // menu waits for it before doing anything but moving the cursor, and always
-    // before returning.
-    const auto wait_for_background_load = []() {
-        if( !background_load::running() ) {
-            return;
-        }
-        {
-            static_popup popup;
-            popup.message( "%s", _( "Please wait while the world data loads…" ) );
-            // Two frames: the popup lays itself out in the first.
-            for( int frame = 0; frame < 2; ++frame ) {
-                ui_manager::redraw();
-                refresh_display();
-            }
-            background_load::wait();
-        }
-        // As before the load started.
-        world_generator->set_active_world( nullptr );
-    };
+    // menu waits for it before anything that needs the data or changes what the load
+    // depends on (wait_for_background_load()), and always before returning.
     on_out_of_scope wait_on_return( wait_for_background_load );
     if( !start ) {
         background_load::start_for_last_world();
@@ -716,7 +742,7 @@ bool main_menu::opening_screen()
             "UP", "DOWN", "LEFT", "RIGHT", "NEXT_TAB", "PREV_TAB", "PAGE_UP", "PAGE_DOWN",
             "MOUSE_MOVE", "SCROLL_UP", "SCROLL_DOWN", "TIMEOUT"
         };
-        if( !cursor_only_actions.count( action ) ) {
+        if( !background_load::browse_while_loading && !cursor_only_actions.count( action ) ) {
             wait_for_background_load();
         }
 
@@ -800,6 +826,14 @@ bool main_menu::opening_screen()
                     }
                 }
             }
+        }
+
+        // Hotkeys and clicks are resolved: wait for the background load unless this
+        // only moves the cursor, browses the Load tab (load_game() waits when a save is
+        // picked), shows text, or asks whether to quit.
+        if( background_load::browse_while_loading &&
+            !menu_action_leaves_background_load( action, sel1 ) ) {
+            wait_for_background_load();
         }
 
         // also check special keys
@@ -1117,6 +1151,8 @@ bool main_menu::load_game( std::string const &worldname, save_t const &savegame 
         world_generator->set_active_world( nullptr );
     } );
 
+    // The Load tab does not wait for a background data load; the save is picked now.
+    wait_for_background_load();
     g->gamemode = nullptr;
     WORLD *world = world_generator->get_world( worldname );
     input_recorder::on_before_load_game( *world, savegame );

@@ -43,6 +43,8 @@ namespace background_load
 {
 // read when the main menu starts a background load (perf_switches.cpp)
 bool enabled = std::getenv( "CATA_NO_BG_LOAD" ) == nullptr;
+bool browse_while_loading = std::getenv( "CATA_NO_BG_LOAD_BROWSE" ) == nullptr;
+std::atomic<bool> worker_alive_flag{ false };
 
 namespace
 {
@@ -106,6 +108,7 @@ void join()
     if( s.worker.joinable() ) {
         s.worker.join();
     }
+    worker_alive_flag = false;
 }
 
 void drop_held()
@@ -152,6 +155,7 @@ void start_for_last_world()
     // game::setup() runs with the world active; so does the worker.
     world_generator->set_active_world( world );
     s.pending = true;
+    worker_alive_flag = true;
     s.worker = std::thread( run_worker );
 }
 

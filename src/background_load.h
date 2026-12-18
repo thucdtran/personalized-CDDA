@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_BACKGROUND_LOAD_H
 #define CATA_SRC_BACKGROUND_LOAD_H
 
+#include <atomic>
 #include <iosfwd>
 #include <string>
 
@@ -18,15 +19,35 @@ struct WORLD;
  * kept off it: no UI or input pumping (loading screens are skipped; any other UI call
  * discards the result), debug messages and log lines are held and replayed on the main
  * thread when the result is used, and the tileset is loaded on the main thread then.
- * The main menu waits for the worker before acting on any input other than moving
- * the cursor, so nothing else reads the data while it is being built.  If the result
- * is not used, game::setup() loads normally (which first unloads it).
+ * The main menu waits for the worker before anything that reads the game data or
+ * changes what the load depends on (world, mods, options); browsing the Load tab's
+ * worlds and characters does not wait (browse_while_loading).  The few structures both
+ * threads may touch meanwhile are locked while a worker runs (worker_alive()): the
+ * options table and the string_id intern table.  If the result is not used,
+ * game::setup() loads normally (which first unloads it).
  *
  * One extra thread, alive only while the main menu is open.
  * Off with CATA_NO_BG_LOAD=1, for --record/--replay, and in tests.
  */
 namespace background_load
 {
+
+// Kill switch (CATA_NO_BG_LOAD_BROWSE): the main menu lets the player open the Load tab
+// and browse worlds and characters while the worker runs, waiting only when a save is
+// picked.  Off: it waits before any input but cursor movement, as before.
+extern bool browse_while_loading;
+
+/** Set from just before a worker starts until it has been joined. */
+extern std::atomic<bool> worker_alive_flag;
+/**
+ * Whether a worker thread may be running.  Shared structures lock only then, so the
+ * check costs one relaxed load otherwise.  The main thread sets and clears it around
+ * the thread's life, so on both threads the answer is stable while it matters.
+ */
+inline bool worker_alive()
+{
+    return worker_alive_flag.load( std::memory_order_relaxed );
+}
 
 /** True on the background loading thread. */
 bool on_worker();

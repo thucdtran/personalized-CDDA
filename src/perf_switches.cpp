@@ -58,6 +58,7 @@ extern bool tint_overlay_off;                 // cata_tiles.cpp
 namespace background_load
 {
 extern bool enabled;
+extern bool browse_while_loading;
 } // namespace background_load
 namespace load_cache
 {
@@ -415,6 +416,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_BROWSE", "Background load: browse without waiting",
+                   "While the main menu loads in the background, the Load tab opens and lists worlds and characters at once; the menu waits only when a save is picked or for anything that needs the game data or changes options or mods.  Off: it waits before any input but cursor movement.  Applies now.",
+                   background_load::browse_while_loading, 1, now ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),
