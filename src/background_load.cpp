@@ -6,9 +6,12 @@
 #include <exception>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -51,6 +54,7 @@ bool early_messages = std::getenv( "CATA_NO_BG_LOAD_EARLY_ERRORS" ) == nullptr;
 bool prepare_tileset = std::getenv( "CATA_NO_BG_LOAD_TILESET" ) == nullptr;
 bool again_after_game = std::getenv( "CATA_NO_BG_LOAD_AGAIN" ) == nullptr;
 bool cosmetic_menu_sounds = std::getenv( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS" ) == nullptr;
+bool new_world = std::getenv( "CATA_NO_BG_LOAD_NEW_WORLD" ) == nullptr;
 std::atomic<bool> worker_alive_flag{ false };
 
 namespace
@@ -91,6 +95,15 @@ struct state_t {
 #endif
     // The held messages and log were reported when the worker finished.
     bool reported = false;
+    // A speculative load for a world being created: the worker loads a copy of it
+    // (spec_world), taken when the inputs were spec_mods and spec_options.
+    bool speculative = false;
+    std::unique_ptr<WORLD> spec_world;
+    std::vector<mod_id> spec_mods;
+    std::map<std::string, std::string> spec_options;
+    // The active world before a speculative load set its copy active.
+    WORLD *spec_previous_active = nullptr;
+    std::atomic<bool> cancel_requested{ false };
     std::mutex held_mutex;
     std::vector<held_message> held_messages;
     std::ostringstream held_log_stream;
@@ -154,6 +167,8 @@ void start( WORLD *world )
 {
     state_t &s = state();
     s.world = world;
+    s.speculative = false;
+    s.cancel_requested = false;
     s.loaded = false;
     s.failure.clear();
     s.unusable_reason.clear();
@@ -203,7 +218,10 @@ std::string start_refusal( const WORLD *world, const bool after_game )
     if( after_game && !again_after_game ) {
         return "back from a game (CATA_NO_BG_LOAD_AGAIN)";
     }
-    if( world == nullptr || world->world_saves.empty() ) {
+    if( world == nullptr ) {
+        return new_world ? "no last-played world" : "no world with saves";
+    }
+    if( world->world_saves.empty() && !new_world ) {
         return "no world with saves";
     }
     for( const mod_id &m : world->active_mod_order ) {
@@ -317,7 +335,7 @@ bool take_prepared( const WORLD *world )
         reason = "worker attempted " + s.unusable_reason;
     } else if( s.main_rng_drawn ) {
         reason = "random numbers were drawn on the main thread meanwhile";
-    } else if( world != s.world ) {
+    } else if( world != s.world && !s.speculative ) {
         reason = "a different world is being loaded";
     } else {
         const std::optional<std::string> key_now = load_cache::compute_key_now();
@@ -326,6 +344,11 @@ bool take_prepared( const WORLD *world )
         }
     }
     s.pending = false;
+    s.speculative = false;
+    if( s.spec_world && world_generator->active_world != s.spec_world.get() ) {
+        // The worker is done with its copy of the world being created.
+        s.spec_world.reset();
+    }
     loading_ui::background_load_finished( reason.empty() );
     if( !reason.empty() ) {
         drop_held();
@@ -358,6 +381,117 @@ bool take_prepared( const WORLD *world )
     s.tileset_work.reset();
 #endif
     return true;
+}
+
+namespace
+{
+std::map<std::string, std::string> option_values( const WORLD &world )
+{
+    std::map<std::string, std::string> out;
+    for( const auto &o : world.WORLD_OPTIONS ) {
+        out.emplace( o.first, o.second.getValue( true ) );
+    }
+    return out;
+}
+
+// Join a worker that was asked to stop and forget its result.
+void drop_speculative()
+{
+    state_t &s = state();
+    join();
+    s.pending = false;
+    s.speculative = false;
+    s.cancel_requested = false;
+    drop_held();
+#if defined(TILES)
+    s.tileset_work.reset();
+#endif
+    loading_ui::background_load_finished( false );
+    if( world_generator->active_world == s.spec_world.get() ) {
+        world_generator->set_active_world( s.spec_previous_active );
+    }
+    s.spec_world.reset();
+}
+} // namespace
+
+bool speculating()
+{
+    const state_t &s = state();
+    return s.pending && s.speculative;
+}
+
+void cancel_speculative()
+{
+    state_t &s = state();
+    if( !s.pending || !s.speculative ) {
+        return;
+    }
+    s.cancel_requested = true;
+    drop_speculative();
+    DebugLog( D_INFO, D_MAIN ) << "Background data load for the new world cancelled";
+}
+
+void check_cancelled()
+{
+    if( tl_on_worker && state().cancel_requested.load( std::memory_order_relaxed ) ) {
+        throw std::runtime_error( "cancelled" );
+    }
+}
+
+namespace
+{
+bool speculate( const WORLD &world, const bool testing )
+{
+    state_t &s = state();
+    if( !enabled || !new_world || ( test_mode && !testing ) || input_recorder::enabled() ) {
+        return false;
+    }
+    if( s.pending && !s.speculative ) {
+        // The main menu's load for the last world: the menu waited for it before
+        // opening the world creation screen; its result stays for a later game.
+        return false;
+    }
+    const std::map<std::string, std::string> options = option_values( world );
+    if( s.pending ) {
+        if( s.spec_mods == world.active_mod_order && s.spec_options == options ) {
+            return false;
+        }
+        // Outdated: ask it to stop, start the new one once it has.
+        s.cancel_requested = true;
+        if( !s.worker_done ) {
+            return true;
+        }
+        drop_speculative();
+    }
+    for( const mod_id &m : world.active_mod_order ) {
+        if( !m.is_valid() ) {
+            return false;
+        }
+    }
+    // Named: WORLD() would pick a random name (a random number and a snippet).  A
+    // folder that exists for no world, so no world's own mods are loaded (the world
+    // being made has none yet).
+    s.spec_world = std::make_unique<WORLD>( ".bg-load-new-world" );
+    s.spec_world->WORLD_OPTIONS = world.WORLD_OPTIONS;
+    s.spec_world->active_mod_order = world.active_mod_order;
+    s.spec_mods = world.active_mod_order;
+    s.spec_options = options;
+    s.spec_previous_active = world_generator->active_world;
+    start( s.spec_world.get() );
+    s.speculative = true;
+    DebugLog( D_INFO, D_MAIN ) << "Background data load started for the world being created";
+    return false;
+}
+} // namespace
+
+bool speculate_for_new_world( const WORLD &world )
+{
+    return speculate( world, false );
+}
+
+bool speculate_for_testing( const WORLD &world )
+{
+    return speculate( world, true );
 }
 
 void hold_debugmsg( const char *filename, const char *line, const char *funcname,

@@ -336,7 +336,17 @@ TEST_CASE( "background_load_starts_again_after_a_game", "[background_load]" )
 {
     WORLD world( "background_load_test_world" );
     world.active_mod_order = { mod_id( "dda" ) };
-    CHECK( background_load::start_refusal( &world, false ) == "no world with saves" );
+    {
+        // A world without saves (a new character in it): loaded too, unless switched off.
+        restore_on_out_of_scope restore( background_load::new_world );
+        background_load::new_world = false;
+        CHECK( background_load::start_refusal( &world, false ) == "no world with saves" );
+        CHECK( background_load::start_refusal( nullptr, false ) == "no world with saves" );
+        background_load::new_world = true;
+        CHECK( background_load::start_refusal( &world, false ).empty() );
+        CHECK( background_load::start_refusal( nullptr, false ) == "no last-played world" );
+        background_load::new_world = false;
+    }
     world.world_saves.push_back( save_t::from_save_id( "test_character" ) );
     CHECK( background_load::start_refusal( &world, false ).empty() );
     CHECK( background_load::start_refusal( &world, true ).empty() );
@@ -349,5 +359,116 @@ TEST_CASE( "background_load_starts_again_after_a_game", "[background_load]" )
     }
     world.active_mod_order.emplace_back( "no_such_mod_for_background_load_test" );
     CHECK( background_load::start_refusal( &world, true ) == "a mod is missing" );
-    CHECK( background_load::start_refusal( nullptr, false ) == "no world with saves" );
+}
+
+// The world creation screen's speculative load (CATA_NO_BG_LOAD_NEW_WORLD), in a child
+// process: used when the created world has the same inputs (same data and messages as
+// a foreground load), not used when they differ, and a cancelled one leaves nothing.
+TEST_CASE( "background_load_new_world_child", "[.][bg_load_newworld_child]" )
+{
+    const char *out_path = std::getenv( "CATA_BG_LOAD_OUT" );
+    REQUIRE( out_path != nullptr );
+    std::ofstream out( out_path );
+    WORLD *world = world_generator->active_world;
+    REQUIRE( world != nullptr );
+    const unsigned int seed = 4343;
+    REQUIRE( mod_id( fixture_mod ).is_valid() );
+    world->active_mod_order.emplace_back( fixture_mod );
+    // Stamp the verification (as in background_load_child_report), then the reference.
+    load_in_foreground( seed );
+    const load_outcome fg = load_in_foreground( seed );
+
+    const auto finish = []() {
+        while( !background_load::finished() ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        }
+    };
+    // The world being made: a copy with the same mods and options.
+    WORLD making;
+    making.COPY_WORLD( world );
+    making.active_mod_order = world->active_mod_order;
+    WORLD *const real_active = world;
+    {
+        rng_set_engine_seed( seed );
+        out << "outdated_first " << background_load::speculate_for_testing( making ) << "\n";
+        out << "speculating " << background_load::speculating() << "\n";
+        // Unchanged inputs: nothing to restart.
+        out << "outdated_same " << background_load::speculate_for_testing( making ) << "\n";
+        finish();
+        background_load::wait();
+        world_generator->set_active_world( real_active );
+        load_outcome bg;
+        bool used = false;
+        bg.messages = capture_debugmsg_during( [&]() {
+            used = background_load::take_prepared( world );
+        } );
+        bg.digest = background_load::load_digest( "loaded" );
+        out << "same_used " << used << "\n";
+        out << "same_digest " << ( bg.digest == fg.digest ) << "\n";
+        out << "same_messages " << ( bg.messages == fg.messages ) << "\n";
+        out << "speculating_after " << background_load::speculating() << "\n";
+        if( bg.digest != fg.digest || bg.messages != fg.messages ) {
+            out << "fg_digest\n" << fg.digest << "bg_digest\n" << bg.digest;
+            out << "fg_messages\n" << fg.messages << "\nbg_messages\n" << bg.messages << "\n";
+        }
+    }
+    {
+        // The player changes the mods while it loads: the old load stops, a new one
+        // starts for the new mods; the world created without that change can't use it.
+        rng_set_engine_seed( seed );
+        background_load::speculate_for_testing( making );
+        making.active_mod_order.pop_back();
+        while( background_load::speculate_for_testing( making ) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+        }
+        out << "restarted " << background_load::speculating() << "\n";
+        finish();
+        background_load::wait();
+        world_generator->set_active_world( real_active );
+        bool used = true;
+        capture_debugmsg_during( [&]() {
+            used = background_load::take_prepared( world );
+        } );
+        out << "changed_used " << used << "\n";
+        const load_outcome again = load_in_foreground( seed );
+        out << "changed_then_foreground_digest " << ( again.digest == fg.digest ) << "\n";
+        making.active_mod_order.emplace_back( fixture_mod );
+    }
+    {
+        // Cancelled at once (the player opened the mod manager): nothing pending, and
+        // the foreground load that follows gives the same data.
+        rng_set_engine_seed( seed );
+        background_load::speculate_for_testing( making );
+        background_load::cancel_speculative();
+        out << "cancelled_pending " << background_load::speculating() << "\n";
+        out << "cancelled_running " << background_load::running() << "\n";
+        out << "cancelled_active_restored " << ( world_generator->active_world == real_active ) << "\n";
+        world_generator->set_active_world( real_active );
+        const load_outcome again = load_in_foreground( seed );
+        out << "cancelled_then_foreground_digest " << ( again.digest == fg.digest ) << "\n";
+    }
+}
+
+TEST_CASE( "background_load_new_world", "[background_load][load_equivalence]" )
+{
+    const std::string report = run_child( "background_load_new_world_child" );
+    if( report.empty() ) {
+        WARN( "skipped: this program's path is unknown, no child test process" );
+        return;
+    }
+    CAPTURE( report );
+    CHECK( report_value( report, "outdated_first" ) == "0" );
+    CHECK( report_value( report, "speculating" ) == "1" );
+    CHECK( report_value( report, "outdated_same" ) == "0" );
+    CHECK( report_value( report, "same_used" ) == "1" );
+    CHECK( report_value( report, "same_digest" ) == "1" );
+    CHECK( report_value( report, "same_messages" ) == "1" );
+    CHECK( report_value( report, "speculating_after" ) == "0" );
+    CHECK( report_value( report, "restarted" ) == "1" );
+    CHECK( report_value( report, "changed_used" ) == "0" );
+    CHECK( report_value( report, "changed_then_foreground_digest" ) == "1" );
+    CHECK( report_value( report, "cancelled_pending" ) == "0" );
+    CHECK( report_value( report, "cancelled_running" ) == "0" );
+    CHECK( report_value( report, "cancelled_active_restored" ) == "1" );
+    CHECK( report_value( report, "cancelled_then_foreground_digest" ) == "1" );
 }

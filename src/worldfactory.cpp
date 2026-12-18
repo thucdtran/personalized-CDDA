@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "background_load.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "char_validity_check.h"
@@ -188,6 +189,7 @@ WORLD *worldfactory::make_new_world( bool show_prompt, const std::string &world_
     if( show_prompt ) {
         if( world_to_copy.empty() ) {
             if( show_worldgen_basic( retworld.get() ) < 0 ) {
+                background_load::cancel_speculative();
                 return nullptr;
             }
         } else if( show_worldgen_advanced( retworld.get() ) < 0 ) {
@@ -199,6 +201,7 @@ WORLD *worldfactory::make_new_world( bool show_prompt, const std::string &world_
         std::optional<mod_id> conflict = mman_ui->find_mod_conflict( checked_mod,
                                          retworld->active_mod_order );
         if( conflict ) {
+            background_load::cancel_speculative();
             popup( _( "Unable to create new world: %s conflicts with %s." ),
                    checked_mod->name(), ( *conflict )->name() );
             return nullptr;
@@ -1730,7 +1733,22 @@ int worldfactory::show_worldgen_basic( WORLD *world )
         wnoutrefresh( w_confirmation );
     } );
 
+    // Load this world's data in the background while the player makes it
+    // (background_load::new_world): restarted when its mods or options change.
+    // Stopped before anything that reads the game data, draws random numbers or
+    // changes the options table (renaming: random names; the mod manager; advanced
+    // options; reset; randomize; quitting), then started again for what is set.
+    static const std::set<std::string> leaves_background_load = {
+        "UP", "DOWN", "LEFT", "RIGHT", "PAGE_UP", "PAGE_DOWN", "HOME", "END",
+        "SCROLL_UP", "SCROLL_DOWN", "MOUSE_MOVE", "TIMEOUT", "HELP_KEYBINDINGS"
+    };
     do {
+        if( background_load::speculate_for_new_world( *world ) ) {
+            // An outdated load is stopping: look again shortly.
+            ctxt.set_timeout( 50 );
+        } else {
+            ctxt.reset_timeout();
+        }
         ui_manager::redraw();
 
         recalc_startpos = false;
@@ -1776,6 +1794,15 @@ int worldfactory::show_worldgen_basic( WORLD *world )
             action = "CONFIRM";
             sel_opt = wg_sliders.size() + 3;
             // no confirmation prompt, no need to redraw the ui
+        }
+
+        if( background_load::speculating() && !leaves_background_load.count( action ) ) {
+            // Finishing with a name keeps it running: game::setup() uses its result.
+            const bool finishing = action == "CONFIRM" &&
+                                   sel_opt == static_cast<int>( wg_sliders.size() + 1 ) && !worldname.empty();
+            if( !finishing ) {
+                background_load::cancel_speculative();
+            }
         }
 
         // Handle other inputs

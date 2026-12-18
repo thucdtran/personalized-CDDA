@@ -248,6 +248,29 @@ terrain and furniture, the random engines after the data and after the save, the
 avatar, and the full sequence of random draws. Identical with the load cache
 (496 draws) and without it (verification on the worker, 2,073,910 draws).
 
+### Worlds without saves: a new character, a new world (`CATA_NO_BG_LOAD_NEW_WORLD`)
+
+On by default; same data, same messages, same random numbers.
+
+* **Last-played world without characters** (the character died, or only the world
+  was made): the main menu's background load runs for it too. It used to be skipped
+  ("no world with saves"), so a new character there waited for the whole load.
+* **A world being created.** The world creation screen loads the data for a copy of
+  the world as it is set up (its mods and options) on the worker while the player
+  looks at it; finishing with a name keeps it running and `game::setup()` uses it if
+  the created world's load cache key matches. A change to the mods or options asks
+  the worker to stop (it checks between JSON files and between loading steps:
+  `background_load::check_cancelled()`) and starts a new one once it has. It is
+  stopped first, and started again after, around anything that reads the game data,
+  draws random numbers or edits the options table: renaming (random names), the
+  mod manager, advanced options, reset, randomize, quitting. The copy is made
+  without drawing a random number (`WORLD( name )`, not `WORLD()`, which picks a
+  random name). New Game waits for it after the world picker returns, before the
+  world is made active.
+* Tests: `background_load_new_world` (used when the inputs match, same digest and
+  messages as a foreground load; not used after the mods changed; a cancelled one
+  leaves nothing pending and the next foreground load is the same).
+
 ## Load cadence at the main menu
 
 With 15 mods the background load takes about 9 s (mod JSON ~2 s, finalizing ~4 s,

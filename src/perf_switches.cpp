@@ -70,6 +70,7 @@ extern bool early_messages;
 extern bool prepare_tileset;
 extern bool again_after_game;
 extern bool cosmetic_menu_sounds;
+extern bool new_world;
 } // namespace background_load
 namespace load_cache
 {
@@ -465,6 +466,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS", "Background load: cosmetic menu sounds",
                    "While a background load's result waits at the main menu, menu sound effects pick their variant with the cosmetic random engine.  Off: the world engine, whose use on the main thread discards the background load (with sound on, moving the cursor made the next load a full one).  Applies now.",
                    background_load::cosmetic_menu_sounds, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_NEW_WORLD", "Background load: worlds without saves",
+                   "The background load also runs for a world without saves: the main menu's for a last-played world with no characters, and the world creation screen's for the world being made (from a copy, restarted when its mods or options change, stopped before renaming, the mod manager or advanced options).  The new game uses it when the world created has the same load inputs.  Same data.  Off: only the last-played world, if it has saves.  Applies the next time the main menu or world creation screen opens.",
+                   background_load::new_world, 1, next_load ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),
