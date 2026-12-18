@@ -28,6 +28,7 @@
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
+#include "nested_load_fastpath.h"
 #include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
 #include "output.h"
@@ -295,6 +296,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_LAZY_WATERTIGHT", "Lazy watertight check",
                    "Item processing works out whether an item is in a watertight container only when it can matter.",
                    item_processing_fastpath::lazy_watertight, 1, now ),
+        PERF_BOOL( "CATA_NO_NESTED_LOAD_FASTPATH", "Nested container load fast paths",
+                   "Loading items moves saved contents into their pockets instead of copying them, and skips the item type scan of ammo pockets when the rounds' own type settles the size check.",
+                   nested_load_fastpath::enabled, 1, now ),
         PERF_BOOL( "CATA_NO_ADD_ITEMS_BATCH", "Batched add_items",
                    "map::add_items puts many items on a tile in one pass.",
                    map::add_items_batch_enabled, 1, now ),

@@ -287,6 +287,7 @@ their caches below.
 | `CATA_NO_ITEM_FASTPATH=1` | on | Per-turn item processing fast paths ([ITEM_PROCESSING_RESULTS.md](ITEM_PROCESSING_RESULTS.md)) | `map_items.cpp` `item_processing_fastpath::enabled`, startup; per use | now |
 | `CATA_NO_HEAT_TER_MEMO=1` | on | Heat scan reuses the last terrain's heat | `item_processing_fastpath::heat_ter_memo`, startup; per scan | now (memo lives for one scan) |
 | `CATA_NO_LAZY_WATERTIGHT=1` | on | Watertight container check only when it can matter | `item_processing_fastpath::lazy_watertight`, startup; per item | now |
+| `CATA_NO_NESTED_LOAD_FASTPATH=1` | on | Loading items moves saved contents into their pockets (no deep copy per nesting level), asks `item::length()` once in `is_compatible`, and skips the all-item-types scan of an ammo pocket's capacity when the rounds' own type settles it ([NESTED_CONTAINERS.md](NESTED_CONTAINERS.md)) | `nested_load_fastpath::enabled` (`item_pocket.cpp`), startup; per item loaded | now (same items either way) |
 | `CATA_NO_ADD_ITEMS_BATCH=1` | on | `map::add_items` in one pass | `map::add_items_batch_enabled`, startup; per call | now |
 | `CATA_RECONCILE_FULL_WALK=1` | fast | Wakeup reconcile walk visits only items with work | `map_items.cpp` `reconcile_fast_walk`, startup; per walk | now |
 | `CATA_ITEM_WEIGHT_CACHE=0` | on | `item::weight()` cached by epoch ([ITEM_WEIGHT_CACHE.md](ITEM_WEIGHT_CACHE.md)) | `item_pocket.cpp`, function-local static on first use; per call | **flushed**: `set_cache_enabled` bumps the weight epoch, every cached weight is stale |
@@ -390,10 +391,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 94 entries in a console build (101 with TILES): 79 change in a
-running game (73 "now" + 6 "cache flushed"; 83 with TILES), 6 apply at the next
+**Totals:** 95 entries in a console build (102 with TILES): 80 change in a
+running game (74 "now" + 6 "cache flushed"; 84 with TILES), 6 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 78 are checked by the mid-run flip test
+changeable ones are code-only knobs. 79 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered
