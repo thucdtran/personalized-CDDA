@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import shutil
+import subprocess
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(REPO, 'data', 'mods', 'Unlocked_Magic')
@@ -153,6 +154,13 @@ def write(path, data):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
         f.write('\n')
+    # The game's build lints JSON (LINTJSON=1) and fails on unformatted files.
+    formatter = os.path.join(REPO, 'tools', 'format', 'json_formatter.cgi')
+    if os.path.exists(formatter):
+        subprocess.run([formatter, path], check=False, stdout=subprocess.DEVNULL)
+    else:
+        print('warning: run `make tools/format/json_formatter.cgi` and regenerate, '
+              'or the build will reformat', path)
 
 
 def main():
