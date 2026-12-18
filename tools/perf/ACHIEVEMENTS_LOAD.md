@@ -108,3 +108,15 @@ days, and records again, plus every achievement reached or failed (in order, wit
 the turn) and the next random number. All entries must match; the test also checks
 that the memo was used on the fast side and never on the original side, and that
 achievements were reached after the load.
+
+## Suite
+
+- `./tests/cata_test --rng-seed 1` (with `test_user_dir/achievements` cleared): 2424 of
+  2425 test cases pass; the one failure is the known `available_reloadables`. Two errors
+  get logged mid-suite, both known upstream ones (the Labrador mutt, the globally unique
+  evac_center), so the run still counts as failed.
+- `--mods=magiclysm,mindovermatter,xedra_evolved`: 2415 of 2425 pass. The full modded
+  suite gives exactly the same 10 failed cases and 59 failed assertions with
+  `CATA_NO_ACHIEVEMENTS_LOAD_FASTPATH=1`, so those failures don't come from this change.
+  They are item, mutation and uncraft data checks under these mods, `available_reloadables`,
+  and order-dependent mapgen, NPC AI and transparency tests.
