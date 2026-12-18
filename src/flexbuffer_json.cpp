@@ -13,7 +13,23 @@
 namespace json_fast_keys
 {
 bool enabled = std::getenv( "CATA_NO_FAST_JSON_KEYS" ) == nullptr;
+bool filter = std::getenv( "CATA_NO_JSON_KEY_FILTER" ) == nullptr;
 } // namespace json_fast_keys
+
+void JsonObject::build_key_summary() const
+{
+    uint64_t summary = 0;
+    const size_t n = keys_.size();
+    for( size_t i = 0; i < n; ++i ) {
+        const unsigned char *k = reinterpret_cast<const unsigned char *>( keys_[ i ].AsKey() );
+        const unsigned char c0 = k[0];
+        const unsigned char c1 = c0 ? k[1] : 0;
+        const unsigned char c2 = c1 ? k[2] : 0;
+        summary |= json_key_bit( c0, c1, c2 );
+    }
+    key_summary_ = summary;
+    key_summary_ready_ = true;
+}
 
 namespace
 {
