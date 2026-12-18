@@ -59,6 +59,8 @@
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "scent_map.h"
+#include "sounds.h"
 #include "string_formatter.h"
 #include "talker.h"
 #include "type_id.h"
@@ -373,6 +375,8 @@ void keep_alive( avatar &u )
 std::string whole_run( bool fast, int turns, bool with_monsters = true )
 {
     eoc_fastpath::set_all( fast );
+    // seed first too: clearing the avatar and the map draws random numbers
+    rng_set_engine_seed( 20261217 );
     // the test harness starts no game: do_turn() needs a game mode, and the
     // first do_turn() of a new game doesn't advance the clock
     g->ensure_gamemode();
@@ -386,7 +390,12 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
     }
     clear_creatures();
     clear_npcs();
+    // place_player_overmap keeps the avatar's position inside the bubble, which
+    // is wherever the previous run or test left it; from there the walk could
+    // cross into a map shift (spawning monsters) in one run and not another
+    get_avatar().setpos( get_map(), tripoint_bub_ms( HALF_MAPSIZE_X, HALF_MAPSIZE_Y, 0 ), false );
     g->place_player_overmap( *origin );
+    REQUIRE( get_avatar().pos_bub() == tripoint_bub_ms( HALF_MAPSIZE_X, HALF_MAPSIZE_Y, 0 ) );
     clear_avatar();
     clear_map();
     clear_creatures();
@@ -398,7 +407,25 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
     get_globals().clear_global_values();
     u.get_values().clear();
     Messages::clear_messages();
+    // what outlives the map clearing (as tests/determinism_test.cpp resets it):
+    // scent left by earlier runs changes which tiles monsters follow (and with
+    // libc++ how many engine steps their random pick takes), sounds and sound
+    // markers what they hear, and the weather keeps its next-change time
+    get_scent().reset();
+    sounds::reset_sounds();
+    sounds::reset_markers();
     rng_set_engine_seed( 20261217 );
+    get_weather().set_nextweather( calendar::turn );
+    get_weather().update_weather();
+    // CATA_EOC_RNG_TRACE=pfx: the RNG draws of each run go to pfx.<run number>
+    // (tools/perf/rng-trace-diff.sh finds the first difference between two runs)
+    static int run_number = 0;
+    ++run_number;
+    const char *trace_pfx = std::getenv( "CATA_EOC_RNG_TRACE" );
+    if( trace_pfx ) {
+        rng_trace().clear();
+        rng_trace_enable( true );
+    }
     // the same overmap terrain around the avatar every run
     const tripoint_abs_omt home = u.pos_abs_omt();
     for( int dx = -14; dx <= 14 + turns / 10 / 24 + 2; ++dx ) {
@@ -417,6 +444,7 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
     effect_on_conditions::load_new_character( u );
     std::string trace;
     int asked_for_input = 0;
+    const tripoint_abs_sm bubble = here.get_abs_sub();
     for( int t = 0; t < turns; ++t ) {
         keep_alive( u );
         if( t == turns / 3 ) {
@@ -427,7 +455,13 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
         if( t % 10 == 5 ) {
             // back and forth over 6 tiles: no map shift, so no new ground (mapgen
             // would draw random numbers in the first run only)
-            const tripoint_rel_ms step = ( t / 60 ) % 2 == 0 ? tripoint_rel_ms::east : tripoint_rel_ms::west;
+            // never leaving the bubble's central submap (x 60..71): a step out of it
+            // shifts the map, and the new submaps' spawns depend on what earlier
+            // runs and tests loaded
+            const bool east = ( t / 60 ) % 2 == 0;
+            const int x = u.pos_bub( here ).x();
+            const tripoint_rel_ms step = east ? ( x < 69 ? tripoint_rel_ms::east : tripoint_rel_ms::zero ) :
+                                         ( x > 61 ? tripoint_rel_ms::west : tripoint_rel_ms::zero );
             const tripoint_bub_ms dest = u.pos_bub( here ) + step;
             if( !here.passable( dest ) ) {
                 here.ter_set( dest, ter_t_pavement );
@@ -440,9 +474,11 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
                     g->remove_zombie( *m );
                 }
             }
-            u.cancel_activity();
-            u.set_moves( u.get_speed() );
-            avatar_action::move( u, here, step );
+            if( step != tripoint_rel_ms::zero ) {
+                u.cancel_activity();
+                u.set_moves( u.get_speed() );
+                avatar_action::move( u, here, step );
+            }
         }
         // keep the avatar out of the input loop (moves <= 0 skips it): in a TILES
         // build get_player_input touches the tile context, which tests don't have
@@ -458,7 +494,22 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
         }
     }
     trace += "--- end\n" + world_state();
+    if( trace_pfx ) {
+        rng_trace_enable( false );
+        std::ofstream o( std::string( trace_pfx ) + "." + std::to_string( run_number ) );
+        o << "base " << rng_trace_base_offset() << "\n";
+        for( const rng_trace_entry &e : rng_trace() ) {
+            o << e.turn << " " << e.state;
+            for( const std::ptrdiff_t fr : e.frames ) {
+                o << " " << std::hex << fr << std::dec;
+            }
+            o << "\n";
+        }
+        rng_trace().clear();
+    }
     CHECK( asked_for_input == 0 );
+    // the map never shifted
+    CHECK( here.get_abs_sub() == bubble );
     effect_on_conditions::clear( u );
     clear_creatures();
     return trace;
