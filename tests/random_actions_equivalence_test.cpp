@@ -135,6 +135,10 @@ int fast_path_value( const entry &e, bool on )
     if( e.type == perf_switches::kind::integer ) {
         return on ? std::clamp( std::atoi( e.flip_env ), e.min_value, e.max_value ) : e.default_value;
     }
+    if( e.experimental ) {
+        // batch E caches are off by default: "on" means on
+        return on ? 1 : 0;
+    }
     return on ? e.default_value : 1 - e.default_value;
 }
 

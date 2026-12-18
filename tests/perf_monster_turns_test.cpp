@@ -38,9 +38,11 @@
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_catch.h"
+#include "char_flag_sources.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
 #include "field.h"
+#include "flood_fill_rows.h"
 #include "game.h"
 #include "map.h"
 #include "map_helpers.h"
@@ -53,6 +55,7 @@
 #include "player_helpers.h"
 #include "point.h"
 #include "rng.h"
+#include "route_fail_memo.h"
 #include "scent_map.h"
 #include "sounds.h"
 #include "type_id.h"
@@ -62,6 +65,7 @@
 void build_burning_city( int houses, int windspeed );
 // creature_tracker.cpp
 extern int reachability_floods;
+void set_reachability_rows( bool on );
 extern long long reachability_flood_ns;
 
 namespace
@@ -177,6 +181,32 @@ void quiet_scene( int monsters, unsigned seed, bool hidden )
     spawn_monsters( monsters );
 }
 
+// siege (batch E, failed-route memo): the avatar sealed in a shelter of walls
+// nothing can bash, ferals around it that know where it is (run_scene sets
+// their destination every turn), so their route searches keep failing
+void siege_scene( int monsters, unsigned seed )
+{
+    quiet_scene( 0, seed, false );
+    map &here = get_map();
+    const tripoint_bub_ms u = get_avatar().pos_bub();
+    for( int d = -2; d <= 2; ++d ) {
+        for( const point &e : { point( d, -2 ), point( d, 2 ), point( -2, d ), point( 2, d ) } ) {
+            here.ter_set( u + e, ter_str_id( "t_vitrified_wall" ) );
+        }
+    }
+    rebuild_caches();
+    int placed = 0;
+    for( int i = 0; i < monsters * 40 && placed < monsters; ++i ) {
+        const tripoint_bub_ms p( rng( 5, MAPSIZE_X - 6 ), rng( 5, MAPSIZE_Y - 6 ), 0 );
+        if( !here.passable( p ) || get_creature_tracker().creature_at( p ) != nullptr ||
+            rl_dist( p, u ) < 6 || rl_dist( p, u ) > 40 ) {
+            continue;
+        }
+        spawn_test_monster( placed % 2 ? "mon_feral_human_axe" : "mon_feral_human_pipe", p );
+        ++placed;
+    }
+}
+
 // the game loop's own timers under "Game Turn" (do_turn.cpp)
 const std::vector<std::string> &turn_phases()
 {
@@ -211,6 +241,8 @@ run_result run_scene( const std::string &scene, int n, int turns, bool reference
     get_scent().reset();
     if( scene == "burning" ) {
         burning_scene( env_int( "CATA_PERF_MT_HOUSES", 10 ), n, seed );
+    } else if( scene == "siege" ) {
+        siege_scene( n, seed );
     } else {
         quiet_scene( n, seed, scene == "town" );
     }
@@ -229,6 +261,12 @@ run_result run_scene( const std::string &scene, int n, int turns, bool reference
     cata_timer::reset_stats();
     double total = 0;
     for( int t = 0; t < turns; ++t ) {
+        if( scene == "siege" ) {
+            // they know where the avatar is, and keep trying
+            for( monster &mon : g->all_monsters() ) {
+                mon.set_dest( u.pos_abs() );
+            }
+        }
         u.set_moves( 0 );
         u.set_all_parts_hp_to_max();
         u.set_stamina( u.get_stamina_max() );
@@ -367,6 +405,23 @@ void set_compared_path( const std::string &which, bool fast )
         monster_perf::reference_paths = !fast;
         return;
     }
+    // batch E caches (tools/perf/MONMOVE_E.md): off by default, "fast" turns them on
+    if( which == "route_fail" || which == "batch_e" ) {
+        route_fail_memo::set_enabled( fast );
+    }
+    if( which == "rows" || which == "batch_e" ) {
+        set_reachability_rows( fast );
+    }
+    if( which == "flag_sources" || which == "batch_e" ) {
+        char_flag_sources::enabled = fast;
+    }
+    if( which == "pain_hoist" || which == "batch_e" ) {
+        wound_pain_hoist::enabled = fast;
+    }
+    if( which == "route_fail" || which == "rows" || which == "flag_sources" || which == "pain_hoist" ||
+        which == "batch_e" ) {
+        return;
+    }
     for( int i = 0; i < static_cast<int>( monster_perf::fast::num ); ++i ) {
         const monster_perf::fast f = static_cast<monster_perf::fast>( i );
         if( which == monster_perf::name( f ) ) {
@@ -395,7 +450,9 @@ void print_distribution( const char *label, const std::vector<double> &v,
 
 // Interleaved same-process A/B of one fast path (or all of them) against the
 // original code, with the per-turn distribution.
-//   CATA_PERF_MT_AB_PATH=all|tile_flags|...   what to compare (default all)
+//   CATA_PERF_MT_AB_PATH=all|tile_flags|...   what to compare (default all);
+//     batch E (off by default, "fast" = on): rows, route_fail, flag_sources,
+//     pain_hoist, or batch_e for all four
 //   CATA_PERF_MT_REPS=3                      runs per side, alternating order
 // Other env as perf_monster_turns.
 TEST_CASE( "perf_monster_turns_ab", "[.][perf][monsters]" )
@@ -418,8 +475,25 @@ TEST_CASE( "perf_monster_turns_ab", "[.][perf][monsters]" )
                     // alternate which side runs first
                     const int side = ( k + r ) % 2;
                     set_compared_path( path, side == 1 );
+                    route_fail_memo::reset_counts();
                     const run_result res = run_scene( scene, n, turns, monster_perf::reference_paths );
+                    if( std::getenv( "CATA_PERF_MT_MEMO_COUNTS" ) ) {
+                        printf( "    side %d rep %d: failed-route memo: %s\n", side, r,
+                                route_fail_memo::summary().c_str() );
+                    }
                     set_compared_path( path, true );
+                    if( path == "route_fail" || path == "batch_e" ) {
+                        route_fail_memo::set_enabled( route_fail_memo::default_enabled );
+                    }
+                    if( path == "rows" || path == "batch_e" ) {
+                        set_reachability_rows( reachability_rows_default );
+                    }
+                    if( path == "flag_sources" || path == "batch_e" ) {
+                        char_flag_sources::enabled = char_flag_sources::default_enabled;
+                    }
+                    if( path == "pain_hoist" || path == "batch_e" ) {
+                        wound_pain_hoist::enabled = wound_pain_hoist::default_enabled;
+                    }
                     monsters = res.monsters;
                     turn[side].insert( turn[side].end(), res.turn_each.begin(), res.turn_each.end() );
                     mon[side].insert( mon[side].end(), res.mon_each.begin(), res.mon_each.end() );

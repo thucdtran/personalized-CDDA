@@ -46,6 +46,7 @@
 #include "mongroup.h"
 #include "monster_oracle.h"
 #include "monster_perf.h"
+#include "route_fail_memo.h"
 #include "mtype.h"
 #include "npc.h"
 #include "options.h"
@@ -216,6 +217,31 @@ bool monster_perf::field_facts_match_data()
            cached.any_blocks == fresh.any_blocks && cached.any_impassable == fresh.any_impassable;
 }
 
+bool monster_perf::route_field_immunity( const monster &mon, std::vector<bool> &immune )
+{
+    immune.clear();
+    const field_type_facts &facts = cached_field_type_facts();
+    if( !facts.any_blocks && !facts.any_impassable ) {
+        return false;
+    }
+    for( size_t i = 0; i < facts.impassable.size(); ++i ) {
+        if( facts.impassable[i] ) {
+            immune.push_back( mon.is_immune_field( field_type_id( static_cast<int>( i ) ) ) );
+        }
+    }
+    return true;
+}
+
+bool monster_perf::any_impassable_field_type()
+{
+    return cached_field_type_facts().any_impassable;
+}
+
+const std::vector<char> &monster_perf::impassable_field_types()
+{
+    return cached_field_type_facts().impassable;
+}
+
 bool monster_perf::on( fast f )
 {
     return !reference_paths && !fast_disabled()[static_cast<int>( f )];
@@ -244,12 +270,10 @@ const char *monster_perf::name( fast f )
 // draws no random numbers. So remember it per tile for the length of one
 // search. Stamped with a generation number, so nothing is cleared between
 // searches.
-static std::vector<tripoint_bub_ms> monster_route( const map &here, const monster &mon,
-        const pathfinding_target &target )
+static std::vector<tripoint_bub_ms> monster_route_search( const map &here, const monster &mon,
+        const pathfinding_target &target,
+        const std::function<bool( const tripoint_bub_ms & )> &avoid )
 {
-    if( monster_perf::reference_paths ) {
-        return here.route( mon, target );
-    }
     constexpr int layer = MAPSIZE_X * MAPSIZE_Y;
     static std::vector<uint32_t> stamp( static_cast<size_t>( layer ) * OVERMAP_LAYERS, 0 );
     static std::vector<uint8_t> answer( static_cast<size_t>( layer ) * OVERMAP_LAYERS, 0 );
@@ -258,7 +282,6 @@ static std::vector<tripoint_bub_ms> monster_route( const map &here, const monste
         std::fill( stamp.begin(), stamp.end(), 0 );
         generation = 1;
     }
-    const std::function<bool( const tripoint_bub_ms & )> avoid = mon.get_path_avoid();
     const uint32_t gen = generation;
     return here.route( mon.pos_bub(), target, mon.get_pathfinding_settings(),
     [&avoid, gen]( const tripoint_bub_ms & p ) {
@@ -273,6 +296,47 @@ static std::vector<tripoint_bub_ms> monster_route( const map &here, const monste
         }
         return answer[i] != 0;
     } );
+}
+
+// Batch E: the failed-route memo (route_fail_memo.h, tools/perf/MONMOVE_E.md)
+// around the search. The memo can only skip searches that must fail; every
+// other search runs as before. A traced search asks the same avoid test as
+// get_path_avoid(), in its two halves, so the trace knows which tiles were
+// avoided for a creature standing on them.
+static std::vector<tripoint_bub_ms> monster_route( const map &here, const monster &mon,
+        const pathfinding_target &target )
+{
+    if( monster_perf::reference_paths ) {
+        return here.route( mon, target );
+    }
+    if( !route_fail_memo::enabled || !route_fail_memo::eligible( mon ) ) {
+        return monster_route_search( here, mon, target, mon.get_path_avoid() );
+    }
+    route_fail_memo::search_trace trace;
+    trace.begin( mon, mon.pos_bub() );
+    const std::function<bool( const tripoint_bub_ms & )> avoid = [&mon, &trace](
+    const tripoint_bub_ms & p ) {
+        if( monster_perf::path_avoid_tile( mon, p ) ) {
+            trace.mark_blocked( p );
+            return true;
+        }
+        if( monster_perf::path_avoid_creature( mon, p ) ) {
+            trace.mark_creature( p );
+            return true;
+        }
+        return false;
+    };
+    route_fail_memo::active = &trace;
+    std::vector<tripoint_bub_ms> found;
+    try {
+        found = monster_route_search( here, mon, target, avoid );
+    } catch( ... ) {
+        route_fail_memo::active = nullptr;
+        throw;
+    }
+    route_fail_memo::active = nullptr;
+    route_fail_memo::after_search( here, trace, !found.empty() );
+    return found;
 }
 
 std::vector<tripoint_bub_ms> monster_perf::route_to( const monster &mon,

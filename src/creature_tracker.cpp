@@ -12,12 +12,15 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "avatar.h"
 #include "cache_verify.h"
 #include "cata_assert.h"
 #include "debug.h"
 #include "flood_fill.h"
+#include "field.h"
+#include "flood_fill_rows.h"
 #include "game.h"
 #include "level_cache.h"
 #include "map.h"
@@ -48,6 +51,17 @@ int reachability_sky_shortcut_floods = 0;
 // values as the per-tile map calls. false: the original calls. Kill switch
 // for A/B: CATA_NO_FAST_REACHABILITY=1.
 bool reachability_fast_predicate = std::getenv( "CATA_NO_FAST_REACHABILITY" ) == nullptr;
+// Batch E (tools/perf/MONMOVE_E.md, flood_fill_rows.h): the flood runs a
+// word at a time over tile-test rows kept across floods (reach_rows_cache).
+// Same visits in the same order. EXPERIMENTAL, off by default on this branch:
+// CATA_REACHABILITY_ROWS=1 (or the debug menu) turns it on.
+bool reachability_rows = []() {
+    const char *v = std::getenv( "CATA_REACHABILITY_ROWS" );
+    return v == nullptr || *v == '\0' ? reachability_rows_default : *v != '0';
+}();
+void set_reachability_rows( bool on );
+// Floods that took the row path (for tests).
+int reachability_rows_floods = 0;
 // Floods run and their total time, for perf tests (perf_reachability).
 int reachability_floods = 0;
 long long reachability_flood_ns = 0;
@@ -210,6 +224,274 @@ class fast_flood_predicate
 
 std::vector<uint8_t> fast_flood_predicate::ter_bits;
 std::vector<uint8_t> fast_flood_predicate::furn_moves;
+
+/**
+ * Batch E (tools/perf/MONMOVE_E.md): the flood's tile test kept as rows of
+ * bits across floods, for ff::flood_fill_visit_10_connected_rows.
+ *
+ * Every row holds exactly what fast_flood_predicate answers for its tiles
+ * (it is filled by asking it). A row is kept until one of the things that
+ * answer reads may have changed:
+ *  - horizontal( z, y ): "transparent without fields" at the tile (the level
+ *    cache bitset), or map::passable(): terrain, furniture, fields at the
+ *    tile, the vehicle part there;
+ *  - up( z, y ): terrain and furniture at the tile, transparency;
+ *  - down( z, y ): furniture at the tile, terrain of the tile above,
+ *    transparency.
+ * At the start of every flood, each level is compared with what its rows
+ * were built from:
+ *  - the transparency bitset, against a copy: the rows of every changed bit;
+ *  - each submap's pointer and terrain stamp (renewed by every terrain and
+ *    furniture write; a new submap has a new stamp): its 12 rows, and the
+ *    down rows of the level below (they read this level's terrain);
+ *  - vehicles: the rows holding a vehicle tile now or at the last flood
+ *    (part states such as open doors change without a tile changing);
+ *  - fields, when some loaded field type can be impassable (they then change
+ *    map::passable()): the rows of every submap holding fields now or at the
+ *    last flood.
+ * A different map or map position drops everything. Verify caches compares
+ * every kept row with a fresh one, and the flood's order with the original.
+ */
+class reach_rows_cache
+{
+    public:
+        void refresh( map &here ) {
+            if( where != &here || origin != here.get_abs_sub() ) {
+                for( level &l : levels ) {
+                    l.valid = false;
+                }
+                where = &here;
+                origin = here.get_abs_sub();
+            }
+            const bool fields_matter = monster_perf::any_impassable_field_type();
+            for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+                level &l = levels[z + OVERMAP_DEPTH];
+                const level_cache &ch = here.get_cache_ref( z );
+                if( !l.valid ) {
+                    l.h_ok.reset();
+                    l.up_ok.reset();
+                    l.down_ok.reset();
+                    l.transparent = ch.transparent_cache_wo_fields;
+                    for( int sx = 0; sx < MAPSIZE; ++sx ) {
+                        for( int sy = 0; sy < MAPSIZE; ++sy ) {
+                            const submap *sm = submap_at( here, sx, sy, z );
+                            const int i = sx * MAPSIZE + sy;
+                            l.sm[i] = sm;
+                            l.stamp[i] = sm ? sm->ter_stamp() : 0;
+                        }
+                    }
+                    for( int sx = 0; sx < MAPSIZE; ++sx ) {
+                        for( int sy = 0; sy < MAPSIZE; ++sy ) {
+                            const int i = sx * MAPSIZE + sy;
+                            l.had_fields[i] = fields_matter && impassable_field_on( l.sm[i] );
+                        }
+                    }
+                    l.veh_rows = vehicle_rows( ch, z );
+                    l.valid = true;
+                    continue;
+                }
+                for( int x = 0; x < MAPSIZE_X; ++x ) {
+                    const std::bitset<MAPSIZE_Y> diff = l.transparent[x] ^ ch.transparent_cache_wo_fields[x];
+                    if( diff.any() ) {
+                        for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                            if( diff[y] ) {
+                                l.h_ok.reset( y );
+                                l.up_ok.reset( y );
+                                l.down_ok.reset( y );
+                            }
+                        }
+                        l.transparent[x] = ch.transparent_cache_wo_fields[x];
+                    }
+                }
+                for( int sx = 0; sx < MAPSIZE; ++sx ) {
+                    for( int sy = 0; sy < MAPSIZE; ++sy ) {
+                        const submap *sm = submap_at( here, sx, sy, z );
+                        const int i = sx * MAPSIZE + sy;
+                        const std::uint64_t stamp = sm ? sm->ter_stamp() : 0;
+                        if( sm != l.sm[i] || stamp != l.stamp[i] ) {
+                            for( int y = sy * SEEY; y < ( sy + 1 ) * SEEY; ++y ) {
+                                l.h_ok.reset( y );
+                                l.up_ok.reset( y );
+                                l.down_ok.reset( y );
+                                if( z > -OVERMAP_DEPTH ) {
+                                    levels[z - 1 + OVERMAP_DEPTH].down_ok.reset( y );
+                                }
+                            }
+                            l.sm[i] = sm;
+                            l.stamp[i] = stamp;
+                        }
+                        const bool has_fields = fields_matter && impassable_field_on( sm );
+                        if( has_fields || l.had_fields[i] ) {
+                            for( int y = sy * SEEY; y < ( sy + 1 ) * SEEY; ++y ) {
+                                l.h_ok.reset( y );
+                            }
+                        }
+                        l.had_fields[i] = has_fields;
+                    }
+                }
+                const std::bitset<MAPSIZE_Y> veh_now = vehicle_rows( ch, z );
+                const std::bitset<MAPSIZE_Y> veh_rows = veh_now | l.veh_rows;
+                if( veh_rows.any() ) {
+                    for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                        if( veh_rows[y] ) {
+                            l.h_ok.reset( y );
+                        }
+                    }
+                }
+                l.veh_rows = veh_now;
+            }
+        }
+
+        void forget() {
+            where = nullptr;
+        }
+
+        // the rows interface of ff::flood_fill_visit_10_connected_rows, over
+        // the predicate of this flood and the occupied tiles it marked
+        template<typename Predicate>
+        struct view {
+            reach_rows_cache &cache;
+            Predicate &pred;
+            const std::vector<std::array<ff::row_bits, MAPSIZE_Y>> &occupied_rows;
+
+            const ff::row_bits &horizontal( int z, int y ) {
+                level &l = cache.levels[z + OVERMAP_DEPTH];
+                if( !l.h_ok[y] ) {
+                    fill( l.h[y], z, y, 0 );
+                    l.h_ok.set( y );
+                }
+                return l.h[y];
+            }
+            const ff::row_bits &up( int z, int y ) {
+                level &l = cache.levels[z + OVERMAP_DEPTH];
+                if( !l.up_ok[y] ) {
+                    fill( l.up[y], z, y, 1 );
+                    l.up_ok.set( y );
+                }
+                return l.up[y];
+            }
+            const ff::row_bits &down( int z, int y ) {
+                level &l = cache.levels[z + OVERMAP_DEPTH];
+                if( !l.down_ok[y] ) {
+                    fill( l.down[y], z, y, -1 );
+                    l.down_ok.set( y );
+                }
+                return l.down[y];
+            }
+            const ff::row_bits &occupied( int z, int y ) {
+                return occupied_rows[z + OVERMAP_DEPTH][y];
+            }
+            void fill( ff::row_bits &r, int z, int y, int dir ) {
+                r.fill( 0 );
+                for( int x = 0; x < MAPSIZE_X; ++x ) {
+                    if( pred( tripoint_bub_ms( x, y, z ), dir ) ) {
+                        ff::row_set( r, x );
+                    }
+                }
+            }
+            // Verify caches: every kept row against a fresh one
+            void verify() {
+                for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+                    level &l = cache.levels[z + OVERMAP_DEPTH];
+                    for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                        const std::array<std::pair<const std::bitset<MAPSIZE_Y> *, const ff::row_bits *>, 3> kept = { {
+                                { &l.h_ok, &l.h[y] }, { &l.up_ok, &l.up[y] }, { &l.down_ok, &l.down[y] }
+                            }
+                        };
+                        for( int k = 0; k < 3; ++k ) {
+                            if( !( *kept[k].first )[y] ) {
+                                continue;
+                            }
+                            cache_verify::checked();
+                            ff::row_bits fresh;
+                            fill( fresh, z, y, k == 0 ? 0 : k == 1 ? 1 : -1 );
+                            if( fresh != *kept[k].second ) {
+                                int x = 0;
+                                while( ff::row_test( fresh, x ) == ff::row_test( *kept[k].second, x ) ) {
+                                    ++x;
+                                }
+                                cache_verify::mismatch( "reachability rows", k == 0 ? "horizontal" : k == 1 ? "up" : "down",
+                                                        string_format( "tile (%d,%d,%d): kept %d, fresh %d", x, y, z,
+                                                                ff::row_test( *kept[k].second, x ), ff::row_test( fresh, x ) ) );
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+    private:
+        struct level {
+            bool valid = false;
+            std::array<ff::row_bits, MAPSIZE_Y> h;
+            std::array<ff::row_bits, MAPSIZE_Y> up;
+            std::array<ff::row_bits, MAPSIZE_Y> down;
+            std::bitset<MAPSIZE_Y> h_ok;
+            std::bitset<MAPSIZE_Y> up_ok;
+            std::bitset<MAPSIZE_Y> down_ok;
+            std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X> transparent;
+            std::array<const submap *, MAPSIZE * MAPSIZE> sm{};
+            std::array<std::uint64_t, MAPSIZE * MAPSIZE> stamp{};
+            std::array<bool, MAPSIZE * MAPSIZE> had_fields{};
+            std::bitset<MAPSIZE_Y> veh_rows;
+        };
+
+        static const submap *submap_at( map &here, int sx, int sy, int z ) {
+            return here.maptile_at( tripoint_bub_ms( sx * SEEX, sy * SEEY, z ) ).wrapped_submap();
+        }
+
+        // Whether some tile of the submap holds a field of a type that can be
+        // impassable (only those can make map::passable() false: a tile's
+        // fields block only when their move costs add up below 0).
+        static bool impassable_field_on( const submap *sm ) {
+            if( sm == nullptr || sm->field_count == 0 ) {
+                return false;
+            }
+            const std::vector<char> &impassable = monster_perf::impassable_field_types();
+            for( int x = 0; x < SEEX; ++x ) {
+                for( int y = 0; y < SEEY; ++y ) {
+                    const field &f = sm->get_field( point_sm_ms( x, y ) );
+                    if( f.field_count() == 0 ) {
+                        continue;
+                    }
+                    for( const std::pair<const field_type_id, field_entry> &fe : f ) {
+                        const size_t t = static_cast<size_t>( fe.first.to_i() );
+                        if( t < impassable.size() && impassable[t] ) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // the rows where map::veh_at() can find a vehicle
+        static std::bitset<MAPSIZE_Y> vehicle_rows( const level_cache &ch, int z ) {
+            std::bitset<MAPSIZE_Y> rows;
+            if( !ch.get_veh_in_active_range() ) {
+                return rows;
+            }
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                for( int x = 0; x < MAPSIZE_X; ++x ) {
+                    if( ch.get_veh_exists_at( tripoint_bub_ms( x, y, z ) ) ) {
+                        rows.set( y );
+                        break;
+                    }
+                }
+            }
+            return rows;
+        }
+
+        std::vector<level> levels = std::vector<level>( OVERMAP_LAYERS );
+        const map *where = nullptr;
+        tripoint_abs_sm origin;
+};
+
+reach_rows_cache &reach_rows()
+{
+    static reach_rows_cache cache;
+    return cache;
+}
 
 /**
  * The same span fill as ff::flood_fill_visit_10_connected, except that the
@@ -799,11 +1081,23 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
             row.reset();
         }
     }
+    // the same tiles as rows over x, for the row flood (batch E)
+    static std::vector<std::array<ff::row_bits, MAPSIZE_Y>> occupied_rows( OVERMAP_LAYERS );
+    if( reachability_rows ) {
+        for( std::array<ff::row_bits, MAPSIZE_Y> &level : occupied_rows ) {
+            for( ff::row_bits &row : level ) {
+                row.fill( 0 );
+            }
+        }
+    }
     const auto mark = [&here]( const tripoint_abs_ms & where ) {
         const tripoint_bub_ms p = here.get_bub( where );
         if( p.x() >= 0 && p.x() < MAPSIZE_X && p.y() >= 0 && p.y() < MAPSIZE_Y &&
             p.z() >= -OVERMAP_DEPTH && p.z() <= OVERMAP_HEIGHT ) {
             occupied[p.z() + OVERMAP_DEPTH][p.x()].set( p.y() );
+            if( reachability_rows ) {
+                ff::row_set( occupied_rows[p.z() + OVERMAP_DEPTH][p.y()], p.x() );
+            }
         }
     };
     for( const auto &entry : monsters_by_location ) {
@@ -952,6 +1246,46 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
             sky_bottom = sky_memo.bottom;
         }
         if( sky_bottom > OVERMAP_HEIGHT - 1 ) {
+            if constexpr( std::is_same_v<decltype( pred ), std::reference_wrapper<fast_flood_predicate>> ) {
+                if( reachability_rows ) {
+                    ++reachability_rows_floods;
+                    reach_rows_cache &rows = reach_rows();
+                    rows.refresh( here );
+                    reach_rows_cache::view<fast_flood_predicate> view{ rows, pred.get(), occupied_rows };
+                    if( !cache_verify::on() ) {
+                        ff::flood_fill_visit_10_connected_rows( origin.pos_bub(), view, visitor );
+                        return;
+                    }
+                    cache_verify::check( [&]() {
+                        view.verify();
+                    } );
+                    // the original's order of occupied tiles, then the rows'
+                    std::vector<tripoint_bub_ms> want;
+                    ff::flood_fill_visit_10_connected( origin.pos_bub(), pred,
+                    [&want]( const tripoint_bub_ms & loc ) {
+                        if( occupied[loc.z() + OVERMAP_DEPTH][loc.x()][loc.y()] ) {
+                            want.push_back( loc );
+                        }
+                    } );
+                    std::vector<tripoint_bub_ms> got;
+                    ff::flood_fill_visit_10_connected_rows( origin.pos_bub(), view,
+                    [&]( const tripoint_bub_ms & loc ) {
+                        got.push_back( loc );
+                        visitor( loc );
+                    } );
+                    cache_verify::checked();
+                    if( got != want ) {
+                        size_t i = 0;
+                        while( i < got.size() && i < want.size() && got[i] == want[i] ) {
+                            ++i;
+                        }
+                        cache_verify::mismatch( "reachability rows", "order",
+                                                string_format( "flood from %s: %d occupied tiles in the original, %d with rows; first difference at %d",
+                                                        origin.pos_bub().to_string(), want.size(), got.size(), i ) );
+                    }
+                    return;
+                }
+            }
             ff::flood_fill_visit_10_connected( origin.pos_bub(), pred, visitor );
         } else {
             ++reachability_sky_shortcut_floods;
@@ -1025,3 +1359,9 @@ template const Creature *creature_tracker::creature_at<Creature>( const tripoint
         bool ) const;
 template Creature *creature_tracker::creature_at<Creature>( const tripoint_bub_ms &, bool );
 template Creature *creature_tracker::creature_at<Creature>( const tripoint_abs_ms &, bool );
+
+void set_reachability_rows( bool on )
+{
+    reachability_rows = on;
+    reach_rows().forget();
+}

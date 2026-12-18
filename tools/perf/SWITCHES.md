@@ -166,6 +166,9 @@ of the perf work in this fork.
 | Level reach scan (batch E, experimental, off by default) | `map_visibility.cpp` | seen and camera caches of a level | every cast | per cast (memo of the existing per-generation answer) | the cell-by-cell scan on every scan |
 | Save skip-unchanged hashes (map quads, overmap view/terrain) | `mapbuffer.cpp`, `overmap.cpp` | what was last written to / read from each file | every save, load; the reference save paths forget them | per file | read the stored file back when a write is skipped; a difference is reported and the file is written anyway |
 | Overmap tile graphic (TILES) | `cata_tiles.cpp` | tileset, id, category, rotation, season | tileset load or change | emptied on tileset change | own switch `CATA_OM_TILE_CACHE_VERIFY`: resolve every hit the slow way |
+| Reachability rows (batch E, experimental) | `creature_tracker.cpp`, `flood_fill_rows.h` | per level and row: the flood's tile test (see-through without fields, passable; the two vertical tests) | terrain/furniture writers (submap terrain stamp), transparency cache build, vehicles, fields when a field type can be impassable | per flood: transparency copy diff, submap pointer and stamp, rows holding vehicles or (when they matter) fields now or last time, map and position ([MONMOVE_E.md](MONMOVE_E.md)) | every kept row against a fresh fill, and the original span fill's order of occupied tiles against the row flood's |
+| Failed-route memo (batch E, experimental) | `route_fail_memo.cpp`, `pathfinding.cpp` | per monster: its last complete failed search (target, box, expanded tiles), monster movement state | terrain/furniture (`geometry_revision`), fields (`field_revision`, when they can stop monsters), pathfinding and outside cache writes, vehicles near the box, the map position | checked before every use | the skipped search runs anyway; a route found is reported |
+| Character flag sources (batch E, experimental) | `bodypart.cpp`, `martialarts.cpp`, `character.cpp` | which flags a body part type or a martial arts buff lists | body part / buff data load | each factory's version | `has_flag` computed with the full walks too |
 
 Not verified at run time, and why:
 
@@ -306,6 +309,10 @@ their caches below.
 | `CATA_NO_FAST_MONSTER=field_facts` | on | `will_move_to` reads only fields that can block or be impassable | same; the per-field-type table is rebuilt from the field type factory's version | now |
 | `CATA_NO_FAST_REACHABILITY=1` | on | Reachability flood reads terrain straight from submaps ([REACHABILITY_ORDER.md](REACHABILITY_ORDER.md)) | `creature_tracker.cpp` `reachability_fast_predicate`, startup; per flood | now (same zones; cached zones stay valid) |
 | option `REACHABILITY_SKY_SHORTCUT` | off | Open-air sky levels flooded in one step; same candidates, other order | `options.cpp` → `reachability_sky_shortcut` on options change | **game option**; changes results |
+| `CATA_REACHABILITY_ROWS=1` | **off** (experimental, batch E) | The flood keeps its tile test as rows across floods and walks a word at a time; same visits in the same order ([MONMOVE_E.md](MONMOVE_E.md)) | `creature_tracker.cpp` `reachability_rows`, startup (default `reachability_rows_default`); per flood | now, cache flushed |
+| `CATA_ROUTE_FAIL_MEMO=1` | **off** (experimental, batch E) | A monster's failed route search is not repeated from inside the area it explored while nothing it read changed | `route_fail_memo.cpp`, startup (default `route_fail_memo::default_enabled`); per search | now, cache flushed |
+| `CATA_CHAR_FLAG_SOURCES=1` | **off** (experimental, batch E) | `Character::has_flag` skips the body part and buff walks for flags none of them lists | `bodypart.cpp` `char_flag_sources::enabled`, startup; per use | now |
+| `CATA_WOUND_PAIN_HOIST=1` | **off** (experimental, batch E) | `Character::get_pain` tests pain immunity once, not per wound | `wound.cpp` `wound_pain_hoist::enabled`, startup; per use | now |
 
 ### Items
 
@@ -474,6 +481,14 @@ PERF_BOOL( "CATA_NO_MY_FAST_PATH", "My fast path", "What it does.", my_fast_path
   `mapcache_e_default_on ? 1 : 0` and wrap it in `as( role::experimental, ... )`.
   The random-actions test counts it as a fast path whose "on" is 1; turning every
   batch E cache on by default is the one line `mapcache_e_default_on = true`.
+  (Both markers exist on the combined batch E branch, [E_COMBINED.md](E_COMBINED.md);
+  the random-actions test treats either as "on is 1".)
+- Or `experimental( ... )` for a new cache that stays off by default until it has
+  been played with Verify caches on (batch E): the menu marks it
+  "(experimental)", and code that turns every fast path on (the random-actions
+  test) turns it on whatever its default. Keep the default in one constant next
+  to the code (`default_enabled`), used both to seed the variable and as the
+  entry's default, so turning it on is one line.
 - `when`: `now`, `flushed`, `next_load` (see the table above). If a flip in a
   running game could leave a cache inconsistent and there is no flush, use
   `next_load` or `PERF_STARTUP` instead of `now`.

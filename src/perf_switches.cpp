@@ -8,6 +8,8 @@
 
 #include "butcher_stack_display.h"
 #include "cache_verify.h"
+#include "flood_fill_rows.h"
+#include "char_flag_sources.h"
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
@@ -36,6 +38,7 @@
 #include "perf_hooks.h"
 #include "pocket_sum_cache.h"
 #include "recipe_dictionary.h"
+#include "route_fail_memo.h"
 #include "reconcile_walk.h"
 #include "save_accel.h"
 #include "save_e.h"
@@ -58,6 +61,8 @@ extern bool level_reach_scan_fast;            // map_visibility.cpp
 extern bool saved_recipes_fastpath;           // item.cpp
 extern bool sort_context_cache_enabled;       // crafting_gui_helpers.cpp
 extern bool reachability_fast_predicate;      // creature_tracker.cpp
+extern bool reachability_rows;                // creature_tracker.cpp (batch E)
+void set_reachability_rows( bool on );        // creature_tracker.cpp
 extern bool reachability_sky_shortcut;        // creature_tracker.cpp (option)
 extern bool food_no_material_default_heat;    // item.cpp (option)
 #if defined(TILES)
@@ -130,6 +135,15 @@ entry changes_results( entry e )
 entry as( role r, entry e )
 {
     e.kind_of = r;
+    return e;
+}
+
+// A batch E cache: off by default on this branch until it has been played
+// with Verify caches on (its own header has the default; one line flips it).
+entry experimental( entry e )
+{
+    e.experimental = true;
+    e.flip_env = e.default_value != 0 ? "0" : "1";
     return e;
 }
 
@@ -292,6 +306,19 @@ std::vector<entry> build()
                             "will_move_to reads only the field types that can block a monster or be impassable.",
                             monster_perf::path_enabled( mf::field_facts ),
                             []( bool on ) { set_monster_path( mf::field_facts, on ); }, 1, now ), "field_facts" ),
+        experimental( PERF_BOOL_FN( "CATA_REACHABILITY_ROWS", "Reachability flood: kept tile-test rows",
+                                    "Batch E (tools/perf/MONMOVE_E.md).  The reachability flood keeps its tile test as rows of bits from one flood to the next (each row rebuilt when the transparency, terrain, furniture, vehicles or, with impassable field types, fields under it change) and walks a word at a time.  Same tiles in the same order, so the same creature lists.",
+                                    reachability_rows, set_reachability_rows, reachability_rows_default, flushed ) ),
+        experimental( PERF_BOOL( "CATA_CHAR_FLAG_SOURCES", "Character flags: body part and buff sources",
+                                 "Batch E (tools/perf/MONMOVE_E.md).  Character::has_flag skips the body part and martial arts buff walks for a flag that no body part type and no buff lists (tables from the loaded data, rebuilt when it changes).  Hot when monsters look at or hit the player.",
+                                 char_flag_sources::enabled, char_flag_sources::default_enabled, now ) ),
+        experimental( PERF_BOOL( "CATA_WOUND_PAIN_HOIST", "Character pain: one immunity test",
+                                 "Batch E (tools/perf/MONMOVE_E.md).  Character::get_pain asks once whether the character is immune to pain instead of once per wound.  Keeps no state.",
+                                 wound_pain_hoist::enabled, wound_pain_hoist::default_enabled, now ) ),
+        experimental( PERF_BOOL_FN( "CATA_ROUTE_FAIL_MEMO", "Monster route: failed-route memo",
+                                    "Batch E (tools/perf/MONMOVE_E.md).  A monster whose search for a route failed after exploring everything it could reach does not search again from inside that area while nothing the search reads has changed (terrain, furniture, the pathfinding and outside caches, fields that can stop monsters, vehicles nearby, the monster's type and movement state).  The straight-line check still runs.  Off: every search runs.",
+                                    route_fail_memo::enabled, route_fail_memo::set_enabled,
+                                    route_fail_memo::default_enabled, flushed ) ),
         PERF_BOOL( "CATA_NO_FAST_REACHABILITY", "Fast reachability tile test",
                    "The reachability flood reads terrain and furniture straight from the submaps.  Same zones either way.",
                    reachability_fast_predicate, 1, now ),
@@ -466,10 +493,9 @@ std::vector<entry> build()
                    "Writing an overmap writes its terrain layers and map data summaries on a worker thread while the main thread writes the rest, then joins them in the original order.  Same file.",
                    save_e::overmap_save_split, 1, now ),
         // batch E: experimental, off until played with Verify caches (save_e.h: default_on)
-        flip( PERF_BOOL_FN( "CATA_SAVE_E_MISSING", "Known-missing submaps (experimental)",
+        experimental( PERF_BOOL_FN( "CATA_SAVE_E_MISSING", "Known-missing submaps (experimental)",
                             "Remembers which map quads are not on disk (and, for compressed worlds, which quads each region file holds), so walking into new ground or generating a building does not open the save files again for every submap.  Dropped when a quad is written, the world or dimension changes, or this is changed.  CATA_SAVE_E_MISSING=1 turns it on.",
-                            save_e::missing_cache_enabled(), save_e::set_missing_cache, save_e::default_on, flushed ),
-              save_e::flip_value() ),
+                            save_e::missing_cache_enabled(), save_e::set_missing_cache, save_e::default_on, flushed ) ),
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),
@@ -720,6 +746,9 @@ void debug_menu()
             if( e.changes_results ) {
                 desc += "  Changes results (not an equivalence switch).";
             }
+            if( e.experimental ) {
+                desc += "  Experimental (batch E): off by default until played with Verify caches on.";
+            }
             if( !e.changeable() ) {
                 desc += e.when == applies::option ? "  Change it in Settings -> Debug." :
                         "  Read only at startup: set the environment variable and restart.";
@@ -731,6 +760,9 @@ void debug_menu()
                 label += " (restart)";
             } else if( e.when == applies::option ) {
                 label += " (option)";
+            }
+            if( e.experimental ) {
+                label += " (experimental)";
             }
             menu.addentry_col( idx, e.changeable(), -1, label, col, desc );
             ++idx;

@@ -86,6 +86,10 @@ struct entry {
     // false: a knob with no environment variable (tests set it in code)
     bool from_env = true;
     role kind_of = role::fast_path;
+    // a batch E cache that is off by default until it has been played with
+    // Verify caches on: for code that turns every fast path on (the
+    // random-actions test), "on" is 1 whatever the default
+    bool experimental = false;
 
     // filled in by the registry
     int startup_value = 0;

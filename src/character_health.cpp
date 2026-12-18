@@ -23,9 +23,11 @@
 #include "addiction.h"
 #include "bionics.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_assert.h"
 #include "cata_utility.h"
+#include "char_flag_sources.h"
 #include "character_attire.h"
 #include "color.h"
 #include "coordinates.h"
@@ -3471,6 +3473,42 @@ bool Character::immune_to( const bodypart_id &bp, damage_unit dam ) const
 int Character::get_pain() const
 {
     int p = 0;
+    if( wound_pain_hoist::enabled ) {
+        // batch E (tools/perf/MONMOVE_E.md): every wound asked whether this
+        // character is immune to pain (a full has_flag walk); the answer is the
+        // same for all of them, so ask once. Wounds of an immune character
+        // add 0, as before.
+        bool any_wound = false;
+        for( const std::pair<const bodypart_str_id, bodypart> &bp : get_body() ) {
+            if( !bp.second.get_wounds().empty() ) {
+                any_wound = true;
+                break;
+            }
+        }
+        if( any_wound && !has_flag( json_flag_PAIN_IMMUNE ) && !has_effect( effect_narcosis ) ) {
+            for( const std::pair<const bodypart_str_id, bodypart> &bp : get_body() ) {
+                for( const wound &wd : bp.second.get_wounds() ) {
+                    p += wd.get_pain_not_immune();
+                }
+            }
+        }
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                int slow = 0;
+                for( const std::pair<const bodypart_str_id, bodypart> &bp : get_body() ) {
+                    for( const wound &wd : bp.second.get_wounds() ) {
+                        slow += wd.get_pain( this );
+                    }
+                }
+                if( slow != p ) {
+                    cache_verify::mismatch( "wound pain hoist", "pain",
+                                            string_format( "%s: hoisted %d, per wound %d", get_name(), p, slow ) );
+                }
+            } );
+        }
+        return p + Creature::get_pain();
+    }
     for( const std::pair<const bodypart_str_id, bodypart> &bp : get_body() ) {
         for( const wound &wd : bp.second.get_wounds() ) {
             p += wd.get_pain( this );

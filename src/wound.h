@@ -274,6 +274,9 @@ class wound
         // not affected by limb pain_mod since this one was applied at evaluation
         // painkillers are not applied as well, they are applied at character as a whole
         int get_pain( const Character *who ) const;
+        // get_pain( who ) for a character already known not to be immune to
+        // pain (no PAIN_IMMUNE flag, no narcosis)
+        int get_pain_not_immune() const;
         // accessor to wound pain.
         int get_pain_raw() const;
         time_duration get_healing_time() const;
