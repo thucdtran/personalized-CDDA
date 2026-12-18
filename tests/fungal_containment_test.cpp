@@ -11,6 +11,7 @@
 // with the same --rng-seed on a build without the options gave the same digests
 // as with them: the gates add no RNG draws on the default path.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -39,6 +40,7 @@
 #include "sounds.h"
 #include "string_formatter.h"
 #include "type_id.h"
+#include "worldfactory.h"
 
 static const furn_str_id furn_f_flower_tulip( "f_flower_tulip" );
 
@@ -269,8 +271,9 @@ TEST_CASE( "fungal_options_default_spread_and_spawn", "[fungal_containment]" )
     if( fungus_blacklisted() ) {
         return;
     }
-    REQUIRE( get_option<bool>( "FUNGAL_TERRAIN_SPREAD" ) );
-    REQUIRE( get_option<bool>( "FUNGAL_SPAWNING" ) );
+    // Both default to true; the Contained Fungus mod turns them off.
+    override_option spread( "FUNGAL_TERRAIN_SPREAD", "true" );
+    override_option spawn( "FUNGAL_SPAWNING", "true" );
     // Warm up lazily-initialized state so the digests don't depend on what ran before.
     run_scene( 1, 5, false );
     // Digests are only comparable between processes running the same sequence of
@@ -311,12 +314,24 @@ TEST_CASE( "fungal_options_off_contain_fungus", "[fungal_containment]" )
     }
 }
 
+// Both options are on unless the Contained Fungus mod is loaded, which turns them off.
+TEST_CASE( "contained_fungus_mod_sets_options", "[fungal_containment]" )
+{
+    const std::vector<mod_id> &mods = world_generator->active_world->active_mod_order;
+    const bool contained = std::find( mods.begin(), mods.end(),
+                                      mod_id( "contained_fungus" ) ) != mods.end();
+    CAPTURE( contained );
+    CHECK( get_option<bool>( "FUNGAL_TERRAIN_SPREAD" ) == !contained );
+    CHECK( get_option<bool>( "FUNGAL_SPAWNING" ) == !contained );
+}
+
 TEST_CASE( "fungal_options_independent", "[fungal_containment]" )
 {
     if( fungus_blacklisted() ) {
         return;
     }
     SECTION( "spawning off, terrain spread on" ) {
+        override_option spread( "FUNGAL_TERRAIN_SPREAD", "true" );
         override_option spawn( "FUNGAL_SPAWNING", "false" );
         const scene_result res = run_scene( 12345, 150 );
         CHECK( res.converted_tiles > 0 );
@@ -324,6 +339,7 @@ TEST_CASE( "fungal_options_independent", "[fungal_containment]" )
     }
     SECTION( "terrain spread off, spawning on" ) {
         override_option spread( "FUNGAL_TERRAIN_SPREAD", "false" );
+        override_option spawn( "FUNGAL_SPAWNING", "true" );
         const scene_result res = run_scene( 12345, 150 );
         CHECK( res.converted_tiles == 0 );
         CHECK( res.monster_count_grew );
