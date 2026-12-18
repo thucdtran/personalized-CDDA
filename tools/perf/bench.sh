@@ -69,6 +69,11 @@ if [ "$( uname -s )" != "Darwin" ]; then
     CXXFLAGS_BENCH="$CXXFLAGS_BENCH -mno-omit-leaf-frame-pointer"
 fi
 MAKE_ARGS="RELEASE=1 TILES=0 SOUND=0 BACKTRACE=1 LOCALIZE=0 CCACHE=1 TESTS=1 RUNTESTS=0 ASTYLE=0 LINTJSON=0"
+if [ "$( uname -s )" = "Darwin" ]; then
+    # macOS's system curses can't build the terminal version; the tiles
+    # build is what runs there anyway
+    MAKE_ARGS="${MAKE_ARGS/TILES=0/TILES=1}"
+fi
 if ! command -v ccache >/dev/null 2>&1; then
     echo "note: ccache not found; building without it" >&2
     MAKE_ARGS="${MAKE_ARGS/CCACHE=1/CCACHE=0}"
