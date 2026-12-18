@@ -16,6 +16,9 @@ bool env_or_default( const char *name )
     return *v != '0';
 }
 
+bool actualize_fastpath = std::getenv( "CATA_NO_LOAD_ACTUALIZE_FASTPATH" ) == nullptr;
+bool overmap_load_fastpath = std::getenv( "CATA_NO_OVERMAP_LOAD_FASTPATH" ) == nullptr;
+
 namespace
 {
 bool missing_cache = env_or_default( "CATA_SAVE_E_MISSING" );

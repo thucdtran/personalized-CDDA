@@ -26,6 +26,15 @@ bool missing_cache_enabled();
 // Turning it on or off drops what it knew.
 void set_missing_cache( bool on );
 
+// Call-local fast path, not a cache (default on): map::actualize and the
+// phase change pass of map::loadn read tiles from the submap they work on and
+// skip per-tile steps that would return at once. CATA_NO_LOAD_ACTUALIZE_FASTPATH.
+extern bool actualize_fastpath;
+// Call-local fast path, not a cache (default on): overmap::unserialize fills
+// each tile's map data summary straight into the layer, once per RLE run.
+// CATA_NO_OVERMAP_LOAD_FASTPATH.
+extern bool overmap_load_fastpath;
+
 // What the mapbuffer's "is this quad on disk?" questions cost (tests, perf).
 struct missing_counters {
     // questions about a quad not in memory (lookup_submap, submap_exists, submap_exists_approx)

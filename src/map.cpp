@@ -57,6 +57,7 @@
 #include "overmapbuffer.h"
 #include "pathfinding.h"
 #include "rng.h"
+#include "save_e.h"
 #include "submap.h"
 #include "trap.h"
 #include "vehicle.h"
@@ -66,6 +67,8 @@
 #include "weighted_list.h"
 
 class weather_generator;
+
+static const ter_str_id ter_t_tree_maple_tapped( "t_tree_maple_tapped" );
 
 static const trap_str_id tr_unfinished_construction( "tr_unfinished_construction" );
 
@@ -1366,8 +1369,16 @@ void map::loadn( const point_bub_sm &grid, bool update_vehicles )
         const tripoint_abs_sm pos_sm = { grid_abs_sub.xy(), z };
         const tripoint_abs_ms sm_abs_ms = project_to<coords::ms>( pos_sm );
         const tripoint_bub_ms sm_origin = get_bub( sm_abs_ms );
+        const bool fast = save_e::actualize_fastpath;
         for( int sx = 0; sx < SEEX; ++sx ) {
             for( int sy = 0; sy < SEEX; ++sy ) {
+                // temp_based_phase_change_at returns at once for a tile with no
+                // recorded original terrain whose terrain has no phase method:
+                // ask the submap directly instead of through bubble coordinates.
+                if( fast && !tmpsub->has_original_ter( point_sm_ms( sx, sy ) ) &&
+                    tmpsub->get_ter( point_sm_ms( sx, sy ) )->phase_method.empty() ) {
+                    continue;
+                }
                 temp_based_phase_change_at( sm_origin + point( sx, sy ), wgen );
             }
         }
@@ -1398,12 +1409,17 @@ void map::actualize( const tripoint_rel_sm &grid )
     process_items_in_vehicles( *tmpsub );
     process_items_in_submap( *tmpsub, grid );
     explosion_handler::process_explosions();
+    // Fast path (save_e.h): read the tile from the submap itself, and call
+    // each per-tile step only when the test it starts with can pass (read from
+    // the submap right before the call, so earlier steps on the tile count).
+    // A skipped step would have returned at once: no change, no random draw.
+    const bool fast = save_e::actualize_fastpath;
     for( int x = 0; x < SEEX; x++ ) {
         for( int y = 0; y < SEEY; y++ ) {
             const tripoint_bub_ms pnt =  rebase_bub( coords::project_to<coords::ms>( grid ) + point( x, y ) );
             const point_sm_ms p( x, y );
-            const furn_t &furn = *this->furn( pnt );
-            const ter_t &terr = *this->ter( pnt );
+            const furn_t &furn = fast ? tmpsub->get_furn( p ).obj() : *this->furn( pnt );
+            const ter_t &terr = fast ? tmpsub->get_ter( p ).obj() : *this->ter( pnt );
             if( !furn.emissions.empty() ) {
                 field_furn_locs.push_back( pnt );
             }
@@ -1418,6 +1434,29 @@ void map::actualize( const tripoint_rel_sm &grid )
             const ter_t &ter = tmpsub->get_ter( p ).obj();
             if( ter.trap != tr_null ) {
                 traplocs[ter.trap.to_i()].push_back( pnt );
+            }
+
+            if( fast ) {
+                // fill_funnels: tr_at() is the terrain's trap, else the tile's
+                if( do_funnels && ( trap_here != tr_null || ter.trap != tr_null ) ) {
+                    fill_funnels( pnt, tmpsub->last_touched );
+                }
+                if( tmpsub->get_furn( p )->has_flag( ter_furn_flag::TFLAG_PLANT ) ) {
+                    grow_plant( pnt );
+                }
+                if( tmpsub->get_ter( p )->has_flag( ter_furn_flag::TFLAG_HARVESTED ) ) {
+                    restock_fruits( pnt, time_since_last_actualize );
+                }
+                if( time_since_last_actualize > 0_turns && tmpsub->get_ter( p ) == ter_t_tree_maple_tapped ) {
+                    produce_sap( pnt, time_since_last_actualize );
+                }
+                if( tmpsub->get_radiation( p ) != 0 ) {
+                    rad_scorch( pnt, time_since_last_actualize );
+                }
+                if( tmpsub->get_field( p ).field_count() != 0 ) {
+                    decay_cosmetic_fields( pnt, time_since_last_actualize );
+                }
+                continue;
             }
 
             if( do_funnels ) {

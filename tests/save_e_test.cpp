@@ -7,6 +7,7 @@
 // random draws and the same save files.
 
 #include <algorithm>
+#include <bitset>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,7 @@
 #include "map_helpers.h"
 #include "map_scale_constants.h"
 #include "mapbuffer.h"
+#include "overmap_map_data_cache.h"
 #include "overmapbuffer.h"
 #include "path_info.h"
 #include "player_helpers.h"
@@ -314,9 +316,15 @@ std::string run_child( const std::string &env, bool compressed )
     std::remove( out.c_str() );
     // this test binary (read the link here: in the child, /proc/self/exe is env)
     const std::string self = std::filesystem::read_symlink( "/proc/self/exe" ).string();
+    // CATA_SAVE_E_TEST=name in env picks another child test
+    std::string test = "save_e_scenario_child";
+    const size_t at = env.find( "CATA_SAVE_E_TEST=" );
+    if( at != std::string::npos ) {
+        test = env.substr( at + 17, env.find( ' ', at ) - ( at + 17 ) );
+    }
     const std::string cmd = "env " + env + " CATA_SAVE_E_OUT=" + out + " CATA_SAVE_E_COMPRESSED=" +
                             ( compressed ? "1" : "0" ) + " '" + self +
-                            "' --rng-seed 1 save_e_scenario_child > save_e_child.log 2>&1";
+                            "' --rng-seed 1 " + test + " > save_e_child.log 2>&1";
     CAPTURE( cmd );
     const int rc = std::system( cmd.c_str() );
     if( rc != 0 ) {
@@ -689,14 +697,50 @@ TEST_CASE( "perf_save_e_load", "[.][perf][save_e]" )
     }
     REQUIRE( g->save() );
     const save_t save = save_t::from_save_id( u.get_save_id() );
-    std::vector<double> ms;
-    for( int i = 0; i < loads; ++i ) {
-        const auto t0 = std::chrono::steady_clock::now();
-        REQUIRE( ( ( *g ).*get( game_load_tag() ) )( save ) );
-        ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
+    // Interleaved: each round loads once per configuration, in a rotating order.
+    struct config {
+        const char *name;
+        bool overmap_fast;
+        bool actualize_fast;
+        bool missing_cache;
+        std::vector<double> ms;
+    };
+    std::vector<config> configs = {
+        { "reference (all off)", false, false, false, {} },
+        { "overmap load fast path", true, false, false, {} },
+        { "+ map load fast path", true, true, false, {} },
+        { "+ known-missing cache", true, true, true, {} },
+    };
+    // CATA_PERF_SAVE_E_LOAD_ONLY=k: only configuration k (for a profile)
+    if( const char *only = std::getenv( "CATA_PERF_SAVE_E_LOAD_ONLY" ) ) {
+        const size_t k = std::min<size_t>( std::atoi( only ), configs.size() - 1 );
+        configs = { configs[k] };
     }
-    printf( "game::load x%d: p50 %.1f p95 %.1f max %.1f ms (missing cache %s)\n", loads, pct( ms, 0.5 ),
-            pct( ms, 0.95 ), pct( ms, 1.0 ), save_e::missing_cache_enabled() ? "on" : "off" );
+    const bool old_fast = save_e::actualize_fastpath;
+    const bool old_om_fast = save_e::overmap_load_fastpath;
+    const bool old_cache = save_e::missing_cache_enabled();
+    for( int i = 0; i < loads; ++i ) {
+        for( size_t k = 0; k < configs.size(); ++k ) {
+            config &c = configs[( i + k ) % configs.size()];
+            save_e::actualize_fastpath = c.actualize_fast;
+            save_e::overmap_load_fastpath = c.overmap_fast;
+            save_e::set_missing_cache( c.missing_cache );
+            // as from the main menu: nothing of the world in memory
+            overmap_buffer.clear();
+            MAPBUFFER.clear();
+            get_map() = map();
+            const auto t0 = std::chrono::steady_clock::now();
+            REQUIRE( ( ( *g ).*get( game_load_tag() ) )( save ) );
+            c.ms.push_back( std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count() );
+        }
+    }
+    save_e::actualize_fastpath = old_fast;
+    save_e::overmap_load_fastpath = old_om_fast;
+    save_e::set_missing_cache( old_cache );
+    for( const config &c : configs ) {
+        printf( "game::load x%d, %-40s p50 %7.1f p95 %7.1f p99 %7.1f max %7.1f ms\n", loads, c.name,
+                pct( c.ms, 0.5 ), pct( c.ms, 0.95 ), pct( c.ms, 0.99 ), pct( c.ms, 1.0 ) );
+    }
     clear_avatar();
     clear_overmaps();
 }
@@ -748,5 +792,171 @@ TEST_CASE( "perf_save_e_explore", "[.][perf][save_e]" )
     printf( "%dx%d overmaps explored (%zu submaps in memory): g->save p50 %.1f p95 %.1f max %.1f ms | overmap_buffer.save p50 %.1f max %.1f | MAPBUFFER.save p50 %.1f max %.1f\n",
             side, side, quads, pct( total, 0.5 ), pct( total, 0.95 ), pct( total, 1.0 ),
             pct( overmaps, 0.5 ), pct( overmaps, 1.0 ), pct( maps, 0.5 ), pct( maps, 1.0 ) );
+    clear_overmaps();
+}
+
+// ------------------------------------------------------------------------------------------------
+// Map load fast path (map::actualize, the phase change pass of map::loadn):
+// a patch with every kind of tile those steps act on is saved, left for a
+// season and a half, and loaded back (actualize runs on load); the patch,
+// the random draws and the saved files must be the same with the fast path
+// on and off. Each mode in its own child process.
+static const furn_str_id furn_f_plant_seed( "f_plant_seed" );
+static const ter_str_id ter_t_tree_apple_harvested( "t_tree_apple_harvested" );
+static const ter_str_id ter_t_tree_maple_tapped( "t_tree_maple_tapped" );
+static const ter_str_id ter_t_water_sh( "t_water_sh" );
+static const ter_str_id ter_t_dirt( "t_dirt" );
+static const trap_str_id tr_funnel( "tr_funnel" );
+static const itype_id itype_seed_tomato( "seed_tomato" );
+static const itype_id itype_bucket( "bucket" );
+static const field_type_str_id field_fd_blood( "fd_blood" );
+
+TEST_CASE( "save_e_actualize_child", "[.][save_e_child]" )
+{
+    const char *out = std::getenv( "CATA_SAVE_E_OUT" );
+    REQUIRE( out != nullptr );
+    const char *comp_env = std::getenv( "CATA_SAVE_E_COMPRESSED" );
+    compression_switch comp( comp_env == nullptr || *comp_env != '0' );
+    clear_avatar();
+    wipe_map_files();
+    rng_set_engine_seed( 9876 );
+    reload_world( home() );
+    map &here = get_map();
+    // A patch two OMTs east of the avatar (left behind when we go away).
+    const tripoint_bub_ms base = get_avatar().pos_bub() + point( 2 * 24, 0 );
+    for( int i = 0; i < 24; ++i ) {
+        const tripoint_bub_ms p = base + point( i % 12, i / 12 * 2 );
+        here.ter_set( p, ter_t_dirt );
+        switch( i % 6 ) {
+            case 0:
+                here.furn_set( p, furn_f_plant_seed );
+                here.add_item( p, item( itype_seed_tomato, calendar::turn ) );
+                break;
+            case 1:
+                here.ter_set( p, ter_t_tree_apple_harvested );
+                break;
+            case 2:
+                here.ter_set( p, ter_t_tree_maple_tapped );
+                break;
+            case 3:
+                here.set_radiation( p, 20 + i );
+                break;
+            case 4:
+                here.add_field( p, field_fd_blood, 2 );
+                break;
+            case 5:
+                here.trap_set( p, tr_funnel );
+                here.add_item( p, item( itype_bucket ) );
+                break;
+        }
+        here.ter_set( p + point( 0, 1 ), ter_t_water_sh );
+    }
+    const tripoint_abs_omt patch = project_to<coords::omt>( here.get_abs( base ) );
+    REQUIRE( g->save() );
+    // Away (the patch is saved and leaves memory), a season and a half passes.
+    g->place_player_overmap( home() + point( 0, 40 ) );
+    REQUIRE( g->save() );
+    calendar::turn += 140_days;
+    // Back: the patch is read from disk and actualized.
+    g->place_player_overmap( home() );
+    std::ofstream o( out, std::ios::binary );
+    for( int dx = 0; dx <= 1; ++dx ) {
+        const tripoint_abs_sm sm = project_to<coords::sm>( patch ) + point( dx, 0 );
+        o << sm.to_string() << " " << submap_text( MAPBUFFER.lookup_submap( sm ) ) << "\n";
+    }
+    o << "rng " << rng( 0, 1 << 30 ) << "\n";
+    // A few turns there, then save.
+    for( int i = 0; i < 5; ++i ) {
+        calendar::turn += 1_turns;
+        here.process_fields();
+        here.process_items();
+    }
+    o << "rng " << rng( 0, 1 << 30 ) << "\n";
+    REQUIRE( g->save() );
+    for( const auto &f : logical_files() ) {
+        uint64_t h = 1469598103934665603ULL;
+        for( char c : f.second ) {
+            h = ( h ^ static_cast<unsigned char>( c ) ) * 1099511628211ULL;
+        }
+        o << f.first << " " << f.second.size() << " " << h << "\n";
+    }
+}
+
+TEST_CASE( "save_e_actualize_fastpath_equivalence", "[save_e][save]" )
+{
+#if !defined(__linux__)
+    WARN( "skipped: needs /proc/self/exe to start a child test process" );
+    return;
+#endif
+    for( bool compressed : { true, false } ) {
+        const std::string on = run_child( "CATA_SAVE_E_TEST=save_e_actualize_child", compressed );
+        const std::string off = run_child( "CATA_SAVE_E_TEST=save_e_actualize_child CATA_NO_LOAD_ACTUALIZE_FASTPATH=1",
+                                           compressed );
+        CAPTURE( compressed );
+        REQUIRE( on.find( "rng " ) != std::string::npos );
+        // the patch was really worked on: fruit back, sap, blood gone or aged
+        CHECK( on.find( "t_tree_apple\"" ) != std::string::npos );
+        if( on != off ) {
+            size_t i = 0;
+            while( i < on.size() && i < off.size() && on[i] == off[i] ) {
+                ++i;
+            }
+            CAPTURE( i, on.substr( i > 200 ? i - 200 : 0, 400 ), off.substr( i > 200 ? i - 200 : 0, 400 ) );
+            CHECK( on == off );
+        }
+    }
+}
+
+// Overmap load fast path: the same overmaps read from the same files with it
+// on and off hold the same terrain and the same map data summaries (the same
+// placeholder entry, or a summary with the same bits).
+TEST_CASE( "save_e_overmap_load_fastpath_equivalence", "[save_e][save]" )
+{
+    for( bool compressed : { true, false } ) {
+        compression_switch comp( compressed );
+        clear_avatar();
+        wipe_map_files();
+        reload_world( home() );
+        // Some walking, so that real (non-placeholder) summaries exist too.
+        for( int i = 1; i <= 3; ++i ) {
+            g->place_player_overmap( home() + point( i * 3, 0 ) );
+        }
+        REQUIRE( g->save() );
+        const bool old = save_e::overmap_load_fastpath;
+        std::string seen[2];
+        for( int k = 0; k < 2; ++k ) {
+            save_e::overmap_load_fastpath = k == 1;
+            // read the overmaps back from the files (the map stays as it is)
+            overmap_buffer.clear();
+            std::string &out = seen[k];
+            uint64_t h = 1469598103934665603ULL;
+            const auto mix = [&h]( uint64_t v ) {
+                h = ( h ^ v ) * 1099511628211ULL;
+            };
+            int real = 0;
+            for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+                for( int y = 0; y < OMAPY; ++y ) {
+                    for( int x = 0; x < OMAPX; ++x ) {
+                        const tripoint_abs_omt p( x, y, z );
+                        mix( overmap_buffer.ter( p ).to_i() );
+                        const std::shared_ptr<map_data_summary> s = overmap_buffer.get_omt_summary( p );
+                        if( !s ) {
+                            mix( 0 );
+                        } else if( s->placeholder ) {
+                            mix( reinterpret_cast<uintptr_t>( s.get() ) );
+                        } else {
+                            ++real;
+                            mix( std::hash<std::bitset<24 * 24>>()( s->passable ) );
+                        }
+                    }
+                }
+            }
+            out = string_format( "%016llx real %d", static_cast<unsigned long long>( h ), real );
+        }
+        save_e::overmap_load_fastpath = old;
+        CAPTURE( compressed );
+        CHECK( seen[0] == seen[1] );
+        CHECK( seen[1].find( "real 0" ) == std::string::npos );
+    }
     clear_overmaps();
 }

@@ -47,6 +47,7 @@
 #include "path_info.h"
 #include "power_network.h"
 #include "regional_settings.h"
+#include "save_e.h"
 #include "scent_map.h"
 #include "stats_tracker.h"
 #include "timed_event.h"
@@ -501,6 +502,12 @@ void overmap::unserialize( const JsonObject &jsobj )
             int count = 0;
             std::string tmp_ter;
             oter_id tmp_otid( 0 );
+            // Fast path (save_e.h): set_passable( string_id ) per tile goes to
+            // absolute coordinates and back and looks the summary up again;
+            // the summary only changes where a run of the RLE starts.
+            const bool fast = save_e::overmap_load_fastpath;
+            std::shared_ptr<map_data_summary> run_summary;
+            oter_id run_summary_for( 0 );
             for( int j = 0; j < OMAPY; j++ ) {
                 for( int i = 0; i < OMAPX; i++ ) {
                     if( count == 0 ) {
@@ -528,6 +535,19 @@ void overmap::unserialize( const JsonObject &jsobj )
                                 camps_to_place.emplace_back( project_combine( pos(), tripoint_om_omt( p, j, z - OVERMAP_DEPTH ) ) );
                             }
                         }
+                    }
+                    if( fast ) {
+                        if( !run_summary || run_summary_for != tmp_otid ) {
+                            run_summary = std::const_pointer_cast<map_data_summary>( map_data_placeholders::get_ptr(
+                                              tmp_otid->get_type_id()->default_map_data ) );
+                            run_summary_for = tmp_otid;
+                        }
+                        count--;
+                        // what set_passable( string_id ) stores: the tile is in this overmap,
+                        // and layer[z] is z - OVERMAP_HEIGHT + OVERMAP_DEPTH
+                        layer[z - OVERMAP_HEIGHT + OVERMAP_DEPTH].map_cache[point_om_omt( i, j )] = run_summary;
+                        layer[z].terrain[i][j] = tmp_otid;
+                        continue;
                     }
                     count--;
                     set_passable( project_combine( loc, tripoint_om_omt( i, j, z - OVERMAP_HEIGHT ) ),
