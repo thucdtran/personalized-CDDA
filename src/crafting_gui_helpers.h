@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_CRAFTING_GUI_HELPERS_H
 #define CATA_SRC_CRAFTING_GUI_HELPERS_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -70,6 +71,9 @@ struct availability {
         mutable bool apparently_craftable_ = false;
         // the checks behind the three; `rng_neutral` leaves both RNG engines as they were
         void compute_secondary( bool rng_neutral ) const;
+        // Verify caches: the three as they were at construction (rotten, favorite,
+        // apparently craftable), compared when they are worked out lazily
+        std::optional<std::array<bool, 3>> verify_at_construction;
         mutable float proficiency_time_maluses = -1.0f;
         mutable float max_proficiency_time_maluses = -1.0f;
         mutable float proficiency_skill_maluses = -1.0f;

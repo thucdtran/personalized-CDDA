@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "butcher_stack_display.h"
+#include "cache_verify.h"
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
@@ -38,6 +39,7 @@
 #include "stacking_fastpath.h"
 #include "string_formatter.h"
 #include "submap.h"
+#include "sunlight_cache.h"
 #include "uilist.h"
 #include "vehicle_perf.h"
 #include "weather_decay_switch.h"
@@ -107,6 +109,12 @@ entry changes_results( entry e )
     return e;
 }
 
+entry as( role r, entry e )
+{
+    e.kind_of = r;
+    return e;
+}
+
 entry no_env( entry e )
 {
     e.from_env = false;
@@ -171,6 +179,25 @@ std::vector<entry> build()
     using mf = monster_perf::fast;
     using ep = eoc_fastpath::path;
     std::vector<entry> v = {
+        // --- checks ---------------------------------------------------------------------------
+        as( role::check, PERF_BOOL( "CATA_VERIFY_CACHES", "Verify caches (all)",
+                   "Check: every cache and memo of the perf work also works its answer out the slow way and logs any difference to debug.log, once per cache and kind, with a backtrace (tools/perf/SWITCHES.md, Caches).  Turns the verify switches below on too.  Slow.",
+                   cache_verify::all, 0, now ) ),
+        as( role::check, PERF_BOOL( "CATA_FLAT_FIELDS_VERIFY", "Verify flat field terrain facts",
+                   "Check: compare every terrain fact the field code uses with a fresh computation (debugmsg on a difference).  Slow.",
+                   flat_fields_check::verify, 0, now ) ),
+        as( role::check, PERF_BOOL( "CATA_FIRE_FUEL_VERIFY", "Verify fire fuel summaries",
+                   "Check: rebuild every reused fire fuel summary and compare (debugmsg on a difference).  Slow.",
+                   fire_fuel_summary::verify, 0, now ) ),
+        as( role::check, PERF_BOOL_FN( "CATA_ITEM_WEIGHT_CACHE_VERIFY", "Verify item weight cache",
+                      "Check: compare every cached weight with a fresh one (debugmsg on a difference).  Slow.",
+                      item_weight_epoch::cache_verify(), item_weight_epoch::set_cache_verify, 0, now ) ),
+        as( role::check, PERF_BOOL( "CATA_POCKET_SUM_CACHE_VERIFY", "Verify pocket sum cache",
+                   "Check: compare every cached pocket sum with a fresh one (debugmsg on a difference).",
+                   pocket_sum_cache::verify, 0, now ) ),
+        as( role::check, PERF_BOOL_FN( "CATA_EOC_NEAR_OM_VERIFY", "Verify EOC near-overmap memo",
+                      "Check: every near_om answer from the memo or the snapshot is recomputed the original way (debugmsg on a difference).",
+                      eoc_fastpath::near_om_verify(), eoc_fastpath::set_near_om_verify, 0, now ) ),
         // --- fields, fire, light, scent, sound -----------------------------------------
         PERF_BOOL_FN( "CATA_NO_FLAT_FIELDS", "Flat field storage",
                       "Submaps keep their fields in flat arrays (field_block) instead of a map per tile.  Changing it converts every loaded submap; entries stay as they are.",
@@ -178,15 +205,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_FLAT_TRANSPARENCY", "Flat fields in transparency build",
                    "The transparency cache build reads fields from the flat arrays.  Same cache either way.",
                    flat_transparency_enabled, 1, now ),
-        PERF_BOOL( "CATA_FLAT_FIELDS_VERIFY", "Verify flat field terrain facts",
-                   "Check: compare every terrain fact the field code uses with a fresh computation (debugmsg on a difference).  Slow.",
-                   flat_fields_check::verify, 0, now ),
         PERF_BOOL_FN( "CATA_NO_FIRE_FUEL_SUMMARY", "Fire fuel summaries",
                       "Fires walk only the items on their tile that can burn.  Changing it makes every tile summary rebuild before use.",
                       fire_fuel_summary::enabled, set_fire_fuel_summary, 1, flushed ),
-        PERF_BOOL( "CATA_FIRE_FUEL_VERIFY", "Verify fire fuel summaries",
-                   "Check: rebuild every reused fire fuel summary and compare (debugmsg on a difference).  Slow.",
-                   fire_fuel_summary::verify, 0, now ),
         PERF_BOOL( "CATA_NO_HOT_UNBREAKABLE", "UNBREAKABLE from hot flag bits",
                    "Fire burn reads UNBREAKABLE from the item's hot flag bits instead of three set lookups.",
                    fire_fast_paths::hot_unbreakable, 1, now ),
@@ -217,13 +238,16 @@ std::vector<entry> build()
         flip( PERF_INT( "CATA_LIGHT_THREADS", "Light casting threads",
                             "Buffered light sources are cast by this many workers (0: the original serial loop).  Bit-identical results for every value.",
                             light_parallel_threads(), light_parallel_threads() = , 0, 0, 64, now ), "4" ),
-        no_env( PERF_INT( "light_min_sources", "Parallel light minimum sources",
+        as( role::tuning, no_env( PERF_INT( "light_min_sources", "Parallel light minimum sources",
                           "Code-only knob: levels with fewer buffered light sources than this take the serial loop.",
                           light_parallel::min_sources(), light_parallel::min_sources() = static_cast<size_t>, 64, 0, 1000000,
-                          now ) ),
-        PERF_BOOL( "CATA_PERF_FOV_TRACE", "Trace field of view rebuilds",
+                          now ) ) ),
+        no_env( PERF_BOOL( "sunlight_incremental", "Incremental sunlight pass",
+                           "Code-only knob: a level under roofs redoes only the tiles whose inputs changed since its last sunlight pass (tools/perf/MAP_CACHES.md).",
+                           sunlight_incremental, 1, now ) ),
+        as( role::debug, PERF_BOOL( "CATA_PERF_FOV_TRACE", "Trace field of view rebuilds",
                    "Debug: print to stderr what marks the avatar's field of view for a recast (tools/perf/FOV.md).",
-                   perf_fov_trace, 0, now ),
+                   perf_fov_trace, 0, now ) ),
         // --- generation ------------------------------------------------------------------
         PERF_BOOL( "CATA_MAPGEN_EAGER_CACHES", "Lazy level caches in mapgen",
                    "Mapgen's scratch maps don't allocate a level cache until something needs it.",
@@ -268,15 +292,9 @@ std::vector<entry> build()
         flip( PERF_BOOL_FN( "CATA_ITEM_WEIGHT_CACHE", "Item weight cache",
                             "item::weight() results are cached until anything they read changes.  Changing it drops every cached weight.  CATA_ITEM_WEIGHT_CACHE=0 turns it off.",
                             item_weight_epoch::cache_enabled(), item_weight_epoch::set_cache_enabled, 1, flushed ), "0" ),
-        PERF_BOOL_FN( "CATA_ITEM_WEIGHT_CACHE_VERIFY", "Verify item weight cache",
-                      "Check: compare every cached weight with a fresh one (debugmsg on a difference).  Slow.",
-                      item_weight_epoch::cache_verify(), item_weight_epoch::set_cache_verify, 0, now ),
         PERF_BOOL_FN( "CATA_NO_POCKET_SUM_CACHE", "Pocket sum cache",
                       "Pocket volume and weight sums are cached inside pickup / try_add scopes.  Changing it drops every cached sum.",
                       pocket_sum_cache::enabled, set_pocket_sum_cache, 1, flushed ),
-        PERF_BOOL( "CATA_POCKET_SUM_CACHE_VERIFY", "Verify pocket sum cache",
-                   "Check: compare every cached pocket sum with a fresh one (debugmsg on a difference).",
-                   pocket_sum_cache::verify, 0, now ),
         PERF_BOOL( "CATA_NO_STACKING_FASTPATH", "Container name stacking",
                    "aggregated_contents() makes one stacks_with() call where both groups ask the same.",
                    stacking_fastpath::enabled, 1, now ),
@@ -351,12 +369,9 @@ std::vector<entry> build()
         PERF_BOOL_FN( "CATA_NO_EOC_MATH_ARGS", "EOC: math arguments by reference",
                       "Math functions read their arguments by reference instead of copying them on every evaluation.",
                       eoc_fastpath::enabled( ep::math_args ), []( bool on ) { set_eoc_path( ep::math_args, on ); }, 1, now ),
-        PERF_BOOL_FN( "CATA_EOC_NEAR_OM_VERIFY", "Verify EOC near-overmap memo",
-                      "Check: every near_om answer from the memo or the snapshot is recomputed the original way (debugmsg on a difference).",
-                      eoc_fastpath::near_om_verify(), eoc_fastpath::set_near_om_verify, 0, now ),
-        PERF_BOOL( "CATA_EOC_PROFILE", "Time EOCs",
+        as( role::debug, PERF_BOOL( "CATA_EOC_PROFILE", "Time EOCs",
                    "Debug: time every EOC activation by id (report from the EOC profile).",
-                   effect_on_conditions::profile_flag(), 0, now ),
+                   effect_on_conditions::profile_flag(), 0, now ) ),
         PERF_BOOL( "CATA_NO_LAZY_AVAILABILITY", "Crafting: lazy availability",
                    "The crafting menu works out a recipe's secondary availability only when shown.  Menus opened after the change.",
                    availability::lazy_enabled(), 1, now ),
@@ -401,9 +416,9 @@ std::vector<entry> build()
         PERF_BOOL_FN( "CATA_SAVE_NO_PARALLEL", "Save: parallel compression",
                       "Saving compresses map files on several threads.",
                       save_accel::parallel_compress(), save_accel::set_parallel_compress, 1, now ),
-        flip( PERF_INT( "CATA_SAVE_THREADS", "Save: compression threads",
+        as( role::tuning, flip( PERF_INT( "CATA_SAVE_THREADS", "Save: compression threads",
                             "Threads compressing on save, main thread included (0: hardware default, up to 16).",
-                            save_accel::thread_setting(), save_accel::set_threads, 0, 0, 64, now ), "2" ),
+                            save_accel::thread_setting(), save_accel::set_threads, 0, 0, 64, now ), "2" ) ),
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),
@@ -414,49 +429,49 @@ std::vector<entry> build()
                    "Reuse parsed mapgen blueprints from the load cache.  Applies the next time game data loads.",
                    load_cache::blueprint_cache_enabled, 1, next_load ),
         // --- profiling ----------------------------------------------------------------------------
-        flip( PERF_INT( "CATA_PERF_STALL_MS", "Stall logger threshold (ms)",
+        as( role::debug, flip( PERF_INT( "CATA_PERF_STALL_MS", "Stall logger threshold (ms)",
                             "Log every turn slower than this to <config>/perf/ (0: off).  Also under Profiling hooks.",
-                            perf_hooks::stall_threshold_ms(), perf_hooks::set_stall_threshold_ms, 0, 0, 600000, now ), "250" ),
+                            perf_hooks::stall_threshold_ms(), perf_hooks::set_stall_threshold_ms, 0, 0, 600000, now ), "250" ) ),
         // --- tooling read once at startup (shown only) ------------------------------------------
-        PERF_STARTUP( "CATA_RECORD", "Record input (--record)",
-                      "Record this session's input for replay (tools/perf/replay.sh).  Read by main() at startup." ),
-        flip( entry{ "CATA_REPLAY_PROFILE_FROM", "Replay: profile from event", "With --replay, open the profile window at this event (0: not set).  Read when the replay starts.",
+        as( role::debug, PERF_STARTUP( "CATA_RECORD", "Record input (--record)",
+                      "Record this session's input for replay (tools/perf/replay.sh).  Read by main() at startup." ) ),
+        as( role::debug, flip( entry{ "CATA_REPLAY_PROFILE_FROM", "Replay: profile from event", "With --replay, open the profile window at this event (0: not set).  Read when the replay starts.",
                      kind::integer, 0, applies::startup, []()
         {
             const char *v = std::getenv( "CATA_REPLAY_PROFILE_FROM" );
             return v != nullptr ? std::max( 0, std::atoi( v ) ) : 0;
-        }, nullptr, 0, 1000000000 }, "5" ),
-        PERF_STARTUP( "CATA_REPLAY_PROFILE", "Replay: profile whole replay",
-                      "With --replay, profile from the first event.  Read when the replay starts." ),
-        PERF_STARTUP( "CATA_REPLAY_EXIT", "Replay: exit at end",
-                      "With --replay, quit when the recorded input runs out.  Read when the replay starts." ),
-        PERF_STARTUP( "CATA_LOAD_RNG_TRACE", "Load RNG trace",
-                      "Trace random draws while loading (tools/perf/rng-trace-diff.sh).  Read by main() at startup." ),
-        PERF_STARTUP( "CATA_LOAD_DIGEST", "Load digest file",
-                      "Path: write a digest of the loaded world after a background load (tools/perf/bg-load-equivalence.sh).  Shown as on when set." ),
-        flip( PERF_STARTUP( "CATA_PERF_FOV_TILE", "FOV trace tile",
+        }, nullptr, 0, 1000000000 }, "5" ) ),
+        as( role::debug, PERF_STARTUP( "CATA_REPLAY_PROFILE", "Replay: profile whole replay",
+                      "With --replay, profile from the first event.  Read when the replay starts." ) ),
+        as( role::debug, PERF_STARTUP( "CATA_REPLAY_EXIT", "Replay: exit at end",
+                      "With --replay, quit when the recorded input runs out.  Read when the replay starts." ) ),
+        as( role::debug, PERF_STARTUP( "CATA_LOAD_RNG_TRACE", "Load RNG trace",
+                      "Trace random draws while loading (tools/perf/rng-trace-diff.sh).  Read by main() at startup." ) ),
+        as( role::debug, PERF_STARTUP( "CATA_LOAD_DIGEST", "Load digest file",
+                      "Path: write a digest of the loaded world after a background load (tools/perf/bg-load-equivalence.sh).  Shown as on when set." ) ),
+        as( role::debug, flip( PERF_STARTUP( "CATA_PERF_FOV_TILE", "FOV trace tile",
                             "x,y,z: the FOV trace also prints what is on this tile.  Read once, the first time the trace runs.  Shown as on when set." ),
-              "1,1,0" ),
+              "1,1,0" ) ),
 #if defined(TILES)
-        PERF_STARTUP( "CATA_DISABLE_SPRITE_SHADERS", "Disable sprite shaders",
-                      "Tiles: skip the shader variant path.  Read when the renderer probes it at startup." ),
-        PERF_STARTUP( "CATA_FORCE_ATLAS_VARIANTS", "Force atlas variants",
-                      "Tiles: bake sprite variants into the atlas instead of using shaders.  Read when the tileset loads." ),
-        flip( entry{ "CATA_PREFILTER_LOOKUP", "Force manual prefilter lookup", "Tiles: CATA_PREFILTER_LOOKUP=manual skips the hardware lookup probe.  Read when the renderer probes it at startup.",
+        as( role::debug, PERF_STARTUP( "CATA_DISABLE_SPRITE_SHADERS", "Disable sprite shaders",
+                      "Tiles: skip the shader variant path.  Read when the renderer probes it at startup." ) ),
+        as( role::debug, PERF_STARTUP( "CATA_FORCE_ATLAS_VARIANTS", "Force atlas variants",
+                      "Tiles: bake sprite variants into the atlas instead of using shaders.  Read when the tileset loads." ) ),
+        as( role::debug, flip( entry{ "CATA_PREFILTER_LOOKUP", "Force manual prefilter lookup", "Tiles: CATA_PREFILTER_LOOKUP=manual skips the hardware lookup probe.  Read when the renderer probes it at startup.",
                      kind::boolean, 0, applies::startup, []()
         {
             const char *v = std::getenv( "CATA_PREFILTER_LOOKUP" );
             return static_cast<int>( v != nullptr && std::string( v ) == "manual" );
-        }, nullptr }, "manual" ),
-        PERF_BOOL( "CATA_DISABLE_TINT_OVERLAY", "Disable colored-light tint overlay",
+        }, nullptr }, "manual" ) ),
+        as( role::debug, PERF_BOOL( "CATA_DISABLE_TINT_OVERLAY", "Disable colored-light tint overlay",
                    "Debug: draw without the colored-light tint overlay.",
-                   tint_overlay_off, 0, now ),
+                   tint_overlay_off, 0, now ) ),
         PERF_BOOL( "CATA_NO_OM_TILE_CACHE", "Disable overmap tile graphic cache",
                    "Tiles: the overmap resolves every tile graphic the slow way (tools/perf/OVERMAP_UI.md).  Entries depend on the tileset only.",
                    om_tile_cache_disabled(), 0, now ),
-        PERF_BOOL( "CATA_OM_TILE_CACHE_VERIFY", "Verify overmap tile graphic cache",
+        as( role::check, PERF_BOOL( "CATA_OM_TILE_CACHE_VERIFY", "Verify overmap tile graphic cache",
                    "Check: every overmap tile cache hit is resolved the slow way too (debugmsg on a difference).",
-                   om_tile_cache_verify(), 0, now ),
+                   om_tile_cache_verify(), 0, now ) ),
 #endif
     };
     return v;

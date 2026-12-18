@@ -17,6 +17,7 @@
 
 #include "auto_note.h"
 #include "avatar.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_assert.h"
 #include "cata_path.h"
@@ -3851,6 +3852,15 @@ overmap::save_job overmap::prepare_save() const
         std::error_code ec;
         const std::uintmax_t size = std::filesystem::file_size( plrfilename.get_unrelative_path(), ec );
         job.write_view = ec || size != job.view.size();
+        if( !job.write_view && cache_verify::all ) {
+            cache_verify::checked();
+            if( read_whole_file( plrfilename ).value_or( std::string() ) != job.view ) {
+                cache_verify::mismatch( "save skip-unchanged hashes", "overmap view",
+                                        string_format( "%s: hash says unchanged, but the stored file differs; written anyway",
+                                                plrfilename.generic_u8string() ) );
+                job.write_view = true;
+            }
+        }
     }
     if( saved_terrain_hash && saved_terrain_hash->first == save_accel::content_hash( job.terrain ) ) {
         const std::string terfilename = overmapbuffer::terrain_filename( loc );
@@ -3862,12 +3872,32 @@ overmap::save_job overmap::prepare_save() const
                                                     ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path() );
                 job.write_terrain = !z || z->get_entry_size( std::filesystem::u8path( terfilename ) ) !=
                                     saved_terrain_hash->second;
+                if( !job.write_terrain && cache_verify::all ) {
+                    cache_verify::checked();
+                    const std::vector<std::byte> bytes = z->get_file( std::filesystem::u8path( terfilename ) );
+                    if( std::string( reinterpret_cast<const char *>( bytes.data() ), bytes.size() ) != job.terrain ) {
+                        cache_verify::mismatch( "save skip-unchanged hashes", "overmap terrain",
+                                                string_format( "%s: hash says unchanged, but the stored entry differs; written anyway",
+                                                        terfilename ) );
+                        job.write_terrain = true;
+                    }
+                }
             }
         } else if( saved_terrain_hash->second == job.terrain.size() ) {
             std::error_code ec;
             const std::uintmax_t size = std::filesystem::file_size( ( PATH_INFO::current_dimension_save_path()
                                         / terfilename ).get_unrelative_path(), ec );
             job.write_terrain = ec || size != job.terrain.size();
+            if( !job.write_terrain && cache_verify::all ) {
+                cache_verify::checked();
+                if( read_whole_file( PATH_INFO::current_dimension_save_path() / terfilename ).value_or(
+                        std::string() ) != job.terrain ) {
+                    cache_verify::mismatch( "save skip-unchanged hashes", "overmap terrain",
+                                            string_format( "%s: hash says unchanged, but the stored file differs; written anyway",
+                                                    terfilename ) );
+                    job.write_terrain = true;
+                }
+            }
         }
     }
     return job;

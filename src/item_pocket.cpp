@@ -16,6 +16,7 @@
 #include "ammo.h"
 #include "body_part_set.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_path.h"
 #include "cata_utility.h"
@@ -355,19 +356,21 @@ item_pocket::contents_sums item_pocket::compute_sums() const
 
 void item_pocket::verify_sums() const
 {
+    cache_verify::checked();
     contents_sums fresh = compute_sums();
     if( fresh.volume != sums_cache.volume || fresh.weight != sums_cache.weight ||
         fresh.modified_weight != sums_cache.modified_weight ||
         fresh.charge_items != sums_cache.charge_items ) {
         ++pocket_sum_cache::verify_failures;
-        debugmsg( "pocket sum cache out of date: volume %d/%d ml, weight %d/%d mg, "
-                  "modified weight %d/%d mg, charge items %d/%d (cached/fresh)",
-                  to_milliliter( sums_cache.volume ), to_milliliter( fresh.volume ),
-                  static_cast<int>( to_milligram( sums_cache.weight ) ),
-                  static_cast<int>( to_milligram( fresh.weight ) ),
-                  static_cast<int>( to_milligram( sums_cache.modified_weight ) ),
-                  static_cast<int>( to_milligram( fresh.modified_weight ) ),
-                  sums_cache.charge_items, fresh.charge_items );
+        cache_verify::report( pocket_sum_cache::verify, "pocket sums", "sums",
+                              string_format( "pocket sum cache out of date: volume %d/%d ml, weight %d/%d mg, "
+                                      "modified weight %d/%d mg, charge items %d/%d (cached/fresh)",
+                                      to_milliliter( sums_cache.volume ), to_milliliter( fresh.volume ),
+                                      static_cast<int>( to_milligram( sums_cache.weight ) ),
+                                      static_cast<int>( to_milligram( fresh.weight ) ),
+                                      static_cast<int>( to_milligram( sums_cache.modified_weight ) ),
+                                      static_cast<int>( to_milligram( fresh.modified_weight ) ),
+                                      sums_cache.charge_items, fresh.charge_items ) );
         fresh.epoch = sums_cache.epoch;
         sums_cache = fresh;
     }
@@ -378,7 +381,7 @@ const item_pocket::contents_sums *item_pocket::valid_sums() const
     if( !pocket_sum_cache::active() || sums_cache.epoch != pocket_sum_cache::epoch ) {
         return nullptr;
     }
-    if( pocket_sum_cache::verify ) {
+    if( pocket_sum_cache::verify || cache_verify::all ) {
         verify_sums();
     }
     return &sums_cache;
@@ -394,7 +397,7 @@ const item_pocket::contents_sums *item_pocket::cached_sums() const
         sums_cache.epoch = pocket_sum_cache::epoch;
         return &sums_cache;
     }
-    if( pocket_sum_cache::verify ) {
+    if( pocket_sum_cache::verify || cache_verify::all ) {
         verify_sums();
     }
     return &sums_cache;
@@ -884,12 +887,14 @@ units::mass item_pocket::item_weight_modifier() const
     }
     const uint64_t epoch = item_weight_epoch::value;
     if( cached_weight_modifier_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() ) {
+        if( item_weight_epoch::cache_verify() || cache_verify::all ) {
+            cache_verify::checked();
             const units::mass fresh = item_weight_modifier_uncached();
             if( fresh != cached_weight_modifier ) {
-                debugmsg( "cached item_weight_modifier %d mg != %d mg recomputed",
-                          static_cast<int>( to_milligram( cached_weight_modifier ) ),
-                          static_cast<int>( to_milligram( fresh ) ) );
+                cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "weight_modifier",
+                                      string_format( "cached item_weight_modifier %d mg != %d mg recomputed",
+                                              static_cast<int>( to_milligram( cached_weight_modifier ) ),
+                                              static_cast<int>( to_milligram( fresh ) ) ) );
             }
         }
         return cached_weight_modifier;
@@ -2754,12 +2759,14 @@ units::mass item_pocket::contains_weight() const
     }
     const uint64_t epoch = item_weight_epoch::value;
     if( cached_contains_weight_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() ) {
+        if( item_weight_epoch::cache_verify() || cache_verify::all ) {
+            cache_verify::checked();
             const units::mass fresh = contains_weight_uncached();
             if( fresh != cached_contains_weight ) {
-                debugmsg( "cached contains_weight %d mg != %d mg recomputed",
-                          static_cast<int>( to_milligram( cached_contains_weight ) ),
-                          static_cast<int>( to_milligram( fresh ) ) );
+                cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "contains_weight",
+                                      string_format( "cached contains_weight %d mg != %d mg recomputed",
+                                              static_cast<int>( to_milligram( cached_contains_weight ) ),
+                                              static_cast<int>( to_milligram( fresh ) ) ) );
             }
         }
         return cached_contains_weight;

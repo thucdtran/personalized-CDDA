@@ -19,6 +19,7 @@
 #include "addiction.h"
 #include "avatar.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -380,6 +381,15 @@ static nutrients default_effective_nutrients_memo( const item &comest, const Cha
     for( const npc_craft_cache::nutrient_memo::entry &e : memo->entries ) {
         if( e.who == &you && e.type == comest.type && e.own == comest.get_flags() &&
             e.inherited == comest.get_inherited_flags() ) {
+            if( cache_verify::all ) {
+                cache_verify::checked();
+                const nutrients fresh = compute_default_effective_nutrients( comest, you );
+                if( !( fresh == e.value ) ) {
+                    cache_verify::mismatch( "NPC nutrient memo", "nutrients",
+                                            string_format( "%s for %s: remembered %d kcal, fresh %d kcal (or vitamins differ)",
+                                                    comest.typeId().str(), you.get_name(), e.value.kcal(), fresh.kcal() ) );
+                }
+            }
             return e.value;
         }
     }

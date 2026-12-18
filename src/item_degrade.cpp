@@ -26,6 +26,7 @@
 
 #include "body_part_set.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "character.h"
@@ -1283,23 +1284,35 @@ bool item_fire_inert( const item &it )
         return false;
     }
     const itype *const t = it.type;
+    const auto work_out = [&]() {
+        bool inert = burn_simulation_cache_enabled && !it.will_explode_in_fire() &&
+                     !t->count_by_charges() && t->phase != phase_id::LIQUID;
+        for( int intensity = 1; inert && intensity <= 3; ++intensity ) {
+            // the same entry item::burn_amount() reads for this type
+            burn_simulation &c = burn_simulation_entry( t )[intensity];
+            if( !c.known ) {
+                // fills the entry exactly as the fire's first burn_amount() would
+                // (for these items: no random numbers, a pure function of the type)
+                fire_data probe( intensity, false );
+                it.simulate_burn( probe );
+            }
+            inert = c.known && c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f;
+        }
+        return inert;
+    };
     uint8_t &state = fire_inert_types[t];
     if( state != 0 ) {
+        if( cache_verify::all ) {
+            cache_verify::checked();
+            if( work_out() != ( state == 1 ) ) {
+                cache_verify::mismatch( "fire inert types", "inert",
+                                        string_format( "%s remembered %s", t->get_id().str(),
+                                                state == 1 ? "inert" : "not inert" ) );
+            }
+        }
         return state == 1;
     }
-    bool inert = burn_simulation_cache_enabled && !it.will_explode_in_fire() &&
-                 !t->count_by_charges() && t->phase != phase_id::LIQUID;
-    for( int intensity = 1; inert && intensity <= 3; ++intensity ) {
-        // the same entry item::burn_amount() reads for this type
-        burn_simulation &c = burn_simulation_entry( t )[intensity];
-        if( !c.known ) {
-            // fills the entry exactly as the fire's first burn_amount() would
-            // (for these items: no random numbers, a pure function of the type)
-            fire_data probe( intensity, false );
-            it.simulate_burn( probe );
-        }
-        inert = c.known && c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f;
-    }
+    const bool inert = work_out();
     state = inert ? 1 : 2;
     return inert;
 }
@@ -1339,6 +1352,23 @@ bool burn_cacheable( const item &it, const int cache_intensity )
            cache_intensity < burn_cache_intensities && !it.is_corpse() &&
            !it.is_craft() && !it.count_by_charges() && !it.made_of( phase_id::LIQUID );
 }
+
+// Verify caches: a remembered per-type burn against simulate_burn_uncached for
+// this item (no random numbers on this path: liquids are never cached).
+void verify_burn_entry( const item &it, const burn_simulation &c, const fire_data &frd )
+{
+    cache_verify::checked();
+    fire_data probe( frd.fire_intensity, frd.contained );
+    const float burn = simulate_burn_uncached( it, probe );
+    if( burn != c.burn_added || probe.fuel_produced != c.time_added ||
+        probe.smoke_produced != c.smoke_added ) {
+        cache_verify::mismatch( "burn simulation", "per-type burn",
+                                string_format( "%s at intensity %d%s: cached burn %g fuel %g smoke %g, "
+                                        "fresh burn %g fuel %g smoke %g", it.typeId().str(), frd.fire_intensity,
+                                        frd.contained ? " (contained)" : "", c.burn_added, c.time_added, c.smoke_added,
+                                        burn, probe.fuel_produced, probe.smoke_produced ) );
+    }
+}
 } // namespace
 
 float item::simulate_burn( fire_data &frd ) const
@@ -1348,6 +1378,9 @@ float item::simulate_burn( fire_data &frd ) const
     if( burn_cacheable( *this, cache_intensity ) ) {
         cached = &burn_simulation_entry( type )[cache_intensity];
         if( cached->known ) {
+            if( cache_verify::all ) {
+                verify_burn_entry( *this, *cached, frd );
+            }
             frd.fuel_produced += cached->time_added;
             frd.smoke_produced += cached->smoke_added;
             return cached->burn_added;
@@ -1398,6 +1431,9 @@ float item::burn_amount( fire_data &frd ) const
             // (simulate_burn() would look up and insert the same entry)
             const burn_simulation &c = burn_simulation_entry( type )[cache_intensity];
             if( c.known ) {
+                if( cache_verify::all ) {
+                    verify_burn_entry( *this, c, frd );
+                }
                 if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
                     return 0.0f;
                 }

@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "bonuses.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cartesian_product.h"
@@ -1880,6 +1881,18 @@ std::string recipe::result_name( const bool decorated ) const
                 it->second.result == result_ && it->second.variant == variant_ &&
                 it->second.name == name_ ) {
                 name = it->second.value;
+            }
+        }
+        if( !name.empty() && cache_verify::all && cache_verify::main_thread() ) {
+            cache_verify::checked();
+            std::string fresh;
+            {
+                cache_verify::rng_kept keep;
+                fresh = result_name_uncached();
+            }
+            if( fresh != name ) {
+                cache_verify::mismatch( "recipe result name", "name",
+                                        string_format( "%s: cached \"%s\", fresh \"%s\"", ident().str(), name, fresh ) );
             }
         }
         if( name.empty() ) {

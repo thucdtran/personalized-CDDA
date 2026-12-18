@@ -21,6 +21,7 @@
 #include "avatar.h"
 #include "basecamp.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "character.h"
 #include "character_id.h"
@@ -1280,6 +1281,7 @@ bool near_om_verify( const near_om_matcher &matcher, const tripoint_abs_omt &omt
                      bool cached, const char *source )
 {
     eoc_fastpath::near_om_verify_count()++;
+    cache_verify::checked();
     bool slow = false;
     for( const tripoint_abs_omt &curr_pos : points_in_radius( omt_pos, r ) ) {
         const oter_id &omt_ter = overmap_buffer.ter( curr_pos );
@@ -1292,11 +1294,14 @@ bool near_om_verify( const near_om_matcher &matcher, const tripoint_abs_omt &omt
     if( slow != cached ) {
         static bool reported = false;
         eoc_fastpath::near_om_mismatch_count()++;
-        if( !reported ) {
+        const std::string details = string_format(
+                                        "near_om_location verify: %s answered %s, recomputed %s (location %s, at %s, range %d)",
+                                        source, cached ? "true" : "false", slow ? "true" : "false", matcher.name(),
+                                        omt_pos.to_string(), r );
+        cache_verify::mismatch( "EOC near overmap terrain", source, details );
+        if( !reported && eoc_fastpath::near_om_verify() ) {
             reported = true;
-            debugmsg( "near_om_location verify: %s answered %s, recomputed %s (location %s, at %s, range %d)",
-                      source, cached ? "true" : "false", slow ? "true" : "false", matcher.name(),
-                      omt_pos.to_string(), r );
+            debugmsg( "%s", details );
         }
     }
     return slow;
@@ -1326,7 +1331,7 @@ conditional_t::func f_near_om_location( const JsonObject &jo, std::string_view m
         if( matcher && eoc_fastpath::enabled( eoc_fastpath::path::near_om ) ) {
             // the same conversion as passing the double to points_in_radius
             const int r = static_cast<int>( range.evaluate( d ) );
-            const bool verify = eoc_fastpath::near_om_verify();
+            const bool verify = eoc_fastpath::near_om_verify() || cache_verify::all;
             if( const std::optional<bool> known = matcher->remembered( omt_pos, r ) ) {
                 if( verify ) {
                     return near_om_verify( *matcher, omt_pos, r, *known, "memo" );

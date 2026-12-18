@@ -16,6 +16,7 @@
 #include "avatar.h"
 #include "basecamp.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "cata_imgui.h"
 #include "cata_utility.h"
@@ -4195,19 +4196,29 @@ void monster::hear_sound( const tripoint_bub_ms &source, const int vol, const in
     // The rationale for this is simple: Without it, one burning building would wipe out every zed in several blocks. So how did any of them survive the riots?
     bool probably_a_fire = false;
     sounds::fire_memo *const memo = sounds::active_fire_memo;
-    if( memo != nullptr && memo->known && memo->source == source ) {
-        probably_a_fire = memo->probably_a_fire;
-    } else {
+    const auto look_for_fire = [&source]() {
         map &here = get_map();
         for( const tripoint_bub_ms &pt : here.points_in_radius( source, 1, 1 ) ) {
             const field_entry *fire_fld = here.get_field( pt, fd_fire );
             // Only large, uncontained fires cause sounds to be ignored.
             if( fire_fld && fire_fld->get_field_intensity() > 1 &&
                 !here.has_flag_ter_or_furn( ter_furn_flag::TFLAG_FIRE_CONTAINER, pt ) ) {
-                probably_a_fire = true;
-                break;
+                return true;
             }
         }
+        return false;
+    };
+    if( memo != nullptr && memo->known && memo->source == source ) {
+        probably_a_fire = memo->probably_a_fire;
+        if( cache_verify::all ) {
+            cache_verify::checked();
+            if( look_for_fire() != probably_a_fire ) {
+                cache_verify::mismatch( "sound fire memo", "probably a fire",
+                                        string_format( "source %s: remembered %d", source.to_string(), probably_a_fire ) );
+            }
+        }
+    } else {
+        probably_a_fire = look_for_fire();
         if( memo != nullptr ) {
             memo->source = source;
             memo->known = true;

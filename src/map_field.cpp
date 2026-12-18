@@ -20,6 +20,7 @@
 
 #include "avatar.h"
 #include "bodypart.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -355,11 +356,15 @@ bool map::gas_can_spread_to( field_entry &cur, const maptile &dst )
             }
         }
         const bool passable = dst.wrapped_submap()->gas_passable( l );
-        if( flat_fields_check::verify &&
-            passable != dst.wrapped_submap()->gas_passable_uncached( l ) ) {
-            ++flat_fields_check::mismatches;
-            debugmsg( "gas passability fact out of date at %s", l.to_string() );
-            return !passable;
+        if( flat_fields_check::verify || cache_verify::all ) {
+            cache_verify::checked();
+            if( passable != dst.wrapped_submap()->gas_passable_uncached( l ) ) {
+                ++flat_fields_check::mismatches;
+                cache_verify::report( flat_fields_check::verify, "flat fields gas passability",
+                                      "gas_passable", string_format( "out of date at %s: cached %d", l.to_string(),
+                                              passable ? 1 : 0 ) );
+                return !passable;
+            }
         }
         return passable;
     }
@@ -1509,12 +1514,16 @@ static const fire_fuel_tile &fire_fuel_for( submap &sm, const point_sm_ms &lp )
     cata::colony<item> &items = sm.get_items_unstamped( lp );
     if( ft.valid && ft.stamp == stamp && ft.epoch == item_fire_key_epoch ) {
         ++fire_fuel_summary::stats.reused;
-        if( fire_fuel_summary::verify ) {
+        if( fire_fuel_summary::verify || cache_verify::all ) {
+            cache_verify::checked();
             fire_fuel_tile fresh;
             build_fire_fuel( fresh, items );
             if( fresh.explosive != ft.explosive || fresh.candidates != ft.candidates ) {
                 ++fire_fuel_summary::stats.mismatches;
-                debugmsg( "fire fuel summary out of date at %s", lp.to_string() );
+                cache_verify::report( fire_fuel_summary::verify, "fire fuel summary", "candidates",
+                                      string_format( "out of date at %s: %d cached candidates, %d fresh; explosive %d/%d",
+                                              lp.to_string(), ft.candidates.size(), fresh.candidates.size(),
+                                              ft.explosive ? 1 : 0, fresh.explosive ? 1 : 0 ) );
                 ft.candidates = fresh.candidates;
                 ft.explosive = fresh.explosive;
             }

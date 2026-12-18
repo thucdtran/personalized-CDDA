@@ -23,6 +23,7 @@
 #include "avatar_action.h"
 #include "bionics.h"
 #include "bonuses.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -7573,6 +7574,14 @@ bool Character::has_flag( const json_character_flag &flag ) const
     if( memo != nullptr && memo->who == this ) {
         for( const std::pair<json_character_flag, bool> &known : memo->answers ) {
             if( known.first == flag ) {
+                if( cache_verify::all ) {
+                    cache_verify::checked();
+                    if( compute() != known.second ) {
+                        cache_verify::mismatch( "NPC flag memo", "has_flag",
+                                                string_format( "%s, flag %s: remembered %d", get_name(), flag.str(),
+                                                        known.second ) );
+                    }
+                }
                 return known.second;
             }
         }

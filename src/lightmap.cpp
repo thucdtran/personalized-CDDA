@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "avatar.h"
+#include "cache_verify.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -709,6 +710,9 @@ void map::build_sunlight_cache( const int from_z )
 
     // true if no light reaches this level, i.e. there were no lit tiles on the above level (light level <= inside_light_level)
     bool fully_inside = false;
+    // Verify caches (see the incremental pass below)
+    bool verify_incremental = false;
+    bool incremental_fully_inside = false;
 
     // fully_outside and fully_inside define following states:
     // initially: fully_outside=true, fully_inside=false  (fast fill)
@@ -795,7 +799,13 @@ void map::build_sunlight_cache( const int from_z )
             }
             // what the state was built against, so the next pass can use it
             sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
-            continue;
+            if( !cache_verify::all ) {
+                continue;
+            }
+            // Verify caches: the full pass below, into the scratch buffer, must
+            // give what the incremental pass left
+            verify_incremental = true;
+            incremental_fully_inside = fully_inside;
         }
 
         auto &lm = keep_unchanged ? *scratch_storage : map_cache.sun_lm;
@@ -864,6 +874,19 @@ void map::build_sunlight_cache( const int from_z )
                     }
                 }
             }
+        }
+        if( verify_incremental ) {
+            verify_incremental = false;
+            cache_verify::checked();
+            if( fully_inside != incremental_fully_inside ||
+                std::memcmp( &lm[0][0], &map_cache.sun_lm[0][0],
+                             sizeof( four_quadrants ) * MAPSIZE_X * MAPSIZE_Y ) != 0 ) {
+                cache_verify::mismatch( "incremental sunlight", "sun_lm",
+                                        string_format( "level %d: the incremental pass differs from a full one (fully inside %d/%d)",
+                                                zlev, incremental_fully_inside, fully_inside ) );
+            }
+            fully_inside = incremental_fully_inside;
+            continue;
         }
         if( !keep_unchanged || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
             map_cache.natural_light_level_cache != natural ||

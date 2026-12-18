@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "avatar.h"
+#include "cache_verify.h"
 #include "cata_assert.h"
 #include "debug.h"
 #include "flood_fill.h"
@@ -132,20 +133,47 @@ class fast_flood_predicate
         static std::vector<uint8_t> ter_bits;
         static std::vector<uint8_t> furn_moves;
 
+        static uint8_t ter_bits_of( size_t i ) {
+            const ter_t &t = ter_id( static_cast<int>( i ) ).obj();
+            return ( t.id.is_null() ? ter_null : 0 ) | ( t.movecost != 0 ? ter_moves : 0 ) |
+                   ( t.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
+                     t.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) ? ter_gap : 0 );
+        }
+        static uint8_t furn_moves_of( size_t i ) {
+            return furn_id( static_cast<int>( i ) ).obj().movecost >= 0;
+        }
+
         static void build_tables() {
             if( ter_bits.size() != ter_t::count() ) {
                 ter_bits.assign( ter_t::count(), 0 );
                 for( size_t i = 0; i < ter_bits.size(); ++i ) {
-                    const ter_t &t = ter_id( static_cast<int>( i ) ).obj();
-                    ter_bits[i] = ( t.id.is_null() ? ter_null : 0 ) | ( t.movecost != 0 ? ter_moves : 0 ) |
-                                  ( t.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
-                                    t.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) ? ter_gap : 0 );
+                    ter_bits[i] = ter_bits_of( i );
+                }
+            } else if( cache_verify::all ) {
+                // kept while the type counts stay the same (a reload with other
+                // data of the same size would not rebuild them)
+                cache_verify::checked();
+                for( size_t i = 0; i < ter_bits.size(); ++i ) {
+                    if( ter_bits[i] != ter_bits_of( i ) ) {
+                        cache_verify::mismatch( "reachability tile tables", "terrain",
+                                                string_format( "%s: table %d, fresh %d",
+                                                        ter_id( static_cast<int>( i ) ).id().str(), ter_bits[i], ter_bits_of( i ) ) );
+                    }
                 }
             }
             if( furn_moves.size() != furn_t::count() ) {
                 furn_moves.assign( furn_t::count(), 0 );
                 for( size_t i = 0; i < furn_moves.size(); ++i ) {
-                    furn_moves[i] = furn_id( static_cast<int>( i ) ).obj().movecost >= 0;
+                    furn_moves[i] = furn_moves_of( i );
+                }
+            } else if( cache_verify::all ) {
+                cache_verify::checked();
+                for( size_t i = 0; i < furn_moves.size(); ++i ) {
+                    if( furn_moves[i] != furn_moves_of( i ) ) {
+                        cache_verify::mismatch( "reachability tile tables", "furniture",
+                                                string_format( "%s: table %d, fresh %d",
+                                                        furn_id( static_cast<int>( i ) ).id().str(), furn_moves[i], furn_moves_of( i ) ) );
+                    }
                 }
             }
         }
@@ -906,6 +934,14 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
                 sky_memo.epoch = reachability_epoch;
                 sky_memo.where = &here;
                 sky_memo.origin = here.get_abs_sub();
+            } else if( cache_verify::all ) {
+                cache_verify::checked();
+                const int fresh = open_sky_bottom( pred );
+                if( fresh != sky_memo.bottom ) {
+                    cache_verify::mismatch( "reachability open sky", "bottom",
+                                            string_format( "remembered lowest open-sky level %d, fresh %d (epoch %u)",
+                                                    sky_memo.bottom, fresh, reachability_epoch ) );
+                }
             }
             sky_bottom = sky_memo.bottom;
         }

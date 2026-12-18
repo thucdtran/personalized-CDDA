@@ -23,6 +23,7 @@
 #include "avatar.h"
 #include "basecamp.h"
 #include "butchery.h"
+#include "cache_verify.h"
 #include "calendar.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -2342,6 +2343,25 @@ bool are_requirements_nearby(
             fill_requirement_inventory_with( temp_inv, you, src_loc, [&]( map & here ) {
                 for( const tripoint_bub_ms &elem : loot_spots ) {
                     const auto tile = keep ? cache->tiles.find( elem ) : cache->tiles.end();
+                    if( tile != cache->tiles.end() && cache_verify::all ) {
+                        // the tile sorted out again: the same items, in the same order
+                        cache_verify::checked();
+                        std::vector<const item *> fresh;
+                        for_each_spot_item( here, mgr, you, elem, rules, [&]( const item & it ) {
+                            return item_matters( it, cache->rel );
+                        }, [&]( item &, const auto & loc ) {
+                            fresh.push_back( loc().get_item() );
+                        } );
+                        std::vector<const item *> kept;
+                        for( const item_location &loc : tile->second ) {
+                            kept.push_back( loc.get_item() );
+                        }
+                        if( fresh != kept ) {
+                            cache_verify::mismatch( "zone job requirement scan", "tile items",
+                                                    string_format( "requirement %s at %s: %d items remembered, %d now",
+                                                            needed_things.str(), elem.to_string(), kept.size(), fresh.size() ) );
+                        }
+                    }
                     if( tile != cache->tiles.end() ) {
                         for( const item_location &loc : tile->second ) {
                             temp_inv.add_item_loc( loc );
