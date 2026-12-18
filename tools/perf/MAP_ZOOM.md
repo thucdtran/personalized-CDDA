@@ -113,6 +113,33 @@ That's **−21% to −38%**, growing with zoom-out. p95 at zoom 4: 30.6 / 23.8 /
 (The first night run is in a different town from runs 2 and 3. Runs 2 and 3 each had
 one 6.4–6.9 s simulation turn, unrelated to drawing.)
 
+## What's left at the farthest zoom (quick checks on)
+
+Profile of the zoom-4 draw again (73 samples):
+
+- **31 (42%): software rasterization** (`SW_RunCommandQueue` at the end of the frame).
+  This is bench-only: the Mac's renderer does it on the GPU.
+- **25 (34%): `apply_vision_effects`**, one darkness sprite per dark or unseen square
+  at night (the picture needs it). Of those: 10 are the sprite draw, 6 the tile lookup
+  by id string, 5 the draw function itself, 4 `point::distance` for the wall
+  occlusion fade.
+- **The rest:** the draw loop, the per-row `std::map` of draw points
+  (`map::draw_points_cache`, 5), string-keyed tile lookups, and allocations.
+
+Candidates not done: each is a few percent of the CPU side, at or below this bench's
+run-to-run spread, so under your rules they don't count yet.
+
+1. The darkness ids built as a `std::string` per square (`"lighting_lowlight_dark"`
+   is too long for the small-string buffer, so it's a heap allocation each time):
+   static strings, or a per-tileset handle for the 5 lighting tiles.
+2. The occlusion fade's distance for every sprite: it decides wall retraction and the
+   "_transparent" lookup, so skipping it exactly needs per-tile checks.
+3. `map::draw_points_cache` as a vector per row instead of a `std::map<int, …>`: about
+   7%, but it changes `map.h` (a rebuild of most of the game).
+
+Nothing found needs a visible change. Drawing more squares when zoomed out is
+inherent: about 4× the squares per zoom step.
+
 ## Measuring on the Mac
 
 Build: `make -j10 RELEASE=1 TILES=1 SOUND=0 LOCALIZE=0` (plus `TESTS=1 RUNTESTS=0` for
