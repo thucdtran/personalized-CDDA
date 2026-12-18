@@ -7,9 +7,11 @@
 
 #include "cata_catch.h"
 #include "character.h"
+#include "avatar.h"
 #include "character_attire.h"
 #include "coordinates.h"
 #include "creature_tracker.h"
+#include "damage.h"
 #include "field.h"
 #include "item.h"
 #include "map.h"
@@ -545,4 +547,37 @@ TEST_CASE( "shooting_at_terrain", "[rng][map][bash][ranged]" )
         shoot_at_terrain( shooter, "t_screen_door_c", shooter.pos_bub() + point::east * 2, false );
     }
     */
+}
+
+// Wielding an item with no melee damage (a suitcase) must not take away your
+// smash power: strength still goes behind the blow, so a glass window breaks.
+TEST_CASE( "smash_while_wielding_item_without_melee_damage", "[map][bash]" )
+{
+    clear_map();
+    clear_avatar();
+    avatar &u = get_avatar();
+    map &here = get_map();
+    u.set_str_base( 12 );
+    u.reset_stats();
+    const tripoint_bub_ms window_pos = u.pos_bub() + tripoint_rel_ms::east;
+    here.ter_set( window_pos, ter_str_id( "t_window" ) );
+
+    item suitcase( itype_id( "suitcase_m" ) );
+    REQUIRE( suitcase.base_damage_melee().damage_units.empty() );
+    u.wield( suitcase );
+    REQUIRE( u.get_wielded_item() );
+
+    const std::map<damage_type_id, int> smash = u.smash_ability();
+    CAPTURE( smash.size() );
+    REQUIRE( smash.count( damage_type_id( "bash" ) ) == 1 );
+    CHECK( smash.at( damage_type_id( "bash" ) ) >= 12 );
+
+    bool broke = false;
+    for( int i = 0; i < 20 && !broke; ++i ) {
+        u.set_moves( 100 );
+        tripoint_bub_ms p = window_pos;
+        broke = u.smash( p ).success;
+    }
+    CHECK( broke );
+    CHECK( here.ter( window_pos ) != ter_str_id( "t_window" ) );
 }

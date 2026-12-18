@@ -3080,6 +3080,12 @@ std::map<damage_type_id, int> Character::smash_ability() const
                 ret[dam.type] = damage;
             }
         }
+        // An item with no melee damage (a suitcase, a bag) still lets you put
+        // your strength behind the blow: upstream gave it no smash power at
+        // all, so every smash failed ("whack!") while wielding one.
+        if( ret.empty() && bonus > 0 ) {
+            ret[damage_bash] = calculate_by_enchantment( bonus, enchant_vals::mod::MELEE_DAMAGE, true );
+        }
         return ret;
     }
 
