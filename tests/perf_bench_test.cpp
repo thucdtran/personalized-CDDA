@@ -2019,7 +2019,8 @@ TEST_CASE( "bench_wait_digest", "[.][bench]" )
 //   CATA_CENSUS_COMMANDS=walk_1_step,melee  only those commands
 //   CATA_CENSUS_SKIP_8H=1                   leave out the 8-hour wait and the sleep
 // Two backdrops: "commands_plain" (an empty field: the command alone) and
-// "commands_town" (the quiet town with 150 monsters: the command plus a living world).
+// "commands_town" (the quiet town with 150 monsters, the avatar walled into a 3x3
+// room as in quiet_town_turn: the command plus a living world).
 
 namespace
 {
@@ -2134,9 +2135,11 @@ void census_run_commands( const std::string &scene, bool town )
 {
     avatar &u = get_avatar();
     if( town ) {
+        // the quiet town scene: monsters roam, the avatar is walled in (a 3x3 room)
         build_town( 8, false );
         rng_set_engine_seed( 4242 );
         populate( 150 );
+        wall_in_avatar();
     } else {
         plain_scene();
         rng_set_engine_seed( 4242 );
@@ -2188,7 +2191,8 @@ void census_run_commands( const std::string &scene, bool town )
             u.melee_attack( *zed, true );
         }
     } );
-    const tripoint_bub_ms target = home + tripoint( 5, 0, 0 );
+    // in the town room the target stands next to the avatar
+    const tripoint_bub_ms target = home + tripoint( town ? 1 : 5, 0, 0 );
     census_command( "fire_gun", home, 50, [&]() {
         arm_shooter( u, itype_glock_19 );
         if( !get_creature_tracker().creature_at<monster>( target, true ) && here.passable( target ) ) {

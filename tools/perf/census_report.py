@@ -169,11 +169,141 @@ def callgrind_calls(path):
     return calls
 
 
+# census op -> regex for the function its counter sits in (demangled callgrind names)
+CALLGRIND_MAP = [
+    ('sees_call', r'^Creature::sees\(map const&, Creature const&\) const$'),
+    ('sees_point', r'^Creature::sees\(map const&, tripoint_bub_ms const&, bool, int\) const$'),
+    ('map_sees', r'^map::sees\(tripoint_bub_ms const&, tripoint_bub_ms const&, int, int&, bool, bool, los_trace\) const$'),
+    ('path_route', r'^map::route\(tripoint_bub_ms const&, tripoint_bub_ms const&, pathfinding_settings const&, '),
+    ('monster_plan', r'^monster::plan\(bool\)$'),
+    ('monster_move', r'^monster::move\(\)$'),
+    ('monster_step', r'^monster::move_to\('),
+    ('monster_process_turn', r'^monster::process_turn\(\)$'),
+    ('monster_melee', r'^monster::melee_attack\(Creature&, float\)$'),
+    ('can_move_to', r'^monster::can_move_to\(tripoint_bub_ms const&\) const$'),
+    ('attitude_check', r'^monster::attitude_to\(Creature const&\) const$'),
+    ('reach_query', r'^creature_tracker::flood_fill_zone\(Creature const&\)$'),
+    ('rng_draw', r'^rng_get_engine\(\)$'),
+    ('rng_item_seed', r'^rng_item_seed\(\)$'),
+    ('creature_in_field', r'^map::creature_in_field\(Creature&\)$'),
+    ('field_submap', r'^map::process_fields_in_submap\('),
+    ('scent_update', r'^scent_map::update\(tripoint_bub_ms const&, map&\)$'),
+    ('sound_event', r'^sounds::sound\(tripoint_bub_ms const&, int, sounds::sound_t, std::__cxx11::basic_string'),
+    ('sound_heard_check', r'^monster::hear_sound\('),
+    ('npc_move', r'^npc::move\(\)$'),
+    ('npc_ai_cache', r'^npc::regen_ai_cache\(\)$'),
+    ('eoc_activate', r'^effect_on_condition::activate\(dialogue&, bool\) const$'),
+    ('light_source', r'^map::apply_light_source\('),
+    ('lightmap_call', r'^map::generate_lightmap\(int\)$'),
+    ('seen_cache_build', r'^map::build_seen_cache\('),
+    ('character_update_body', r'^Character::update_body\(time_point const&, time_point const&\)$'),
+    ('item_process_call', r'^item::process\(map&, Character\*, tripoint_bub_ms const&, float, temperature_flag, float, bool\)$'),
+    ('activity_turn', r'^player_activity::do_turn\(Character&\)$'),
+    ('mon_info_update', r'^game::mon_info_update\(\)$'),
+    ('timed_event', r'^timed_event_manager::process\(\)$'),
+]
+
+SHARE_FUNCS = [
+    r'^monmove\(\)$|^\(anonymous namespace\)::monmove\(\)$', r'^monster::plan\(bool\)$', r'^monster::move\(\)$',
+    r'^creature_tracker::flood_fill_zone\(Creature const&\)$', r'^Creature::sees\(map const&, Creature const&\) const$',
+    r'^map::route\(tripoint_bub_ms const&, tripoint_bub_ms const&, pathfinding_settings const&, ',
+    r'^monster::process_turn\(\)$', r'^process_npc_turn\(map&, npc&\)$', r'^npc::move\(\)$',
+    r'^map::process_fields\(\)$', r'^map::process_items\(\)$', r'^map::build_map_cache\(int, bool\)$',
+    r'^sounds::process_sounds\(\)$', r'^scent_map::update\(', r'^Character::process_turn\(\)$',
+    r'^Character::update_body\(time_point const&, time_point const&\)$', r'^map::vehmove\(\)$',
+    r'^rng_get_engine\(\)$', r'^operator new\(unsigned long\)$', r'^game::mon_info_update\(\)$',
+]
+
+
+def parse_callgrind(path):
+    """Exact call counts and inclusive Ir per function from a raw callgrind.out file."""
+    names = {}
+    calls = {}
+    incl = {}
+    selfc = {}
+    fn = None
+    cfn = None
+    pending_call = None
+
+    def name_of(tok):
+        m = re.match(r'\((\d+)\)(?: (.*))?$', tok)
+        if not m:
+            return tok
+        if m.group(2):
+            names[m.group(1)] = m.group(2)
+        return names.get(m.group(1), m.group(1))
+
+    with open(path, errors='replace') as fh:
+        for line in fh:
+            line = line.rstrip('\n')
+            if not line:
+                continue
+            if line.startswith('fn='):
+                fn = name_of(line[3:])
+                continue
+            if line.startswith('cfn='):
+                cfn = name_of(line[4:])
+                continue
+            if line.startswith('calls='):
+                pending_call = int(line[6:].split()[0])
+                continue
+            c0 = line[0]
+            if c0.isdigit() or c0 in '+-*':
+                parts = line.split()
+                cost = int(parts[-1]) if len(parts) > 1 else 0
+                if pending_call is not None:
+                    calls[cfn] = calls.get(cfn, 0) + pending_call
+                    if cfn != fn:
+                        incl[cfn] = incl.get(cfn, 0) + cost
+                    pending_call = None
+                elif fn is not None:
+                    selfc[fn] = selfc.get(fn, 0) + cost
+    return calls, incl, selfc
+
+
+def compare_callgrind(cg_path, scenes):
+    calls, incl, selfc = parse_callgrind(cg_path)
+    total_ir = sum(selfc.values()) or 1
+    census = {}
+    for s in scenes:
+        for st in s['stages']:
+            if st['stage'] == 'outside_turn':
+                continue
+            for k, v in st['ops'].items():
+                census[k] = census.get(k, 0) + v
+    print(f'Callgrind: {total_ir:,} Ir inside game::do_turn; census: {len(scenes)} scene file(s).\n')
+    print('| census op | census count | function | callgrind calls | match |')
+    print('|---|---:|---|---:|---|')
+    for op, pat in CALLGRIND_MAP:
+        rx = re.compile(pat)
+        hits = [(n, c) for n, c in calls.items() if rx.search(n)]
+        cg = sum(c for _, c in hits)
+        cn = census.get(op, 0)
+        if cg == 0 and cn == 0:
+            continue
+        fname = hits[0][0][:70] if hits else pat
+        match = 'exact' if cg == cn else (f'{cg / cn:.3f}x' if cn else 'census 0')
+        print(f'| {op} | {cn:,} | `{fname}` | {cg:,} | {match} |')
+    print()
+    print('| function (inclusive, inside do_turn) | Ir | share |')
+    print('|---|---:|---:|')
+    for pat in SHARE_FUNCS:
+        rx = re.compile(pat)
+        best = None
+        for n, v in incl.items():
+            if rx.search(n) and (best is None or v > best[1]):
+                best = (n, v)
+        if best:
+            print(f'| `{best[0][:80]}` | {best[1]:,} | {100 * best[1] / total_ir:.1f}% |')
+    print()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('paths', nargs='+')
     ap.add_argument('--csv')
     ap.add_argument('--callgrind', help='callgrind.out file: print call counts of matching functions')
+    ap.add_argument('--compare-callgrind', help='callgrind.out file: census counts against exact call counts')
     ap.add_argument('--match', default=r'Creature::sees\(|map::sees\(|map::route\(|monster::plan\(|monster::move\(\)|'
                     r'monster::can_move_to|flood_fill_zone|rng_get_engine|castLight|apply_light_source|'
                     r'generate_lightmap|monster::process_turn|npc::move\(\)|effect_on_condition::activate|'
@@ -182,6 +312,9 @@ def main():
     scenes = load(a.paths)
     if a.csv:
         write_csv(scenes, a.csv)
+    if a.compare_callgrind:
+        compare_callgrind(a.compare_callgrind, scenes)
+        return
     if a.callgrind:
         calls = callgrind_calls(a.callgrind)
         pat = re.compile(a.match)
