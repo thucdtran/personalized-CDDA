@@ -63,7 +63,7 @@ static void ready_for_attunement( avatar &u )
     u.add_proficiency( proficiency_id( "prof_magic_evocation_master" ), true );
     u.set_mutation( trait_id( "STORMSHAPER" ) );
     u.set_mutation( trait_id( "TECHNOMANCER" ) );
-    u.set_mutation( trait_id( "KELVINIST" ) );
+    u.set_mutation( trait_id( "DRUID" ) );
 }
 
 TEST_CASE( "unlocked_magic_second_attunement_at_the_altar", "[unlocked_magic]" )
@@ -83,7 +83,7 @@ TEST_CASE( "unlocked_magic_second_attunement_at_the_altar", "[unlocked_magic]" )
     dialogue d( get_talker_for( u ), nullptr );
     artificer->activate( d );
     REQUIRE( u.has_trait( trait_id( "ARTIFICER" ) ) );
-    // a second attunement is still offered, and the first one stays
+    // a second attunement (Druid + Stormshaper) is still offered, and the first one stays
     stormcaller->activate( d );
     CHECK( u.has_trait( trait_id( "STORMCALLER" ) ) );
     CHECK( u.has_trait( trait_id( "ARTIFICER" ) ) );
