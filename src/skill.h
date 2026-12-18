@@ -64,6 +64,12 @@ class Skill
         // clear skill vector, every skill pointer becomes invalid!
         static void reset();
         static void check_consistency();
+        /**
+         * What check_consistency() changes (invalid trait ids dropped), without its
+         * messages: for a load that skips verification and reports its errors from
+         * the stamp (load_cache).
+         */
+        static void redo_check_side_effects();
 
         static std::vector<const Skill *> get_skills_for_chr_display(
             Character &chr, std::function<bool ( const Skill &, const Skill & )> pred );

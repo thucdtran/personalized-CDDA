@@ -416,6 +416,7 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
     effect_on_conditions::clear( u );
     effect_on_conditions::load_new_character( u );
     std::string trace;
+    int asked_for_input = 0;
     for( int t = 0; t < turns; ++t ) {
         keep_alive( u );
         if( t == turns / 3 ) {
@@ -443,16 +444,21 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
             u.set_moves( u.get_speed() );
             avatar_action::move( u, here, step );
         }
+        // keep the avatar out of the input loop (moves <= 0 skips it): in a TILES
+        // build get_player_input touches the tile context, which tests don't have
+        u.set_moves( 0 );
         try {
             g->do_turn();
         } catch( const std::runtime_error & ) {
-            // test mode throws when the game asks for input: the turn is over
+            // test mode throws when the game asks for input: it must not
+            ++asked_for_input;
         }
         if( t % ( turns / 4 ) == 0 ) {
             trace += "--- turn " + std::to_string( t ) + "\n" + world_state();
         }
     }
     trace += "--- end\n" + world_state();
+    CHECK( asked_for_input == 0 );
     effect_on_conditions::clear( u );
     clear_creatures();
     return trace;

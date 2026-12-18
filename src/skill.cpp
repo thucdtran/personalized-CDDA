@@ -157,6 +157,19 @@ void Skill::check_consistency()
     }
 }
 
+void Skill::redo_check_side_effects()
+{
+    for( Skill &skill : skills ) {
+        for( std::set<std::string> *traits : {
+                 &skill._requires_all_traits, &skill._requires_any_traits
+             } ) {
+            for( auto it = traits->begin(); it != traits->end(); ) {
+                it = trait_id( *it ).is_valid() ? std::next( it ) : traits->erase( it );
+            }
+        }
+    }
+}
+
 void Skill::load_skill( const JsonObject &jsobj )
 {
     skill_id ident = skill_id( jsobj.get_string( "id" ) );

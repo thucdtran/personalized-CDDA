@@ -101,6 +101,12 @@ class scenario
 
         static void finalize_all();
         static void check_all();
+        /**
+         * What check_all() leaves behind besides its messages (the permitted
+         * professions cache of blacklist scenarios), without the messages: for a load
+         * that skips verification and reports its errors from the stamp (load_cache).
+         */
+        static void redo_check_side_effects();
 
         /** Check that item definitions are valid */
         void check() const;
@@ -134,7 +140,8 @@ class scenario
         std::vector<string_id<profession>> permitted_professions( bool is_npc = false ) const;
         std::vector<string_id<profession>> permitted_hobbies( bool is_npc = false ) const;
         /** The uncached computations behind the two functions above. */
-        std::vector<string_id<profession>> compute_permitted_professions( bool is_npc ) const;
+        std::vector<string_id<profession>> compute_permitted_professions( bool is_npc,
+                bool report = true ) const;
         std::vector<string_id<profession>> compute_permitted_hobbies( bool is_npc ) const;
 
         bool traitquery( const trait_id &trait ) const;

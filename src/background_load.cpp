@@ -286,12 +286,8 @@ void add_lists( const std::vector<std::vector<T>> &lists, std::string &out )
 
 } // namespace
 
-void write_load_digest( const std::string &stage )
+std::string load_digest( const std::string &stage )
 {
-    const char *path = std::getenv( "CATA_LOAD_DIGEST" );
-    if( path == nullptr ) {
-        return;
-    }
     std::string out = "== " + stage + "\n";
     {
         const rng_state_snapshot rng = rng_snapshot_state();
@@ -360,8 +356,17 @@ void write_load_digest( const std::string &stage )
         out += string_format( "avatar %s %s turn %d\n", u.get_name(), u.pos_abs().to_string(),
                               to_turns<int>( calendar::turn - calendar::turn_zero ) );
     }
+    return out;
+}
+
+void write_load_digest( const std::string &stage )
+{
+    const char *path = std::getenv( "CATA_LOAD_DIGEST" );
+    if( path == nullptr ) {
+        return;
+    }
     std::ofstream f( path, std::ios::app );
-    f << out;
+    f << load_digest( stage );
     if( const char *trace_path = std::getenv( "CATA_LOAD_RNG_TRACE" ) ) {
         // Every world-engine draw so far, in the format tools/perf/rng-trace-diff.sh reads.
         std::ofstream t( std::string( trace_path ) + "." + stage.substr( 0, stage.find( ' ' ) ) );

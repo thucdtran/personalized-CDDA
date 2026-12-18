@@ -34,6 +34,7 @@
 #include "cata_utility.h"
 #include "color.h"
 #include "cursesdef.h"
+#include "debug_error_record.h"
 #include "filesystem.h"
 #include "get_version.h"
 #include "input.h"
@@ -538,12 +539,55 @@ struct repetition_folder {
 static repetition_folder rep_folder;
 static void output_repetitions( std::ostream &out );
 
+namespace
+{
+// debug_error_record: per thread, so a recording on the background loading thread
+// sees only that thread's errors.
+thread_local debug_error_record::recorder *tl_recorder = nullptr;
+thread_local uint64_t tl_error_count = 0;
+// Set while realDebugmsg() logs its own D_ERROR line (already counted and recorded).
+thread_local bool tl_in_debugmsg = false;
+} // namespace
+
+namespace debug_error_record
+{
+
+recorder::recorder()
+{
+    cata_assert( tl_recorder == nullptr );
+    tl_recorder = this;
+}
+
+recorder::~recorder()
+{
+    tl_recorder = nullptr;
+}
+
+void replay( const std::vector<debugmsg_entry> &entries )
+{
+    for( const debugmsg_entry &e : entries ) {
+        realDebugmsg( e.filename.c_str(), e.line.c_str(), e.funcname.c_str(), e.text );
+    }
+}
+
+uint64_t thread_error_count()
+{
+    return tl_error_count;
+}
+
+} // namespace debug_error_record
+
 void realDebugmsg( const char *filename, const char *line, const char *funcname,
                    const std::string &text )
 {
     cata_assert( filename != nullptr );
     cata_assert( line != nullptr );
     cata_assert( funcname != nullptr );
+
+    ++tl_error_count;
+    if( tl_recorder != nullptr ) {
+        tl_recorder->debugmsgs.push_back( { filename, line, funcname, text } );
+    }
 
     if( background_load::on_worker() ) {
         // Shown on the main thread if the background load is used.
@@ -557,8 +601,10 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
     } else {
 
         if( !rep_folder.test( filename, line, funcname, text ) ) {
+            tl_in_debugmsg = true;
             DebugLog( D_ERROR, D_MAIN ) << filename << ":" << line << " [" << funcname << "] " << text <<
                                         std::flush;
+            tl_in_debugmsg = false;
             rep_folder.set( filename, line, funcname, text );
         } else {
             rep_folder.increment_count();
@@ -1549,6 +1595,12 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
 {
     if( lev & D_ERROR ) {
         error_observed = true;
+        if( !tl_in_debugmsg ) {
+            ++tl_error_count;
+            if( tl_recorder != nullptr ) {
+                tl_recorder->unreplayable = true;
+            }
+        }
     }
 
     // Error are always logged, they are important,

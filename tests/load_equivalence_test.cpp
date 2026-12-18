@@ -420,12 +420,13 @@ TEST_CASE( "load_cache_key_tracks_inputs", "[load_equivalence]" )
     }
 }
 
-// After a load without errors the verification stamp exists, so the next load with the
-// same inputs skips verification.  Item types created by verification are recreated on
+// After a load the verification stamp exists (with CATA_NO_STAMP_ERROR_REPLAY=1: only
+// after a load without errors), so the next load with the same inputs skips
+// verification.  Item types created by verification are recreated on
 // a skip; the count printed here must be the same on a cold and a warm run.
 TEST_CASE( "verification_stamp_recorded_after_clean_load", "[load_equivalence]" )
 {
-    if( debug_has_error_been_observed() ) {
+    if( std::getenv( "CATA_NO_STAMP_ERROR_REPLAY" ) != nullptr && debug_has_error_been_observed() ) {
         WARN( "errors were reported during this run; no stamp is recorded" );
         return;
     }
@@ -433,7 +434,8 @@ TEST_CASE( "verification_stamp_recorded_after_clean_load", "[load_equivalence]" 
         return;
     }
     std::vector<std::string> runtime_itypes;
-    CHECK( load_cache::verification_stamp_matches( runtime_itypes ) );
+    std::vector<debug_error_record::debugmsg_entry> errors;
+    CHECK( load_cache::verification_stamp_matches( runtime_itypes, errors ) );
     for( const std::string &id : runtime_itypes ) {
         CHECK( item::type_is_defined( itype_id( id ) ) );
     }
