@@ -1302,13 +1302,15 @@ bool item_fire_inert( const item &it )
     };
     uint8_t &state = fire_inert_types[t];
     if( state != 0 ) {
-        if( cache_verify::all ) {
-            cache_verify::checked();
-            if( work_out() != ( state == 1 ) ) {
-                cache_verify::mismatch( "fire inert types", "inert",
-                                        string_format( "%s remembered %s", t->get_id().str(),
-                                                state == 1 ? "inert" : "not inert" ) );
-            }
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                if( work_out() != ( state == 1 ) ) {
+                    cache_verify::mismatch( "fire inert types", "inert",
+                                            string_format( "%s remembered %s", t->get_id().str(),
+                                                    state == 1 ? "inert" : "not inert" ) );
+                }
+                    } );
         }
         return state == 1;
     }
@@ -1378,8 +1380,10 @@ float item::simulate_burn( fire_data &frd ) const
     if( burn_cacheable( *this, cache_intensity ) ) {
         cached = &burn_simulation_entry( type )[cache_intensity];
         if( cached->known ) {
-            if( cache_verify::all ) {
-                verify_burn_entry( *this, *cached, frd );
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    verify_burn_entry( *this, *cached, frd );
+                            } );
             }
             frd.fuel_produced += cached->time_added;
             frd.smoke_produced += cached->smoke_added;
@@ -1431,8 +1435,10 @@ float item::burn_amount( fire_data &frd ) const
             // (simulate_burn() would look up and insert the same entry)
             const burn_simulation &c = burn_simulation_entry( type )[cache_intensity];
             if( c.known ) {
-                if( cache_verify::all ) {
-                    verify_burn_entry( *this, c, frd );
+                if( cache_verify::on() ) {
+                    cache_verify::check( [&]() {
+                        verify_burn_entry( *this, c, frd );
+                                    } );
                 }
                 if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
                     return 0.0f;

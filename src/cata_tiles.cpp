@@ -2974,9 +2974,11 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
         if( hit == nullptr ) {
             entries.emplace_back();
             om_new = &entries.back();
-        } else if( om_resolve_switches().verify || om_resolve_verify_forced_ || cache_verify::all ) {
-            om_verify = hit;
-            om_new = &om_slow.emplace();
+        } else if( om_resolve_switches().verify || om_resolve_verify_forced_ || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                om_verify = hit;
+                om_new = &om_slow.emplace();
+                    } );
         } else if( hit->what == om_resolve_entry::kind::found ) {
             res = hit->res;
             tt = &res->tile();

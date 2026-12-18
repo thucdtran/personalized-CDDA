@@ -4334,18 +4334,20 @@ item_location efile_activity_actor::find_external_transfer_estorage( Character &
         };
         if( found == memo.estorage.end() ) {
             found = memo.estorage.emplace( &p, list_candidates() ).first;
-        } else if( cache_verify::all ) {
-            cache_verify::checked();
-            const std::vector<efile_memo::estorage_candidate> fresh = list_candidates();
-            bool same = fresh.size() == found->second.size();
-            for( size_t i = 0; same && i < fresh.size(); ++i ) {
-                same = fresh[i].loc.get_item() == found->second[i].loc.get_item() &&
-                       fresh[i].remaining == found->second[i].remaining;
-            }
-            if( !same ) {
-                cache_verify::mismatch( "e-file memo", "storage candidates",
-                                        string_format( "%d candidates remembered, %d now", found->second.size(), fresh.size() ) );
-            }
+        } else if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const std::vector<efile_memo::estorage_candidate> fresh = list_candidates();
+                bool same = fresh.size() == found->second.size();
+                for( size_t i = 0; same && i < fresh.size(); ++i ) {
+                    same = fresh[i].loc.get_item() == found->second[i].loc.get_item() &&
+                           fresh[i].remaining == found->second[i].remaining;
+                }
+                if( !same ) {
+                    cache_verify::mismatch( "e-file memo", "storage candidates",
+                                            string_format( "%d candidates remembered, %d now", found->second.size(), fresh.size() ) );
+                }
+                    } );
         }
         const units::ememory fastest_rate = 0_KB;
         for( const efile_memo::estorage_candidate &c : found->second ) {
@@ -4629,13 +4631,15 @@ bool efile_activity_actor::efile_skip_copy( const efile_transfer &transfer, cons
             };
             if( found == memo.device_types.end() ) {
                 found = memo.device_types.emplace( edevice.get_item(), list_types() ).first;
-            } else if( cache_verify::all ) {
-                cache_verify::checked();
-                if( list_types() != found->second ) {
-                    cache_verify::mismatch( "e-file memo", "device file types",
-                                            string_format( "%s: %d file types remembered, %d now", edevice->typeId().str(),
-                                                    found->second.size(), list_types().size() ) );
-                }
+            } else if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    if( list_types() != found->second ) {
+                        cache_verify::mismatch( "e-file memo", "device file types",
+                                                string_format( "%s: %d file types remembered, %d now", edevice->typeId().str(),
+                                                        found->second.size(), list_types().size() ) );
+                    }
+                            } );
             }
             return found->second.count( efile.typeId() ) > 0;
         }

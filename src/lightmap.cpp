@@ -799,7 +799,7 @@ void map::build_sunlight_cache( const int from_z )
             }
             // what the state was built against, so the next pass can use it
             sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
-            if( !cache_verify::all ) {
+            if( !cache_verify::on() ) {
                 continue;
             }
             // Verify caches: the full pass below, into the scratch buffer, must

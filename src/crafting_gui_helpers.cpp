@@ -197,13 +197,15 @@ availability::availability( Character &_crafter, const recipe *recp, int batch_s
     this->camp_crafting = camp_crafting;
     gate_npc_cannot_craft = gate.npc_cannot_craft;
     gate_base_requirements = gate.base_requirements;
-    if( lazy_enabled() && cache_verify::all && cache_verify::main_thread() ) {
-        // what the eager path would have found now, without its draws
-        const rng_engines_snapshot kept = rng_snapshot_engines();
-        availability eager = *this;
-        eager.compute_secondary( false );
-        rng_restore_engines( kept );
-        verify_at_construction = std::array<bool, 3> { eager.would_use_rotten_, eager.would_use_favorite_, eager.apparently_craftable_ };
+    if( lazy_enabled() && cache_verify::on() && cache_verify::main_thread() ) {
+        cache_verify::check( [&]() {
+            // what the eager path would have found now, without its draws
+            const rng_engines_snapshot kept = rng_snapshot_engines();
+            availability eager = *this;
+            eager.compute_secondary( false );
+            rng_restore_engines( kept );
+            verify_at_construction = std::array<bool, 3> { eager.would_use_rotten_, eager.would_use_favorite_, eager.apparently_craftable_ };
+            } );
     }
     if( !lazy_enabled() ) {
         compute_secondary( false );
@@ -890,15 +892,17 @@ int64_t crafting_session_caches::expected_time_to_craft( const Character &crafte
     const auto key = std::make_tuple( &crafter, &r, batch_size );
     const auto found = expected_moves.find( key );
     if( found != expected_moves.end() ) {
-        if( cache_verify::all && cache_verify::main_thread() ) {
-            cache_verify::checked();
-            cache_verify::rng_kept keep;
-            const int64_t fresh = crafter.expected_time_to_craft( r, batch_size );
-            if( fresh != found->second ) {
-                cache_verify::mismatch( "crafting estimate cache", "time",
-                                        string_format( "%s x%d: remembered %d moves, fresh %d", r.ident().str(), batch_size,
-                                                found->second, fresh ) );
-            }
+        if( cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                cache_verify::rng_kept keep;
+                const int64_t fresh = crafter.expected_time_to_craft( r, batch_size );
+                if( fresh != found->second ) {
+                    cache_verify::mismatch( "crafting estimate cache", "time",
+                                            string_format( "%s x%d: remembered %d moves, fresh %d", r.ident().str(), batch_size,
+                                                    found->second, fresh ) );
+                }
+                    } );
         }
         return found->second;
     }
@@ -915,14 +919,16 @@ float crafting_session_caches::recipe_success_chance( const Character &crafter, 
     const auto key = std::make_pair( &crafter, &r );
     const auto found = success_chances.find( key );
     if( found != success_chances.end() ) {
-        if( cache_verify::all && cache_verify::main_thread() ) {
-            cache_verify::checked();
-            cache_verify::rng_kept keep;
-            const float fresh = crafter.recipe_success_chance( r );
-            if( fresh != found->second ) {
-                cache_verify::mismatch( "crafting estimate cache", "success chance",
-                                        string_format( "%s: remembered %g, fresh %g", r.ident().str(), found->second, fresh ) );
-            }
+        if( cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                cache_verify::rng_kept keep;
+                const float fresh = crafter.recipe_success_chance( r );
+                if( fresh != found->second ) {
+                    cache_verify::mismatch( "crafting estimate cache", "success chance",
+                                            string_format( "%s: remembered %g, fresh %g", r.ident().str(), found->second, fresh ) );
+                }
+                    } );
         }
         return found->second;
     }
@@ -1017,17 +1023,19 @@ recipe_subset recipe_filter_memo::filter( const recipe_subset &available_recipes
     }
     if( !cut_short ) {
         by_term[*term] = found;
-        if( base != nullptr && cache_verify::all && cache_verify::main_thread() ) {
-            // narrowed from an earlier term's matches: filtering everything gives the same
-            cache_verify::checked();
-            const recipe_subset fresh = filter_recipes( available_recipes, qry, crafter, nullptr );
-            const std::set<const recipe *> a( found.begin(), found.end() );
-            const std::set<const recipe *> b( fresh.begin(), fresh.end() );
-            if( a != b ) {
-                cache_verify::mismatch( "crafting incremental filter", "matches",
-                                        string_format( "\"%s\": %d narrowed, %d filtered in full", std::string( qry ),
-                                                a.size(), b.size() ) );
-            }
+        if( base != nullptr && cache_verify::on() && cache_verify::main_thread() ) {
+            cache_verify::check( [&]() {
+                // narrowed from an earlier term's matches: filtering everything gives the same
+                cache_verify::checked();
+                const recipe_subset fresh = filter_recipes( available_recipes, qry, crafter, nullptr );
+                const std::set<const recipe *> a( found.begin(), found.end() );
+                const std::set<const recipe *> b( fresh.begin(), fresh.end() );
+                if( a != b ) {
+                    cache_verify::mismatch( "crafting incremental filter", "matches",
+                                            string_format( "\"%s\": %d narrowed, %d filtered in full", std::string( qry ),
+                                                    a.size(), b.size() ) );
+                }
+                    } );
         }
     }
     return recipe_subset( available_recipes, found );
@@ -1305,19 +1313,21 @@ static const crafting_cost_context &session_sort_context( const Character &craft
     if( found == session.sort_contexts.end() ) {
         found = session.sort_contexts.emplace( &crafter,
                                                crafting_cost_context{ crafter.book_bonuses_nearby(), {} } ).first;
-    } else if( cache_verify::all ) {
-        // book bonuses nearby, asked again: the same factor for every proficiency
-        cache_verify::checked();
-        const book_proficiency_bonuses fresh = crafter.book_bonuses_nearby();
-        for( const proficiency &p : proficiency::get_all() ) {
-            if( fresh.fail_factor( p.prof_id() ) != found->second.books.fail_factor( p.prof_id() ) ||
-                fresh.time_factor( p.prof_id() ) != found->second.books.time_factor( p.prof_id() ) ) {
-                cache_verify::mismatch( "crafting sort context", "book bonuses",
-                                        string_format( "%s: proficiency %s factors differ", crafter.get_name(),
-                                                p.prof_id().str() ) );
-                break;
+    } else if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            // book bonuses nearby, asked again: the same factor for every proficiency
+            cache_verify::checked();
+            const book_proficiency_bonuses fresh = crafter.book_bonuses_nearby();
+            for( const proficiency &p : proficiency::get_all() ) {
+                if( fresh.fail_factor( p.prof_id() ) != found->second.books.fail_factor( p.prof_id() ) ||
+                    fresh.time_factor( p.prof_id() ) != found->second.books.time_factor( p.prof_id() ) ) {
+                    cache_verify::mismatch( "crafting sort context", "book bonuses",
+                                            string_format( "%s: proficiency %s factors differ", crafter.get_name(),
+                                                    p.prof_id().str() ) );
+                    break;
+                }
             }
-        }
+            } );
     }
     return found->second;
 }

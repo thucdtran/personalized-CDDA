@@ -4210,12 +4210,14 @@ void monster::hear_sound( const tripoint_bub_ms &source, const int vol, const in
     };
     if( memo != nullptr && memo->known && memo->source == source ) {
         probably_a_fire = memo->probably_a_fire;
-        if( cache_verify::all ) {
-            cache_verify::checked();
-            if( look_for_fire() != probably_a_fire ) {
-                cache_verify::mismatch( "sound fire memo", "probably a fire",
-                                        string_format( "source %s: remembered %d", source.to_string(), probably_a_fire ) );
-            }
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                if( look_for_fire() != probably_a_fire ) {
+                    cache_verify::mismatch( "sound fire memo", "probably a fire",
+                                            string_format( "source %s: remembered %d", source.to_string(), probably_a_fire ) );
+                }
+                    } );
         }
     } else {
         probably_a_fire = look_for_fire();

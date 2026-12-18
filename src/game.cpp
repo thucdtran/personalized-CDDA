@@ -1730,15 +1730,17 @@ units::temperature_delta get_heat_radiation( const tripoint_bub_ms &location )
             }
         }
     }
-    if( cache_verify::all ) {
-        // the run-wise scan and its terrain memo against the tile-by-tile original
-        cache_verify::checked();
-        const units::temperature_delta fresh = get_heat_radiation_reference( location );
-        if( fresh != temp_mod ) {
-            cache_verify::mismatch( "heat radiation scan", "terrain memo",
-                                    string_format( "at %s: fast %g, original %g (kelvin)", location.to_string(),
-                                            units::to_kelvin_delta( temp_mod ), units::to_kelvin_delta( fresh ) ) );
-        }
+    if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            // the run-wise scan and its terrain memo against the tile-by-tile original
+            cache_verify::checked();
+            const units::temperature_delta fresh = get_heat_radiation_reference( location );
+            if( fresh != temp_mod ) {
+                cache_verify::mismatch( "heat radiation scan", "terrain memo",
+                                        string_format( "at %s: fast %g, original %g (kelvin)", location.to_string(),
+                                                units::to_kelvin_delta( temp_mod ), units::to_kelvin_delta( fresh ) ) );
+            }
+            } );
     }
     return temp_mod;
 }

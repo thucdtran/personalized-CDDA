@@ -2231,20 +2231,22 @@ units::mass linkage_weight( const itype_id &link, int charges )
     // the prototype is in no container and nothing caches it: no epoch bump
     proto->charges.set_untracked( charges );
     const units::mass w = proto->weight();
-    if( cache_verify::all && cache_verify::main_thread() ) {
-        cache_verify::checked();
-        units::mass fresh;
-        {
-            cache_verify::rng_kept keep;
-            item links( link );
-            links.charges = charges;
-            fresh = links.weight();
-        }
-        if( fresh != w ) {
-            cache_verify::mismatch( "belt linkage prototype", "weight",
-                                    string_format( "%s x%d: prototype %d mg, fresh item %d mg", link.str(), charges,
-                                            static_cast<int>( to_milligram( w ) ), static_cast<int>( to_milligram( fresh ) ) ) );
-        }
+    if( cache_verify::on() && cache_verify::main_thread() ) {
+        cache_verify::check( [&]() {
+            cache_verify::checked();
+            units::mass fresh;
+            {
+                cache_verify::rng_kept keep;
+                item links( link );
+                links.charges = charges;
+                fresh = links.weight();
+            }
+            if( fresh != w ) {
+                cache_verify::mismatch( "belt linkage prototype", "weight",
+                                        string_format( "%s x%d: prototype %d mg, fresh item %d mg", link.str(), charges,
+                                                static_cast<int>( to_milligram( w ) ), static_cast<int>( to_milligram( fresh ) ) ) );
+            }
+            } );
     }
     return w;
 }
@@ -2644,36 +2646,38 @@ void item::unset_flags()
 
 uint64_t item::combined_hot_flags() const
 {
-    if( cache_verify::all ) {
-        // the hot bits mirror the type's, own and inherited flag sets
-        cache_verify::checked();
-        uint64_t ty = 0;
-        if( type ) {
-            for( const flag_id &f : type->item_tags ) {
-                ty |= hot_bit_for( f );
+    if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            // the hot bits mirror the type's, own and inherited flag sets
+            cache_verify::checked();
+            uint64_t ty = 0;
+            if( type ) {
+                for( const flag_id &f : type->item_tags ) {
+                    ty |= hot_bit_for( f );
+                }
             }
-        }
-        uint64_t own = 0;
-        for( const flag_id &f : item_tags ) {
-            own |= hot_bit_for( f );
-        }
-        uint64_t inh = 0;
-        const FlagsSetType &inherited = inherited_tags_cache;
-        for( const flag_id &f : inherited ) {
-            inh |= hot_bit_for( f );
-        }
-        if( ty != ( type ? type->hot_flag_bits : 0 ) || own != hot_flags_own ||
-            inh != hot_flags_inherited ) {
-            cache_verify::mismatch( "item hot flag bits", "bits",
-                                    string_format( "%s: type %llx/%llx own %llx/%llx inherited %llx/%llx (cached/fresh)",
-                                            typeId().str(),
-                                            static_cast<unsigned long long>( type ? type->hot_flag_bits : 0 ),
-                                            static_cast<unsigned long long>( ty ),
-                                            static_cast<unsigned long long>( hot_flags_own ),
-                                            static_cast<unsigned long long>( own ),
-                                            static_cast<unsigned long long>( hot_flags_inherited ),
-                                            static_cast<unsigned long long>( inh ) ) );
-        }
+            uint64_t own = 0;
+            for( const flag_id &f : item_tags ) {
+                own |= hot_bit_for( f );
+            }
+            uint64_t inh = 0;
+            const FlagsSetType &inherited = inherited_tags_cache;
+            for( const flag_id &f : inherited ) {
+                inh |= hot_bit_for( f );
+            }
+            if( ty != ( type ? type->hot_flag_bits : 0 ) || own != hot_flags_own ||
+                inh != hot_flags_inherited ) {
+                cache_verify::mismatch( "item hot flag bits", "bits",
+                                        string_format( "%s: type %llx/%llx own %llx/%llx inherited %llx/%llx (cached/fresh)",
+                                                typeId().str(),
+                                                static_cast<unsigned long long>( type ? type->hot_flag_bits : 0 ),
+                                                static_cast<unsigned long long>( ty ),
+                                                static_cast<unsigned long long>( hot_flags_own ),
+                                                static_cast<unsigned long long>( own ),
+                                                static_cast<unsigned long long>( hot_flags_inherited ),
+                                                static_cast<unsigned long long>( inh ) ) );
+            }
+            } );
     }
     return ( type ? type->hot_flag_bits : 0 ) | hot_flags_own | hot_flags_inherited;
 }
@@ -5606,7 +5610,7 @@ std::string item::tname( const itype_id &id, unsigned int quantity,
             }
             const auto it = type_tname_cache.find( key );
             if( it != type_tname_cache.end() ) {
-                if( !cache_verify::all || !cache_verify::main_thread() ) {
+                if( !cache_verify::on() || !cache_verify::main_thread() ) {
                     return it->second;
                 }
                 cached = it->second;

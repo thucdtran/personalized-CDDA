@@ -82,13 +82,15 @@ const effect_type *find_effect_type( const efftype_id &id )
     }
     const auto cached = effect_type_index.find( id );
     if( cached != effect_type_index.end() ) {
-        if( cache_verify::all ) {
-            cache_verify::checked();
-            const auto iter = effect_types.find( id );
-            if( ( iter == effect_types.end() ? nullptr : &iter->second ) != cached->second ) {
-                cache_verify::mismatch( "effect type index", "lookup",
-                                        string_format( "%s: index points elsewhere than the effect type map", id.str() ) );
-            }
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const auto iter = effect_types.find( id );
+                if( ( iter == effect_types.end() ? nullptr : &iter->second ) != cached->second ) {
+                    cache_verify::mismatch( "effect type index", "lookup",
+                                            string_format( "%s: index points elsewhere than the effect type map", id.str() ) );
+                }
+                    } );
         }
         return cached->second;
     }

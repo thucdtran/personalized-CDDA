@@ -356,13 +356,19 @@ bool map::gas_can_spread_to( field_entry &cur, const maptile &dst )
             }
         }
         const bool passable = dst.wrapped_submap()->gas_passable( l );
-        if( flat_fields_check::verify || cache_verify::all ) {
-            cache_verify::checked();
-            if( passable != dst.wrapped_submap()->gas_passable_uncached( l ) ) {
-                ++flat_fields_check::mismatches;
-                cache_verify::report( flat_fields_check::verify, "flat fields gas passability",
-                                      "gas_passable", string_format( "out of date at %s: cached %d", l.to_string(),
-                                              passable ? 1 : 0 ) );
+        if( flat_fields_check::verify || cache_verify::on() ) {
+            bool stale = false;
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                if( passable != dst.wrapped_submap()->gas_passable_uncached( l ) ) {
+                    ++flat_fields_check::mismatches;
+                    cache_verify::report( flat_fields_check::verify, "flat fields gas passability",
+                                          "gas_passable", string_format( "out of date at %s: cached %d", l.to_string(),
+                                                  passable ? 1 : 0 ) );
+                    stale = true;
+                }
+            } );
+            if( stale ) {
                 return !passable;
             }
         }
@@ -1514,19 +1520,21 @@ static const fire_fuel_tile &fire_fuel_for( submap &sm, const point_sm_ms &lp )
     cata::colony<item> &items = sm.get_items_unstamped( lp );
     if( ft.valid && ft.stamp == stamp && ft.epoch == item_fire_key_epoch ) {
         ++fire_fuel_summary::stats.reused;
-        if( fire_fuel_summary::verify || cache_verify::all ) {
-            cache_verify::checked();
-            fire_fuel_tile fresh;
-            build_fire_fuel( fresh, items );
-            if( fresh.explosive != ft.explosive || fresh.candidates != ft.candidates ) {
-                ++fire_fuel_summary::stats.mismatches;
-                cache_verify::report( fire_fuel_summary::verify, "fire fuel summary", "candidates",
-                                      string_format( "out of date at %s: %d cached candidates, %d fresh; explosive %d/%d",
-                                              lp.to_string(), ft.candidates.size(), fresh.candidates.size(),
-                                              ft.explosive ? 1 : 0, fresh.explosive ? 1 : 0 ) );
-                ft.candidates = fresh.candidates;
-                ft.explosive = fresh.explosive;
-            }
+        if( fire_fuel_summary::verify || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                fire_fuel_tile fresh;
+                build_fire_fuel( fresh, items );
+                if( fresh.explosive != ft.explosive || fresh.candidates != ft.candidates ) {
+                    ++fire_fuel_summary::stats.mismatches;
+                    cache_verify::report( fire_fuel_summary::verify, "fire fuel summary", "candidates",
+                                          string_format( "out of date at %s: %d cached candidates, %d fresh; explosive %d/%d",
+                                                  lp.to_string(), ft.candidates.size(), fresh.candidates.size(),
+                                                  ft.explosive ? 1 : 0, fresh.explosive ? 1 : 0 ) );
+                    ft.candidates = fresh.candidates;
+                    ft.explosive = fresh.explosive;
+                }
+                    } );
         }
         return ft;
     }

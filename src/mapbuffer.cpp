@@ -412,24 +412,26 @@ mapbuffer::quad_job mapbuffer::prepare_quad(
             // The file already holds exactly these bytes.
             job.write = false;
             save_accel::quad_counters().skipped++;
-            if( cache_verify::all ) {
-                // read back what is stored and compare
-                cache_verify::checked();
-                std::string stored;
-                if( stored_in != nullptr ) {
-                    const std::vector<std::byte> bytes = stored_in->get_file(
-                            filename.get_relative_path().filename() );
-                    stored.assign( reinterpret_cast<const char *>( bytes.data() ), bytes.size() );
-                } else {
-                    stored = read_whole_file( filename ).value_or( std::string() );
-                }
-                if( stored != job.content ) {
-                    cache_verify::mismatch( "save skip-unchanged hashes", "map quad",
-                                            string_format( "%s: hash says unchanged, but the stored %d bytes differ from the %d to save; written anyway",
-                                                    filename.generic_u8string(), stored.size(), job.content.size() ) );
-                    job.write = true;
-                    save_accel::quad_counters().skipped--;
-                }
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    // read back what is stored and compare
+                    cache_verify::checked();
+                    std::string stored;
+                    if( stored_in != nullptr ) {
+                        const std::vector<std::byte> bytes = stored_in->get_file(
+                                filename.get_relative_path().filename() );
+                        stored.assign( reinterpret_cast<const char *>( bytes.data() ), bytes.size() );
+                    } else {
+                        stored = read_whole_file( filename ).value_or( std::string() );
+                    }
+                    if( stored != job.content ) {
+                        cache_verify::mismatch( "save skip-unchanged hashes", "map quad",
+                                                string_format( "%s: hash says unchanged, but the stored %d bytes differ from the %d to save; written anyway",
+                                                        filename.generic_u8string(), stored.size(), job.content.size() ) );
+                        job.write = true;
+                        save_accel::quad_counters().skipped--;
+                    }
+                            } );
             }
         }
     }

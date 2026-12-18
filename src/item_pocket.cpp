@@ -381,8 +381,10 @@ const item_pocket::contents_sums *item_pocket::valid_sums() const
     if( !pocket_sum_cache::active() || sums_cache.epoch != pocket_sum_cache::epoch ) {
         return nullptr;
     }
-    if( pocket_sum_cache::verify || cache_verify::all ) {
-        verify_sums();
+    if( pocket_sum_cache::verify || cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            verify_sums();
+            } );
     }
     return &sums_cache;
 }
@@ -397,8 +399,10 @@ const item_pocket::contents_sums *item_pocket::cached_sums() const
         sums_cache.epoch = pocket_sum_cache::epoch;
         return &sums_cache;
     }
-    if( pocket_sum_cache::verify || cache_verify::all ) {
-        verify_sums();
+    if( pocket_sum_cache::verify || cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            verify_sums();
+            } );
     }
     return &sums_cache;
 }
@@ -887,15 +891,17 @@ units::mass item_pocket::item_weight_modifier() const
     }
     const uint64_t epoch = item_weight_epoch::value;
     if( cached_weight_modifier_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() || cache_verify::all ) {
-            cache_verify::checked();
-            const units::mass fresh = item_weight_modifier_uncached();
-            if( fresh != cached_weight_modifier ) {
-                cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "weight_modifier",
-                                      string_format( "cached item_weight_modifier %d mg != %d mg recomputed",
-                                              static_cast<int>( to_milligram( cached_weight_modifier ) ),
-                                              static_cast<int>( to_milligram( fresh ) ) ) );
-            }
+        if( item_weight_epoch::cache_verify() || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const units::mass fresh = item_weight_modifier_uncached();
+                if( fresh != cached_weight_modifier ) {
+                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "weight_modifier",
+                                          string_format( "cached item_weight_modifier %d mg != %d mg recomputed",
+                                                  static_cast<int>( to_milligram( cached_weight_modifier ) ),
+                                                  static_cast<int>( to_milligram( fresh ) ) ) );
+                }
+                    } );
         }
         return cached_weight_modifier;
     }
@@ -2759,15 +2765,17 @@ units::mass item_pocket::contains_weight() const
     }
     const uint64_t epoch = item_weight_epoch::value;
     if( cached_contains_weight_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() || cache_verify::all ) {
-            cache_verify::checked();
-            const units::mass fresh = contains_weight_uncached();
-            if( fresh != cached_contains_weight ) {
-                cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "contains_weight",
-                                      string_format( "cached contains_weight %d mg != %d mg recomputed",
-                                              static_cast<int>( to_milligram( cached_contains_weight ) ),
-                                              static_cast<int>( to_milligram( fresh ) ) ) );
-            }
+        if( item_weight_epoch::cache_verify() || cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                const units::mass fresh = contains_weight_uncached();
+                if( fresh != cached_contains_weight ) {
+                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "contains_weight",
+                                          string_format( "cached contains_weight %d mg != %d mg recomputed",
+                                                  static_cast<int>( to_milligram( cached_contains_weight ) ),
+                                                  static_cast<int>( to_milligram( fresh ) ) ) );
+                }
+                    } );
         }
         return cached_contains_weight;
     }

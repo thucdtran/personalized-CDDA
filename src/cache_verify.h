@@ -21,6 +21,30 @@ namespace cache_verify
 {
 extern bool all;
 
+// The test a cache makes on every hit: `if( cache_verify::on() )`. Expected
+// false, so the check's code is laid out away from the hot path.
+inline bool on()
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_expect( all, false );
+#else
+    return all;
+#endif
+}
+
+// Runs a check out of line: put the check's body in a lambda,
+//   if( cache_verify::on() ) { cache_verify::check( [&]() { ... } ); }
+// so the hot function keeps only the branch and a call (its own code, and so
+// its register use and inlining, stay as they were with verification off).
+template<typename F>
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__( ( noinline, cold ) )
+#endif
+void check( F &&f )
+{
+    f();
+}
+
 // A cached answer differed from the slow one. `cache` names the cache
 // ("item weight"), `kind` the sort of difference ("weight"), `details` the
 // inputs and both answers. Every call is counted; the first of each

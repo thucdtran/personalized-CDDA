@@ -275,13 +275,15 @@ static zone_tile_cache::const_iterator find_type( const zone_tile_cache &cache,
         const type_lookup_key key{ &cache, type, fac };
         const auto found = type_lookup_memo.find( key );
         if( found != type_lookup_memo.end() ) {
-            if( cache_verify::all ) {
-                cache_verify::checked();
-                if( found->second != cache.find( type_key( type, fac ) ) ) {
-                    cache_verify::mismatch( "zone query memo", "type lookup",
-                                            string_format( "zone type %s, faction %s: remembered tile set is not the current one",
-                                                    type.str(), fac.str() ) );
-                }
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    if( found->second != cache.find( type_key( type, fac ) ) ) {
+                        cache_verify::mismatch( "zone query memo", "type lookup",
+                                                string_format( "zone type %s, faction %s: remembered tile set is not the current one",
+                                                        type.str(), fac.str() ) );
+                    }
+                            } );
             }
             return found->second;
         }
@@ -1446,13 +1448,15 @@ bool zone_manager::has_near( const zone_type_id &type, const tripoint_abs_ms &wh
     if( memo ) {
         const auto known = has_near_memo.find( near_key{ type, fac, where, range } );
         if( known != has_near_memo.end() ) {
-            if( cache_verify::all ) {
-                cache_verify::checked();
-                if( walk() != known->second ) {
-                    cache_verify::mismatch( "zone query memo", "has near",
-                                            string_format( "zone type %s near %s range %d: remembered %d",
-                                                    type.str(), where.to_string(), range, known->second ) );
-                }
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    if( walk() != known->second ) {
+                        cache_verify::mismatch( "zone query memo", "has near",
+                                                string_format( "zone type %s near %s range %d: remembered %d",
+                                                        type.str(), where.to_string(), range, known->second ) );
+                    }
+                            } );
             }
             return known->second;
         }
@@ -1672,15 +1676,17 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
             // again would refresh nothing
             type_zones = memo->second;
             // (only when gathering again changes nothing: no vehicle zones to refresh)
-            if( cache_verify::all && !here.check_vehicle_zones( here.get_abs_sub().z() ) ) {
-                cache_verify::checked();
-                std::vector<const zone_data *> fresh;
-                collect( fresh );
-                if( fresh != type_zones ) {
-                    cache_verify::mismatch( "zone query memo", "zones of a type",
-                                            string_format( "zone type %s: %d remembered, %d now", type.str(),
-                                                    type_zones.size(), fresh.size() ) );
-                }
+            if( cache_verify::on() && !here.check_vehicle_zones( here.get_abs_sub().z() ) ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    std::vector<const zone_data *> fresh;
+                    collect( fresh );
+                    if( fresh != type_zones ) {
+                        cache_verify::mismatch( "zone query memo", "zones of a type",
+                                                string_format( "zone type %s: %d remembered, %d now", type.str(),
+                                                        type_zones.size(), fresh.size() ) );
+                    }
+                            } );
             }
             return;
         }
@@ -1715,15 +1721,17 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
         if( filter_memo_depth > 0 ) {
             const auto shared = filter_memo_shared.find( { zone, it } );
             if( shared != filter_memo_shared.end() ) {
-                if( cache_verify::all ) {
-                    // keyed on the item's address: a different item at the same
-                    // address in one stretch would get the old answer
-                    cache_verify::checked();
-                    if( ask_filter( zone ) != shared->second ) {
-                        cache_verify::mismatch( "zone query memo", "zone filter",
-                                                string_format( "zone %s, item %s: remembered %d", zone->get_name(),
-                                                        it->typeId().str(), shared->second ) );
-                    }
+                if( cache_verify::on() ) {
+                    cache_verify::check( [&]() {
+                        // keyed on the item's address: a different item at the same
+                        // address in one stretch would get the old answer
+                        cache_verify::checked();
+                        if( ask_filter( zone ) != shared->second ) {
+                            cache_verify::mismatch( "zone query memo", "zone filter",
+                                                    string_format( "zone %s, item %s: remembered %d", zone->get_name(),
+                                                            it->typeId().str(), shared->second ) );
+                        }
+                                    } );
                 }
                 filter_memo.emplace( zone, shared->second );
                 return shared->second;
@@ -1789,13 +1797,15 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
         };
         if( found == covering_zones_memo.end() ) {
             found = covering_zones_memo.emplace( key, find_covering() ).first;
-        } else if( cache_verify::all ) {
-            cache_verify::checked();
-            if( find_covering() != found->second ) {
-                cache_verify::mismatch( "zone query memo", "covering zones",
-                                        string_format( "zone type %s near %s range %d: %d zones remembered",
-                                                type.str(), where.to_string(), range, found->second.size() ) );
-            }
+        } else if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                if( find_covering() != found->second ) {
+                    cache_verify::mismatch( "zone query memo", "covering zones",
+                                            string_format( "zone type %s near %s range %d: %d zones remembered",
+                                                    type.str(), where.to_string(), range, found->second.size() ) );
+                }
+                    } );
         }
         for( const zone_data *zone : found->second ) {
             if( zone_accepts( zone ) ) {

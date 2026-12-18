@@ -149,32 +149,36 @@ class fast_flood_predicate
                 for( size_t i = 0; i < ter_bits.size(); ++i ) {
                     ter_bits[i] = ter_bits_of( i );
                 }
-            } else if( cache_verify::all ) {
-                // kept while the type counts stay the same (a reload with other
-                // data of the same size would not rebuild them)
-                cache_verify::checked();
-                for( size_t i = 0; i < ter_bits.size(); ++i ) {
-                    if( ter_bits[i] != ter_bits_of( i ) ) {
-                        cache_verify::mismatch( "reachability tile tables", "terrain",
-                                                string_format( "%s: table %d, fresh %d",
-                                                        ter_id( static_cast<int>( i ) ).id().str(), ter_bits[i], ter_bits_of( i ) ) );
+            } else if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    // kept while the type counts stay the same (a reload with other
+                    // data of the same size would not rebuild them)
+                    cache_verify::checked();
+                    for( size_t i = 0; i < ter_bits.size(); ++i ) {
+                        if( ter_bits[i] != ter_bits_of( i ) ) {
+                            cache_verify::mismatch( "reachability tile tables", "terrain",
+                                                    string_format( "%s: table %d, fresh %d",
+                                                            ter_id( static_cast<int>( i ) ).id().str(), ter_bits[i], ter_bits_of( i ) ) );
+                        }
                     }
-                }
+                            } );
             }
             if( furn_moves.size() != furn_t::count() ) {
                 furn_moves.assign( furn_t::count(), 0 );
                 for( size_t i = 0; i < furn_moves.size(); ++i ) {
                     furn_moves[i] = furn_moves_of( i );
                 }
-            } else if( cache_verify::all ) {
-                cache_verify::checked();
-                for( size_t i = 0; i < furn_moves.size(); ++i ) {
-                    if( furn_moves[i] != furn_moves_of( i ) ) {
-                        cache_verify::mismatch( "reachability tile tables", "furniture",
-                                                string_format( "%s: table %d, fresh %d",
-                                                        furn_id( static_cast<int>( i ) ).id().str(), furn_moves[i], furn_moves_of( i ) ) );
+            } else if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    for( size_t i = 0; i < furn_moves.size(); ++i ) {
+                        if( furn_moves[i] != furn_moves_of( i ) ) {
+                            cache_verify::mismatch( "reachability tile tables", "furniture",
+                                                    string_format( "%s: table %d, fresh %d",
+                                                            furn_id( static_cast<int>( i ) ).id().str(), furn_moves[i], furn_moves_of( i ) ) );
+                        }
                     }
-                }
+                            } );
             }
         }
 
@@ -934,14 +938,16 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
                 sky_memo.epoch = reachability_epoch;
                 sky_memo.where = &here;
                 sky_memo.origin = here.get_abs_sub();
-            } else if( cache_verify::all ) {
-                cache_verify::checked();
-                const int fresh = open_sky_bottom( pred );
-                if( fresh != sky_memo.bottom ) {
-                    cache_verify::mismatch( "reachability open sky", "bottom",
-                                            string_format( "remembered lowest open-sky level %d, fresh %d (epoch %u)",
-                                                    sky_memo.bottom, fresh, reachability_epoch ) );
-                }
+            } else if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    const int fresh = open_sky_bottom( pred );
+                    if( fresh != sky_memo.bottom ) {
+                        cache_verify::mismatch( "reachability open sky", "bottom",
+                                                string_format( "remembered lowest open-sky level %d, fresh %d (epoch %u)",
+                                                        sky_memo.bottom, fresh, reachability_epoch ) );
+                    }
+                            } );
             }
             sky_bottom = sky_memo.bottom;
         }

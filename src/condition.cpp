@@ -1331,7 +1331,7 @@ conditional_t::func f_near_om_location( const JsonObject &jo, std::string_view m
         if( matcher && eoc_fastpath::enabled( eoc_fastpath::path::near_om ) ) {
             // the same conversion as passing the double to points_in_radius
             const int r = static_cast<int>( range.evaluate( d ) );
-            const bool verify = eoc_fastpath::near_om_verify() || cache_verify::all;
+            const bool verify = eoc_fastpath::near_om_verify() || cache_verify::on();
             if( const std::optional<bool> known = matcher->remembered( omt_pos, r ) ) {
                 if( verify ) {
                     return near_om_verify( *matcher, omt_pos, r, *known, "memo" );
