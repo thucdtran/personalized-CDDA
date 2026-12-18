@@ -8,11 +8,13 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #include "bodypart.h"
 #include "cata_imgui.h"
 #include "cata_utility.h"
+#include "char_flag_sources.h"
 #include "character.h"
 #include "character_attire.h"
 #include "character_martial_arts.h"
@@ -73,6 +75,22 @@ generic_factory<martialart> martialarts( "martial art style" );
 generic_factory<ma_buff> ma_buffs( "martial art buff" );
 generic_factory<attack_vector> attack_vector_factory( "attack vector" );
 } // namespace
+
+bool char_flag_sources::ma_buff_may_grant( const json_character_flag &flag )
+{
+    static std::unordered_set<json_character_flag> granted;
+    static generic_factory<ma_buff>::Version version;
+    if( !ma_buffs.is_valid( version ) ) {
+        granted.clear();
+        for( const ma_buff &b : ma_buffs.get_all() ) {
+            for( const json_character_flag &f : b.flags ) {
+                granted.insert( f );
+            }
+        }
+        version = ma_buffs.get_version();
+    }
+    return granted.count( flag ) > 0;
+}
 
 /** @relates string_id */
 template<>

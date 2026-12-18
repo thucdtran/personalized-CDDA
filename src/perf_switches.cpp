@@ -8,6 +8,8 @@
 
 #include "butcher_stack_display.h"
 #include "cache_verify.h"
+#include "flood_fill_rows.h"
+#include "char_flag_sources.h"
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
@@ -54,6 +56,8 @@ extern bool perf_fov_trace;                   // lightmap.cpp
 extern bool saved_recipes_fastpath;           // item.cpp
 extern bool sort_context_cache_enabled;       // crafting_gui_helpers.cpp
 extern bool reachability_fast_predicate;      // creature_tracker.cpp
+extern bool reachability_rows;                // creature_tracker.cpp (batch E)
+void set_reachability_rows( bool on );        // creature_tracker.cpp
 extern bool reachability_sky_shortcut;        // creature_tracker.cpp (option)
 extern bool food_no_material_default_heat;    // item.cpp (option)
 #if defined(TILES)
@@ -280,6 +284,15 @@ std::vector<entry> build()
                             "will_move_to reads only the field types that can block a monster or be impassable.",
                             monster_perf::path_enabled( mf::field_facts ),
                             []( bool on ) { set_monster_path( mf::field_facts, on ); }, 1, now ), "field_facts" ),
+        experimental( PERF_BOOL_FN( "CATA_REACHABILITY_ROWS", "Reachability flood: kept tile-test rows",
+                                    "Batch E (tools/perf/MONMOVE_E.md).  The reachability flood keeps its tile test as rows of bits from one flood to the next (each row rebuilt when the transparency, terrain, furniture, vehicles or, with impassable field types, fields under it change) and walks a word at a time.  Same tiles in the same order, so the same creature lists.",
+                                    reachability_rows, set_reachability_rows, reachability_rows_default, flushed ) ),
+        experimental( PERF_BOOL( "CATA_CHAR_FLAG_SOURCES", "Character flags: body part and buff sources",
+                                 "Batch E (tools/perf/MONMOVE_E.md).  Character::has_flag skips the body part and martial arts buff walks for a flag that no body part type and no buff lists (tables from the loaded data, rebuilt when it changes).  Hot when monsters look at or hit the player.",
+                                 char_flag_sources::enabled, char_flag_sources::default_enabled, now ) ),
+        experimental( PERF_BOOL( "CATA_WOUND_PAIN_HOIST", "Character pain: one immunity test",
+                                 "Batch E (tools/perf/MONMOVE_E.md).  Character::get_pain asks once whether the character is immune to pain instead of once per wound.  Keeps no state.",
+                                 wound_pain_hoist::enabled, wound_pain_hoist::default_enabled, now ) ),
         experimental( PERF_BOOL_FN( "CATA_ROUTE_FAIL_MEMO", "Monster route: failed-route memo",
                                     "Batch E (tools/perf/MONMOVE_E.md).  A monster whose search for a route failed after exploring everything it could reach does not search again from inside that area while nothing the search reads has changed (terrain, furniture, the pathfinding and outside caches, fields that can stop monsters, vehicles nearby, the monster's type and movement state).  The straight-line check still runs.  Off: every search runs.",
                                     route_fail_memo::enabled, route_fail_memo::set_enabled,

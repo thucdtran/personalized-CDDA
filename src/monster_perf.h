@@ -51,6 +51,9 @@ bool field_facts_match_data();
 // type or be impassable at some intensity), and if so the monster's
 // immunity to each impassable type, in type order.
 bool route_field_immunity( const monster &mon, std::vector<bool> &immune );
+// Some loaded field type is impassable at some intensity (map::passable()
+// then depends on fields).
+bool any_impassable_field_type();
 
 // monster::get_path_avoid() is path_avoid_tile( p ) || path_avoid_creature( p ):
 // the tile can't be entered or bashed by this monster; or (PRIORITIZE_TARGETS,

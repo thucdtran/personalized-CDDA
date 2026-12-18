@@ -1,4 +1,5 @@
 #include "wound.h"
+#include <cstdlib>
 #include <cstddef>
 #include <algorithm>
 #include <map>
@@ -7,6 +8,7 @@
 #include <unordered_set>
 
 #include "bodypart.h"
+#include "char_flag_sources.h"
 #include "character.h"
 #include "damage.h"
 #include "debug.h"
@@ -777,14 +779,34 @@ void wound::mod_pain( const int mod )
     pain += mod;
 }
 
+namespace
+{
+bool wound_pain_hoist_env()
+{
+    const char *v = std::getenv( "CATA_WOUND_PAIN_HOIST" );
+    if( v == nullptr || *v == '\0' ) {
+        return wound_pain_hoist::default_enabled;
+    }
+    return *v != '0';
+}
+} // namespace
+
+bool wound_pain_hoist::enabled = wound_pain_hoist_env();
+
 int wound::get_pain( const Character *who ) const
 {
-    float ret = pain * ( 1.f - healing_percentage() );
-
     if( who->has_flag( json_flag_PAIN_IMMUNE ) || who->has_effect( effect_narcosis ) ) {
         return 0;
     }
 
+    return get_pain_not_immune();
+}
+
+int wound::get_pain_not_immune() const
+{
+    // healing_percentage() only reads the wound, so asking it after the
+    // immunity test (it used to come first) changes nothing
+    float ret = pain * ( 1.f - healing_percentage() );
     return ret;
 }
 

@@ -28,6 +28,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catacharset.h"
+#include "char_flag_sources.h"
 #include "character_attire.h"
 #include "character_martial_arts.h"
 #include "city.h"
@@ -7591,12 +7592,35 @@ npc_craft_cache::flag_memo_scope::~flag_memo_scope()
 bool Character::has_flag( const json_character_flag &flag ) const
 {
     // If this is a performance problem create a map of flags stored for a character and updated on trait, mutation, bionic add/remove, activate/deactivate, effect gain/loss
-    const auto compute = [&]() {
+    const auto compute_all = [&]() {
         return has_trait_flag( flag ) ||
                has_bionic_with_flag( flag ) ||
                has_effect_with_flag( flag ) ||
                has_bodypart_with_flag( flag ) ||
                has_mabuff_flag( flag );
+    };
+    // batch E (char_flag_sources.h): skip the body part and buff walks for a
+    // flag no body part type and no buff can grant
+    const auto compute = [&]() {
+        if( !char_flag_sources::enabled ) {
+            return compute_all();
+        }
+        const bool answer = has_trait_flag( flag ) ||
+                            has_bionic_with_flag( flag ) ||
+                            has_effect_with_flag( flag ) ||
+                            ( char_flag_sources::body_part_may_grant( flag ) && has_bodypart_with_flag( flag ) ) ||
+                            ( char_flag_sources::ma_buff_may_grant( flag ) && has_mabuff_flag( flag ) );
+        if( cache_verify::on() ) {
+            cache_verify::check( [&]() {
+                cache_verify::checked();
+                if( compute_all() != answer ) {
+                    cache_verify::mismatch( "character flag sources", "has_flag",
+                                            string_format( "%s, flag %s: with the tables %d, without %d", get_name(),
+                                                    flag.str(), answer, !answer ) );
+                }
+            } );
+        }
+        return answer;
     };
     npc_craft_cache::flag_memo *memo = npc_craft_cache::active_flag_memo;
     if( memo != nullptr && memo->who == this ) {

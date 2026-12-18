@@ -11,6 +11,7 @@
 
 #include "body_part_set.h"
 #include "calendar.h"
+#include "char_flag_sources.h"
 #include "character.h"
 #include "creature.h"
 #include "debug.h"
@@ -111,6 +112,39 @@ generic_factory<limb_score> limb_score_factory( "limb score" );
 std::unordered_map<bodypart_str_id, std::vector<bodypart_str_id>> combined_similar_bodyparts;
 
 } // namespace
+
+namespace
+{
+bool char_flag_sources_env()
+{
+    const char *v = std::getenv( "CATA_CHAR_FLAG_SOURCES" );
+    if( v == nullptr || *v == '\0' ) {
+        return char_flag_sources::default_enabled;
+    }
+    return *v != '0';
+}
+} // namespace
+
+bool char_flag_sources::enabled = char_flag_sources_env();
+
+bool char_flag_sources::body_part_may_grant( const json_character_flag &flag )
+{
+    static std::unordered_set<json_character_flag> granted;
+    static generic_factory<body_part_type>::Version version;
+    if( !body_part_factory.is_valid( version ) ) {
+        granted.clear();
+        for( const body_part_type &bp : body_part_factory.get_all() ) {
+            for( const json_character_flag &f : bp.flags ) {
+                granted.insert( f );
+            }
+            for( const json_character_flag &f : bp.conditional_flags ) {
+                granted.insert( f );
+            }
+        }
+        version = body_part_factory.get_version();
+    }
+    return granted.count( flag ) > 0;
+}
 
 /** @relates string_id */
 template<>

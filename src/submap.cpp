@@ -264,6 +264,8 @@ bool submap::is_open_air( const point_sm_ms &p ) const
 
 void submap::rotate( int turns )
 {
+    // terrain and furniture move: whatever was worked out from them is stale
+    renew_ter_stamp();
     if( is_uniform() ) {
         return;
     }
@@ -342,6 +344,8 @@ void submap::rotate( int turns )
 
 void submap::mirror( bool horizontally )
 {
+    // terrain and furniture move: whatever was worked out from them is stale
+    renew_ter_stamp();
     if( is_uniform() ) {
         return;
     }
