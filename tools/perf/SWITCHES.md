@@ -161,6 +161,7 @@ of the perf work in this fork.
 | EOC near overmap terrain (memo, snapshot) | `condition.cpp` | overmap terrain around the place | overmap terrain writers (they bump `overmap_terrain_epoch`) | the epoch | own switch `CATA_EOC_NEAR_OM_VERIFY`: the original scan |
 | Incremental sunlight | `lightmap.cpp` | the level above's transparency, floor, sunlight; own outside cache | every cache writer moves `sun_revision` | sun revision | a full pass into scratch, compared with what the incremental pass left |
 | Transparency caches kept across shifts, per-submap dirty bits | `map.cpp`, `lightmap.cpp` | terrain, furniture, fields, vehicles, outside cache, weather | every writer marks its submap dirty | dirty bits, input copies compared per build | every submap rebuilt again: must change nothing |
+| Known-missing submaps (experimental, off by default; [SAVE_E.md](SAVE_E.md)) | `mapbuffer.cpp` | which quads are not on disk; which quads each region's zzip or directory holds | `mapbuffer::save_quad` / `commit_quad` (the only writers of quad files) | the quad and its region before every write or delete; everything on `MAPBUFFER.clear()`, a change of world, dimension or compression, and the switch | a cached "not there" is checked against the disk; a difference is reported, the entry dropped and the disk's answer used |
 | Save skip-unchanged hashes (map quads, overmap view/terrain) | `mapbuffer.cpp`, `overmap.cpp` | what was last written to / read from each file | every save, load; the reference save paths forget them | per file | read the stored file back when a write is skipped; a difference is reported and the file is written anyway |
 | Overmap tile graphic (TILES) | `cata_tiles.cpp` | tileset, id, category, rotation, season | tileset load or change | emptied on tileset change | own switch `CATA_OM_TILE_CACHE_VERIFY`: resolve every hit the slow way |
 
@@ -359,6 +360,9 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_SAVE_NO_SKIP=1` | on | Saving skips files whose content is unchanged | `save_accel.cpp`, function-local static; per save | now: hashes are recorded on every write, and the reference path forgets them, so no stale hash can skip a changed file |
 | `CATA_SAVE_NO_PARALLEL=1` | on | Map files compressed on several threads | same | now |
 | `CATA_SAVE_THREADS=N` | 0 (hardware, ≤16) | Compression threads, main included | same | now (range 0-64) |
+| `CATA_SAVE_E_MISSING=1` | **off** (experimental, `save_e::default_on`) | Known-missing submaps: lookups of quads not in memory remember "not on disk" and each region's list of quads ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp`, startup; per lookup | flushed: changing it drops the cache |
+| `CATA_NO_OVERMAP_LOAD_FASTPATH=1` | on | Reading an overmap stores each tile's map data summary directly, once per run of the same terrain ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp` `save_e::overmap_load_fastpath`, startup; per overmap read | now |
+| `CATA_NO_LOAD_ACTUALIZE_FASTPATH=1` | on | Loading submaps into the map (save load, shifts): per-tile steps read from the submap, skipped when they would return at once ([SAVE_E.md](SAVE_E.md)) | `save_e.cpp` `save_e::actualize_fastpath`, startup; per submap loaded | now |
 | `CATA_NO_BG_LOAD=1` | on | Main menu loads the last world's data in the background | `background_load.cpp` `background_load::enabled`, startup; when the main menu starts a load | **next load**. Was `const` |
 | `CATA_NO_VERIFY_STAMP=1` | on | Skip JSON verification for data verified before ([STARTUP.md](STARTUP.md)) | `load_cache.cpp`, startup; when data loading begins | **next load**. Was `const` |
 | `CATA_NO_BLUEPRINT_CACHE=1` | on | Reuse parsed mapgen blueprints | same | **next load**. Was `const` |
@@ -382,10 +386,10 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 87 entries in a console build (93 with TILES): 75 change in a
-running game (69 "now" + 6 "cache flushed"; 78 with TILES), 3 apply at the next
+**Totals:** 90 entries in a console build (96 with TILES): 78 change in a
+running game (71 "now" + 7 "cache flushed"; 81 with TILES), 3 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
-changeable ones are code-only knobs. 74 are checked by the mid-run flip test
+changeable ones are code-only knobs. 77 are checked by the mid-run flip test
 (all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered

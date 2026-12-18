@@ -545,7 +545,7 @@ void overmap::unserialize( const JsonObject &jsobj )
                         count--;
                         // what set_passable( string_id ) stores: the tile is in this overmap,
                         // and layer[z] is z - OVERMAP_HEIGHT + OVERMAP_DEPTH
-                        layer[z - OVERMAP_HEIGHT + OVERMAP_DEPTH].map_cache[point_om_omt( i, j )] = run_summary;
+                        layer[z - OVERMAP_HEIGHT + OVERMAP_DEPTH].map_cache[i][j] = run_summary;
                         layer[z].terrain[i][j] = tmp_otid;
                         continue;
                     }
