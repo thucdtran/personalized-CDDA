@@ -1929,7 +1929,7 @@ void map::cast_avatar_sight( const array_of_grids_of<float> &seen_caches,
     seen_cast_memo &m = *seen_memo;
     const uint32_t all = zlight_segments_of( dir );
     if( m.valid && m.origin == origin && m.abs_sub == abs_sub && m.penalty == penalty &&
-        m.dir == dir ) {
+        m.dir == dir && m.trigdist == trigdist ) {
         // the same cast as the logs': redo the segments that read a changed input,
         // replay the others' writes (max, as the cast merges them)
         const uint32_t redo = take_changed_inputs( m, transparency_caches, floor_caches, all );
@@ -2066,6 +2066,7 @@ void map::cast_avatar_sight( const array_of_grids_of<float> &seen_caches,
         m.abs_sub = abs_sub;
         m.penalty = penalty;
         m.dir = dir;
+        m.trigdist = trigdist;
         ++m.logged_casts;
     } else {
         // moving: logging every cast would cost walking turns for nothing

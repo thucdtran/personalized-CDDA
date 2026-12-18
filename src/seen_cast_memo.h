@@ -30,6 +30,9 @@ struct seen_cast_memo {
     tripoint_abs_sm abs_sub;
     int penalty = 0;
     vertical_direction dir = vertical_direction::BOTH;
+    // the distance metric (the circular distance option, `trigdist`): the cast
+    // reads it, so a cast under the other metric is a different cast
+    bool trigdist = false;
     // the inputs as the logs read them: every level's transparency and floor
     std::array<cata::mdarray<float, point_bub_ms>, OVERMAP_LAYERS> transparency;
     std::array<cata::mdarray<bool, point_bub_ms>, OVERMAP_LAYERS> floor;
