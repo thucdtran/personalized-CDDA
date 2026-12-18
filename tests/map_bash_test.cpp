@@ -581,3 +581,38 @@ TEST_CASE( "smash_while_wielding_item_without_melee_damage", "[map][bash]" )
     CHECK( broke );
     CHECK( here.ter( window_pos ) != ter_str_id( "t_window" ) );
 }
+
+// The same for a weapon with only cut/stab damage (no bash): strength still
+// counts as bash, so a knife-wielder can smash a window.
+TEST_CASE( "smash_while_wielding_weapon_without_bash_damage", "[map][bash]" )
+{
+    clear_map();
+    clear_avatar();
+    avatar &u = get_avatar();
+    map &here = get_map();
+    u.set_str_base( 12 );
+    u.reset_stats();
+    const tripoint_bub_ms window_pos = u.pos_bub() + tripoint_rel_ms::east;
+    here.ter_set( window_pos, ter_str_id( "t_window" ) );
+
+    item knife( itype_id( "knife_combat" ) );
+    const damage_instance knife_damage = knife.base_damage_melee();
+    REQUIRE( !knife_damage.damage_units.empty() );
+    for( const damage_unit &du : knife_damage.damage_units ) {
+        REQUIRE( du.type != damage_type_id( "bash" ) );
+    }
+    u.wield( knife );
+    REQUIRE( u.get_wielded_item() );
+
+    const std::map<damage_type_id, int> smash = u.smash_ability();
+    REQUIRE( smash.count( damage_type_id( "bash" ) ) == 1 );
+    CHECK( smash.at( damage_type_id( "bash" ) ) >= 12 );
+
+    bool broke = false;
+    for( int i = 0; i < 20 && !broke; ++i ) {
+        u.set_moves( 100 );
+        tripoint_bub_ms p = window_pos;
+        broke = u.smash( p ).success;
+    }
+    CHECK( broke );
+}
