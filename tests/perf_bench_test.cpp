@@ -14,6 +14,7 @@
 //   ./tests/cata_test "bench_menus"   crafting menu, AIM, examine, pickup at 16k,
 //                                     inventory and examine with e-devices
 //   ./tests/cata_test "bench_load"    reloading the bubble from a saved world
+//   ./tests/cata_test "bench_mre"     2,000 sealed MREs on shelves: load, items, wait, craft
 //   ./tests/cata_test "bench_noop"    nothing (bench.sh times the data load)
 // CATA_BENCH_ONLY=id1,id2 runs only those scenes (ids as printed).
 //
@@ -59,6 +60,7 @@
 #include "avatar_action.h"
 #include "inventory_ui.h"
 #include "item.h"
+#include "item_group.h"
 #include "item_factory.h"
 #include "item_location.h"
 #include "map.h"
@@ -510,6 +512,44 @@ item ups_powered( const itype_id &id, bool on )
     return it;
 }
 
+// MRE scenes (bench_mre): the craft scene puts MRE racks where the 20k stockpile goes
+bool craft_next_to_mres = false;
+
+int mre_count()
+{
+    const char *n_env = std::getenv( "CATA_BENCH_MRE_COUNT" );
+    return n_env ? std::max( 1, std::atoi( n_env ) ) : 2000;
+}
+
+// racks in rows of 8 west of c, 50 MREs each; returns the MREs placed
+int mre_shelves( const tripoint_bub_ms &c, int n )
+{
+    map &here = get_map();
+    rng_set_engine_seed( 4242 );
+    const int per_rack = 50;
+    const int racks = std::max( 1, ( mre_count() + per_rack - 1 ) / per_rack );
+    int placed = 0;
+    for( int r = 0; r < racks; ++r ) {
+        const tripoint_bub_ms p = c + tripoint( -2 - r % 8, -3 + ( r / 8 ) * 2, 0 );
+        here.furn_set( p, furn_str_id( "f_rack" ) );
+        for( int i = 0; i < per_rack && placed < n; ++i ) {
+            for( item &it : item_group::items_from( item_group_id( "MRE" ), calendar::turn ) ) {
+                here.add_item( p, it );
+            }
+            ++placed;
+        }
+    }
+    return placed;
+}
+
+void mre_scene()
+{
+    plain_scene();
+    calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+    mre_shelves( get_avatar().pos_bub(), mre_count() );
+    get_map().build_map_cache( 0, true );
+}
+
 // The avatar next to (in the middle of) a 20k stockpile. ups: wears a
 // switched-on headlamp and carries a switched-on flashlight, both running from
 // a carried UPS, and an angle grinder with the UPS mod. Otherwise the grinder
@@ -519,7 +559,12 @@ void ups_scene( bool ups )
     plain_scene();
     avatar &u = get_avatar();
     const tripoint_bub_ms c = u.pos_bub();
-    stockpile( c, 20000, 6 );
+    if( craft_next_to_mres ) {
+        calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+        mre_shelves( c, mre_count() );
+    } else {
+        stockpile( c, 20000, 6 );
+    }
     u.worn.wear_item( u, item( itype_backpack ), false, false );
     if( ups ) {
         item pack( itype_UPS_off );
@@ -1831,4 +1876,120 @@ TEST_CASE( "bench_wait_digest", "[.][bench]" )
     printf( "BENCH|wait_digest_%dh|%d|monsters|digest %016llx after %d hours\n", hours, monsters,
             static_cast<unsigned long long>( h ), hours );
     fflush( stdout );
+}
+
+// Nested containers in bulk (upstream #50932): 2,000 sealed MREs (package ->
+// small bag / plastic bag -> zipper bag -> food, three levels) on 40 display
+// racks next to the avatar. tools/perf/NESTED_CONTAINERS.md.
+//   mre_load            the bubble's submaps reloaded from the save one day later
+//   mre_load_empty      the same with the racks empty (the cost of the MREs is the difference)
+//                       (entering the area: deserialise + catch-up processing)
+//   mre_items           map::process_items() alone, per turn (2 x 10 minutes)
+//   mre_wait_8h_wall    8 hours of waiting next to them (CATA_BENCH_WAIT_HOURS)
+//   mre_craft_turn      crafting a scavenged anvil next to them (as craft_20k_turn)
+// CATA_BENCH_MRE_COUNT changes the number of MREs.
+
+TEST_CASE( "bench_mre", "[.][bench]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const std::string n_label = std::to_string( mre_count() ) + " sealed MREs on shelves";
+    if( wanted( "mre_load" ) || wanted( "mre_load_empty" ) ) {
+        // mre_load_empty: the same racks without MREs (what the MREs add)
+        const char *r_env = std::getenv( "CATA_BENCH_MRE_LOAD_REPS" );
+        const int reps = r_env ? std::max( 1, std::atoi( r_env ) ) : 5;
+        for( const bool empty : { false, true } ) {
+            const char *id = empty ? "mre_load_empty" : "mre_load";
+            if( !wanted( id ) ) {
+                continue;
+            }
+            plain_scene();
+            calendar::turn = calendar::turn_zero + 2_days + 12_hours;
+            mre_shelves( get_avatar().pos_bub(), empty ? 0 : mre_count() );
+            map &here = get_map();
+            const tripoint_abs_sm origin = here.get_abs_sub();
+            const time_point saved = calendar::turn;
+            // one untimed round first: it generates and saves what the test world
+            // didn't have yet (overmaps, submaps), so every timed round reads the
+            // same saved submaps
+            REQUIRE( g->save() );
+            MAPBUFFER.clear();
+            here.load( origin, true );
+            calendar::turn = saved;
+            REQUIRE( g->save() );
+            std::vector<double> ms;
+            for( int i = 0; i < reps; ++i ) {
+                calendar::turn = saved + 1_days;
+                const bench_clock::time_point t0 = bench_clock::now();
+                MAPBUFFER.clear();
+                here.load( origin, true );
+                ms.push_back( ms_since( t0 ) );
+            }
+            calendar::turn = saved;
+            report( id, median( ms ), "ms", "reload the bubble's submaps a day after saving, " +
+                    ( empty ? std::string( "the same racks, empty" ) : n_label ) );
+        }
+    }
+    if( wanted( "mre_items" ) ) {
+        mre_scene();
+        map &here = get_map();
+        for( int t = 0; t < 600; ++t ) {
+            calendar::turn += 1_turns;
+            here.process_items();
+        }
+        std::vector<double> ms;
+        for( int t = 0; t < 1200; ++t ) {
+            calendar::turn += 1_turns;
+            const bench_clock::time_point t0 = bench_clock::now();
+            here.process_items();
+            ms.push_back( ms_since( t0 ) );
+        }
+        report( "mre_items", mean( ms ), "ms per turn",
+                "map::process_items() alone, " + n_label + " (mean)" );
+        report_tail( "mre_items", ms, "process_items next to MREs" );
+    }
+    if( wanted( "mre_wait_8h_wall" ) ) {
+        mre_scene();
+        const char *h_env = std::getenv( "CATA_BENCH_WAIT_HOURS" );
+        const int hours = h_env ? std::max( 1, std::atoi( h_env ) ) : 8;
+        avatar &u = get_avatar();
+        const time_point end_turn = calendar::turn + time_duration::from_hours( hours );
+        u.assign_activity( wait_activity_actor( time_duration::from_hours( hours ) ) );
+        int n = 0;
+        std::vector<double> turn_ms;
+        const bench_clock::time_point t0 = bench_clock::now();
+        while( calendar::turn < end_turn && n < hours * 3600 + 600 ) {
+            u.set_all_parts_hp_to_max();
+            u.set_stored_kcal( u.get_healthy_kcal() );
+            u.set_thirst( 0 );
+            u.set_sleepiness( 0 );
+            if( !u.activity ) {
+                u.assign_activity( wait_activity_actor( end_turn - calendar::turn ) );
+            }
+            const bench_clock::time_point tt = bench_clock::now();
+            try {
+                g->do_turn();
+            } catch( const std::runtime_error & ) {
+            }
+            turn_ms.push_back( ms_since( tt ) );
+            ++n;
+        }
+        const double wall = ms_since( t0 );
+        report( "mre_wait_8h_wall", wall / 1000.0, "s", std::to_string( hours ) +
+                " hours of waiting next to " + n_label + " (wall time)" );
+        report( "mre_wait_8h_turn", wall / std::max( 1, n ), "ms per turn",
+                std::to_string( hours ) + " hours of waiting next to MREs: mean per turn" );
+        report_tail( "mre_wait_8h_turn", turn_ms, "waiting next to MREs" );
+    }
+    if( wanted( "mre_craft_turn" ) ) {
+        craft_next_to_mres = true;
+        std::vector<double> ms;
+        const int done = craft_scene( craft_kind::plain, 60000, ms );
+        craft_next_to_mres = false;
+        report( "mre_craft_wall", std::accumulate( ms.begin(), ms.end(), 0.0 ) / 1000.0, "s",
+                "crafting a scavenged anvil next to " + n_label + ": the whole craft (wall time)" );
+        report( "mre_craft_turns", ms.size(), "turns", "game turns the craft took" );
+        report( "mre_craft_turn", mean( ms ), "ms per turn", "crafting next to MREs (mean)" );
+        report_tail( "mre_craft_turn", ms, "crafting next to MREs" );
+        CHECK( done == 1 );
+    }
 }

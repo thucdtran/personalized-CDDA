@@ -96,6 +96,7 @@
 #include "morale.h"
 #include "mtype.h"
 #include "mutation.h"
+#include "nested_load_fastpath.h"
 #include "npc.h"
 #include "npc_sleep.h"
 #include "options.h"
@@ -3570,7 +3571,12 @@ void item::deserialize( const JsonObject &data )
         data.read( "contents", read_contents );
         contents.read_mods( read_contents );
         update_modified_pockets();
-        contents.combine( read_contents, false, true, false, true );
+        if( nested_load_fastpath::enabled ) {
+            // read_contents is thrown away below: move its items, don't copy them
+            contents.combine_moving( read_contents, false, true, false, true );
+        } else {
+            contents.combine( read_contents, false, true, false, true );
+        }
 
         //migrate SOFTWARE pocket
         auto pockets_e_legacy = []( item_pocket const & pocket ) {
