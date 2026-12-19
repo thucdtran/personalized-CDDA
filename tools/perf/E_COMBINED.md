@@ -83,9 +83,10 @@ Environment: every switch in the table `=1`, plus `CATA_KEEP_DATA_VERIFY=1` and 
 - **Mods, first half: 276 of 279 pass.** Failures:
   - `keep_data`, as above;
   - `reachability_fast_predicate_same_lists` and `zone_jobs_match_legacy`, both known with mods.
-- **Mods, second half: 37 of 39 pass.** Failures:
+- **Mods, second half: 60 of 62 pass** (rerun after the portal fix below; it took 75 min). Failures:
   - `keep_data`, as above;
-  - `portal_storm_dungeon_arrival_is_safe` crashed (SIGSEGV). It crashes with Verify alone too, so it is not batch E. See "Needs attention".
+  - `save_e_missing_cache_equivalence_compressed`. This is not batch E: it is the load cache's verification stamp. See "Needs attention".
+  - Before the fix, `portal_storm_dungeon_arrival_is_safe` crashed (SIGSEGV) in this half. It crashed with Verify alone too. It passes now.
 
 Verify mismatches logged with everything on. None comes from an E cache:
 
@@ -169,7 +170,8 @@ done; done
 
 ## Needs attention
 
-- **`portal_storm_dungeon_arrival_is_safe` crashes (SIGSEGV), but not because of batch E.** It happens with mods in the second half's test order, and it also happens with **only `CATA_VERIFY_CACHES=1` and every E switch off**. The test passes when run alone with all E switches on and Verify off (300 trials, 59 min). Backtrace: `game::travel_to_dimension` calls `MAPBUFFER.clear()` and then `overmap_buffer.get()`. That loads an overmap NPC: `npc::load` → `clear_personality_traits` → `unset_mutation` → `recalc_speed_bonus` → `weight_carried` → `best_nearby_lifting_assist` → `vehicle_selector` → `map::sees` → `ensure_scene_caches` → `build_scene_caches`. The caches are rebuilt from the map's old submaps, which were already freed: a use-after-free in dimension travel. It probably needs a guard in `travel_to_dimension`, so that nothing reads the map between `MAPBUFFER.clear()` and the new map load (`swapping_dimensions` is already set there), or the NPC's weight must not consult the map. It is not fixed on this branch.
+- **Portal dungeon crash: fixed on this branch** (d75a412, the same change as 9493c63 on main). `portal_storm_dungeon_arrival_is_safe` crashed (SIGSEGV) with mods in the second half's order. It also crashed with only `CATA_VERIFY_CACHES=1`, so it was not batch E. The cause: `game::travel_to_dimension` calls `MAPBUFFER.clear()` and then loads an overmap. That runs `npc::load` → `unset_mutation` → `recalc_speed_bonus` → `weight_carried` → `best_nearby_lifting_assist` → `map::sees`, which rebuilt the scene caches from the freed submaps. Now, while `npc::load` runs, the weight check skips the lifting-assist map scan, and the weight cache is cleared when the load ends. After the fix, the second half passed the portal test with all switches on plus Verify.
+- **The load cache's verification stamp changes the game (from `claude/features`, not batch E).** On the first load after a build, the JSON consistency check runs. Later loads with the same key skip it ("Verifying skipped: unchanged since an earlier verification"). The two give different maps. Example: the save-e scenario child, run with `CATA_SAVE_E_MISSING=0` and the same seed, gives bubble hash `b09cbd82…` on a cold `test_user_dir/config/load_cache` and `9f2dc203…` on a warm one. A warm load with `CATA_NO_VERIFY_STAMP=1` gives `b09cbd82…` again, and `CATA_NO_BLUEPRINT_CACHE=1` makes no difference. So the check mutates something that mapgen reads. `save_e_missing_cache_equivalence_*` compare two child processes, so they fail whenever the first child finds a cold cache: after any rebuild, or after `[load_cache]` tests create a new key. They pass once the cache is warm. Repro: `rm -rf test_user_dir/config/load_cache; ./tests/cata_test --rng-seed 1 save_e_missing_cache_equivalence_compressed` fails, and running it again passes.
 - Two `cata_test` processes in the same working directory collide: background_load, keep_data, load_cache and save_e start child processes that write fixed directories in the current directory. Run the suites one at a time.
 - Order-dependent failures that pass alone: `eoc_fastpaths_whole_run_matches_original` and `random_actions_fast_paths_on_and_off_agree`. With mods, also `reachability_fast_predicate_same_lists` and `zone_jobs_match_legacy`.
 - `keep_data_plays_like_fresh_data` fails whenever `CATA_KEEP_DATA_VERIFY` is on. That is how the test is designed, not a bug.
