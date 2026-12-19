@@ -138,6 +138,57 @@ and the avatar. **Why exact:** nothing in the pruning loop changes the
 character; the loop only erases set elements. None of the hoisted calls draw
 random numbers.
 
+### 3.3 NPC vision memo for one danger check (`CATA_NO_NPC_VISION_MEMO=1`)
+
+Profile of a real save (refugee center hall, 30 NPCs in the bubble, avatar
+reading; macOS arm64): `npc::assess_danger` was 56% of `game::do_turn`, and
+`Character::get_vision_threshold`, reached through `sees` ->
+`Creature::sees` -> `sight_range` three times per creature, was 31% of the
+turn on its own (limb score night_vis, the NIGHT_VISION flag, worn GNV items).
+`monster::attitude_to` was another 28% of `assess_danger`, mostly building the
+NPC's functioning-mutation list twice per monster.
+
+`npc::assess_danger` now opens an `npc_vision_memo::scope` on the NPC
+(`src/npc_vision_memo.h`). While it is alive:
+
+- `get_vision_threshold( light )` keeps the clamped `range` (everything but
+  `dimming_from_light`), computed by the same lambda in the same order, so the
+  float is the same bits;
+- `sight_range( light )` keeps its answers keyed on the exact bits of the light
+  asked about and of the ambient light at the NPC's tile (it reads both);
+- `monster::attitude` reads a kept list of the NPC's functioning mutations that
+  have `ignored_by` or `anger_relations`, in the original order; it skipped
+  every other mutation already, so the answer is the same.
+
+**Why exact:** inside `assess_danger` nothing changes the NPC's perception,
+vision modes, worn items, mutations, enchantments, body part hp, `sight_max` or
+position. The one thing it can add is the `npc_fire_bad` effect when fire is
+near; the memo is dropped right after (`scope::invalidate()`). Nothing in the
+memo draws random numbers. With Verify caches each hit is recomputed and
+compared ("NPC vision memo").
+
+Tests: `[npc_vision]` (tests/npc_vision_memo_test.cpp) compares the answers
+with and without a scope for NPCs with night vision traits, a GNV head rig,
+damaged eyes and relation mutations, by day, dusk and night, and plays a hall
+scene with monsters coming in and raiders outside, by day, dusk and night, with
+the memo off, on, flipped through the registry mid-run and with Verify caches:
+every turn's digest (NPC positions, hp, moves, attitudes, danger, combat memory,
+targets; monster positions, hp, attitudes; next random number) must match.
+
+Bench `perf_npc_refugee_hall` (tests/perf_scenarios_test.cpp: 30 idle NPCs in a
+walled hall, 40 zombies outside, avatar waiting; 600 turns per run, 5 reps
+interleaved, order swapped each rep; 4-vCPU Linux VM, ms per turn):
+
+| | mean | p50 | p95 | p99 | max |
+|---|---:|---:|---:|---:|---:|
+| night, memo off | 5.02 | 4.47 | 7.06 | 9.26 | 20.3 |
+| night, memo on | 2.54 | 2.66 | 4.46 | 5.28 | 16.1 |
+| day, memo off | 2.33 | 2.07 | 3.67 | 4.48 | 26.5 |
+| day, memo on | 2.01 | 1.77 | 3.19 | 4.64 | 14.7 |
+
+Per-rep p50: night off 4.41-4.62, on 1.74-2.78; day off 2.01-2.16, on
+1.70-1.86 (no overlap).
+
 ## 4. Equivalence
 
 `tests/npc_ai_equivalence_test.cpp`, tag `[perf_equivalence]` (regular tests):

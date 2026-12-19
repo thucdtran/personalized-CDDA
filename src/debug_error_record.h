@@ -69,6 +69,13 @@ class deferred_prompts
         }
         void show();
         void drop();
+        /**
+         * Keep only the first pop-up from each source line (debugmsg site), noting on
+         * it how many more were collected; the "excessive repetition" ones go too.
+         * Everything stays in debug.log.  Used for a save load, where one bad spot
+         * can raise the same error dozens of times.
+         */
+        void collapse_per_site();
 
         struct prompt {
             debugmsg_entry msg;

@@ -1,7 +1,11 @@
 #pragma once
 #ifndef CATA_SRC_TELEPORT_H
 #define CATA_SRC_TELEPORT_H
+#include <optional>
+
 #include "coords_fwd.h"
+
+class map;
 
 class Creature;
 class vehicle;
@@ -19,6 +23,15 @@ class teleport
                                        bool add_teleglow, bool display_message = true, bool force = false, bool force_safe = false );
         static bool teleport_vehicle( vehicle &veh, const tripoint_abs_ms &dp, bool force = false );
         static bool teleport_zone( zone_data &zone, const tripoint_abs_ms &dp );
+        /**
+         * Nearest tile to @p target (same z, within @p max_radius) that a creature can
+         * stand on and walk away from: passable, has a floor, no trap, no creature,
+         * and part of a walkable region that reaches the edge of the loaded map
+         * (i.e. not a sealed pocket).  Returns @p target itself when it already
+         * qualifies, std::nullopt when nothing in range does.
+         */
+        static std::optional<tripoint_bub_ms> find_safe_floor( const map &here,
+                const tripoint_bub_ms &target, int max_radius );
 
 };
 

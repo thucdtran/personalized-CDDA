@@ -93,6 +93,7 @@
 #include "npc_opinion.h"
 #include "npc_sleep.h"
 #include "npc_trip.h"
+#include "npc_vision_memo.h"
 #include "npctalk.h"
 #include "omdata.h"
 #include "overmap_location.h"
@@ -902,6 +903,10 @@ std::optional<int> npc_short_term_cache::closest_enemy_to_friendly_distance() co
 void npc::assess_danger()
 {
     const map &here = get_map();
+    // Remember this NPC's vision range, sight ranges and relation mutations while it
+    // looks at everything around it (npc_vision_memo.h). Nothing below changes them
+    // but the fire effect, after which the memo is dropped.
+    npc_vision_memo::scope vision_memo( *this );
 
     float highest_priority = 1.0f;
     int hostile_count = 0; // for tallying nearby threatening enemies
@@ -991,6 +996,7 @@ void npc::assess_danger()
         if( dist < 3 && !has_effect( effect_npc_fire_bad ) ) {
             warn_about( "fire_bad", 1_minutes );
             add_effect( effect_npc_fire_bad, 5_turns );
+            vision_memo.invalidate();
             path.clear();
         }
     }

@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_FLEXBUFFER_JSON_H
 #define CATA_SRC_FLEXBUFFER_JSON_H
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -75,6 +76,51 @@ struct JsonPath {
         static constexpr size_t kInlinePathSegments = 7;
         small_literal_vector<index_type, kInlinePathSegments> path_;
 };
+
+
+/**
+ * The sign of string_view_cmp( std::string_view( test ), key ) for @p test, a stored key's
+ * C string, without measuring it first: bytes compare as unsigned (as memcmp does) and
+ * the comparison stops at the first difference.  Object lookups spend most of their time
+ * here (an item read from a save asks for ~45 members, most of them absent).
+ */
+namespace json_fast_keys
+{
+/** flexbuffer_key_cmp in object lookups (CATA_NO_FAST_JSON_KEYS: string_view_cmp). */
+extern bool enabled;
+/** Objects answer "absent" from a summary of their key prefixes (CATA_NO_JSON_KEY_FILTER). */
+extern bool filter;
+} // namespace json_fast_keys
+
+/**
+ * One of 64 bits for a key, from its first three bytes (fewer if it is shorter: a stored
+ * key's C string ends at its terminator, a wanted key at its size).  Equal keys always
+ * get the same bit, so an object whose summary lacks a key's bit does not have the key.
+ */
+// NOLINTNEXTLINE(cata-large-inline-function)
+inline uint64_t json_key_bit( const unsigned char c0, const unsigned char c1, const unsigned char c2 )
+{
+    const uint32_t h = ( ( static_cast<uint32_t>( c0 ) * 131u + c1 ) * 131u + c2 ) * 0x9E3779B1u;
+    return uint64_t( 1 ) << ( h >> 26 );
+}
+
+// NOLINTNEXTLINE(cata-large-inline-function)
+inline int flexbuffer_key_cmp( const char *test, const std::string_view key )
+{
+    const size_t n = key.size();
+    for( size_t i = 0; i < n; ++i ) {
+        const unsigned char t = static_cast<unsigned char>( test[i] );
+        if( t == 0 ) {
+            // test is a proper prefix of key
+            return -1;
+        }
+        const unsigned char k = static_cast<unsigned char>( key[i] );
+        if( t != k ) {
+            return t < k ? -1 : 1;
+        }
+    }
+    return test[n] == 0 ? 0 : 1;
+}
 
 class JsonObject;
 class JsonArray;
@@ -540,6 +586,9 @@ class JsonObject : JsonWithPath
         flexbuffers::TypedVector keys_ = flexbuffers::TypedVector::EmptyTypedVector();
         flexbuffers::Vector values_ = flexbuffers::Vector::EmptyVector();
         mutable tiny_bitset visited_fields_bitset_;
+        // json_key_bit of every key, built on the first lookup (key_summary_ready_).
+        mutable uint64_t key_summary_ = 0;
+        mutable bool key_summary_ready_ = false;
 
         static const auto &empty_object_() {
             // NOLINTNEXTLINE(cata-almost-never-auto)
@@ -594,6 +643,7 @@ class JsonObject : JsonWithPath
             flexbuffers::Map json_map = json.AsMap();
             keys_ = json_map.Keys();
             values_ = json_map.Values();
+            key_summary_ready_ = false;
             if( moved_visited_fields ) {
                 using namespace std;
                 swap( visited_fields_bitset_, *moved_visited_fields );
@@ -698,11 +748,36 @@ class JsonObject : JsonWithPath
         // NOLINTNEXTLINE(cata-large-inline-function)
         flexbuffers::Reference find_value_ref( const std::string_view key ) const {
             size_t idx = 0;
-            bool found = find_map_key_idx( key, keys_, idx );
+            bool found = find_key_idx( key, idx );
             if( found ) {
                 return values_[ idx ];
             }
             return flexbuffers::Reference();
+        }
+
+        // Objects this small are searched in a step or two; the summary would not pay.
+        static constexpr size_t key_summary_min_keys = 4;
+
+        void build_key_summary() const;
+
+        // find_map_key_idx on this object's keys, answering "absent" from the key summary
+        // when it can (json_fast_keys::filter).
+        // NOLINTNEXTLINE(cata-large-inline-function)
+        bool find_key_idx( const std::string_view key, size_t &idx ) const {
+            if( json_fast_keys::filter && keys_.size() >= key_summary_min_keys ) {
+                if( !key_summary_ready_ ) {
+                    build_key_summary();
+                }
+                const size_t n = key.size();
+                const uint64_t bit = json_key_bit(
+                                         n > 0 ? static_cast<unsigned char>( key[0] ) : 0,
+                                         n > 1 ? static_cast<unsigned char>( key[1] ) : 0,
+                                         n > 2 ? static_cast<unsigned char>( key[2] ) : 0 );
+                if( !( key_summary_ & bit ) ) {
+                    return false;
+                }
+            }
+            return find_map_key_idx( key, keys_, idx );
         }
 
         // NOLINTNEXTLINE(cata-large-inline-function)
@@ -714,8 +789,9 @@ class JsonObject : JsonWithPath
             while( low <= high ) {
                 std::make_signed_t<size_t> mid = ( high - low ) / 2 + low;
 
-                const std::string_view test_key = keys[ mid ].AsKey();
-                int res = string_view_cmp( test_key, key );
+                const char *test_key = keys[ mid ].AsKey();
+                int res = json_fast_keys::enabled ? flexbuffer_key_cmp( test_key, key ) :
+                          string_view_cmp( test_key, key );
 
                 if( res == 0 ) {
                     idx = mid;

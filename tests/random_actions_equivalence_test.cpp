@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <random>
@@ -33,6 +34,7 @@
 #include <tuple>
 #include <vector>
 
+#include "activity_tracker.h"
 #include "avatar.h"
 #include "cache_verify.h"
 #include "calendar.h"
@@ -73,6 +75,7 @@
 #include "vehicle.h"
 #include "vpart_position.h"
 #include "weather.h"
+#include "weather_gen.h"
 
 static const field_type_str_id field_fd_fire( "fd_fire" );
 
@@ -139,12 +142,23 @@ bool is_fast_path( const entry &e )
     return e.runtime() && !e.changes_results && e.kind_of == perf_switches::role::fast_path;
 }
 
-// every fast path on or off; `except` (if any) the other way
+// Diagnostics (random_actions_order_probe): fast paths flipped the other way
+// in every run, by name
+std::vector<std::string> &probe_flipped()
+{
+    static std::vector<std::string> names;
+    return names;
+}
+
+// every fast path on or off; `except` (if any) and probe_flipped() the other way
 void set_fast_paths( bool on, const entry *except = nullptr )
 {
+    const std::vector<std::string> &flipped = probe_flipped();
     for( entry &e : perf_switches::all() ) {
         if( is_fast_path( e ) ) {
-            REQUIRE( perf_switches::set( e, fast_path_value( e, &e == except ? !on : on ) ) );
+            const bool flip = &e == except ||
+                              std::find( flipped.begin(), flipped.end(), e.name ) != flipped.end();
+            REQUIRE( perf_switches::set( e, fast_path_value( e, flip ? !on : on ) ) );
         }
     }
 }
@@ -245,6 +259,22 @@ std::vector<std::string> describe_world()
         for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
             for( const item &i : here.i_at( p ) ) {
                 describe_item( out, "item at " + p.to_string(), i );
+            }
+        }
+    }
+    std::vector<std::string> mons;
+    for( const monster &m : g->all_monsters() ) {
+        mons.push_back( string_format( "monster at %s %s hp %d moves %d effects %s",
+                                       m.pos_abs().to_string(), m.type->id.str(), m.get_hp(), m.get_moves(), effects_str( m ) ) );
+    }
+    std::sort( mons.begin(), mons.end() );
+    out.insert( out.end(), mons.begin(), mons.end() );
+    for( int z = -1; z <= 1; ++z ) {
+        for( const tripoint_bub_ms &p : here.points_on_zlevel( z ) ) {
+            for( const auto &fe : here.field_at( p ) ) {
+                out.push_back( string_format( "field at %s %s intensity %d age %d", p.to_string(),
+                                              fe.first.id().str(), fe.second.get_field_intensity(),
+                                              to_turns<int>( fe.second.get_field_age() ) ) );
             }
         }
     }
@@ -742,10 +772,16 @@ std::vector<step_digest> run( unsigned int seed, int steps, run_mode mode,
 
     rng_set_engine_seed( seed );
     g->ensure_gamemode();
+    // the run's time first: clear_avatar() has the avatar eat, and when it last
+    // ate decides its hunger later (before, that was when the last run ended)
+    set_time( calendar::turn_zero + 30_days + 10_hours );
     clear_avatar();
     // what the last run ate (clear_avatar() keeps it): eating the same food
     // again soon changes how it is taken
     get_avatar().consumption_history.clear();
+    // how active the avatar was (clear_avatar() keeps the history: the last
+    // run's activity, or the game start's, sets this run's metabolism)
+    get_avatar().activity_history = activity_tracker();
     // every run starts from the same map position (walking may have shifted it)
     map &here = get_map();
     if( here.get_abs_sub() != tripoint_abs_sm( 0, 0, 0 ) ) {
@@ -770,6 +806,13 @@ std::vector<step_digest> run( unsigned int seed, int steps, run_mode mode,
     sounds::reset_markers();
     get_scent().reset();
     rng_set_engine_seed( seed );
+    // The wind direction is a static of the weather generator: drawn on the
+    // first weather update in the process (from whatever state the random
+    // engine had then: game data loading, verification or not, ...) and kept,
+    // changing rarely, across games. Draw it again from this run's seed, as
+    // the first update of a game would, or each run inherits it from the
+    // last run (and from the load).
+    weather_generator::current_winddir = 1000;
     get_weather().set_nextweather( calendar::turn );
     get_weather().update_weather();
 
@@ -899,7 +942,7 @@ void check_seed( unsigned int seed, int steps )
         FAIL_CHECK( string_format( "%s differs from all fast paths on at step %d (%s): %s%s\n"
                                    "  run again from here: %s\n"
                                    "  fast paths whose switch alone reproduces it: %s\n"
-                                   "  first differing facts (avatar and map items):%s",
+                                   "  first differing facts (avatar, map items, monsters, fields):%s",
                                    mode_name( m ), at, at < static_cast<int>( other.size() ) ?
                                    fast[at].differs_in( other[at] ) : "length", other[std::min<size_t>( at, other.size() - 1 )].action,
                                    trail, reproducible ? "differs again" :
@@ -928,6 +971,38 @@ TEST_CASE( "random_actions_fast_paths_on_and_off_agree", "[random_actions]" )
     }
 }
 
+// What a run does must not depend on state the process carries from before:
+// the game data load (with or without verification, which draws on the world
+// engine), earlier runs, the clock, the avatar's activity history. Two runs of one seed with that state
+// disturbed in between must agree step for step. (The wind direction, a
+// static of the weather generator, made the same seed play differently
+// depending on whether the load verified the data.)
+TEST_CASE( "random_actions_runs_do_not_depend_on_leftover_state", "[random_actions]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const unsigned int seed = 1;
+    // long enough to eat and digest (the activity history changes digestion)
+    const int steps = 95;
+    const std::vector<step_digest> a = run( seed, steps, run_mode::fast );
+    for( const int dir : { 135, 270 } ) {
+        CAPTURE( dir );
+        // what an earlier load or game might have left behind
+        weather_generator::current_winddir = dir;
+        set_time( calendar::turn_zero + 400_days + 3_hours );
+        static_cast<void>( rng( 0, 100 ) );
+        get_avatar().activity_history.log_activity( 8.0f );
+        get_avatar().activity_history.new_turn();
+        const std::vector<step_digest> b = run( seed, steps, run_mode::fast );
+        const int at = first_difference( a, b );
+        CAPTURE( at );
+        CHECK( at < 0 );
+        if( at >= 0 && at < static_cast<int>( b.size() ) ) {
+            INFO( a[at].differs_in( b[at] ) << ": " << a[at].action );
+            CHECK( a[at] == b[at] );
+        }
+    }
+}
+
 TEST_CASE( "random_actions_fast_paths_on_and_off_agree_long", "[.][random_actions_long]" )
 {
     for( const unsigned int seed : seeds_from_env( { 1, 2, 3 } ) ) {
@@ -939,6 +1014,12 @@ TEST_CASE( "random_actions_fast_paths_on_and_off_agree_long", "[.][random_action
 // at one step, to tell a fast-path difference from one that depends on what
 // ran before. CATA_PROBE_SEED, CATA_PROBE_STEP, CATA_PROBE_ORDER=fsfsvfs
 // (f fast, s slow, v verify), CATA_PROBE_BEFORE=n steps of seed 1 first.
+// CATA_PROBE_PLAN=f20,f120,s120,v120,f92,s92 replays check_seed()'s runs (mode
+// and steps each); CATA_PROBE_AT=n prints step n's digest; CATA_PROBE_FLIP=a,b
+// turns those fast paths the other way in every run (pairs, for bisection);
+// CATA_PROBE_LIST=1 lists the fast paths; CATA_PROBE_STATE=1 prints the world;
+// CATA_PROBE_STEPS=1 prints every step's digest and CATA_PROBE_TRACE=file
+// appends every world engine draw (to compare processes).
 TEST_CASE( "random_actions_order_probe", "[.][random_actions_probe]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
@@ -957,14 +1038,96 @@ TEST_CASE( "random_actions_order_probe", "[.][random_actions_probe]" )
             run( 1, before, c == 's' ? run_mode::slow : c == 'v' ? run_mode::verify : run_mode::fast );
         }
     }
-    for( const char c : order ) {
+    if( std::getenv( "CATA_PROBE_LIST" ) ) {
+        for( const entry &e : perf_switches::all() ) {
+            if( is_fast_path( e ) ) {
+                printf( "FASTPATH %s\n", e.name );
+            }
+        }
+    }
+    // CATA_PROBE_FLIP=a,b,...: these fast paths the other way in every run
+    // (off in f and v runs, on in s runs)
+    if( const char *fl = std::getenv( "CATA_PROBE_FLIP" ) ) {
+        std::stringstream ss( fl );
+        std::string n;
+        while( std::getline( ss, n, ',' ) ) {
+            if( !n.empty() ) {
+                probe_flipped().push_back( n );
+            }
+        }
+    }
+    // CATA_PROBE_PLAN=f20,f150,s150,...: each run's mode and steps (instead
+    // of CATA_PROBE_ORDER and CATA_PROBE_STEP); every run is compared with the
+    // first at the steps both have
+    std::vector<std::pair<char, int>> plan;
+    if( const char *pl = std::getenv( "CATA_PROBE_PLAN" ) ) {
+        std::stringstream ss( pl );
+        std::string n;
+        while( std::getline( ss, n, ',' ) ) {
+            if( n.size() > 1 ) {
+                plan.emplace_back( n[0], std::atoi( n.c_str() + 1 ) );
+            }
+        }
+    } else {
+        for( const char c : order ) {
+            plan.emplace_back( c, step );
+        }
+    }
+    std::vector<step_digest> first;
+    for( const std::pair<char, int> &pc : plan ) {
+        const char c = pc.first;
         const run_mode m = c == 's' ? run_mode::slow : c == 'v' ? run_mode::verify : run_mode::fast;
         std::vector<std::string> state;
-        const std::vector<step_digest> d = run( seed, step, m, nullptr, -1, &state );
+        // CATA_PROBE_TRACE=file: every draw on the world engine in these runs
+        // (state before the draw, turn, call stack offsets), to compare processes
+        const char *trace_file = std::getenv( "CATA_PROBE_TRACE" );
+        rng_trace().clear();
+        rng_trace_enable( trace_file != nullptr );
+        const std::vector<step_digest> d = run( seed, pc.second, m, nullptr, -1, &state );
+        rng_trace_enable( false );
+        if( trace_file != nullptr ) {
+            std::ofstream o( trace_file, std::ios::app );
+            o << "run " << c << pc.second << "\n";
+            for( const rng_trace_entry &e : rng_trace() ) {
+                o << e.turn << " " << e.state;
+                for( const std::ptrdiff_t f : e.frames ) {
+                    o << " " << std::hex << f << std::dec;
+                }
+                o << "\n";
+            }
+        }
+        if( first.empty() ) {
+            first = d;
+        }
         const avatar &u = get_avatar();
         const item_location w = const_cast<avatar &>( u ).get_wielded_item();
-        printf( "PROBE %c avatar %016llx rng %016llx wielded %s | %s\n", c,
-                static_cast<unsigned long long>( d.back().avatar ), static_cast<unsigned long long>( d.back().rng ),
-                w ? w->typeId().str().c_str() : "-", state.empty() ? "" : state.front().c_str() );
+        const std::vector<step_digest> common( first.begin(), first.begin() + std::min( first.size(),
+                                               d.size() ) );
+        const std::vector<step_digest> d_common( d.begin(), d.begin() + common.size() );
+        const int at = first_difference( common, d_common );
+        // CATA_PROBE_AT: the step whose digest is printed (default: the last)
+        const step_digest &pd = d[std::min<size_t>( env_int( "CATA_PROBE_AT", d.size() - 1 ), d.size() - 1 )];
+        printf( "PROBE %c%d avatar %016llx rng %016llx items %016llx fields %016llx wielded %s; first difference from the first run: %d %s | %s\n",
+                c, pc.second, static_cast<unsigned long long>( pd.avatar ),
+                static_cast<unsigned long long>( pd.rng ), static_cast<unsigned long long>( pd.items ),
+                static_cast<unsigned long long>( pd.fields ),
+                w ? w->typeId().str().c_str() : "-", at, at >= 0 && at < static_cast<int>( d.size() ) ?
+                first[at].differs_in( d[at] ).c_str() : "", state.empty() ? "" : state.front().c_str() );
+        if( std::getenv( "CATA_PROBE_STEPS" ) ) {
+            for( size_t i = 0; i < d.size(); ++i ) {
+                printf( "STEP %c%d %zu rng %016llx avatar %016llx items %016llx fields %016llx terrain %016llx monsters %016llx npcs %016llx %s\n",
+                        c, pc.second, i, static_cast<unsigned long long>( d[i].rng ),
+                        static_cast<unsigned long long>( d[i].avatar ), static_cast<unsigned long long>( d[i].items ),
+                        static_cast<unsigned long long>( d[i].fields ), static_cast<unsigned long long>( d[i].terrain ),
+                        static_cast<unsigned long long>( d[i].monsters ), static_cast<unsigned long long>( d[i].npcs ),
+                        d[i].action.c_str() );
+            }
+        }
+        if( std::getenv( "CATA_PROBE_STATE" ) ) {
+            for( const std::string &l : state ) {
+                printf( "STATE %c %s\n", c, l.c_str() );
+            }
+        }
     }
+    probe_flipped().clear();
 }

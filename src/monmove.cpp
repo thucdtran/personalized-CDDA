@@ -2401,6 +2401,16 @@ bool monster::attack_at( const tripoint_bub_ms &p )
             return false;
         }
 
+        // A monster hidden underwater beneath a surface (bridge, walkway, ice) can
+        // only be reached from underwater: the rule above for attacks out of the
+        // water, and the one Creature::sees() uses to hide it. Without this a
+        // surface monster swings at it and melee_attack() reports a "Z-Level view
+        // violation".
+        if( mon.is_underwater() && !is_likely_underwater( here ) &&
+            here.has_flag( ter_furn_flag::TFLAG_SWIM_UNDER, p ) ) {
+            return false;
+        }
+
         // With no melee dice, we can't attack, but we had to process until here
         // because hallucinations require no melee dice to destroy.
         if( type->melee_dice <= 0 ) {

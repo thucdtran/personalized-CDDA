@@ -548,6 +548,8 @@ thread_local debug_error_record::deferred_prompts *tl_deferred_prompts = nullptr
 thread_local uint64_t tl_error_count = 0;
 // Set while realDebugmsg() logs its own D_ERROR line (already counted and recorded).
 thread_local bool tl_in_debugmsg = false;
+// The source line of that debugmsg, while it is logged (for the backtrace).
+thread_local const std::string *tl_debugmsg_site = nullptr;
 } // namespace
 
 namespace debug_error_record
@@ -600,6 +602,32 @@ void deferred_prompts::show()
     }
 }
 
+void deferred_prompts::collapse_per_site()
+{
+    std::vector<prompt> kept;
+    std::vector<int> more;
+    std::map<std::string, size_t> first_of_site;
+    for( prompt &p : prompts ) {
+        const std::string site = p.msg.filename + ":" + p.msg.line;
+        const auto it = first_of_site.find( site );
+        if( it == first_of_site.end() ) {
+            first_of_site.emplace( site, kept.size() );
+            kept.push_back( std::move( p ) );
+            more.push_back( 0 );
+        } else if( !p.forced ) {
+            ++more[it->second];
+        }
+    }
+    for( size_t i = 0; i < kept.size(); ++i ) {
+        if( more[i] > 0 ) {
+            // developer-facing error report: INTENTIONALLY UNTRANSLATED, as the rest of it
+            kept[i].msg.text += string_format(
+                                    "\n\n(%d more like this were not shown; all are in debug.log)", more[i] );
+        }
+    }
+    prompts = std::move( kept );
+}
+
 void deferred_prompts::drop()
 {
     stop();
@@ -645,8 +673,11 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
 
         if( !rep_folder.test( filename, line, funcname, text ) ) {
             tl_in_debugmsg = true;
+            const std::string site = std::string( filename ) + ":" + line;
+            tl_debugmsg_site = &site;
             DebugLog( D_ERROR, D_MAIN ) << filename << ":" << line << " [" << funcname << "] " << text <<
                                         std::flush;
+            tl_debugmsg_site = nullptr;
             tl_in_debugmsg = false;
             rep_folder.set( filename, line, funcname, text );
         } else {
@@ -1681,7 +1712,15 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
         // Push the first retrieved value back by a second so it won't match.
         static time_t next_backtrace = time( nullptr ) - 1;
         time_t now = time( nullptr );
-        if( !worker && lev == D_ERROR && now >= next_backtrace ) {
+        // The first error from each debugmsg source line gets one regardless of the
+        // cool down, so a later, different error still shows where it came from.
+        static std::set<std::string> backtraced_sites;
+        bool new_site = false;
+        if( !worker && lev == D_ERROR && tl_debugmsg_site != nullptr &&
+            backtraced_sites.size() < 32 ) {
+            new_site = backtraced_sites.insert( *tl_debugmsg_site ).second;
+        }
+        if( !worker && lev == D_ERROR && ( now >= next_backtrace || new_site ) ) {
             out << "(error message will follow backtrace)";
             debug_write_backtrace( out );
             time_t after = time( nullptr );

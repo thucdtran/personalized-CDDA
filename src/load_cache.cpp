@@ -42,6 +42,7 @@ bool verification_stamp_enabled = std::getenv( "CATA_NO_VERIFY_STAMP" ) == nullp
 bool blueprint_cache_enabled = std::getenv( "CATA_NO_BLUEPRINT_CACHE" ) == nullptr;
 bool stamp_error_replay_enabled = std::getenv( "CATA_NO_STAMP_ERROR_REPLAY" ) == nullptr;
 bool load_error_popups_once = std::getenv( "CATA_NO_LOAD_ERRORS_ONCE" ) == nullptr;
+bool save_load_popups_once = std::getenv( "CATA_NO_SAVE_LOAD_POPUPS_ONCE" ) == nullptr;
 
 namespace
 {

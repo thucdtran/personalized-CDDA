@@ -10,6 +10,7 @@
 #include "coordinates.h"
 #include "creature.h"
 #include "creature_tracker.h"
+#include "debug.h"
 #include "game.h"
 #include "item.h"
 #include "map.h"
@@ -100,6 +101,26 @@ TEST_CASE( "monsters_cannot_attack_through_swim_under", "[swim_under][melee]" )
 
         // attack_at should succeed for underwater-to-underwater through SWIM_UNDER
         CHECK( predator.attack_at( adjacent_pos ) );
+    }
+
+    SECTION( "surface monster cannot attack underwater creature on SWIM_UNDER tile" ) {
+        // The other direction: a zombie on the floor next to the walkway, hostile
+        // to the fish hidden under it. It used to swing anyway and melee_attack()
+        // reported "Z-Level view violation".
+        monster &fish = spawn_test_monster( mon_sewer_fish.str(), fish_pos );
+        fish.underwater = true;
+        monster &zed = spawn_test_monster( mon_zombie.str(), adjacent_pos );
+        REQUIRE( fish.is_underwater() );
+        REQUIRE( !zed.is_likely_underwater( here ) );
+        REQUIRE( zed.attitude_to( fish ) == Creature::Attitude::HOSTILE );
+        REQUIRE( !zed.sees( here, fish ) );
+
+        bool attacked = true;
+        const std::string errors = capture_debugmsg_during( [&]() {
+            attacked = zed.attack_at( fish_pos );
+        } );
+        CHECK_FALSE( attacked );
+        CHECK( errors.empty() );
     }
 
     SECTION( "player cannot melee underwater creature on SWIM_UNDER tile" ) {

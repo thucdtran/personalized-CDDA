@@ -75,6 +75,8 @@ void record_verification( const std::vector<std::string> &runtime_itypes,
  * errors are logged every time; errors during play are not affected.
  */
 extern bool load_error_popups_once;
+/** Save load: error pop-ups shown at its end, one per source line (CATA_NO_SAVE_LOAD_POPUPS_ONCE). */
+extern bool save_load_popups_once;
 bool load_error_popups_shown( const std::string &key );
 /** Record that the load error pop-ups were shown for @p key. */
 void note_load_error_popups_shown( const std::string &key );

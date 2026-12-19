@@ -5,7 +5,9 @@
 #include <climits>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -82,6 +84,7 @@
 #include "mutation.h"
 #include "npc.h"
 #include "npc_craft_cache.h"
+#include "npc_vision_memo.h"
 #include "omdata.h"
 #include "options.h"
 #include "output.h"
@@ -1215,11 +1218,54 @@ int Character::sight_range( float light_level ) const
      * log(LIGHT_AMBIENT_LOW / light_level) * (1 / LIGHT_TRANSPARENCY_OPEN_AIR) <= distance
      */
 
-    int range = static_cast<int>( -std::log( get_vision_threshold( get_map().ambient_light_at(
-                                      pos_bub() ) ) / light_level ) / LIGHT_TRANSPARENCY_OPEN_AIR );
+    const auto compute = [&]( float self_light ) {
+        int range = static_cast<int>( -std::log( get_vision_threshold( self_light ) / light_level ) /
+                                      LIGHT_TRANSPARENCY_OPEN_AIR );
 
-    // Clamp to [1, sight_max].
-    return clamp( range, 1, sight_max );
+        // Clamp to [1, sight_max].
+        return clamp( range, 1, sight_max );
+    };
+    const float self_light = get_map().ambient_light_at( pos_bub() );
+    npc_vision_memo::memo *memo = npc_vision_memo::for_( this );
+    if( memo == nullptr ) {
+        return compute( self_light );
+    }
+    // Keyed on the exact bits of both light levels, so equal keys mean equal inputs.
+    const auto same = []( float a, float b ) {
+        uint32_t ua;
+        uint32_t ub;
+        std::memcpy( &ua, &a, sizeof( ua ) );
+        std::memcpy( &ub, &b, sizeof( ub ) );
+        return ua == ub;
+    };
+    for( int i = 0; i < memo->sight_count; ++i ) {
+        if( same( memo->sight_light[i], light_level ) && same( memo->sight_self_light[i], self_light ) ) {
+            const int known = memo->sight_answer[i];
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    npc_vision_memo::memo *kept = npc_vision_memo::active;
+                    npc_vision_memo::active = nullptr;
+                    const int fresh = compute( self_light );
+                    npc_vision_memo::active = kept;
+                    if( fresh != known ) {
+                        cache_verify::mismatch( "NPC vision memo", "sight_range",
+                                                string_format( "%s, light %g at %g: remembered %d, now %d", get_name(),
+                                                        light_level, self_light, known, fresh ) );
+                    }
+                } );
+            }
+            return known;
+        }
+    }
+    const int answer = compute( self_light );
+    const int slot = memo->sight_next;
+    memo->sight_light[slot] = light_level;
+    memo->sight_self_light[slot] = self_light;
+    memo->sight_answer[slot] = answer;
+    memo->sight_next = ( slot + 1 ) % npc_vision_memo::memo::sight_slots;
+    memo->sight_count = std::max( memo->sight_count, slot + 1 );
+    return answer;
 }
 
 int Character::unimpaired_range() const
@@ -2485,28 +2531,55 @@ float Character::get_vision_threshold( float light_level ) const
     const float dimming_from_light = 1.0f + ( ( light_level - LIGHT_AMBIENT_MINIMAL ) /
                                      ( LIGHT_AMBIENT_LIT - LIGHT_AMBIENT_MINIMAL ) );
 
-    float range = get_per() / 3.0f;
-    if( vision_mode_cache[NIGHTVISION_3] ) {
-        range += 10;
-    } else if( vision_mode_cache[NIGHTVISION_2] ) {
-        range += 4.5;
-    } else if( vision_mode_cache[NIGHTVISION_1] ) {
-        range += 2;
-    }
+    // Everything below but dimming_from_light depends on the character only (see
+    // npc_vision_memo.h: an NPC assessing danger remembers it).
+    const auto compute_range = [&]() {
+        float range = get_per() / 3.0f;
+        if( vision_mode_cache[NIGHTVISION_3] ) {
+            range += 10;
+        } else if( vision_mode_cache[NIGHTVISION_2] ) {
+            range += 4.5;
+        } else if( vision_mode_cache[NIGHTVISION_1] ) {
+            range += 2;
+        }
 
-    if( vision_mode_cache[BIRD_EYE] ) {
-        range++;
-    }
+        if( vision_mode_cache[BIRD_EYE] ) {
+            range++;
+        }
 
-    // bionic night vision and other old night vision flagged items
-    if( worn_with_flag( flag_GNV_EFFECT ) || has_flag( json_flag_NIGHT_VISION ) ) {
-        range += 10;
+        // bionic night vision and other old night vision flagged items
+        if( worn_with_flag( flag_GNV_EFFECT ) || has_flag( json_flag_NIGHT_VISION ) ) {
+            range += 10;
+        } else {
+            range = enchantment_cache->modify_value( enchant_vals::mod::NIGHT_VIS, range );
+        }
+
+        // Clamp range to 1+, so that we can always see where we are
+        range = std::max( 1.0f, range * get_limb_score( limb_score_night_vis ) );
+        return range;
+    };
+    float range;
+    if( npc_vision_memo::memo *memo = npc_vision_memo::for_( this ) ) {
+        if( memo->have_range ) {
+            range = memo->range;
+            if( cache_verify::on() ) {
+                cache_verify::check( [&]() {
+                    cache_verify::checked();
+                    const float fresh = compute_range();
+                    if( std::memcmp( &fresh, &range, sizeof( float ) ) != 0 ) {
+                        cache_verify::mismatch( "NPC vision memo", "vision range",
+                                                string_format( "%s: remembered %.9g, now %.9g", get_name(), range, fresh ) );
+                    }
+                } );
+            }
+        } else {
+            range = compute_range();
+            memo->range = range;
+            memo->have_range = true;
+        }
     } else {
-        range = enchantment_cache->modify_value( enchant_vals::mod::NIGHT_VIS, range );
+        range = compute_range();
     }
-
-    // Clamp range to 1+, so that we can always see where we are
-    range = std::max( 1.0f, range * get_limb_score( limb_score_night_vis ) );
 
     return std::min( LIGHT_AMBIENT_LOW,
                      threshold_for_range( range ) * dimming_from_light );
@@ -3083,6 +3156,16 @@ std::map<damage_type_id, int> Character::smash_ability() const
             if( damage > 0 ) {
                 ret[dam.type] = damage;
             }
+        }
+        // Only bash damage takes strength (bash_conversion_factor), and the
+        // default bash profile counts only bash.  So an item with no bash
+        // damage (a suitcase or bag: no melee damage at all; a knife or spear:
+        // only cut/stab) had no smash power left, and every smash failed
+        // ("whack!") whatever your strength.  Before upstream's bash rewrite
+        // (#81838) smashing was strength + the item's bash damage; keep that
+        // for these items: your strength counts as bash.
+        if( ret.find( damage_bash ) == ret.end() && bonus > 0 ) {
+            ret[damage_bash] = calculate_by_enchantment( bonus, enchant_vals::mod::MELEE_DAMAGE, true );
         }
         return ret;
     }
@@ -7573,6 +7656,70 @@ int Character::count_bodypart_with_flag( const json_character_flag &flag ) const
         }
     }
     return ret;
+}
+
+bool npc_vision_memo::enabled = std::getenv( "CATA_NO_NPC_VISION_MEMO" ) == nullptr;
+npc_vision_memo::memo *npc_vision_memo::active = nullptr;
+
+npc_vision_memo::scope::scope( const Character &who )
+{
+    if( !npc_vision_memo::enabled ) {
+        return;
+    }
+    kept.who = &who;
+    previous = active;
+    active = &kept;
+    open = true;
+}
+
+npc_vision_memo::scope::~scope()
+{
+    if( open ) {
+        active = previous;
+    }
+}
+
+void npc_vision_memo::scope::invalidate()
+{
+    if( open ) {
+        const Character *who = kept.who;
+        kept = memo();
+        kept.who = who;
+    }
+}
+
+static std::vector<const mutation_branch *> relation_mutations_uncached( const Character &who )
+{
+    std::vector<const mutation_branch *> result;
+    for( const trait_id &mut : who.get_functioning_mutations() ) {
+        const mutation_branch &branch = *mut;
+        if( !branch.ignored_by.empty() || !branch.anger_relations.empty() ) {
+            result.push_back( &branch );
+        }
+    }
+    return result;
+}
+
+const std::vector<const mutation_branch *> *npc_vision_memo::relation_mutations(
+    const Character &who )
+{
+    memo *m = for_( &who );
+    if( m == nullptr ) {
+        return nullptr;
+    }
+    if( !m->have_relations ) {
+        m->relations = relation_mutations_uncached( who );
+        m->have_relations = true;
+    } else if( cache_verify::on() ) {
+        cache_verify::check( [&]() {
+            cache_verify::checked();
+            if( relation_mutations_uncached( who ) != m->relations ) {
+                cache_verify::mismatch( "NPC vision memo", "relation mutations",
+                                        string_format( "%s: %d remembered", who.get_name(), static_cast<int>( m->relations.size() ) ) );
+            }
+        } );
+    }
+    return &m->relations;
 }
 
 npc_craft_cache::flag_memo *npc_craft_cache::active_flag_memo = nullptr;

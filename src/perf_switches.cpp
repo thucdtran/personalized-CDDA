@@ -31,6 +31,7 @@
 #include "nested_load_fastpath.h"
 #include "npc_ai_perf.h"
 #include "npc_craft_cache.h"
+#include "npc_vision_memo.h"
 #include "output.h"
 #include "perf_hooks.h"
 #include "pocket_sum_cache.h"
@@ -70,13 +71,20 @@ extern bool early_messages;
 extern bool prepare_tileset;
 extern bool again_after_game;
 extern bool cosmetic_menu_sounds;
+extern bool new_world;
 } // namespace background_load
+namespace json_fast_keys
+{
+extern bool enabled;
+extern bool filter;
+} // namespace json_fast_keys
 namespace load_cache
 {
 extern bool verification_stamp_enabled;
 extern bool blueprint_cache_enabled;
 extern bool stamp_error_replay_enabled;
 extern bool load_error_popups_once;
+extern bool save_load_popups_once;
 } // namespace load_cache
 
 namespace perf_switches
@@ -348,6 +356,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_DARK_PRUNE_HOIST", "Zone job light test hoist",
                    "Zone jobs work out the worker's blindness and own light once per location pruning, not once per tile.",
                    npc_ai_perf::dark_prune_hoist, 1, now ),
+        PERF_BOOL( "CATA_NO_NPC_VISION_MEMO", "NPC vision memo",
+                   "While an NPC assesses danger it works out its vision range, sight ranges and monster-relevant mutations once, not once per creature it looks at.  The memo lives one danger check.",
+                   npc_vision_memo::enabled, 1, now ),
         PERF_BOOL( "CATA_NO_NUTRIENT_MEMO", "NPC food nutrient memo",
                    "While an NPC scans for food, default nutrients are remembered per (character, type, flags) (tools/perf/ACTIVITIES_UPS.md).  A scope lives one scan.",
                    npc_craft_cache::nutrient_memo_enabled, 1, now ),
@@ -465,6 +476,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS", "Background load: cosmetic menu sounds",
                    "While a background load's result waits at the main menu, menu sound effects pick their variant with the cosmetic random engine.  Off: the world engine, whose use on the main thread discards the background load (with sound on, moving the cursor made the next load a full one).  Applies now.",
                    background_load::cosmetic_menu_sounds, 1, now ),
+        PERF_BOOL( "CATA_NO_BG_LOAD_NEW_WORLD", "Background load: worlds without saves",
+                   "The background load also runs for a world without saves: the main menu's for a last-played world with no characters, and the world creation screen's for the world being made (from a copy, restarted when its mods or options change, stopped before renaming, the mod manager or advanced options).  The new game uses it when the world created has the same load inputs.  Same data.  Off: only the last-played world, if it has saves.  Applies the next time the main menu or world creation screen opens.",
+                   background_load::new_world, 1, next_load ),
         PERF_BOOL( "CATA_NO_VERIFY_STAMP", "Load: verification stamp",
                    "Skip the JSON verification step when the same data was verified before.  Applies the next time game data loads.",
                    load_cache::verification_stamp_enabled, 1, next_load ),
@@ -477,6 +491,15 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_LOAD_ERRORS_ONCE", "Load: error pop-ups once",
                    "The pop-ups for errors in the game data (loading and verification) show only on the first load after mods, data files, the game or options change; later loads write them to debug.log only.  Errors during play always pop up.  Off: the pop-ups on every load.  Applies the next time game data loads.",
                    load_cache::load_error_popups_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_FAST_JSON_KEYS", "Load: fast JSON member lookup",
+                   "Looking up a member of a JSON object (game data, saves: an item asks for ~45) compares the stored keys byte by byte, stopping at the first difference, instead of measuring each first.  Same order, same answers.  Applies at once.",
+                   json_fast_keys::enabled, 1, now ),
+        PERF_BOOL( "CATA_NO_JSON_KEY_FILTER", "Load: JSON absent-member check",
+                   "A JSON object with 4 or more members keeps a 64-bit summary of its member names (from their first three letters), so asking for a member it does not have is answered without a search; an item read from a save asks for ~45 members and has a handful.  Same answers.  Applies at once.",
+                   json_fast_keys::filter, 1, now ),
+        PERF_BOOL( "CATA_NO_SAVE_LOAD_POPUPS_ONCE", "Load: save errors once per kind",
+                   "Error pop-ups while a save loads are shown at the end of the load, one per kind (source line), with a count of the rest; all of them are in debug.log.  Off: every one pops up as it happens.  Applies the next time a save loads.",
+                   load_cache::save_load_popups_once, 1, next_load ),
         // --- profiling ----------------------------------------------------------------------------
         as( role::debug, flip( PERF_INT( "CATA_PERF_STALL_MS", "Stall logger threshold (ms)",
                             "Log every turn slower than this to <config>/perf/ (0: off).  Also under Profiling hooks.",

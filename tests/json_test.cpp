@@ -20,6 +20,7 @@
 #include "damage.h"
 #include "debug.h"
 #include "enum_bitset.h"
+#include "flexbuffer_json.h"
 #include "item.h"
 #include "json.h"
 #include "json_loader.h"
@@ -1058,5 +1059,66 @@ TEST_CASE( "serialize_optional", "[json]" )
     SECTION( "vector_of_optional_of_int" ) {
         std::vector<std::optional<int>> v{ { 1 }, { 2 }, { 3 } };
         test_serialization( v, "[1,2,3]" );
+    }
+}
+
+// Object lookups compare a stored key's C string with the wanted key without measuring
+// it first; the order must stay exactly string_view_cmp's, which the keys are sorted by.
+TEST_CASE( "flexbuffer_key_cmp_matches_string_view_cmp", "[json]" )
+{
+    const std::vector<std::string> words = {
+        "", "a", "b", "ab", "abc", "abd", "abcd", "typeid", "type", "types", "uid", "charges",
+        "item_vars", "item_tags", "contents", "z", "Z", "_", "\x7f", "\xc3\xa9", "\xc3\xa9t\xc3\xa9",
+        "\xff", "a\xff", "charges_x", "charge"
+    };
+    const auto sign = []( int v ) {
+        return ( v > 0 ) - ( v < 0 );
+    };
+    for( const std::string &test : words ) {
+        for( const std::string &key : words ) {
+            CAPTURE( test, key );
+            CHECK( sign( flexbuffer_key_cmp( test.c_str(), key ) ) ==
+                   sign( string_view_cmp( test, key ) ) );
+        }
+    }
+}
+
+// Objects answer "absent" from a summary of their member names when they can; every
+// lookup must answer as a plain scan of the members does, with the summary and without.
+TEST_CASE( "json_key_filter_same_answers", "[json]" )
+{
+    const std::vector<std::string> stored = {
+        "typeid", "charges", "bday", "rot", "last_temp_check", "contents", "item_tags", "ab",
+        "a", "abc", "abcd", "\xc3\xa9t\xc3\xa9", "zz", "uid"
+    };
+    const std::vector<std::string> wanted = {
+        "typeid", "type", "typeids", "charges", "charge", "energy", "burnt", "bday", "rot", "rots",
+        "last_temp_check", "last_temp", "contents", "item_tags", "item_vars", "ab", "a", "abc",
+        "abcd", "abcde", "", "\xc3\xa9t\xc3\xa9", "\xc3\xa9", "zz", "z", "uid", "uids", "variant"
+    };
+    // Several object sizes, so both small (no summary) and larger objects are covered.
+    for( size_t size = 1; size <= stored.size(); ++size ) {
+        std::string text = "{";
+        for( size_t i = 0; i < size; ++i ) {
+            text += ( i ? "," : "" ) + std::string( "\"" ) + stored[i] + "\":" + std::to_string( i );
+        }
+        text += "}";
+        for( const bool filter : { true, false } ) {
+            restore_on_out_of_scope restore( json_fast_keys::filter );
+            json_fast_keys::filter = filter;
+            JsonObject jo = json_loader::from_string( text ).get_object();
+            jo.allow_omitted_members();
+            for( const std::string &w : wanted ) {
+                const auto it = std::find( stored.begin(), stored.begin() + size, w );
+                const bool present = it != stored.begin() + size;
+                CAPTURE( size, filter, w );
+                CHECK( jo.has_member( w ) == present );
+                const std::optional<JsonValue> v = jo.get_member_opt( w );
+                REQUIRE( v.has_value() == present );
+                if( present ) {
+                    CHECK( v->get_int() == it - stored.begin() );
+                }
+            }
+        }
     }
 }

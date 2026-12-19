@@ -651,6 +651,7 @@ void DynamicDataLoader::load_all_from_json( const JsonValue &jsin, const std::st
         // not an object or an array?
         jsin.throw_error( "expected object or array" );
     }
+    background_load::check_cancelled();
     inp_mngr.pump_events();
 }
 
@@ -836,6 +837,7 @@ void run_timed_load_phases( const std::string &stage, const std::vector<named_en
     times.reserve( entries.size() );
     const clock::time_point stage_start = clock::now();
     for( const named_entry &e : entries ) {
+        background_load::check_cancelled();
         loading_ui::show( stage, e.first );
         const clock::time_point start = clock::now();
         e.second();
