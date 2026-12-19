@@ -285,3 +285,84 @@ from main's new "Verify caches" framework (761ffff2).
     is worth routing to its owner.
   - `reading_noise_digest_dump` (hidden manual test, needs an env var): not a
     real failure.
+
+## 2026-12-19: daily sync
+
+- Upstream: `8d90c1d4` (18 new commits). Merge `21e112e1`, no conflicts.
+- Main: `e9447844` (53 new commits). Merge `ca02e115`, no conflicts.
+- One semantic merge fix, `f5540236`: `tests/memorial_test.cpp` is missing
+  `#include "map_helpers.h"` after the merge. Upstream's revert (#90030)
+  removed the include, but main's fix still calls `clear_creatures()` and
+  `clear_npcs()`. The include is back and the file now matches main's. The
+  clang check caught this.
+
+### Upstream changes
+- **Three reverts:**
+  - #90030 reverts #89998, so upstream's fixes for its test-order failures
+    are gone. `available_reloadables` fails again in the full suite, on main
+    as well (main never had the fix). memorials and
+    monster_speed_description still pass, thanks to main's own fixes.
+  - #90029 reverts the fix for neighbouring faction camps being renamed
+    during overmap generation.
+  - #90031 reverts the wooden stove light-source fix.
+- Footstep splashes in shallow water (#90011), new `src/water_splash.cpp/.h`:
+  - Wading footsteps are 1.5× louder and their sound text is "splash!".
+  - `make_footstep_noise` now runs after a successful move, in
+    `game::walk_move` and in `npc::move_to` (after `setpos`). The noise now
+    comes from the destination tile rather than the origin.
+  - The vehicle wheel splash moved from `map_vehicle.cpp` into
+    `draw_water_splash`.
+- Autodrive drives over spilled liquids (#89965). `check_drivable` now walks
+  the tile's item stack when the tile has items.
+- Spells can anger NPCs (#90024, #89989 Xedra ruach drain): a `sees()` check
+  when a spell hits an NPC.
+- Autotravel moved to `autotravel_activity_actor` (#90006). Also: fireplace
+  iexamine fix (#90007), DDotD RV overrides (#90013), lilin powers no longer
+  use EOCs (#90025), MoM crowned teepshield (#90033).
+- Perf areas:
+  - Sounds and monsters: footstep noise position and volume, described
+    above. No fork code touches footsteps.
+  - Vehicles: the autodrive item-stack scan runs only on tiles that already
+    have items.
+  - No changes to fields, items, map shift or crafting.
+- Fast paths adjusted: none.
+
+### Build and checks
+- Incremental build: clean.
+- clang `-Werror` on the 100 changed .cpp files: clean after `f5540236`.
+
+### Tests (`--rng-seed 1`, fresh test_user_dir)
+| tree | result |
+|---|---|
+| merged `f5540236` | 2454/2459 |
+| main `e9447844` | 2454/2457 |
+
+- Fail on both trees (full-suite order only; each passes alone):
+  - `available_reloadables`: the upstream test-order failure is back
+    (#90030).
+  - `random_actions_fast_paths_on_and_off_agree`: on this branch, off and on
+    differ at step 88.
+  - `zone_jobs_match_legacy`: the NPC is "Male Family" in one run and
+    "Unisex Family" in the other, so the scene's random state differs
+    between runs.
+- **New on the merge, not on main.** Both pass alone and in the
+  equivalence-file run:
+  - `npc_ai_fast_same_game`: `ref.per_turn == ref2.per_turn`
+  - `eoc_fastpaths_whole_run_matches_original`: `original_again ==
+    original`, and fast vs original
+  - Both failing checks compare two reference runs (fast paths off) of the
+    same scene, so the cause is state left over from earlier tests. It is
+    not a fast-path difference. Plain upstream doesn't have these tests.
+  - Likely causes: the #90030 test-order revert, or the footstep noise move
+    (#90011), which changes which monsters and NPCs hear a step. Not
+    bisected yet.
+- `[determinism]`: pass.
+- Equivalence files (99 named cases, hidden ones included): 96/99, the same
+  three as on 2026-12-18:
+  - `random_actions_fast_paths_on_and_off_agree`
+  - `random_actions_fast_paths_on_and_off_agree_long`: the known on/off
+    difference, also on main
+  - `reading_noise_digest_dump`: a hidden manual test
+- Test artifact `load_cache_error_replay_user/` (from main's
+  load_cache_error_replay test) is left behind in the repository root and
+  was deleted, not committed.
