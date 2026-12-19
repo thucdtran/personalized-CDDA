@@ -1189,9 +1189,15 @@ TEST_CASE( "failed_horde_placement_preserves_entity", "[monster][hordes]" )
         REQUIRE( entity != nullptr );
         REQUIRE( entity->monster_data != nullptr );
 
-        // Block center with another monster so critter_tracker::add fails.
+        // Block center with another monster, and wall in the tiles around it so
+        // the stored monster has nowhere beside the blocker to go either.
         monster *blocker = g->place_critter_at( mon_test_zombie, local_pos );
         REQUIRE( blocker != nullptr );
+        for( const tripoint_bub_ms &p : here.points_in_radius( local_pos, 1 ) ) {
+            if( p != local_pos ) {
+                here.ter_set( p, ter_t_palisade );
+            }
+        }
 
         capture_debugmsg_during( [&submap_pos]() {
             overmap_buffer.spawn_monster( submap_pos );

@@ -1,7 +1,12 @@
 #include "horde_map.h"
 
+#include <optional>
+#include <string>
+#include <unordered_map>
+
 #include "cata_catch.h"
 #include "coordinates.h"
+#include "debug.h"
 #include "monster.h"
 #include "rng.h"
 
@@ -134,4 +139,32 @@ TEST_CASE( "horde_map_corner_cases", "[hordes]" )
         FAIL( "Unreachable loop entered, should not happen with empty horde_map." );
     }
 
+}
+
+// Two monsters despawned onto one tile: the second used to be dropped with a
+// "there's already a ... there" error. It now takes the nearest free tile.
+TEST_CASE( "horde_map_collision_takes_a_free_tile", "[hordes]" )
+{
+    horde_map test_horde;
+    const tripoint_om_ms rel( 90, 90, 0 );
+    const tripoint_abs_ms p = project_combine( test_horde.get_location(), rel );
+    monster first( mon_zombie );
+    monster second( mon_zombie );
+    test_horde.spawn_entity( p, first );
+    REQUIRE( test_horde.entity_at( rel ) != nullptr );
+
+    std::optional<std::unordered_map<tripoint_abs_ms, horde_entity>::iterator> placed;
+    const std::string errors = capture_debugmsg_during( [&]() {
+        placed = test_horde.spawn_entity( p, second );
+    } );
+    CHECK( errors.empty() );
+    REQUIRE( placed.has_value() );
+    const tripoint_abs_ms where = ( *placed )->first;
+    CHECK( where != p );
+    CHECK( square_dist( where, p ) == 1 );
+    CHECK( where.z() == p.z() );
+    REQUIRE( ( *placed )->second.monster_data );
+    CHECK( ( *placed )->second.monster_data->pos_abs() == where );
+    CHECK( count_entities( test_horde, horde_map_flavors::active | horde_map_flavors::idle |
+                           horde_map_flavors::dormant | horde_map_flavors::immobile ) == 2 );
 }

@@ -22,6 +22,7 @@
 #include "city.h"
 #include "color.h"
 #include "coordinates.h"
+#include "creature_tracker.h"
 #include "cuboid_rectangle.h"
 #include "debug.h"
 #include "filesystem.h"
@@ -2204,9 +2205,13 @@ void overmapbuffer::spawn_monster( const tripoint_abs_sm &p, bool spawn_nonlocal
         }
         monster *placed = nullptr;
         if( entry.node.mapped().monster_data ) {
+            // The stored monster goes back to its own tile even if the terrain
+            // check would refuse it, but not onto another creature (one that
+            // arrived while it was stored): then it takes a free tile next to it.
+            const bool tile_free = get_creature_tracker().creature_at( entry.pos ) == nullptr;
             placed = g->place_critter_around( make_shared_fast<monster>(
                                                   *entry.node.mapped().monster_data ),
-                                              local, 1, true );
+                                              local, 1, tile_free );
             // TODO: make sure entity data such as destination is synched
         } else {
             placed = g->place_critter_around( entry.node.mapped().type_id->id, local, 1 );
