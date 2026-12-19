@@ -799,30 +799,44 @@ void learn_all_recipes( avatar &u )
 }
 
 // one crafting-menu session (select_crafter_and_crafting_recipe): one query
-// cache scope and availability cache, the list rebuilt per tab / keypress
-struct crafting_menu_model {
+// cache scope and availability cache, the list rebuilt per tab / keypress.
+// A template so it also compiles in trees older than crafting_session_caches:
+// there it makes the plain calls the menu made then.
+template<typename S = crafting_session_caches>
+struct crafting_menu_model_t {
+    static constexpr bool has_session = bench_compat::is_complete<S>::value;
     avatar &u;
     temp_crafting_inventory::query_cache_scope scope;
     std::map<const recipe *, availability> cache;
     // what crafting_ui_impl keeps for the session (filter answers, sort context, the
     // info panel's estimates); every part has a CATA_NO_* switch
-    crafting_session_caches session;
+    std::conditional_t<has_session, S, bench_compat::no_session_caches> session;
     const recipe_subset *available = nullptr;
     recipe_list_data list;
 
-    explicit crafting_menu_model( avatar &who ) : u( who ) {
+    explicit crafting_menu_model_t( avatar &who ) : u( who ) {
         u.invalidate_crafting_inventory();
         available = &u.get_group_available_recipes();
     }
     void show( std::vector<const recipe *> picking ) {
-        list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
-                                  cache, *available, &session );
+        if constexpr( has_session ) {
+            list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
+                                      cache, *available, &session );
+        } else {
+            list = build_recipe_list( std::move( picking ), false, false, u, false, nullptr, false, false,
+                                      cache, *available );
+        }
     }
     void tab( const char *category ) {
         show( recipes_from_cat( *available, crafting_category_id( category ), "CSC_ALL" ).first );
     }
     void filter( const std::string &qry ) {
-        const recipe_subset found = session.filter_memo.filter( *available, qry, u, {} );
+        recipe_subset found;
+        if constexpr( has_session ) {
+            found = session.filter_memo.filter( *available, qry, u, {} );
+        } else {
+            found = filter_recipes( *available, qry, u, {} );
+        }
         show( std::vector<const recipe *>( found.begin(), found.end() ) );
     }
     void frame() {
@@ -831,11 +845,17 @@ struct crafting_menu_model {
         }
         const recipe &r = *list.entries.front();
         if( !r.is_nested() ) {
-            ( void )session.expected_time_to_craft( u, r, 1 );
-            ( void )session.recipe_success_chance( u, r );
+            if constexpr( has_session ) {
+                ( void )session.expected_time_to_craft( u, r, 1 );
+                ( void )session.recipe_success_chance( u, r );
+            } else {
+                ( void )u.expected_time_to_craft( r, 1 );
+                ( void )u.recipe_success_chance( r );
+            }
         }
     }
 };
+using crafting_menu_model = crafting_menu_model_t<>;
 
 } // namespace
 

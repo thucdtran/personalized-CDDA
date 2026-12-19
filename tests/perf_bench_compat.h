@@ -13,8 +13,20 @@
 #include "game.h"
 #include "gamemode.h"
 
+// Trees older than the crafting menu's session caches have no such struct;
+// this declaration names the real one where it exists.
+struct crafting_session_caches;
+
 namespace bench_compat
 {
+
+template<typename T, typename = void>
+struct is_complete : std::false_type {};
+template<typename T>
+struct is_complete<T, std::void_t<decltype( sizeof( T ) )>> : std::true_type {};
+
+// stands in for crafting_session_caches in trees that lack it
+struct no_session_caches {};
 
 // game::gamemode is private, and older trees have no game::ensure_gamemode().
 // game::do_turn() calls gamemode->per_turn(), and the test harness never
