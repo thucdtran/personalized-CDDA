@@ -5,6 +5,7 @@
 #include <string>
 #include <tuple>
 
+#include "coordinates.h"
 #include "debug.h"
 #include "map_scale_constants.h"
 #include "monster.h"
@@ -167,8 +168,26 @@ std::optional<std::unordered_map<tripoint_abs_ms, horde_entity>::iterator> horde
     bool inserted;
     // The [] operator creates a nested std::map if not present already.
     std::tie( result, inserted ) = target_map[sm].emplace( p, mon );
+    if( !inserted ) {
+        // Another entity already holds this tile (a monster spawned off-map by a
+        // teleport, say, then despawned next to one that never left). Put this
+        // one on the nearest free tile of this overmap, the way placing a monster
+        // on the map does, rather than dropping it.
+        for( const tripoint_abs_ms &q : closest_points_first( p, 1, 3 ) ) {
+            point_abs_om q_om;
+            tripoint_om_ms q_local;
+            std::tie( q_om, q_local ) = project_remain<coords::om>( q );
+            if( q_om != location || entity_at( q_local ) != nullptr ) {
+                continue;
+            }
+            std::tie( result, inserted ) = target_map[project_to<coords::sm>( q_local )].emplace( q, mon );
+            if( inserted ) {
+                break;
+            }
+        }
+    }
     if( inserted ) {
-        ( *result )->second.monster_data->set_pos_abs_only( p );
+        ( *result )->second.monster_data->set_pos_abs_only( ( *result )->first );
     } else {
         debugmsg( "Attempted to insert a %s at %s, but there's already a %s there!",
                   mon.name(), p.to_string(), ( *result )->second.get_type()->nname() );
