@@ -18,7 +18,6 @@
 #include "event.h"
 #include "event_bus.h"
 #include "filesystem.h"
-#include "map_helpers.h"
 #include "map_helpers_tests.h"
 #include "memorial_logger.h"
 #include "monster.h"
@@ -103,7 +102,6 @@ TEST_CASE( "memorials", "[memorial]" )
     clear_npcs();
     memorial_logger &m = get_memorial();
     m.clear();
-    clear_map_without_vision();
     clear_avatar();
     get_stats().clear();
     get_achievements().clear();
