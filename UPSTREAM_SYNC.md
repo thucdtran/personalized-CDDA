@@ -366,3 +366,64 @@ from main's new "Verify caches" framework (761ffff2).
 - Test artifact `load_cache_error_replay_user/` (from main's
   load_cache_error_replay test) is left behind in the repository root and
   was deleted, not committed.
+
+## 2026-12-20: daily sync
+
+- Upstream: `b03ad734` (8 new commits). Merge `b92116e2`, no conflicts.
+- Main: `09a018b1` (1 new commit: the Arcana, No Fungal, Stats Through
+  Skills and StatsThroughKills mods as git submodules). Merge `75201983`,
+  no conflicts.
+- One semantic merge fix, `a6e4bb75`. Upstream's wound-timer change
+  (#89982) adds every wound progress timer, as wounds load, to a static map
+  (`wound_timers_all` in `src/wound.cpp`). `wound_type::reset()` never
+  clears that map, so a second data load in one process throws
+  "duplicate id bruise_small_to_none_". Main's background world-data load
+  reloads data, so 3 `background_load_test` cases failed with 70 assertions.
+  The fix clears the map in `reset()`. Plain upstream should hit the same
+  error when loading a second world without restarting; not tried.
+
+### Upstream changes
+- Wound timers can provide flags, and wound_fix can insert timers at run
+  time (#89982). The `medical_ui` shows them. `doc/JSON/WOUNDS.md` is
+  rewritten.
+- Main's fix for wounds with several progressions (`4073ac98`, in
+  `bodypart::add_or_worsen_wound`) is still in place after the merge.
+- Other changes:
+  - GCC 13/15 `-Wmaybe-uninitialized` pragma fixes (#90041; in
+    `vpart_position.h`, `vpart_range.h` and `cata_small_literal_vector.h`).
+  - The recommended-mods query is no longer asked twice (#90038).
+  - Xedra: Paraclesian traits are SCEN_ONLY (#89986).
+  - Weekly changelog.
+- Perf areas:
+  - Wound timers now advance through `handle_wound_transform`, once per
+    wound per character update. This is small.
+  - No changes to fields, items, vehicles, monsters, map shift, crafting or
+    sounds.
+- Fast paths adjusted: none.
+
+### Build and checks
+- Incremental build: clean.
+- clang `-Werror` on the 7 changed .cpp files: clean.
+
+### Tests (`--rng-seed 1`, fresh test_user_dir)
+| tree | result |
+|---|---|
+| merged, before `a6e4bb75` | 2452/2459 (the failures below, plus 3 background_load cases and eoc_fastpaths_whole_run) |
+| merged `a6e4bb75` | **2455/2459** |
+
+- `[background_load]` alone after the fix: 4/4.
+- The 4 remaining failures were all in the 2026-12-19 run. They happen in
+  full-suite order only, and each passes alone:
+  - Also failing on main (2026-12-19 A/B): `available_reloadables` (the
+    upstream test-order revert #90030), `random_actions_fast_paths_on_and_off_agree`
+    and `zone_jobs_match_legacy`.
+  - `npc_ai_fast_same_game`: the two reference runs disagree. It was new on
+    2026-12-19 and is still not bisected.
+- `eoc_fastpaths_whole_run_matches_original` passed in the fixed run, so it
+  is intermittent in full-suite order.
+- `[determinism]`: pass.
+- Equivalence files (99 named cases, hidden ones included): 96/99, the same
+  three failures as before:
+  - `random_actions_fast_paths_on_and_off_agree`
+  - `random_actions_fast_paths_on_and_off_agree_long`
+  - `reading_noise_digest_dump`
