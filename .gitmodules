@@ -1,0 +1,12 @@
+[submodule "data/mods/cdda-arcana-mod"]
+	path = data/mods/cdda-arcana-mod
+	url = https://github.com/Standing-Storm/cdda-arcana-mod.git
+[submodule "data/mods/CDDA_No_Fungal"]
+	path = data/mods/CDDA_No_Fungal
+	url = https://github.com/gordon0056/CDDA_No_Fungal.git
+[submodule "data/mods/cdda-stats-through-skills"]
+	path = data/mods/cdda-stats-through-skills
+	url = https://github.com/Standing-Storm/cdda-stats-through-skills.git
+[submodule "data/mods/StatsThroughKills-EOC"]
+	path = data/mods/StatsThroughKills-EOC
+	url = https://github.com/KamikazieBoater/StatsThroughKills-EOC.git
