@@ -1047,6 +1047,11 @@ class map
 
         // Terrain
         ter_id ter( const tripoint_bub_ms &p ) const;
+        // Whether p is in bounds but its submap is not loaded (yet), e.g. while
+        // a save loads. ter() and furn() print a debug message there.
+        bool submap_missing_at( const tripoint_bub_ms &p ) const {
+            return inbounds( p ) && unsafe_get_submap_at( p ) == nullptr;
+        }
         ter_id ter( const point_bub_ms &p ) const {
             return ter( tripoint_bub_ms( p, abs_sub.z() ) );
         }
