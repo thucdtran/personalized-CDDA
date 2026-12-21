@@ -489,7 +489,10 @@ TEST_CASE( "verification_stamp_recorded_after_clean_load", "[load_equivalence]" 
     }
     std::vector<std::string> runtime_itypes;
     std::vector<debug_error_record::debugmsg_entry> errors;
-    CHECK( load_cache::verification_stamp_matches( runtime_itypes, errors ) );
+    int64_t item_uids_used = -1;
+    CHECK( load_cache::verification_stamp_matches( runtime_itypes, errors, item_uids_used ) );
+    // Verification makes items, so it uses up item uids; a skip skips as many.
+    CHECK( item_uids_used > 0 );
     for( const std::string &id : runtime_itypes ) {
         CHECK( item::type_is_defined( itype_id( id ) ) );
     }

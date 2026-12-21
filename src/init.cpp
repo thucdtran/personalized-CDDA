@@ -59,6 +59,7 @@
 #include "fire_burn.h"
 #include "flag.h"
 #include "flexbuffer_json.h"
+#include "game.h"
 #include "gates.h"
 #include "global_vars.h"
 #include "harvest.h"
@@ -113,6 +114,7 @@
 #include "regional_settings.h"
 #include "relic.h"
 #include "requirements.h"
+#include "rng_snapshot.h"
 #include "rotatable_symbols.h"
 #include "scenario.h"
 #include "scent_map.h"
@@ -1023,7 +1025,9 @@ void DynamicDataLoader::finalize_loaded_data()
     if( !get_option<bool>( "SKIP_VERIFICATION" ) ) {
         std::vector<std::string> runtime_itypes;
         std::vector<debug_error_record::debugmsg_entry> stamped_errors;
-        if( load_cache::verification_stamp_matches( runtime_itypes, stamped_errors ) ) {
+        int64_t item_uids_used = 0;
+        if( load_cache::verification_stamp_matches( runtime_itypes, stamped_errors,
+                item_uids_used ) ) {
             // The same data, binary and options were verified before.
             // Verification can create placeholder item types for building ids; make
             // the same ones so the loaded data matches a verified load.
@@ -1033,6 +1037,12 @@ void DynamicDataLoader::finalize_loaded_data()
             // Verification changes a little data when it finds errors; do the same.
             Skill::redo_check_side_effects();
             scenario::redo_check_side_effects();
+            // Verification makes items to check them, using up item uids; skip as many,
+            // so the items made after the load get the same uids as after a verified
+            // load (items are processed in uid order, so play would differ otherwise).
+            if( g ) {
+                g->advance_item_uids( item_uids_used );
+            }
             DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Verifying skipped: "
                                        "unchanged since an earlier verification ("
                                        << stamped_errors.size() << " errors reported again)";
@@ -1044,14 +1054,21 @@ void DynamicDataLoader::finalize_loaded_data()
                 types_before.insert( t->get_id() );
             }
             debug_error_record::recorder errors;
+            const int64_t uid_before = g ? g->peek_next_item_uid() : 0;
+            // Verification makes items, which draw item seeds (and may draw from the
+            // world engine); a load that skips it draws nothing, so put the engines
+            // back: the game's random numbers do not depend on whether it ran.
+            const rng_engines_snapshot rng_before = rng_snapshot_engines();
             check_consistency();
+            rng_restore_engines( rng_before );
+            const int64_t uids_used = g ? g->peek_next_item_uid() - uid_before : 0;
             std::vector<std::string> created;
             for( const itype *t : item_controller->all() ) {
                 if( !types_before.count( t->get_id() ) ) {
                     created.push_back( t->get_id().str() );
                 }
             }
-            load_cache::record_verification( created, errors );
+            load_cache::record_verification( created, errors, uids_used );
         }
     }
     load_cache::end_finalize();

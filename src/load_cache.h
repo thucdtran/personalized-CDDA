@@ -56,15 +56,23 @@ std::optional<std::string> current_key();
 
 /**
  * Whether verification can be skipped: a stamp exists for the current key.
+ * Stamps without an item uid count (written before it was recorded) are not used.
  * @param runtime_itypes set to the runtime item types that verification created
  * when the stamp was recorded, so they can be recreated.
  * @param errors set to the debugmsgs verification reported then, to report again.
+ * @param item_uids_used set to the item uids verification used up then.
  */
 bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
-                                 std::vector<debug_error_record::debugmsg_entry> &errors );
-/** Verification just ran to the end, reporting @p errors; record the stamp. */
+                                 std::vector<debug_error_record::debugmsg_entry> &errors,
+                                 int64_t &item_uids_used );
+/**
+ * Verification just ran to the end, reporting @p errors; record the stamp.
+ * @param item_uids_used how many item uids verification used up (it makes items
+ * to check them), so a load that skips verification can skip as many: the items
+ * made later get the same uids, and play (which orders items by uid) is the same.
+ */
 void record_verification( const std::vector<std::string> &runtime_itypes,
-                          const debug_error_record::recorder &errors );
+                          const debug_error_record::recorder &errors, int64_t item_uids_used );
 
 /**
  * Load error pop-ups once (CATA_NO_LOAD_ERRORS_ONCE: every time).  The debugmsg
