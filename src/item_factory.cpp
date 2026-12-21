@@ -1,6 +1,9 @@
 #include "item_factory.h"
+#include "background_load.h"
 
 #include <algorithm>
+#include <mutex>
+#include <shared_mutex>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -3170,9 +3173,21 @@ void Item_factory::check_definitions() const
     }
 }
 
+// Guards m_runtimes while a helper thread may read it (background_load::worker_alive():
+// the parallel mapgen checks look item types up while the item checks may add one).
+static std::shared_mutex &runtimes_mutex()
+{
+    static std::shared_mutex m;
+    return m;
+}
+
 const itype *Item_factory::add_runtime( const itype_id &id, translation name,
                                         translation description ) const
 {
+    std::unique_lock<std::shared_mutex> lock( runtimes_mutex(), std::defer_lock );
+    if( background_load::worker_alive() ) {
+        lock.lock();
+    }
     itype *def = new itype();
     def->id = id;
     def->name = std::move( name );
@@ -3195,9 +3210,15 @@ const itype *Item_factory::find_template( const itype_id &id ) const
         return &found->get();
     }
 
-    auto rt = m_runtimes.find( id );
-    if( rt != m_runtimes.end() ) {
-        return rt->second.get();
+    {
+        std::shared_lock<std::shared_mutex> lock( runtimes_mutex(), std::defer_lock );
+        if( background_load::worker_alive() ) {
+            lock.lock();
+        }
+        auto rt = m_runtimes.find( id );
+        if( rt != m_runtimes.end() ) {
+            return rt->second.get();
+        }
     }
 
     //If we didn't find the item maybe it is a building instead!
@@ -5446,7 +5467,14 @@ std::vector<item_group_id> Item_factory::get_all_group_names()
 
 bool Item_factory::has_template( const itype_id &id ) const
 {
-    return template_list_contains( id ) || m_runtimes.count( id );
+    if( template_list_contains( id ) ) {
+        return true;
+    }
+    std::shared_lock<std::shared_mutex> lock( runtimes_mutex(), std::defer_lock );
+    if( background_load::worker_alive() ) {
+        lock.lock();
+    }
+    return m_runtimes.count( id );
 }
 
 const std::vector<const itype *> &Item_factory::all() const
