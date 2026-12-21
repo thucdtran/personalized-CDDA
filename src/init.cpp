@@ -114,6 +114,7 @@
 #include "regional_settings.h"
 #include "relic.h"
 #include "requirements.h"
+#include "rng_snapshot.h"
 #include "rotatable_symbols.h"
 #include "scenario.h"
 #include "scent_map.h"
@@ -1054,7 +1055,12 @@ void DynamicDataLoader::finalize_loaded_data()
             }
             debug_error_record::recorder errors;
             const int64_t uid_before = g ? g->peek_next_item_uid() : 0;
+            // Verification makes items, which draw item seeds (and may draw from the
+            // world engine); a load that skips it draws nothing, so put the engines
+            // back: the game's random numbers do not depend on whether it ran.
+            const rng_engines_snapshot rng_before = rng_snapshot_engines();
             check_consistency();
+            rng_restore_engines( rng_before );
             const int64_t uids_used = g ? g->peek_next_item_uid() - uid_before : 0;
             std::vector<std::string> created;
             for( const itype *t : item_controller->all() ) {
