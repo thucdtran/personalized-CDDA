@@ -658,13 +658,6 @@ record_only_scope::~record_only_scope()
     tl_log_sink = nullptr;
 }
 
-void log_to_file( const std::string &lines )
-{
-    if( !lines.empty() ) {
-        DebugFile::instance().get_file() << lines << std::flush;
-    }
-}
-
 void mark_unreplayable()
 {
     if( tl_recorder != nullptr ) {
@@ -2203,3 +2196,11 @@ std::string game_info::game_report()
 }
 
 // vim:tw=72:sw=4:fdm=marker:fdl=0:
+
+// Here, after DebugFile is defined.
+void debug_error_record::log_to_file( const std::string &lines )
+{
+    if( !lines.empty() ) {
+        DebugFile::instance().get_file() << lines << std::flush;
+    }
+}
