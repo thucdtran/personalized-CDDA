@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -159,6 +160,19 @@ DynamicDataLoader &DynamicDataLoader::get_instance()
     return theDynamicDataLoader;
 }
 
+namespace tmp_type_timer
+{
+struct entry {
+    double ms = 0;
+    long count = 0;
+};
+static std::map<std::string, entry> by_type;
+static double file_ms = 0;
+static long files = 0;
+static int depth = 0;
+static void report();
+} // namespace tmp_type_timer
+
 void DynamicDataLoader::load_object( const JsonObject &jo, const std::string &src,
                                      const cata_path &base_path,
                                      const cata_path &full_path )
@@ -168,7 +182,49 @@ void DynamicDataLoader::load_object( const JsonObject &jo, const std::string &sr
     if( it == type_function_map.end() ) {
         jo.throw_error_at( "type", "unrecognized JSON object" );
     }
-    it->second( jo, src, base_path, full_path );
+    // TEMP per-type load timer (not for commit). Nested loads count to the outer type.
+    const bool outer = tmp_type_timer::depth++ == 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    try {
+        it->second( jo, src, base_path, full_path );
+    } catch( ... ) {
+        --tmp_type_timer::depth;
+        throw;
+    }
+    --tmp_type_timer::depth;
+    if( outer ) {
+        tmp_type_timer::entry &e = tmp_type_timer::by_type[type];
+        e.ms += std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - t0 ).count();
+        e.count++;
+    }
+}
+
+void tmp_type_timer::report()
+{
+    std::vector<std::pair<std::string, entry>> v( by_type.begin(), by_type.end() );
+    std::sort( v.begin(), v.end(), []( const auto & a, const auto & b ) {
+        return a.second.ms > b.second.ms;
+    } );
+    double total = 0;
+    long objs = 0;
+    for( const auto &p : v ) {
+        total += p.second.ms;
+        objs += p.second.count;
+    }
+    std::ostream &out = DebugLog( D_INFO, D_MAIN );
+    out << "Load phase timings: Reading by type: file read+parse " << static_cast<long long>( file_ms )
+        << " ms (" << files << " files), objects " << static_cast<long long>( total ) << " ms ("
+        << objs << " objects)";
+    for( const auto &p : v ) {
+        if( p.second.ms < 1.0 ) {
+            break;
+        }
+        out << string_format( "\n    %6.1f ms  %6ld objs  %6.1f us/obj  %s", p.second.ms, p.second.count,
+                              1000.0 * p.second.ms / p.second.count, p.first );
+    }
+    by_type.clear();
+    file_ms = 0;
+    files = 0;
 }
 
 struct DynamicDataLoader::cached_streams {
@@ -554,7 +610,11 @@ void DynamicDataLoader::load_data_from_path( const cata_path &path, const std::s
     for( const cata_path &file : files ) {
         try {
             // parse it
+            const auto tf = std::chrono::steady_clock::now();
             JsonValue jsin = json_loader::from_path( file );
+            tmp_type_timer::file_ms += std::chrono::duration<double, std::milli>
+                                       ( std::chrono::steady_clock::now() - tf ).count();
+            tmp_type_timer::files++;
             load_all_from_json( jsin, src, path, file );
         } catch( const JsonError &err ) {
             throw std::runtime_error( err.what() );
@@ -588,7 +648,11 @@ void DynamicDataLoader::load_mod_data_from_path( const cata_path &path, const st
     for( const cata_path &file : files ) {
         try {
             // parse it
+            const auto tf = std::chrono::steady_clock::now();
             JsonValue jsin = json_loader::from_path( file );
+            tmp_type_timer::file_ms += std::chrono::duration<double, std::milli>
+                                       ( std::chrono::steady_clock::now() - tf ).count();
+            tmp_type_timer::files++;
             load_all_from_json( jsin, src, path, file );
         } catch( const JsonError &err ) {
             throw std::runtime_error( err.what() );
@@ -877,6 +941,7 @@ void DynamicDataLoader::finalize_loaded_data()
     on_out_of_scope reset_stream_cache( [this]() {
         stream_cache.reset();
     } );
+    tmp_type_timer::report();
     stream_cache = std::make_unique<cached_streams>();
     load_cache::begin_finalize();
 
