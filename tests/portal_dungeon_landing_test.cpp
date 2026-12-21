@@ -6,7 +6,12 @@
 // The test runs the real arrival EOC from many seeds and start positions
 // (several overmaps, near overmap edges, z from -2 to +2) and classifies
 // every landing.  Knobs (environment variables):
-//   PORTAL_DUNGEON_TRIALS   number of landings (default 300)
+//   PORTAL_DUNGEON_TRIALS   number of landings (default 10)
+//
+// The default is a smoke run of one site (about 2-3 minutes) so the regular
+// suite stays fast. The full sweep is 300 landings (about 70 minutes), run
+// weekly on its own:
+//   PORTAL_DUNGEON_TRIALS=300 ./tests/cata_test '[portal_dungeon]'
 //   PORTAL_DUNGEON_SEED     base seed (default 20261218)
 //   PORTAL_DUNGEON_CSV      if set, write one CSV row per landing to this path
 //   PORTAL_DUNGEON_FIRST    first trial index to run (default 0), to replay one landing
@@ -238,7 +243,7 @@ void leave_dungeon()
 
 TEST_CASE( "portal_storm_dungeon_arrival_is_safe", "[portal_dungeon]" )
 {
-    const int trials = env_int( "PORTAL_DUNGEON_TRIALS", 300 );
+    const int trials = env_int( "PORTAL_DUNGEON_TRIALS", 10 );
     const int first = env_int( "PORTAL_DUNGEON_FIRST", 0 );
     const bool dump = std::getenv( "PORTAL_DUNGEON_DUMP" ) != nullptr;
     tripoint_abs_omt site;
