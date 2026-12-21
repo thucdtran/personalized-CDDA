@@ -1099,7 +1099,7 @@ struct parallel_mapgen_checks {
     // the "Items" step
     void run_with_item_checks() {
         ran = true;
-        ++background_load::extra_workers;
+        background_load::extra_workers.fetch_add( 1 );
         std::thread helper( [this]() {
             debug_error_record::recorder errors;
             debug_error_record::record_only_scope record_only;
@@ -1114,7 +1114,7 @@ struct parallel_mapgen_checks {
         } );
         on_out_of_scope join_helper( [&helper]() {
             helper.join();
-            --background_load::extra_workers;
+            background_load::extra_workers.fetch_sub( 1 );
         } );
         items::check_consistency();
     }
