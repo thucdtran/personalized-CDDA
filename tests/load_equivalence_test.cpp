@@ -50,6 +50,11 @@
 #include "requirements.h"
 #include "rng.h"
 #include "type_id.h"
+#include "magic.h"
+#include "monstergenerator.h"
+#include "mtype.h"
+#include "veh_type.h"
+#include "vehicle.h"
 #include "wound.h"
 
 // get_changed_ids_from_update() runs mapgen in census mode: it skips pieces that only
@@ -991,4 +996,79 @@ TEST_CASE( "modifier_members_once_same_errors", "[json][load_equivalence]" )
     } );
     load_perf::modifier_members_once = was;
     CHECK( fast == slow );
+}
+
+namespace
+{
+// Item use actions, armor, monster and spell basics, and every vehicle prototype's
+// parts, after a full reload, with the reload's messages.
+std::string reload_and_describe_loaded_types()
+{
+    std::string out = reload_and_describe_item_actions();
+    out += reload_and_describe_armor();
+    for( const mtype &m : MonsterGenerator::generator().get_all_mtypes() ) {
+        out += m.id.str() + " " + std::to_string( m.hp ) + " " + std::to_string( m.speed );
+        for( const std::string &a : m.special_attacks_names ) {
+            out += " " + a;
+        }
+        out += "\n";
+    }
+    for( const spell_type &sp : spell_type::get_all() ) {
+        out += sp.id.str() + " " + sp.effect_name + " " + sp.effect_str + "\n";
+    }
+    for( const vehicle_prototype &proto : vehicles::get_all_prototypes() ) {
+        out += proto.id.str();
+        if( proto.blueprint ) {
+            const vehicle &v = *proto.blueprint;
+            for( int i = 0; i < v.part_count(); ++i ) {
+                const vehicle_part &vp = v.part( i );
+                out += " " + vp.info().id.str() + "@" + std::to_string( vp.mount.x() ) + "," +
+                       std::to_string( vp.mount.y() );
+            }
+        }
+        out += "\n";
+    }
+    return out;
+}
+
+void check_same_description( const std::string &slow, const std::string &fast )
+{
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 5000 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
+    }
+}
+} // namespace
+
+// Moving each definition into its generic_factory list (load_perf::factory_move_insert)
+// stores the same data as copying it.
+TEST_CASE( "factory_move_insert_same_data", "[load_equivalence]" )
+{
+    const bool was = load_perf::factory_move_insert;
+    load_perf::factory_move_insert = false;
+    const std::string slow = reload_and_describe_loaded_types();
+    load_perf::factory_move_insert = true;
+    const std::string fast = reload_and_describe_loaded_types();
+    load_perf::factory_move_insert = was;
+    check_same_description( slow, fast );
+}
+
+// Giving dialogue responses and vehicle prototype parts room up front
+// (load_perf::reserve_load_lists) loads the same data.
+TEST_CASE( "reserve_load_lists_same_data", "[load_equivalence]" )
+{
+    const bool was = load_perf::reserve_load_lists;
+    load_perf::reserve_load_lists = false;
+    const std::string slow = reload_and_describe_loaded_types();
+    load_perf::reserve_load_lists = true;
+    const std::string fast = reload_and_describe_loaded_types();
+    load_perf::reserve_load_lists = was;
+    check_same_description( slow, fast );
 }

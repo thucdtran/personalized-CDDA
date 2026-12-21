@@ -24,6 +24,12 @@ extern bool nested_recipe_set;
 // allowed.  Whether the object has any of those four is now looked up once per object,
 // not four times per field.
 extern bool modifier_members_once;
+// CATA_NO_FACTORY_MOVE_INSERT: a definition read by generic_factory is moved into the
+// factory's list instead of copied (and the local copy then destroyed).
+extern bool factory_move_insert;
+// CATA_NO_RESERVE_LOAD_LISTS: lists whose final size is known up front get room for it
+// before they are filled: a dialogue topic's responses, a vehicle prototype's parts.
+extern bool reserve_load_lists;
 // The recipes of a nested subcategory that are in no nested group, in recipe id order,
 // found with the set (use_set) or by the original search.  For the equivalence test.
 std::vector<recipe_id> nested_recipes_without_group( bool use_set );

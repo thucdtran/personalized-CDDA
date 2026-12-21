@@ -8,6 +8,8 @@
 #include "output.h"
 #include "wcwidth.h"
 
+bool load_perf::factory_move_insert = std::getenv( "CATA_NO_FACTORY_MOVE_INSERT" ) == nullptr;
+bool load_perf::reserve_load_lists = std::getenv( "CATA_NO_RESERVE_LOAD_LISTS" ) == nullptr;
 bool load_perf::modifier_members_once = std::getenv( "CATA_NO_MODIFIER_MEMBERS_ONCE" ) ==
         nullptr;
 
