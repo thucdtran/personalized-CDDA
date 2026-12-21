@@ -329,6 +329,12 @@ their caches below.
 | `CATA_MAPGEN_EAGER_CACHES=1` | lazy | Mapgen's scratch maps allocate level caches only when needed ([MAPGEN.md](MAPGEN.md)) | `map_visibility.cpp` `mapgen_lazy_caches`, startup; per use | now (a missing cache is created dirty and empty either way) |
 | `CATA_OVERMAP_SAFE_SCAN_FULL=1` | fast | Special placement skips tiles that can't hold a SAFE_AT_WORLDGEN special | `overmap.cpp` `overmap_safe_scan_fast`, startup; per placement | now |
 
+### Random numbers
+
+| switch | default | what it does | read where / when | in-game change |
+|---|---|---|---|---|
+| `CATA_NO_FAST_RNG=1` | on | The world, item-seed and other `cata_default_random_engine`s are now `cata_minstd_rand0`: the same generator as `std::minstd_rand0` (same seeding, same outputs), stepping with the Mersenne-prime identity instead of a 64-bit `%`. `rng(lo, hi)` (so `one_in`, `dice`, ...) maps the engine's output to the range inline, with the algorithm of this platform's `std::uniform_int_distribution` (libstdc++'s downscaling, in 32-bit arithmetic; libc++'s independent-bits path, up to 30 bits; anything else goes to std). A startup self-check compares both against `std::minstd_rand0` and `std::uniform_int_distribution` and turns the switch off on any difference. Same numbers in the same order. Microbenchmark, `one_in(20)`: libstdc++ 5.2 → 3.6 ns, libc++ 16.9 → 8.6 ns; `rng_float` 7.8 → 5.2 ns (libstdc++). Test: `fast_rng_same_numbers` | `rng.cpp` `rng_perf::fast`, startup (self-check); per draw | now |
+
 ### Monsters
 
 | switch | default | what it does | read where / when | in-game change |

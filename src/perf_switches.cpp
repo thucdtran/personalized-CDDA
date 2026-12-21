@@ -30,6 +30,7 @@
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapgen.h"
+#include "rng.h"
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
@@ -283,6 +284,10 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_OVERMAP_SAFE_SCAN_FULL", "Overmap safe-spawn scan shortcut",
                    "Placing a special skips the lookup of tiles that cannot hold a SAFE_AT_WORLDGEN special.",
                    overmap_safe_scan_fast, 1, now ),
+        // --- random numbers ----------------------------------------------------------------
+        PERF_BOOL( "CATA_NO_FAST_RNG", "Fast exact dice rolls",
+                   "The game's random number generator steps without a division, and rng() turns its output into a roll inline, the way this platform's standard library does.  Same numbers in the same order.  Off if the startup self-check finds any difference on this platform.  Takes effect immediately.",
+                   rng_perf::fast, 1, now ),
         // --- monsters ----------------------------------------------------------------------
         PERF_BOOL( "CATA_NO_FAST_MONSTER_TURNS", "Reference monster turns",
                    "On: per-turn monster processing takes the original code paths everywhere.",
