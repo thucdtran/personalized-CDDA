@@ -8108,6 +8108,8 @@ bool apply_construction_marker( const update_mapgen_id &update_mapgen_id,
     return true;
 }
 
+bool mapgen_perf::census_uniform_map = std::getenv( "CATA_NO_CENSUS_UNIFORM_MAP" ) == nullptr;
+
 std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_update(
             const update_mapgen_id &update_mapgen_id,
             const mapgen_arguments &mapgen_args, ter_id const &base_ter, bool place_items )
@@ -8121,7 +8123,7 @@ std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_up
         return std::make_pair( terrains, furnitures );
     }
 
-    small_fake_map tmp_map( base_ter );
+    small_fake_map tmp_map( base_ter, mapgen_perf::census_uniform_map );
 
     mapgendata base_fake_md( *tmp_map.cast_to_map(), mapgendata::dummy_settings );
     mapgendata fake_md( base_fake_md, mapgen_args );
@@ -8133,6 +8135,10 @@ std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_up
 
     if( update_function->second.funcs()[0]->update_map( fake_md ).success() ) {
         for( int z = -OVERMAP_DEPTH; z <= OVERMAP_DEPTH; z++ ) {
+            // A level the update didn't write to adds nothing to either count.
+            if( mapgen_perf::census_uniform_map && tmp_map.level_untouched( z, base_ter ) ) {
+                continue;
+            }
             for( const tripoint_omt_ms &pos : tmp_map.points_on_zlevel( z ) ) {
                 const ter_id &ter_at_pos = tmp_map.ter( pos );
                 if( ter_at_pos != base_ter ) {
