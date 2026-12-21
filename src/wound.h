@@ -342,6 +342,13 @@ struct wound_proficiency {
     void deserialize( const JsonObject &jo );
 };
 
+namespace wound_perf
+{
+/** Run requirement_data::finalize() once for all wound fixes instead of once per fix
+ * (CATA_NO_WOUND_FIX_ONE_PASS: once per fix). */
+extern bool one_pass;
+} // namespace wound_perf
+
 class wound_fix
 {
     public:

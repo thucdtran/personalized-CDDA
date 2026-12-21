@@ -132,4 +132,12 @@ void prompt_partial_construction( Character &you, tripoint_bub_ms const &examp )
 std::vector<construction_id> find_build_sequence( const std::string &target_id,
         std::function<bool( construction const & )> const &filter,
         std::function<bool( construction const & )> const &can_build );
+
+namespace construction_perf
+{
+/** get_build_reqs_for_furn_ter_ids remembers each target's build route for the loaded
+ * constructions (CATA_NO_BUILD_SEQUENCE_MEMO: search on every call). */
+extern bool build_sequence_memo;
+void clear_build_sequence_memo();
+} // namespace construction_perf
 #endif // CATA_SRC_CONSTRUCTION_H

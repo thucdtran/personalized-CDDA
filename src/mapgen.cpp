@@ -18,12 +18,14 @@
 #include <type_traits>
 #include <typeinfo>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "all_enum_values.h"
 #include "avatar.h"
 #include "calendar.h"
 #include "cata_algo.h"
 #include "cata_assert.h"
+#include "cata_scope_helpers.h"
 #include "cata_utility.h"
 #include "catacharset.h"
 #include "character_id.h"
@@ -37,6 +39,7 @@
 #include "cube_direction.h"
 #include "cuboid_rectangle.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "dialogue.h"
 #include "enum_conversions.h"
 #include "enums.h"
@@ -750,8 +753,13 @@ void calculate_mapgen_weights()   // TODO: rename as it runs jsonfunction setup 
     }
 }
 
+// Defined with the caches it clears, near check_nested_overlaps.
+static void clear_nested_terrain_caches();
+
 void check_mapgen_definitions()
 {
+    clear_nested_terrain_caches();
+    on_out_of_scope clear_after( clear_nested_terrain_caches );
     oter_mapgen.check_consistency();
     for( const auto &oter_definition : nested_mapgens ) {
         for( const auto &mapgen_function_ptr : oter_definition.second.funcs() ) {
@@ -1944,6 +1952,11 @@ class jmapgen_alternatively : public jmapgen_piece_with_has_vehicle_collision
                 piece.check( context, params, x, y, z );
             }
         }
+        bool check_uses_position() const override {
+            return std::any_of( alternatives.begin(), alternatives.end(), []( const PieceType & piece ) {
+                return piece.check_uses_position();
+            } );
+        }
         void merge_parameters_into( mapgen_parameters &params,
                                     const std::string &outer_context ) const override {
             for( const PieceType &piece : alternatives ) {
@@ -1977,6 +1990,9 @@ class jmapgen_constrained : public jmapgen_piece
         void check( const std::string &context, const mapgen_parameters &params,
                     const jmapgen_int &x, const jmapgen_int &y, const jmapgen_int &z ) const override {
             underlying_piece->check( context, params, x, y, z );
+        }
+        bool check_uses_position() const override {
+            return underlying_piece->check_uses_position();
         }
 
         void merge_parameters_into( mapgen_parameters &params, const std::string &outer_context
@@ -2731,6 +2747,9 @@ namespace
 class jmapgen_vehicle : public jmapgen_piece_with_has_vehicle_collision
 {
     public:
+        bool check_uses_position() const override {
+            return true;
+        }
         mapgen_value<vgroup_id> type;
         int chance;
         std::vector<units::angle> rotation;
@@ -3293,6 +3312,9 @@ class jmapgen_computer : public jmapgen_piece_with_has_vehicle_collision
 class jmapgen_sealed_item : public jmapgen_piece_with_has_vehicle_collision
 {
     public:
+        bool check_uses_position() const override {
+            return true;
+        }
         mapgen_value<furn_id> furniture;
         jmapgen_int chance;
         std::optional<jmapgen_spawn_item> item_spawner;
@@ -3597,6 +3619,10 @@ auto census_pick( const mapgendata &dat, const List &list ) -> decltype( list.pi
 
 class jmapgen_nested : public jmapgen_piece
 {
+    public:
+        bool check_uses_position() const override {
+            return true;
+        }
     private:
         class neighbor_oter_check
         {
@@ -5018,12 +5044,30 @@ void jmapgen_objects::finalize()
     objects.shrink_to_fit();
 }
 
+bool mapgen_perf::check_pieces_once = std::getenv( "CATA_NO_MAPGEN_CHECK_ONCE" ) == nullptr;
+
 void jmapgen_objects::check( const std::string &context, const mapgen_parameters &parameters ) const
 {
+    // A row of a map places the same palette piece at every tile using its symbol.  A
+    // check that does not read the position gets the same inputs at each of them, so
+    // once it has passed without an error, checking the others again changes nothing.
+    // After an error every placement is still checked, so the messages stay the same.
+    std::unordered_set<const jmapgen_piece *> passed;
     for( const jmapgen_obj &obj : objects ) {
         const jmapgen_place &where = obj.first;
         const jmapgen_piece &what = *obj.second;
+        if( !mapgen_perf::check_pieces_once ) {
+            what.check( context, parameters, where.x, where.y, where.z );
+            continue;
+        }
+        if( passed.count( &what ) ) {
+            continue;
+        }
+        const uint64_t errors_before = debug_error_record::thread_error_count();
         what.check( context, parameters, where.x, where.y, where.z );
+        if( debug_error_record::thread_error_count() == errors_before && !what.check_uses_position() ) {
+            passed.insert( &what );
+        }
     }
 }
 
@@ -5386,11 +5430,57 @@ void mapgen_function_json_base::collect_setmap_terrain( terrain_coord_map &data 
     }
 }
 
+bool mapgen_perf::nested_terrain_memo = std::getenv( "CATA_NO_NESTED_TERRAIN_MEMO" ) == nullptr;
+
+// The terrain a nested mapgen sets, by id, for collect_terrain_data's recursion.  It was
+// a function-local static that outlived a data reload (a later verification in the same
+// run, with other mods, read the old data); check_mapgen_definitions now clears it.
+static std::unordered_map<nested_mapgen_id, terrain_coord_map> &nested_terrain_data_cache()
+{
+    static std::unordered_map<nested_mapgen_id, terrain_coord_map> cache;
+    return cache;
+}
+
+// The overlap check's terrain of each nested mapgen variant (collect_terrain_data with
+// the default depth), worked out once per verification instead of once per parent
+// mapgen placing it.
+static std::unordered_map<const mapgen_function_json_nested *, terrain_coord_map>
+&nested_variant_terrain_memo()
+{
+    static std::unordered_map<const mapgen_function_json_nested *, terrain_coord_map> memo;
+    return memo;
+}
+
+static void clear_nested_terrain_caches()
+{
+    nested_terrain_data_cache().clear();
+    nested_variant_terrain_memo().clear();
+}
+
+static const terrain_coord_map &nested_variant_terrain( const mapgen_function_json_nested &variant,
+        terrain_coord_map &scratch )
+{
+    if( !mapgen_perf::nested_terrain_memo ) {
+        scratch.clear();
+        variant.collect_terrain_data( scratch );
+        return scratch;
+    }
+    std::unordered_map<const mapgen_function_json_nested *, terrain_coord_map> &memo =
+        nested_variant_terrain_memo();
+    auto it = memo.find( &variant );
+    if( it == memo.end() ) {
+        terrain_coord_map data;
+        variant.collect_terrain_data( data );
+        it = memo.emplace( &variant, std::move( data ) ).first;
+    }
+    return it->second;
+}
+
 void jmapgen_objects::collect_terrain_data(
     terrain_coord_map &data,
     const mapgen_parameters &params, int depth_limit ) const
 {
-    static std::unordered_map<nested_mapgen_id, terrain_coord_map> data_cache;
+    std::unordered_map<nested_mapgen_id, terrain_coord_map> &data_cache = nested_terrain_data_cache();
 
     // Direct terrain placements at z=0
     for( const jmapgen_obj &obj : objects ) {
@@ -5667,8 +5757,8 @@ void jmapgen_objects::check_nested_overlaps(
                              &variant_pair : it->second.funcs() ) {
                             const mapgen_function_json_nested &variant = *variant_pair.first;
                             // Get terrain data (positions + IDs) from this nested mapgen
-                            terrain_coord_map nest_terrain;
-                            variant.collect_terrain_data( nest_terrain );
+                            terrain_coord_map scratch;
+                            const terrain_coord_map &nest_terrain = nested_variant_terrain( variant, scratch );
                             if( nest_terrain.empty() ) {
                                 continue;
                             }

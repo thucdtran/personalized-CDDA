@@ -15,6 +15,7 @@
 #include "ammo.h"
 #include "build_reqs.h"
 #include "calendar.h"
+#include "construction.h"
 #include "cata_catch.h"
 #include "condition.h"
 #include "debug.h"
@@ -27,6 +28,7 @@
 #include "json_loader.h"
 #include "load_cache.h"
 #include "mapdata.h"
+#include "mapgen.h"
 #include "mapgen_functions.h"
 #include "mapgen_parameter.h"
 #include "mapgendata.h"
@@ -36,6 +38,7 @@
 #include "filesystem.h"
 #include "recipe.h"
 #include "recipe_dictionary.h"
+#include "requirements.h"
 #include "rng.h"
 #include "type_id.h"
 
@@ -496,4 +499,103 @@ TEST_CASE( "verification_stamp_recorded_after_clean_load", "[load_equivalence]" 
     }
     WARN( "item types loaded: " << ids.size() << ", recreated after skipping verification: " <<
           runtime_itypes.size() );
+}
+
+namespace
+{
+
+template<typename T>
+void describe_alternatives( const std::vector<std::vector<T>> &lists, std::string &out )
+{
+    for( const std::vector<T> &alternatives : lists ) {
+        out += "[";
+        for( const T &c : alternatives ) {
+            out += c.to_string() + ";";
+        }
+        out += "]";
+    }
+}
+
+std::string describe_all_requirements()
+{
+    std::string out;
+    for( const auto &[id, req] : requirement_data::all() ) {
+        out += id.str() + "{";
+        describe_alternatives( req.get_tools(), out );
+        describe_alternatives( req.get_qualities(), out );
+        describe_alternatives( req.get_components(), out );
+        out += "}\n";
+    }
+    return out;
+}
+
+std::string describe_build_reqs( const build_reqs &reqs )
+{
+    std::string out = "t" + std::to_string( reqs.time );
+    for( const auto &[skill, level] : reqs.skills ) {
+        out += " " + skill.str() + "=" + std::to_string( level );
+    }
+    for( const auto &[req, n] : reqs.raw_reqs ) {
+        out += " " + req.str() + "*" + std::to_string( n );
+    }
+    return out;
+}
+
+} // namespace
+
+// Wound fixes run requirement_data::finalize() once instead of once per fix
+// (wound_perf::one_pass): the passes after the first must change nothing.
+TEST_CASE( "requirement_finalize_is_idempotent", "[requirement][load_equivalence]" )
+{
+    const std::string before = describe_all_requirements();
+    requirement_data::finalize();
+    const std::string after = describe_all_requirements();
+    CHECK( requirement_data::all().size() > 1000 );
+    CHECK( before == after );
+}
+
+// Remembered blueprint build routes (construction_perf::build_sequence_memo) give the
+// same requirements as searching every time.
+TEST_CASE( "build_sequence_memo_matches_search", "[recipe][construction][load_equivalence]" )
+{
+    const bool was = construction_perf::build_sequence_memo;
+    int compared = 0;
+    for( const auto &p : recipe_dict ) {
+        const recipe &r = p.second;
+        if( !r.is_blueprint() || r.get_blueprint().is_empty() ) {
+            continue;
+        }
+        for( const auto &reqs : r.blueprint_build_reqs().reqs_by_parameters ) {
+            const mapgen_arguments args( reqs.first );
+            const load_cache::ter_furn_census census = get_changed_ids_from_update( r.get_blueprint(), args );
+            CAPTURE( r.ident().str() );
+            construction_perf::build_sequence_memo = false;
+            const std::string searched = describe_build_reqs( get_build_reqs_for_furn_ter_ids( census ) );
+            construction_perf::build_sequence_memo = true;
+            const std::string remembered = describe_build_reqs( get_build_reqs_for_furn_ter_ids( census ) );
+            const std::string again = describe_build_reqs( get_build_reqs_for_furn_ter_ids( census ) );
+            CHECK( remembered == searched );
+            CHECK( again == searched );
+            ++compared;
+        }
+    }
+    construction_perf::build_sequence_memo = was;
+    CHECK( compared > 100 );
+}
+
+// Checking each map piece once and each nested mapgen's terrain once
+// (mapgen_perf::check_pieces_once, nested_terrain_memo) reports the same messages.
+TEST_CASE( "mapgen_checks_same_messages", "[mapgen][load_equivalence]" )
+{
+    const bool once_was = mapgen_perf::check_pieces_once;
+    const bool memo_was = mapgen_perf::nested_terrain_memo;
+    mapgen_perf::check_pieces_once = false;
+    mapgen_perf::nested_terrain_memo = false;
+    const std::string slow = capture_debugmsg_during( check_mapgen_definitions );
+    mapgen_perf::check_pieces_once = true;
+    mapgen_perf::nested_terrain_memo = true;
+    const std::string fast = capture_debugmsg_during( check_mapgen_definitions );
+    mapgen_perf::check_pieces_once = once_was;
+    mapgen_perf::nested_terrain_memo = memo_was;
+    CHECK( fast == slow );
 }
