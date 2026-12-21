@@ -1,0 +1,34 @@
+#pragma once
+#ifndef CATA_SRC_LOAD_PERF_H
+#define CATA_SRC_LOAD_PERF_H
+
+#include <vector>
+
+#include "type_id.h"
+
+// Faster game data loading, with the same loaded data and the same messages.
+// Each is a kill switch: false restores the original code. Each defaults to true;
+// its environment variable set at startup makes it false.
+// tests/load_equivalence_test.cpp loads the data both ways.
+namespace load_perf
+{
+// CATA_NO_ITEM_ACTIONS_ONCE: the item action table (Item_factory::init) is built once
+// per data load, not again for every item definition read.
+extern bool item_actions_once;
+// CATA_NO_NESTED_RECIPE_SET: finalizing recipes checks that every recipe in a nested
+// subcategory belongs to a nested group with one set of all nested groups' members,
+// not by searching every recipe's groups for each such recipe.
+extern bool nested_recipe_set;
+// CATA_NO_MODIFIER_MEMBERS_ONCE: before reading each field, generic_factory checks that
+// "extend", "delete", "relative" or "proportional" don't name it where they aren't
+// allowed.  Whether the object has any of those four is now looked up once per object,
+// not four times per field.
+extern bool modifier_members_once;
+// The recipes of a nested subcategory that are in no nested group, in recipe id order,
+// found with the set (use_set) or by the original search.  For the equivalence test.
+std::vector<recipe_id> nested_recipes_without_group( bool use_set );
+// How many recipes are in a nested subcategory.
+int nested_subcategory_recipe_count();
+} // namespace load_perf
+
+#endif // CATA_SRC_LOAD_PERF_H

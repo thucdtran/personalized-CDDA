@@ -26,6 +26,7 @@
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
 #include "light_parallel.h"
+#include "load_perf.h"
 #include "map.h"
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
@@ -501,6 +502,15 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_MAPGEN_PHASE_BUCKETS", "Load: mapgen phase grouping",
                    "Mapgen setup orders each map's pieces by phase in one pass (one phase lookup per piece) instead of a stable sort.  Same order.  Applies the next time game data loads.",
                    mapgen_perf::phase_buckets, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_ACTIONS_ONCE", "Load: item action table once",
+                   "Reading item definitions builds the table of item actions (use functions) once per data load, instead of again for every item definition.  Same table.  Applies the next time game data loads.",
+                   load_perf::item_actions_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_NESTED_RECIPE_SET", "Load: nested recipe check",
+                   "Finalizing recipes checks that each recipe in a nested subcategory is in some nested group with one set of every nested group's members, instead of searching all recipes for each one.  Same messages.  Applies the next time game data loads.",
+                   load_perf::nested_recipe_set, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MODIFIER_MEMBERS_ONCE", "Load: modifier members once per object",
+                   "Reading a field checks whether \"extend\", \"delete\", \"relative\" or \"proportional\" names it where that isn't allowed.  Whether the object has any of those four is looked up once per object, not four times per field.  Same errors.  Applies the next time game data loads.",
+                   load_perf::modifier_members_once, 1, next_load ),
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),

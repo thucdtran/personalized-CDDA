@@ -1,14 +1,23 @@
 #include "generic_factory.h"
+#include <cstdlib>
 
 #include "catacharset.h"
 #include "color.h"
 #include "game_constants.h"
+#include "load_perf.h"
 #include "output.h"
 #include "wcwidth.h"
+
+bool load_perf::modifier_members_once = std::getenv( "CATA_NO_MODIFIER_MEMBERS_ONCE" ) ==
+        nullptr;
 
 void warn_disabled_feature( const JsonObject &jo, const std::string_view feature,
                             const std::string_view member, const std::string_view reason )
 {
+    // Every feature checked here is one of the four modifier members.
+    if( load_perf::modifier_members_once && !jo.has_modifier_member() ) {
+        return;
+    }
     if( !jo.has_member( feature ) ) {
         return;
     }

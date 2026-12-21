@@ -43,6 +43,7 @@
 #include "item.h"
 #include "item_contents.h"
 #include "item_factory_perf.h"
+#include "load_perf.h"
 #include "item_group.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
@@ -992,6 +993,11 @@ void Item_factory::finalize_post( itype &obj )
 
 bool item_factory_perf::armor_coverage_once =
     std::getenv( "CATA_NO_ARMOR_COVERAGE_ONCE" ) == nullptr;
+
+bool load_perf::item_actions_once = std::getenv( "CATA_NO_ITEM_ACTIONS_ONCE" ) == nullptr;
+
+// Whether the item action table is built (Item_factory::init ran since the last clear).
+static bool item_actions_built = false;
 
 namespace
 {
@@ -2315,6 +2321,7 @@ void Item_factory::init()
     // id valid, so it can be used all over the place without need to explicitly check for it.
     m_template_groups[Item_spawn_data_EMPTY_GROUP] =
         std::make_unique<Item_group>( Item_group::G_COLLECTION, 100, 0, 0, "EMPTY_GROUP" );
+    item_actions_built = true;
 }
 
 //reads snippet as array or string
@@ -4904,6 +4911,7 @@ void Item_factory::clear()
     armor_containers.clear();
 
     iuse_function_list.clear();
+    item_actions_built = false;
 
     m_runtimes.clear();
     m_runtimes_dirty = true;
@@ -5479,7 +5487,11 @@ std::list<itype_id> Item_factory::subtype_replacement( const itype_id &base ) co
 
 void items::load( const JsonObject &jo, const std::string &src )
 {
-    item_controller->init();
+    // init() builds the same table every time; once built, building it again only
+    // replaces each entry with an equal one.
+    if( !load_perf::item_actions_once || !item_actions_built ) {
+        item_controller->init();
+    }
     item_controller->get_generic_factory().load( jo, src );
 }
 

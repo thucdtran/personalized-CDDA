@@ -22,6 +22,7 @@
 #include "debug.h"
 #include "fault.h"
 #include "game.h"
+#include "generic_factory.h"
 #include "dialogue_helpers.h"
 #include "flexbuffer_json.h"
 #include "iexamine_actors.h"
@@ -29,7 +30,10 @@
 #include "item_factory.h"
 #include "item_factory_perf.h"
 #include "itype.h"
+#include "item_group.h"
+#include "iuse.h"
 #include "json_loader.h"
+#include "load_perf.h"
 #include "load_cache.h"
 #include "mapdata.h"
 #include "mapgen.h"
@@ -871,4 +875,120 @@ TEST_CASE( "census_uniform_map_same_counts", "[recipe][mapgen][load_equivalence]
                 600 ) );
         CHECK( fast == slow );
     }
+}
+
+static const item_group_id Item_spawn_data_EMPTY_GROUP( "EMPTY_GROUP" );
+
+namespace
+{
+std::string reload_and_describe_item_actions()
+{
+    std::string out = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    out += "\nempty group defined " + std::to_string( item_group::group_is_defined(
+                Item_spawn_data_EMPTY_GROUP ) ) + "\n";
+    std::vector<const itype *> types = item_controller->all();
+    std::sort( types.begin(), types.end(), []( const itype * a, const itype * b ) {
+        return a->get_id() < b->get_id();
+    } );
+    for( const itype *t : types ) {
+        if( t->use_methods.empty() ) {
+            continue;
+        }
+        out += t->get_id().str();
+        for( const std::pair<const std::string, use_function> &m : t->use_methods ) {
+            out += " [" + m.first + " " + m.second.get_type() + " " + m.second.get_name() + "]";
+        }
+        out += "\n";
+    }
+    return out;
+}
+} // namespace
+
+// Building the item action table once per data load (load_perf::item_actions_once)
+// gives every item type the same use actions, and the same messages.
+TEST_CASE( "item_actions_once_same_items", "[item][load_equivalence]" )
+{
+    const bool was = load_perf::item_actions_once;
+    load_perf::item_actions_once = false;
+    const std::string slow = reload_and_describe_item_actions();
+    load_perf::item_actions_once = true;
+    const std::string fast = reload_and_describe_item_actions();
+    load_perf::item_actions_once = was;
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 1000 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
+    }
+}
+
+// Checking nested-subcategory recipes against one set of every nested group's members
+// (load_perf::nested_recipe_set) finds the same recipes outside any group as searching
+// every recipe's groups.
+TEST_CASE( "nested_recipe_set_same_result", "[recipe][load_equivalence]" )
+{
+    CHECK( load_perf::nested_subcategory_recipe_count() > 100 );
+    CHECK( load_perf::nested_recipes_without_group( true ) ==
+           load_perf::nested_recipes_without_group( false ) );
+}
+
+// Looking up the four modifier members once per object (load_perf::
+// modifier_members_once) rejects a disabled modifier exactly when the original check
+// does, and a full data load gives the same messages.
+TEST_CASE( "modifier_members_once_same_errors", "[json][load_equivalence]" )
+{
+    const bool was = load_perf::modifier_members_once;
+    const std::vector<std::string> objects = {
+        R"({"a": 1})",
+        R"({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5})",
+        R"({"a": 1, "extend": {"a": 2}})",
+        R"({"a": 1, "delete": {"b": 2}})",
+        R"({"a": 1, "b": 2, "c": 3, "d": 4, "relative": {"a": 2}})",
+        R"({"a": 1, "proportional": {"c": 2}, "extend": {"a": 2}})",
+    };
+    const std::vector<std::string> features = { "extend", "delete", "relative", "proportional" };
+    const std::vector<std::string> members = { "a", "b", "c", "z" };
+    int thrown = 0;
+    for( const std::string &text : objects ) {
+        for( const std::string &feature : features ) {
+            for( const std::string &member : members ) {
+                bool threw[2] = { false, false };
+                for( int fast = 0; fast < 2; ++fast ) {
+                    load_perf::modifier_members_once = fast != 0;
+                    JsonObject jo = json_loader::from_string( text ).get_object();
+                    jo.allow_omitted_members();
+                    try {
+                        warn_disabled_feature( jo, feature, member, "test" );
+                    } catch( const JsonError & ) {
+                        threw[fast] = true;
+                    }
+                }
+                INFO( text << " " << feature << " " << member );
+                CHECK( threw[0] == threw[1] );
+                thrown += threw[0];
+            }
+        }
+    }
+    CHECK( thrown == 5 );
+
+    load_perf::modifier_members_once = false;
+    const std::string slow = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    load_perf::modifier_members_once = true;
+    const std::string fast = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    load_perf::modifier_members_once = was;
+    CHECK( fast == slow );
 }
