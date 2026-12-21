@@ -433,6 +433,23 @@ cata_default_random_engine &rng_get_engine()
     return eng;
 }
 
+one_in_run::one_in_run( const int chance ) : chance_( chance )
+{
+    if( chance > 1 && rng_perf::fast && rng_recording == nullptr && !rng_tracing &&
+        !background_load::watching_rng() ) {
+        eng_ = &rng_world_engine();
+    }
+}
+
+bool one_in_run::roll()
+{
+    int out;
+    if( eng_ != nullptr && fast_uniform_int( *eng_, 0, chance_ - 1, out ) ) {
+        return out == 0;
+    }
+    return one_in( chance_ );
+}
+
 static cata_default_random_engine &rng_item_seed_engine()
 {
     // NOLINTNEXTLINE(cata-determinism)

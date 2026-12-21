@@ -184,6 +184,24 @@ units::quantity<double, U> rng_float( units::quantity<double, U> lo,
 units::angle random_direction();
 
 bool one_in( int chance );
+
+// A run of one_in( chance ) rolls, for loops that roll once per item
+// (tools/perf/PARALLEL_MONSTERS.md).  Each roll() gives exactly what
+// one_in( chance ) would give at that point and steps the world engine the
+// same way; the run fetches the engine once instead of once per roll.  While
+// draws are recorded or traced, while a background load watches draws, or
+// with the fast dice off, every roll goes through one_in(), so those tools see
+// each draw as before.
+class one_in_run
+{
+    public:
+        explicit one_in_run( int chance );
+        bool roll();
+    private:
+        int chance_;
+        // nullptr: roll through one_in()
+        cata_default_random_engine *eng_ = nullptr;
+};
 bool one_turn_in( const time_duration &duration );
 bool x_in_y( double x, double y );
 int dice( int number, int sides );
