@@ -50,6 +50,7 @@
 #include "requirements.h"
 #include "rng.h"
 #include "rng_snapshot.h"
+#include "trait_group.h"
 #include "type_id.h"
 #include "magic.h"
 #include "monstergenerator.h"
@@ -1114,4 +1115,61 @@ TEST_CASE( "item_check_one_copy_same_messages", "[item][load_equivalence]" )
     CHECK( one_copy.second == seeded.second );
     WARN( "item uids: original " << original.second << ", seeded " << seeded.second <<
           ", one copy " << one_copy.second );
+}
+
+namespace
+{
+void describe_spawned( const item &it, std::string &out, int depth )
+{
+    out += std::string( depth, ' ' ) + it.typeId().str() + " " + it.tname( 1, false ) + " c" +
+           std::to_string( it.charges ) + " d" + std::to_string( it.damage() ) + " v" +
+           ( it.has_itype_variant() ? it.itype_variant().id : std::string() ) + "\n";
+    for( const item *inner : it.all_items_top() ) {
+        describe_spawned( *inner, out, depth + 1 );
+    }
+}
+
+// Every item group spawned once the normal way, each from a fixed seed, with the
+// messages given.
+std::string spawn_every_group()
+{
+    std::string out;
+    const rng_engines_snapshot rng_before = rng_snapshot_engines();
+    out += capture_debugmsg_during( [&out]() {
+        std::vector<item_group_id> groups = item_controller->get_all_group_names();
+        std::sort( groups.begin(), groups.end() );
+        unsigned int seed = 1;
+        for( const item_group_id &group : groups ) {
+            rng_set_engine_seed( seed++ );
+            out += group.str() + ":\n";
+            for( const item &it : item_group::items_from( group, calendar::turn_zero ) ) {
+                describe_spawned( it, out, 1 );
+            }
+        }
+    } );
+    rng_restore_engines( rng_before );
+    return out;
+}
+} // namespace
+
+// Keeping each spawn entry's item type (load_perf::item_spawn_type_cache) and testing
+// for an empty trait group id first (load_perf::trait_group_empty_check) make the same
+// items from the same random numbers.
+TEST_CASE( "item_spawn_fast_paths_same_items", "[item][load_equivalence]" )
+{
+    CHECK_FALSE( trait_group::Trait_group_tag().is_valid() );
+    const bool was_cache = load_perf::item_spawn_type_cache;
+    const bool was_trait = load_perf::trait_group_empty_check;
+    load_perf::item_spawn_type_cache = false;
+    load_perf::trait_group_empty_check = false;
+    const std::string slow = spawn_every_group();
+    load_perf::item_spawn_type_cache = true;
+    load_perf::trait_group_empty_check = true;
+    const std::string fast = spawn_every_group();
+    // and again, now that the entries have their types cached
+    const std::string fast_again = spawn_every_group();
+    load_perf::item_spawn_type_cache = was_cache;
+    load_perf::trait_group_empty_check = was_trait;
+    check_same_description( slow, fast );
+    check_same_description( slow, fast_again );
 }

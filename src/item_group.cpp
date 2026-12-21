@@ -258,6 +258,8 @@ item Single_item_creator::create_single_without_container( const time_point &bir
             cata_assert( type == S_ITEM );
             if( id == "corpse" ) {
                 return item::make_corpse( mtype_id::NULL_ID(), birthday );
+            } else if( load_perf::item_spawn_type_cache ) {
+                return item( spawn_type(), birthday );
             } else {
                 return item( itype_id( id ), birthday );
             }
@@ -284,7 +286,11 @@ item Single_item_creator::create_single_without_container( const time_point &bir
         }
     }
     if( modifier ) {
-        modifier->modify( tmp, "modifier for " + context() );
+        if( load_perf::item_spawn_type_cache ) {
+            modifier->modify( tmp, modifier_context() );
+        } else {
+            modifier->modify( tmp, "modifier for " + context() );
+        }
     } else {
         int qty = tmp.count();
         if( modifier ) {
@@ -299,6 +305,27 @@ item Single_item_creator::create_single_without_container( const time_point &bir
         tmp.overwrite_relic( artifact->generate_relic( tmp.typeId() ) );
     }
     return tmp;
+}
+
+bool load_perf::trait_group_empty_check = std::getenv( "CATA_NO_TRAIT_GROUP_EMPTY_CHECK" ) ==
+        nullptr;
+bool load_perf::item_spawn_type_cache = std::getenv( "CATA_NO_ITEM_SPAWN_TYPE_CACHE" ) == nullptr;
+
+const itype *Single_item_creator::spawn_type() const
+{
+    if( cached_type_ == nullptr || cached_type_for_ != id ) {
+        cached_type_ = item::find_type( itype_id( id ) );
+        cached_type_for_ = id;
+    }
+    return cached_type_;
+}
+
+const std::string &Single_item_creator::modifier_context() const
+{
+    if( modifier_context_.empty() ) {
+        modifier_context_ = "modifier for " + context();
+    }
+    return modifier_context_;
 }
 
 std::size_t Single_item_creator::create( ItemList &list,

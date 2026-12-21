@@ -39,6 +39,15 @@ extern bool item_check_seeded;
 // maximized count, makes copies only until one is made without a message; the item uids
 // the others would take are skipped.  Only with item_check_seeded.
 extern bool item_check_one_copy;
+// CATA_NO_ITEM_SPAWN_TYPE_CACHE: an item group entry that spawns an item works out its
+// item type once (and again if its id changes), instead of turning its id text into an
+// itype_id and looking the type up for every item, and makes its "modifier for ..."
+// message context once instead of for every item.
+extern bool item_spawn_type_cache;
+// CATA_NO_TRAIT_GROUP_EMPTY_CHECK: making an item checks whether its type has a trait
+// group by first testing for an empty id, which is never a valid group, before looking
+// it up.
+extern bool trait_group_empty_check;
 // The recipes of a nested subcategory that are in no nested group, in recipe id order,
 // found with the set (use_set) or by the original search.  For the equivalence test.
 std::vector<recipe_id> nested_recipes_without_group( bool use_set );
