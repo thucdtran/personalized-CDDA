@@ -7,6 +7,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <map>
@@ -5125,10 +5126,22 @@ void mapgen_function_json_base::check_common() const
 
     objects.check( context_, parameters );
 
-    // Collect parent explicit terrain (this level only, no nesting)
-    terrain_coord_map parent_terrain;
-    objects.collect_terrain_data( parent_terrain, parameters, 0 );
-    collect_setmap_terrain( parent_terrain );
+    // Collect parent explicit terrain (this level only, no nesting).  Only the overlap
+    // check reads it, where a nested map's terrain meets furniture, which most maps never
+    // reach; with mapgen_perf::lazy_parent_terrain it is built then (it reports nothing).
+    std::optional<terrain_coord_map> parent_terrain;
+    const std::function<const terrain_coord_map &()> parent_terrain_now =
+    [&]() -> const terrain_coord_map & {
+        if( !parent_terrain ) {
+            parent_terrain.emplace();
+            objects.collect_terrain_data( *parent_terrain, parameters, 0 );
+            collect_setmap_terrain( *parent_terrain );
+        }
+        return *parent_terrain;
+    };
+    if( !mapgen_perf::lazy_parent_terrain ) {
+        parent_terrain_now();
+    }
 
     // Collect setmap furniture at z=0
     std::set<point_rel_ms> setmap_furn;
@@ -5142,7 +5155,7 @@ void mapgen_function_json_base::check_common() const
     }
 
     objects.check_nested_overlaps( context_, parameters, setmap_furn,
-                                   parent_terrain, get_fill_ter() );
+                                   parent_terrain_now, get_fill_ter() );
 }
 
 void mapgen_function_json_base::add_placement_coords_to( std::unordered_set<point_rel_ms> &result )
@@ -5600,10 +5613,48 @@ static std::unordered_map<const mapgen_function_json_nested *, terrain_coord_map
     return memo;
 }
 
+bool mapgen_perf::lazy_parent_terrain = std::getenv( "CATA_NO_LAZY_PARENT_TERRAIN" ) == nullptr;
+bool mapgen_perf::sibling_overlap_memo = std::getenv( "CATA_NO_SIBLING_OVERLAP_MEMO" ) == nullptr;
+std::string *mapgen_perf::overlap_trace_for_test = nullptr;
+
+namespace
+{
+// What the sibling overlap check needs of a nested mapgen variant.
+struct sibling_variant_data {
+    point_rel_ms nest_size;
+    bool reliably_clears = false;
+    std::set<point_rel_ms> terrain;
+    std::set<point_rel_ms> furniture;
+};
+} // namespace
+
+static sibling_variant_data make_sibling_variant_data( const mapgen_function_json_nested &variant )
+{
+    sibling_variant_data data;
+    data.nest_size = variant.get_mapgensize();
+    data.reliably_clears = variant.reliably_clears_furniture();
+    // Collect terrain ignoring this nest's own clearing flags
+    const mapgen_parameters &nest_params = variant.get_parameters();
+    variant.jmapgen_objects_for_check().collect_terrain_coords_for_sibling(
+        data.terrain, nest_params );
+    variant.collect_furniture_coords( data.furniture, 3 );
+    return data;
+}
+
+// Each variant's sibling data, worked out once per verification instead of once per
+// parent mapgen placing it (mapgen_perf::sibling_overlap_memo).
+static std::unordered_map<const mapgen_function_json_nested *, sibling_variant_data>
+&sibling_variant_memo()
+{
+    static std::unordered_map<const mapgen_function_json_nested *, sibling_variant_data> memo;
+    return memo;
+}
+
 static void clear_nested_terrain_caches()
 {
     nested_terrain_data_cache().clear();
     nested_variant_terrain_memo().clear();
+    sibling_variant_memo().clear();
 }
 
 static const terrain_coord_map &nested_variant_terrain( const mapgen_function_json_nested &variant,
@@ -5850,9 +5901,10 @@ void jmapgen_objects::check_nested_overlaps(
     const std::string &context,
     const mapgen_parameters &parameters,
     const std::set<point_rel_ms> &extra_furn_positions,
-    const terrain_coord_map &parent_explicit_terrain,
+    const std::function<const terrain_coord_map &()> &parent_explicit_terrain,
     const mapgen_value<ter_id> *fill_ter ) const
 {
+    std::string *const trace = mapgen_perf::overlap_trace_for_test;
     // Collect all z=0 furniture positions from objects (skip f_null which is a no-op)
     std::set<point_rel_ms> furn_positions = extra_furn_positions;
     for( const jmapgen_obj &obj : objects ) {
@@ -5922,8 +5974,9 @@ void jmapgen_objects::check_nested_overlaps(
 
                                         // Build effective parent terrain at this position
                                         std::set<ter_str_id> parent_ter;
-                                        auto pit = parent_explicit_terrain.find( abs_pos );
-                                        if( pit != parent_explicit_terrain.end() ) {
+                                        const terrain_coord_map &parent_terrain = parent_explicit_terrain();
+                                        auto pit = parent_terrain.find( abs_pos );
+                                        if( pit != parent_terrain.end() ) {
                                             parent_ter = pit->second;
                                         } else if( fill_ter ) {
                                             for( const ter_str_id &tid :
@@ -5935,6 +5988,14 @@ void jmapgen_objects::check_nested_overlaps(
                                         // Singleton-equality skip: if both parent and nest terrain
                                         // resolve to exactly one ID and they match, the runtime
                                         // chosen_id != terrain_here guard makes this a no-op
+                                        if( trace ) {
+                                            *trace += string_format( "p1 %s %s %d,%d parent", context, nest_id.str(),
+                                                                     abs_pos.x(), abs_pos.y() );
+                                            for( const ter_str_id &tid : parent_ter ) {
+                                                *trace += " " + tid.str();
+                                            }
+                                            *trace += "\n";
+                                        }
                                         if( parent_ter.size() == 1 && nest_ter_ids.size() == 1 &&
                                             *parent_ter.begin() == *nest_ter_ids.begin() ) {
                                             continue;
@@ -5952,6 +6013,10 @@ void jmapgen_objects::check_nested_overlaps(
                                             }
                                         }
                                         if( all_boring_walls ) {
+                                            continue;
+                                        }
+                                        if( trace ) {
+                                            *trace += "p1 overlap\n";
                                             continue;
                                         }
 
@@ -5991,8 +6056,8 @@ void jmapgen_objects::check_nested_overlaps(
         const jmapgen_place *where;
         std::string nest_id_str;
         point_rel_ms nest_size;
-        std::set<point_rel_ms> furniture;
-        std::set<point_rel_ms> terrain;
+        const std::set<point_rel_ms> *furniture;
+        const std::set<point_rel_ms> *terrain;
         bool reliably_clears;
         // Which place_nested entry this came from; alternatives within one
         // entry are mutually exclusive at runtime, so same-index pairs skip.
@@ -6001,6 +6066,11 @@ void jmapgen_objects::check_nested_overlaps(
 
     std::vector<sibling_info> siblings;
     size_t current_piece_index = 0;
+    // Without the memo, each variant's data is made here for this parent (a deque keeps
+    // its elements in place as it grows).
+    std::deque<sibling_variant_data> own_variant_data;
+    std::unordered_map<const mapgen_function_json_nested *, sibling_variant_data> &memo =
+        sibling_variant_memo();
 
     for( const jmapgen_obj &obj : objects ) {
         if( obj.second->phase() != mapgen_phase::nested_mapgen ) {
@@ -6034,20 +6104,27 @@ void jmapgen_objects::check_nested_overlaps(
                          &variant_pair : it->second.funcs() ) {
                         const mapgen_function_json_nested &variant = *variant_pair.first;
 
+                        const sibling_variant_data *data = nullptr;
+                        if( mapgen_perf::sibling_overlap_memo ) {
+                            auto memo_it = memo.find( &variant );
+                            if( memo_it == memo.end() ) {
+                                memo_it = memo.emplace( &variant, make_sibling_variant_data( variant ) ).first;
+                            }
+                            data = &memo_it->second;
+                        } else {
+                            data = &own_variant_data.emplace_back( make_sibling_variant_data( variant ) );
+                        }
+
                         sibling_info info;
                         info.where = &where;
                         info.nest_id_str = nest_id.str();
-                        info.nest_size = variant.get_mapgensize();
-                        info.reliably_clears = variant.reliably_clears_furniture();
-
-                        // Collect terrain ignoring this nest's own clearing flags
-                        const mapgen_parameters &nest_params = variant.get_parameters();
-                        variant.jmapgen_objects_for_check().collect_terrain_coords_for_sibling(
-                            info.terrain, nest_params );
-                        variant.collect_furniture_coords( info.furniture, 3 );
+                        info.nest_size = data->nest_size;
+                        info.reliably_clears = data->reliably_clears;
+                        info.terrain = &data->terrain;
+                        info.furniture = &data->furniture;
 
                         info.piece_index = this_piece_index;
-                        if( !info.terrain.empty() || !info.furniture.empty() ) {
+                        if( !info.terrain->empty() || !info.furniture->empty() ) {
                             siblings.push_back( std::move( info ) );
                         }
                     }
@@ -6059,6 +6136,28 @@ void jmapgen_objects::check_nested_overlaps(
         process_nest( nested->else_entries );
     }
 
+    // Where each sibling's furniture can end up, over all its placements: made when a
+    // pair first needs it, so a terrain tile is looked up instead of compared with every
+    // furniture tile (mapgen_perf::sibling_overlap_memo).
+    std::vector<std::optional<std::unordered_set<point_rel_ms>>> furniture_at( siblings.size() );
+    const auto furniture_positions = [&]( const size_t index ) ->
+    const std::unordered_set<point_rel_ms> & {
+        std::optional<std::unordered_set<point_rel_ms>> &positions = furniture_at[index];
+        if( !positions ) {
+            positions.emplace();
+            const sibling_info &sib = siblings[index];
+            const jmapgen_place &fw = *sib.where;
+            for( const point_rel_ms &fc : *sib.furniture ) {
+                for( int fnx = fw.x.val; fnx <= fw.x.valmax; ++fnx ) {
+                    for( int fny = fw.y.val; fny <= fw.y.valmax; ++fny ) {
+                        positions->emplace( fnx + fc.x(), fny + fc.y() );
+                    }
+                }
+            }
+        }
+        return *positions;
+    };
+
     // Check all sibling pairs for furniture/terrain overlap
     for( size_t i = 0; i < siblings.size(); ++i ) {
         for( size_t j = i + 1; j < siblings.size(); ++j ) {
@@ -6066,49 +6165,76 @@ void jmapgen_objects::check_nested_overlaps(
             if( siblings[i].piece_index == siblings[j].piece_index ) {
                 continue;
             }
-            auto check_pair = [&]( const sibling_info & furn_sib,
-            const sibling_info & ter_sib ) {
-                if( ter_sib.reliably_clears || ter_sib.terrain.empty() ||
-                    furn_sib.furniture.empty() ) {
+            auto check_pair = [&]( const size_t furn_index, const size_t ter_index ) {
+                const sibling_info &furn_sib = siblings[furn_index];
+                const sibling_info &ter_sib = siblings[ter_index];
+                if( ter_sib.reliably_clears || ter_sib.terrain->empty() ||
+                    furn_sib.furniture->empty() ) {
                     return;
                 }
                 const jmapgen_place &fw = *furn_sib.where;
                 const jmapgen_place &tw = *ter_sib.where;
-                for( const point_rel_ms &tc : ter_sib.terrain ) {
-                    for( int tnx = tw.x.val; tnx <= tw.x.valmax; ++tnx ) {
-                        for( int tny = tw.y.val; tny <= tw.y.valmax; ++tny ) {
+                const std::unordered_set<point_rel_ms> *furn_positions = nullptr;
+                if( mapgen_perf::sibling_overlap_memo ) {
+                    furn_positions = &furniture_positions( furn_index );
+                }
+                // The first terrain tile, in this order, that furniture can share.
+                std::optional<point_rel_ms> overlap;
+                for( const point_rel_ms &tc : *ter_sib.terrain ) {
+                    for( int tnx = tw.x.val; tnx <= tw.x.valmax && !overlap; ++tnx ) {
+                        for( int tny = tw.y.val; tny <= tw.y.valmax && !overlap; ++tny ) {
                             const point_rel_ms ter_abs( tnx + tc.x(), tny + tc.y() );
-                            for( const point_rel_ms &fc : furn_sib.furniture ) {
-                                for( int fnx = fw.x.val; fnx <= fw.x.valmax; ++fnx ) {
-                                    for( int fny = fw.y.val; fny <= fw.y.valmax; ++fny ) {
-                                        if( ter_abs == point_rel_ms( fnx + fc.x(),
-                                                                     fny + fc.y() ) ) {
-                                            debugmsg(
-                                                "In %s, sibling nested mapgens %s and %s "
-                                                "overlap at (%d, %d): %s places furniture "
-                                                "and %s places terrain without a reliable "
-                                                "clearing flag (ALLOW_TERRAIN_UNDER_FURNITURE "
-                                                "or ERASE_FURNITURE_BEFORE_PLACING_TERRAIN).  "
-                                                "Add a clearing flag to %s, or prevent the "
-                                                "overlap.",
-                                                context,
-                                                furn_sib.nest_id_str,
-                                                ter_sib.nest_id_str,
-                                                ter_abs.x(), ter_abs.y(),
-                                                furn_sib.nest_id_str,
-                                                ter_sib.nest_id_str,
-                                                ter_sib.nest_id_str );
-                                            return;
+                            if( furn_positions ) {
+                                if( furn_positions->count( ter_abs ) ) {
+                                    overlap = ter_abs;
+                                }
+                                continue;
+                            }
+                            for( const point_rel_ms &fc : *furn_sib.furniture ) {
+                                for( int fnx = fw.x.val; fnx <= fw.x.valmax && !overlap; ++fnx ) {
+                                    for( int fny = fw.y.val; fny <= fw.y.valmax && !overlap; ++fny ) {
+                                        if( ter_abs == point_rel_ms( fnx + fc.x(), fny + fc.y() ) ) {
+                                            overlap = ter_abs;
                                         }
                                     }
+                                }
+                                if( overlap ) {
+                                    break;
                                 }
                             }
                         }
                     }
+                    if( overlap ) {
+                        break;
+                    }
+                }
+                if( trace ) {
+                    *trace += string_format( "p2 %s %s/%s", context, furn_sib.nest_id_str,
+                                             ter_sib.nest_id_str );
+                    *trace += overlap ? string_format( " %d,%d\n", overlap->x(), overlap->y() ) :
+                              std::string( " none\n" );
+                    return;
+                }
+                if( overlap ) {
+                    debugmsg(
+                        "In %s, sibling nested mapgens %s and %s "
+                        "overlap at (%d, %d): %s places furniture "
+                        "and %s places terrain without a reliable "
+                        "clearing flag (ALLOW_TERRAIN_UNDER_FURNITURE "
+                        "or ERASE_FURNITURE_BEFORE_PLACING_TERRAIN).  "
+                        "Add a clearing flag to %s, or prevent the "
+                        "overlap.",
+                        context,
+                        furn_sib.nest_id_str,
+                        ter_sib.nest_id_str,
+                        overlap->x(), overlap->y(),
+                        furn_sib.nest_id_str,
+                        ter_sib.nest_id_str,
+                        ter_sib.nest_id_str );
                 }
             };
-            check_pair( siblings[i], siblings[j] );
-            check_pair( siblings[j], siblings[i] );
+            check_pair( i, j );
+            check_pair( j, i );
         }
     }
 }

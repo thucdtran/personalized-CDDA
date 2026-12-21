@@ -872,3 +872,54 @@ TEST_CASE( "census_uniform_map_same_counts", "[recipe][mapgen][load_equivalence]
         CHECK( fast == slow );
     }
 }
+
+namespace
+{
+std::string trace_overlap_checks()
+{
+    std::string trace;
+    mapgen_perf::overlap_trace_for_test = &trace;
+    const std::string messages = capture_debugmsg_during( check_mapgen_definitions );
+    mapgen_perf::overlap_trace_for_test = nullptr;
+    return "messages " + messages + "\n" + trace;
+}
+} // namespace
+
+// Building a mapgen's own terrain only when the overlap check needs it, and working out
+// each nested variant's sibling data once with a lookup for the pairs (mapgen_perf::
+// lazy_parent_terrain, sibling_overlap_memo), makes the same comparisons with the same
+// outcomes: every parent-terrain lookup and every sibling pair's first overlap.
+TEST_CASE( "mapgen_overlap_checks_same_decisions", "[mapgen][load_equivalence]" )
+{
+    const bool lazy_was = mapgen_perf::lazy_parent_terrain;
+    const bool memo_was = mapgen_perf::sibling_overlap_memo;
+    mapgen_perf::lazy_parent_terrain = false;
+    mapgen_perf::sibling_overlap_memo = false;
+    const std::string slow = trace_overlap_checks();
+    mapgen_perf::lazy_parent_terrain = true;
+    mapgen_perf::sibling_overlap_memo = true;
+    const std::string fast = trace_overlap_checks();
+    mapgen_perf::lazy_parent_terrain = lazy_was;
+    mapgen_perf::sibling_overlap_memo = memo_was;
+
+    const auto count = []( const std::string & s, const std::string & what ) {
+        size_t n = 0;
+        for( size_t at = s.find( what ); at != std::string::npos; at = s.find( what, at + 1 ) ) {
+            ++n;
+        }
+        return n;
+    };
+    INFO( "parent lookups " << count( slow, "\np1 " ) << ", sibling pairs " << count( slow, "\np2 " ) <<
+          ", pairs overlapping " << count( slow, "\np2 " ) - count( slow, " none\n" ) );
+    CHECK( count( slow, "\np2 " ) > 100 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
+    }
+}

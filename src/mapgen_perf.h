@@ -42,6 +42,23 @@ extern bool row_symbol_cache;
 // filled tile by tile first, and every tile counted.
 extern bool census_uniform_map;
 
+// true (the default) unless CATA_NO_LAZY_PARENT_TERRAIN is set at startup: checking a
+// json mapgen builds its own terrain by tile only when the nested-overlap check first
+// asks for it (where a nested map's terrain meets furniture), not for every mapgen.
+// Building it reports nothing, so the messages are the same.  false: built for each.
+extern bool lazy_parent_terrain;
+
+// true (the default) unless CATA_NO_SIBLING_OVERLAP_MEMO is set at startup: the sibling
+// overlap check works out each nested variant's terrain and furniture tiles once per
+// verification, not once per parent placing it, and looks each terrain tile up among a
+// sibling's furniture tiles instead of comparing it with every one.  Same first overlap
+// for every pair, so the same messages.  false: as before.
+extern bool sibling_overlap_memo;
+
+// Tests: when set, the nested-overlap checks write each comparison they make here, one
+// line each, and report nothing, so a test can compare the decisions themselves.
+extern std::string *overlap_trace_for_test;
+
 // Tests: every json mapgen loaded (overmap terrain, nested and update), named, with
 // its functions' weights and the places and pieces setting them up made.
 std::vector<std::pair<std::string, std::string>> describe_json_mapgen_setups();
