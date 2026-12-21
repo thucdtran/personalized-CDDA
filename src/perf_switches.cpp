@@ -24,9 +24,11 @@
 #include "fire_fuel.h"
 #include "inventory_listing_fastpath.h"
 #include "item_factory_perf.h"
+#include "item_pocket_perf.h"
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
 #include "light_parallel.h"
+#include "load_perf.h"
 #include "map.h"
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
@@ -304,6 +306,14 @@ std::vector<entry> build()
                             "will_move_to reads only the field types that can block a monster or be impassable.",
                             monster_perf::path_enabled( mf::field_facts ),
                             []( bool on ) { set_monster_path( mf::field_facts, on ); }, 1, now ), "field_facts" ),
+        flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=same_level_first", "Monster move: own level first",
+                            "A monster's \"is any neighbouring square free?\" test tries its own level before the levels above and below.  Same answer: the test only asks whether one exists, and only reads.",
+                            monster_perf::path_enabled( mf::same_level_first ),
+                            []( bool on ) { set_monster_path( mf::same_level_first, on ); }, 1, now ), "same_level_first" ),
+        flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=danger_roll_run", "Monster danger call: one roll run",
+                            "The zombie danger call rolls its one-in-20 per creature through one run that fetches the random engine once.  Same rolls in the same order.",
+                            monster_perf::path_enabled( mf::danger_roll_run ),
+                            []( bool on ) { set_monster_path( mf::danger_roll_run, on ); }, 1, now ), "danger_roll_run" ),
         PERF_BOOL( "CATA_NO_FAST_REACHABILITY", "Fast reachability tile test",
                    "The reachability flood reads terrain and furniture straight from the submaps.  Same zones either way.",
                    reachability_fast_predicate, 1, now ),
@@ -522,6 +532,42 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_MAPGEN_PHASE_BUCKETS", "Load: mapgen phase grouping",
                    "Mapgen setup orders each map's pieces by phase in one pass (one phase lookup per piece) instead of a stable sort.  Same order.  Applies the next time game data loads.",
                    mapgen_perf::phase_buckets, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_ACTIONS_ONCE", "Load: item action table once",
+                   "Reading item definitions builds the table of item actions (use functions) once per data load, instead of again for every item definition.  Same table.  Applies the next time game data loads.",
+                   load_perf::item_actions_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_NESTED_RECIPE_SET", "Load: nested recipe check",
+                   "Finalizing recipes checks that each recipe in a nested subcategory is in some nested group with one set of every nested group's members, instead of searching all recipes for each one.  Same messages.  Applies the next time game data loads.",
+                   load_perf::nested_recipe_set, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MODIFIER_MEMBERS_ONCE", "Load: modifier members once per object",
+                   "Reading a field checks whether \"extend\", \"delete\", \"relative\" or \"proportional\" names it where that isn't allowed.  Whether the object has any of those four is looked up once per object, not four times per field.  Same errors.  Applies the next time game data loads.",
+                   load_perf::modifier_members_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_FACTORY_MOVE_INSERT", "Load: move definitions into place",
+                   "A definition read from JSON (items, monsters, spells and every other type kept by a generic factory) is moved into its list instead of copied.  Same data.  Applies the next time game data loads.",
+                   load_perf::factory_move_insert, 1, next_load ),
+        PERF_BOOL( "CATA_NO_RESERVE_LOAD_LISTS", "Load: size lists up front",
+                   "A dialogue topic's responses and a vehicle prototype's parts get room for all their entries before they are filled, instead of growing (and copying) as each is added.  Same data.  Applies the next time game data loads.",
+                   load_perf::reserve_load_lists, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_CHECK_SEEDED", "Load: item group checks seeded",
+                   "Verifying item groups seeds the random engines from each check's own name before it spawns, so what one check spawns doesn't depend on the checks before it.  Changes which items the checks roll (not the game's random numbers, which are put back after verifying).  Applies the next time game data is verified.",
+                   load_perf::item_check_seeded, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_CHECK_ONE_COPY", "Load: item entry checks make one copy",
+                   "Verifying a plain item entry without a container makes its items only until one is made without a message, instead of its whole maximized count (thousands for powders and liquids), and skips the item uids the rest would take.  Same messages and item uids.  Needs the seeded checks.  Applies the next time game data is verified.",
+                   load_perf::item_check_one_copy, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_SPAWN_TYPE_CACHE", "Items: spawn entries keep their item type",
+                   "An item group entry works out the item type it spawns once, instead of turning its id into an item type id and looking the type up for every item, and makes its message context once.  Same items.  Applies at once.",
+                   load_perf::item_spawn_type_cache, 1, now ),
+        PERF_BOOL( "CATA_NO_TRAIT_GROUP_EMPTY_CHECK", "Items: skip the empty trait group lookup",
+                   "Making an item tests whether its type's trait group id is empty before looking it up (almost no item type has one).  Same items.  Applies at once.",
+                   load_perf::trait_group_empty_check, 1, now ),
+        PERF_BOOL( "CATA_NO_POCKET_INSERT_ONE_CHECK", "Items: one fit check per insert",
+                   "Putting an item in a container checks once whether the chosen pocket can hold it, instead of again when inserting (the same check, with nothing changed in between).  Same items.  Applies at once.",
+                   item_pocket_perf::insert_one_check, 1, now ),
+        PERF_BOOL( "CATA_NO_AMMO_INDEX", "Load: ammo items indexed by type",
+                   "Finalizing guns and magazines lists the ammo items of each ammo type they take from one index built per load, instead of scanning every item type for each gun or magazine and ammo type.  Same lists.  Applies the next time game data loads.",
+                   item_factory_perf::ammo_index, 1, next_load ),
+        PERF_BOOL( "CATA_NO_JSON_KEY_DISPATCH", "Load: conditions and effects by key",
+                   "Reading a dialogue or effect-on-condition condition or effect finds its parser from the object's own keys, instead of asking each of several hundred parsers in turn whether its key is present.  Same parser chosen.  Applies the next time game data loads.",
+                   load_perf::json_key_dispatch, 1, next_load ),
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),

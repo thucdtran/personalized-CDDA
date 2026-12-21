@@ -1005,6 +1005,10 @@ class vehicle
 
     public:
         /** Disable or enable refresh() ; used to speed up performance when creating a vehicle */
+        // Room for n parts, so installing up to n parts doesn't grow the parts list.
+        void reserve_parts( size_t n ) {
+            parts.reserve( n );
+        }
         void suspend_refresh();
         void enable_refresh();
         //Refresh all caches and re-locate all parts

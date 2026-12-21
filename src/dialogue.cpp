@@ -47,6 +47,7 @@
 #include "item.h"
 #include "item_category.h"
 #include "itype.h"
+#include "load_perf.h"
 #include "magic.h"
 #include "map.h"
 #include "martialarts.h"
@@ -2037,7 +2038,11 @@ void json_talk_topic::load( const JsonObject &jo, std::string_view src )
         insert_above_bottom = jo.get_bool( "insert_before_standard_exits" );
     }
     if( !insert_above_bottom || responses.empty() ) {
-        for( JsonObject response : jo.get_array( "responses" ) ) {
+        JsonArray response_array = jo.get_array( "responses" );
+        if( load_perf::reserve_load_lists ) {
+            responses.reserve( responses.size() + response_array.size() );
+        }
+        for( JsonObject response : response_array ) {
             responses.emplace_back( response, src );
         }
     } else {

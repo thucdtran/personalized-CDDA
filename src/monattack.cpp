@@ -62,6 +62,7 @@
 #include "mission.h"
 #include "monfaction.h"
 #include "monster.h"
+#include "monster_perf.h"
 #include "mtype.h"
 #include "output.h"
 #include "pathfinding.h"
@@ -3444,9 +3445,13 @@ bool mattack::parrot_at_danger( monster *parrot )
 {
     const map &here = get_map();
 
+    // Same creatures, same order, same rolls. On the fast path the rolls go
+    // through one run that fetches the engine once (PARALLEL_MONSTERS.md §5).
+    const bool roll_run = monster_perf::on( monster_perf::fast::danger_roll_run );
+    one_in_run rolls( roll_run ? 20 : 1 );
     Creature *other = get_creature_tracker().find_reachable( *parrot, [parrot,
-    &here]( Creature * creature ) {
-        if( !creature->is_hallucination() && one_in( 20 ) ) {
+    &here, roll_run, &rolls]( Creature * creature ) {
+        if( !creature->is_hallucination() && ( roll_run ? rolls.roll() : one_in( 20 ) ) ) {
             if( creature->is_avatar() || creature->is_npc() ) {
                 Character *character = creature->as_character();
                 return character->attitude_to( *parrot ) == Creature::Attitude::HOSTILE &&

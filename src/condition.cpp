@@ -1,6 +1,7 @@
 #include "condition.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <climits>
 #include <cstdint>
@@ -46,6 +47,8 @@
 #include "item.h"
 #include "item_category.h"
 #include "item_location.h"
+#include "key_dispatch.h"
+#include "load_perf.h"
 #include "map.h"
 #include "map_iterator.h"
 #include "map_scale_constants.h"
@@ -2965,6 +2968,9 @@ double eoc_math::act( D &d ) const
 template double eoc_math::act( dialogue &d ) const;
 template double eoc_math::act( const_dialogue const &d ) const;
 
+bool load_perf::json_key_dispatch = std::getenv( "CATA_NO_JSON_KEY_DISPATCH" ) == nullptr;
+std::vector<std::string> *load_perf::json_dispatch_log = nullptr;
+
 static const
 std::vector<condition_parser>
 parsers = {
@@ -3209,24 +3215,63 @@ conditional_t::conditional_t( const JsonObject &jo )
         }
     }
     bool found = false;
-    for( const condition_parser &p : parsers ) {
-        if( p.has_beta ) {
-            if( p.check( jo ) ) {
-                condition = p.f_beta( jo, p.key_alpha, false );
-                found = true;
+    if( load_perf::json_key_dispatch ) {
+        static const key_dispatch_index<condition_parser> index( parsers );
+        for( const key_dispatch_index<condition_parser>::candidate &c : index.candidates( jo ) ) {
+            const condition_parser &p = parsers[c.first];
+            if( !c.second ) {
+                if( p.has_beta ) {
+                    if( p.check( jo ) ) {
+                        condition = p.f_beta( jo, p.key_alpha, false );
+                        found = true;
+                    }
+                } else if( p.check( jo ) ) {
+                    condition = p.f( jo, p.key_alpha );
+                    if( jo.has_member( "math" ) ) {
+                        found_sub_member = true;
+                    }
+                    found = true;
+                }
             } else if( p.check( jo, true ) ) {
                 condition = p.f_beta( jo, p.key_beta, true );
                 found = true;
             }
-        } else if( p.check( jo ) ) {
-            condition = p.f( jo, p.key_alpha );
-            if( jo.has_member( "math" ) ) {
-                found_sub_member = true;
+            if( found ) {
+                if( load_perf::json_dispatch_log ) {
+                    load_perf::json_dispatch_log->push_back( "c" + std::to_string( c.first ) +
+                            ( c.second ? "b" : "a" ) );
+                }
+                break;
             }
-            found = true;
         }
-        if( found ) {
-            break;
+    } else {
+        uint32_t index = 0;
+        for( const condition_parser &p : parsers ) {
+            bool beta = false;
+            if( p.has_beta ) {
+                if( p.check( jo ) ) {
+                    condition = p.f_beta( jo, p.key_alpha, false );
+                    found = true;
+                } else if( p.check( jo, true ) ) {
+                    condition = p.f_beta( jo, p.key_beta, true );
+                    found = true;
+                    beta = true;
+                }
+            } else if( p.check( jo ) ) {
+                condition = p.f( jo, p.key_alpha );
+                if( jo.has_member( "math" ) ) {
+                    found_sub_member = true;
+                }
+                found = true;
+            }
+            if( found ) {
+                if( load_perf::json_dispatch_log ) {
+                    load_perf::json_dispatch_log->push_back( "c" + std::to_string( index ) +
+                            ( beta ? "b" : "a" ) );
+                }
+                break;
+            }
+            ++index;
         }
     }
     if( !found ) {

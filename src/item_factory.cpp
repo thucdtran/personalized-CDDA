@@ -43,6 +43,7 @@
 #include "item.h"
 #include "item_contents.h"
 #include "item_factory_perf.h"
+#include "load_perf.h"
 #include "item_group.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
@@ -351,6 +352,47 @@ static bool load_min_max( std::pair<T, T> &pa, const JsonObject &obj, const std:
     return result;
 }
 
+bool item_factory_perf::ammo_index = std::getenv( "CATA_NO_AMMO_INDEX" ) == nullptr;
+
+namespace
+{
+// The non-blacklisted ammo items of each ammo type, in item_controller->all() order,
+// for the list it was built from (item_factory_perf::ammo_index).
+struct ammo_items_index {
+    size_t built_size = 0;
+    const itype *const *built_data = nullptr;
+    bool built = false;
+    std::unordered_map<ammotype, std::vector<itype_id>> by_type;
+};
+ammo_items_index ammo_index_data;
+
+void reset_ammo_index()
+{
+    ammo_index_data = ammo_items_index();
+}
+
+// The ids Item_factory::find( e.ammo && !blacklisted && e.ammo->type == am ) gives.
+const std::vector<itype_id> &ammo_items_of( const ammotype &am )
+{
+    const std::vector<const itype *> &all = item_controller->all();
+    if( !ammo_index_data.built || ammo_index_data.built_size != all.size() ||
+        ammo_index_data.built_data != all.data() ) {
+        ammo_index_data.by_type.clear();
+        for( const itype *e : all ) {
+            if( e->ammo && !item_is_blacklisted( e->get_id() ) ) {
+                ammo_index_data.by_type[e->ammo->type].push_back( e->get_id() );
+            }
+        }
+        ammo_index_data.built = true;
+        ammo_index_data.built_size = all.size();
+        ammo_index_data.built_data = all.data();
+    }
+    static const std::vector<itype_id> none;
+    const auto found = ammo_index_data.by_type.find( am );
+    return found == ammo_index_data.by_type.end() ? none : found->second;
+}
+} // namespace
+
 void Item_factory::finalize_pre( itype &obj )
 {
     //a gunmod slot needs a toolmod slot even if one wasn't loaded
@@ -635,6 +677,12 @@ void Item_factory::finalize_pre( itype &obj )
 
         // list all the ammo types that work
         for( const ammotype &am : obj.magazine->type ) {
+            if( item_factory_perf::ammo_index ) {
+                for( const itype_id &id : ammo_items_of( am ) ) {
+                    obj.magazine->cached_ammos[am].insert( id );
+                }
+                continue;
+            }
             auto temp_vec = Item_factory::find( [obj, am]( const itype & e ) {
                 if( !e.ammo || item_is_blacklisted( e.get_id() ) ) {
                     return false;
@@ -775,6 +823,12 @@ void Item_factory::finalize_pre( itype &obj )
 
         // list all the ammo types that work
         for( const ammotype &am : obj.gun->ammo ) {
+            if( item_factory_perf::ammo_index ) {
+                for( const itype_id &id : ammo_items_of( am ) ) {
+                    obj.gun->cached_ammos[am].insert( id );
+                }
+                continue;
+            }
             auto temp_vec = Item_factory::find( [obj, am]( const itype & e ) {
                 if( !e.ammo || item_is_blacklisted( e.get_id() ) ) {
                     return false;
@@ -993,6 +1047,13 @@ void Item_factory::finalize_post( itype &obj )
 bool item_factory_perf::armor_coverage_once =
     std::getenv( "CATA_NO_ARMOR_COVERAGE_ONCE" ) == nullptr;
 
+bool load_perf::item_actions_once = std::getenv( "CATA_NO_ITEM_ACTIONS_ONCE" ) == nullptr;
+
+
+
+// Whether the item action table is built (Item_factory::init ran since the last clear).
+static bool item_actions_built = false;
+
 namespace
 {
 // armor_portion_data::max_coverage( bp ) for every limb at once: per parent limb, the
@@ -1112,7 +1173,8 @@ void Item_factory::finalize_post_armor( itype &obj )
                 }
             }
         }
-        data.sub_coverage.merge( similar_sbp );
+        // (std::set::merge when this was a set: the union, similar_sbp is not used again)
+        data.sub_coverage.insert( similar_sbp.begin(), similar_sbp.end() );
         // We populated substitutes
         // Handle incomplete matches (ie defined sub coverage without parent coverage)
         if( !data.sub_coverage.empty() ) {
@@ -1668,6 +1730,8 @@ void Item_factory::finalize()
 {
 
     finalize_item_blacklist();
+    // built from this load's items and blacklist
+    reset_ammo_index();
 
     // we can no longer add or adjust static item templates
     frozen = true;
@@ -2315,6 +2379,7 @@ void Item_factory::init()
     // id valid, so it can be used all over the place without need to explicitly check for it.
     m_template_groups[Item_spawn_data_EMPTY_GROUP] =
         std::make_unique<Item_group>( Item_group::G_COLLECTION, 100, 0, 0, "EMPTY_GROUP" );
+    item_actions_built = true;
 }
 
 //reads snippet as array or string
@@ -4904,6 +4969,7 @@ void Item_factory::clear()
     armor_containers.clear();
 
     iuse_function_list.clear();
+    item_actions_built = false;
 
     m_runtimes.clear();
     m_runtimes_dirty = true;
@@ -5479,7 +5545,11 @@ std::list<itype_id> Item_factory::subtype_replacement( const itype_id &base ) co
 
 void items::load( const JsonObject &jo, const std::string &src )
 {
-    item_controller->init();
+    // init() builds the same table every time; once built, building it again only
+    // replaces each entry with an equal one.
+    if( !load_perf::item_actions_once || !item_actions_built ) {
+        item_controller->init();
+    }
     item_controller->get_generic_factory().load( jo, src );
 }
 

@@ -126,7 +126,9 @@ bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" )
 namespace
 {
 constexpr int fast_count = static_cast<int>( monster_perf::fast::num );
-const std::array<const char *, fast_count> fast_names = { "tile_flags", "field_facts" };
+const std::array<const char *, fast_count> fast_names = { "tile_flags", "field_facts",
+                                                            "same_level_first", "danger_roll_run"
+                                                          };
 
 std::array<bool, fast_count> fast_disabled_from_env()
 {
@@ -1213,6 +1215,45 @@ bool monster::die_if_drowning( const tripoint_bub_ms &at_pos, const int chance )
 // 2) Sight-based tracking
 // 3) Scent-based tracking
 // 4) Sound-based tracking
+// monster::move's "is any neighbouring square free?" test, z-levels above and
+// below included so creatures on stairs aren't falsely stuck.
+// same_level_first: the monster's own level before the levels above and below.
+// Same answer in a different order: the test only asks whether any neighbour
+// is free, and every query in it only reads (no writes, no random numbers).
+// A monster on the ground fails all 9 squares below on floor checks.
+static bool any_free_neighbour( const map &here, const creature_tracker &creatures,
+                                const monster &mon, const bool same_level_first )
+{
+    const tripoint_bub_ms pos = mon.pos_bub();
+    const auto free_square = [&]( const tripoint_bub_ms & dest ) {
+        return mon.can_move_to( dest ) && creatures.creature_at( dest, true ) == nullptr;
+    };
+    if( !same_level_first ) {
+        for( const tripoint_bub_ms &dest : here.points_in_radius( pos, 1, 1 ) ) {
+            if( dest != pos && free_square( dest ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+    for( const tripoint_bub_ms &dest : here.points_in_radius( pos, 1, 0 ) ) {
+        if( dest != pos && free_square( dest ) ) {
+            return true;
+        }
+    }
+    for( const tripoint_bub_ms &dest : here.points_in_radius( pos, 1, 1 ) ) {
+        if( dest.z() != pos.z() && free_square( dest ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool monster_perf::any_free_neighbour_for_test( const monster &mon, const bool same_level_first )
+{
+    return any_free_neighbour( get_map(), get_creature_tracker(), mon, same_level_first );
+}
+
 void monster::move()
 {
     map &here = get_map();
@@ -1397,14 +1438,7 @@ void monster::move()
     creature_tracker &creatures = get_creature_tracker();
 
     // Check z-level neighbors too so creatures on stairs aren't falsely stuck
-    for( const tripoint_bub_ms &dest : here.points_in_radius( pos_bub(), 1, 1 ) ) {
-        if( dest != pos_bub() ) {
-            if( can_move_to( dest ) && creatures.creature_at( dest, true ) == nullptr ) {
-                try_to_move = true;
-                break;
-            }
-        }
-    }
+    try_to_move = any_free_neighbour( here, creatures, *this, monster_perf::on( monster_perf::fast::same_level_first ) );
 
     // If true, don't try to greedily avoid locally bad paths
     bool pathed = false;
