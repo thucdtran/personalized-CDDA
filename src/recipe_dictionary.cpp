@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "bodypart.h"
@@ -32,6 +33,7 @@
 #include "input.h"
 #include "item.h"
 #include "item_factory.h"
+#include "load_perf.h"
 #include "item_location.h"
 #include "itype.h"
 #include "mapgen.h"
@@ -830,6 +832,54 @@ void recipe_dictionary::find_items_on_loops()
     }
 }
 
+bool load_perf::nested_recipe_set = std::getenv( "CATA_NO_NESTED_RECIPE_SET" ) == nullptr;
+
+std::vector<recipe_id> load_perf::nested_recipes_without_group( const bool use_set )
+{
+    std::vector<recipe_id> missing;
+    std::unordered_set<recipe_id> in_nested_group;
+    if( use_set ) {
+        for( const auto &nest : recipe_dict ) {
+            if( nest.second.is_nested() ) {
+                in_nested_group.insert( nest.second.nested_category_data.begin(),
+                                        nest.second.nested_category_data.end() );
+            }
+        }
+    }
+    for( const auto &rec : recipe_dict ) {
+        if( rec.second.subcategory != "CSC_*_NESTED" ) {
+            continue;
+        }
+        bool found = false;
+        if( use_set ) {
+            found = in_nested_group.count( rec.first ) != 0;
+        } else {
+            for( const auto &nest : recipe_dict ) {
+                if( nest.second.is_nested() ) {
+                    if( find( nest.second.nested_category_data.begin(), nest.second.nested_category_data.end(),
+                              rec.first ) != nest.second.nested_category_data.end() ) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if( !found ) {
+            missing.push_back( rec.first );
+        }
+    }
+    return missing;
+}
+
+int load_perf::nested_subcategory_recipe_count()
+{
+    int n = 0;
+    for( const auto &rec : recipe_dict ) {
+        n += rec.second.subcategory == "CSC_*_NESTED";
+    }
+    return n;
+}
+
 void recipe_dictionary::finalize()
 {
     DynamicDataLoader::get_instance().load_deferred( deferred );
@@ -890,23 +940,9 @@ void recipe_dictionary::finalize()
     }
 
     // Check for nested items without a category to make sure nothing is getting lost
-    for( const auto &rec : recipe_dict.recipes ) {
-        if( rec.second.subcategory == "CSC_*_NESTED" ) {
-            bool found = false;
-            for( const auto &nest : recipe_dict.recipes ) {
-                if( nest.second.is_nested() ) {
-                    if( find( nest.second.nested_category_data.begin(), nest.second.nested_category_data.end(),
-                              rec.first ) != nest.second.nested_category_data.end() ) {
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if( !found ) {
-                debugmsg( "recipe %s is nested but isn't in a nested group.  It will be impossible to path to by the player.",
-                          rec.first.str() );
-            }
-        }
+    for( const recipe_id &id : load_perf::nested_recipes_without_group( load_perf::nested_recipe_set ) ) {
+        debugmsg( "recipe %s is nested but isn't in a nested group.  It will be impossible to path to by the player.",
+                  id.str() );
     }
 
     // Cache auto-learn recipes and blueprints

@@ -15,6 +15,11 @@
 namespace item_factory_perf
 {
 extern bool armor_coverage_once;
+// Finalizing guns and magazines lists the ammo items of each ammo type they take with
+// one index of ammo items by type, built once per finalize (and again if the item list
+// changes), instead of scanning every item type for each gun or magazine and ammo type.
+// CATA_NO_AMMO_INDEX=1 restores the scan.  Test: ammo_index_same_cached_ammos.
+extern bool ammo_index;
 } // namespace item_factory_perf
 
 #endif // CATA_SRC_ITEM_FACTORY_PERF_H

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
@@ -22,6 +23,7 @@
 #include "debug.h"
 #include "fault.h"
 #include "game.h"
+#include "generic_factory.h"
 #include "dialogue_helpers.h"
 #include "flexbuffer_json.h"
 #include "iexamine_actors.h"
@@ -29,7 +31,11 @@
 #include "item_factory.h"
 #include "item_factory_perf.h"
 #include "itype.h"
+#include "item_group.h"
+#include "item_pocket_perf.h"
+#include "iuse.h"
 #include "json_loader.h"
+#include "load_perf.h"
 #include "load_cache.h"
 #include "mapdata.h"
 #include "mapgen.h"
@@ -45,7 +51,14 @@
 #include "recipe_dictionary.h"
 #include "requirements.h"
 #include "rng.h"
+#include "rng_snapshot.h"
+#include "trait_group.h"
 #include "type_id.h"
+#include "magic.h"
+#include "monstergenerator.h"
+#include "mtype.h"
+#include "veh_type.h"
+#include "vehicle.h"
 #include "wound.h"
 
 // get_changed_ids_from_update() runs mapgen in census mode: it skips pieces that only
@@ -871,6 +884,408 @@ TEST_CASE( "census_uniform_map_same_counts", "[recipe][mapgen][load_equivalence]
                 600 ) );
         CHECK( fast == slow );
     }
+}
+
+static const item_group_id Item_spawn_data_EMPTY_GROUP( "EMPTY_GROUP" );
+
+namespace
+{
+std::string reload_and_describe_item_actions()
+{
+    std::string out = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    out += "\nempty group defined " + std::to_string( item_group::group_is_defined(
+                Item_spawn_data_EMPTY_GROUP ) ) + "\n";
+    std::vector<const itype *> types = item_controller->all();
+    std::sort( types.begin(), types.end(), []( const itype * a, const itype * b ) {
+        return a->get_id() < b->get_id();
+    } );
+    for( const itype *t : types ) {
+        if( t->use_methods.empty() ) {
+            continue;
+        }
+        out += t->get_id().str();
+        for( const std::pair<const std::string, use_function> &m : t->use_methods ) {
+            out += " [" + m.first + " " + m.second.get_type() + " " + m.second.get_name() + "]";
+        }
+        out += "\n";
+    }
+    return out;
+}
+} // namespace
+
+// Building the item action table once per data load (load_perf::item_actions_once)
+// gives every item type the same use actions, and the same messages.
+TEST_CASE( "item_actions_once_same_items", "[item][load_equivalence]" )
+{
+    const bool was = load_perf::item_actions_once;
+    load_perf::item_actions_once = false;
+    const std::string slow = reload_and_describe_item_actions();
+    load_perf::item_actions_once = true;
+    const std::string fast = reload_and_describe_item_actions();
+    load_perf::item_actions_once = was;
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 1000 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
+    }
+}
+
+// Checking nested-subcategory recipes against one set of every nested group's members
+// (load_perf::nested_recipe_set) finds the same recipes outside any group as searching
+// every recipe's groups.
+TEST_CASE( "nested_recipe_set_same_result", "[recipe][load_equivalence]" )
+{
+    CHECK( load_perf::nested_subcategory_recipe_count() > 100 );
+    CHECK( load_perf::nested_recipes_without_group( true ) ==
+           load_perf::nested_recipes_without_group( false ) );
+}
+
+// Looking up the four modifier members once per object (load_perf::
+// modifier_members_once) rejects a disabled modifier exactly when the original check
+// does, and a full data load gives the same messages.
+TEST_CASE( "modifier_members_once_same_errors", "[json][load_equivalence]" )
+{
+    const bool was = load_perf::modifier_members_once;
+    const std::vector<std::string> objects = {
+        R"({"a": 1})",
+        R"({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5})",
+        R"({"a": 1, "extend": {"a": 2}})",
+        R"({"a": 1, "delete": {"b": 2}})",
+        R"({"a": 1, "b": 2, "c": 3, "d": 4, "relative": {"a": 2}})",
+        R"({"a": 1, "proportional": {"c": 2}, "extend": {"a": 2}})",
+    };
+    const std::vector<std::string> features = { "extend", "delete", "relative", "proportional" };
+    const std::vector<std::string> members = { "a", "b", "c", "z" };
+    int thrown = 0;
+    for( const std::string &text : objects ) {
+        for( const std::string &feature : features ) {
+            for( const std::string &member : members ) {
+                bool threw[2] = { false, false };
+                for( int fast = 0; fast < 2; ++fast ) {
+                    load_perf::modifier_members_once = fast != 0;
+                    JsonObject jo = json_loader::from_string( text ).get_object();
+                    jo.allow_omitted_members();
+                    try {
+                        warn_disabled_feature( jo, feature, member, "test" );
+                    } catch( const JsonError & ) {
+                        threw[fast] = true;
+                    }
+                }
+                INFO( text << " " << feature << " " << member );
+                CHECK( threw[0] == threw[1] );
+                thrown += threw[0];
+            }
+        }
+    }
+    CHECK( thrown == 5 );
+
+    load_perf::modifier_members_once = false;
+    const std::string slow = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    load_perf::modifier_members_once = true;
+    const std::string fast = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    load_perf::modifier_members_once = was;
+    CHECK( fast == slow );
+}
+
+namespace
+{
+// Item use actions, armor, monster and spell basics, and every vehicle prototype's
+// parts, after a full reload, with the reload's messages.
+std::string reload_and_describe_loaded_types()
+{
+    std::string out = reload_and_describe_item_actions();
+    out += reload_and_describe_armor();
+    for( const mtype &m : MonsterGenerator::generator().get_all_mtypes() ) {
+        out += m.id.str() + " " + std::to_string( m.hp ) + " " + std::to_string( m.speed );
+        for( const std::string &a : m.special_attacks_names ) {
+            out += " " + a;
+        }
+        out += "\n";
+    }
+    for( const spell_type &sp : spell_type::get_all() ) {
+        out += sp.id.str() + " " + sp.effect_name + " " + sp.effect_str + "\n";
+    }
+    for( const vehicle_prototype &proto : vehicles::get_all_prototypes() ) {
+        out += proto.id.str();
+        if( proto.blueprint ) {
+            const vehicle &v = *proto.blueprint;
+            for( int i = 0; i < v.part_count(); ++i ) {
+                const vehicle_part &vp = v.part( i );
+                out += " " + vp.info().id.str() + "@" + std::to_string( vp.mount.x() ) + "," +
+                       std::to_string( vp.mount.y() );
+            }
+        }
+        out += "\n";
+    }
+    return out;
+}
+
+void check_same_description( const std::string &slow, const std::string &fast )
+{
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 5000 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
+    }
+}
+} // namespace
+
+// Moving each definition into its generic_factory list (load_perf::factory_move_insert)
+// stores the same data as copying it.
+TEST_CASE( "factory_move_insert_same_data", "[load_equivalence]" )
+{
+    const bool was = load_perf::factory_move_insert;
+    load_perf::factory_move_insert = false;
+    const std::string slow = reload_and_describe_loaded_types();
+    load_perf::factory_move_insert = true;
+    const std::string fast = reload_and_describe_loaded_types();
+    load_perf::factory_move_insert = was;
+    check_same_description( slow, fast );
+}
+
+// Giving dialogue responses and vehicle prototype parts room up front
+// (load_perf::reserve_load_lists) loads the same data.
+TEST_CASE( "reserve_load_lists_same_data", "[load_equivalence]" )
+{
+    const bool was = load_perf::reserve_load_lists;
+    load_perf::reserve_load_lists = false;
+    const std::string slow = reload_and_describe_loaded_types();
+    load_perf::reserve_load_lists = true;
+    const std::string fast = reload_and_describe_loaded_types();
+    load_perf::reserve_load_lists = was;
+    check_same_description( slow, fast );
+}
+
+namespace
+{
+// The item checks of verification (items::check_consistency): their messages and how
+// many item uids they take.
+std::pair<std::string, int64_t> item_checks( const bool seeded, const bool one_copy )
+{
+    const bool was_seeded = load_perf::item_check_seeded;
+    const bool was_one_copy = load_perf::item_check_one_copy;
+    load_perf::item_check_seeded = seeded;
+    load_perf::item_check_one_copy = one_copy;
+    const rng_engines_snapshot rng_before = rng_snapshot_engines();
+    rng_set_engine_seed( 4242 );
+    const int64_t uid_before = g->peek_next_item_uid();
+    const std::string messages = capture_debugmsg_during( []() {
+        items::check_consistency();
+    } );
+    const int64_t uids = g->peek_next_item_uid() - uid_before;
+    rng_restore_engines( rng_before );
+    load_perf::item_check_seeded = was_seeded;
+    load_perf::item_check_one_copy = was_one_copy;
+    return { messages, uids };
+}
+} // namespace
+
+// Making one copy of a plain item entry's items (load_perf::item_check_one_copy) gives
+// the same messages and takes the same item uids as making them all.  Seeding each check
+// (load_perf::item_check_seeded) changes which items are rolled but, on this data, not
+// the messages.
+TEST_CASE( "item_check_one_copy_same_messages", "[item][load_equivalence]" )
+{
+    const std::pair<std::string, int64_t> original = item_checks( false, false );
+    const std::pair<std::string, int64_t> seeded = item_checks( true, false );
+    const std::pair<std::string, int64_t> one_copy = item_checks( true, true );
+    CHECK( original.second > 100000 );
+    INFO( "original messages:\n" << original.first << "\nseeded messages:\n" << seeded.first );
+    CHECK( seeded.first == original.first );
+    CHECK( one_copy.first == seeded.first );
+    CHECK( one_copy.second == seeded.second );
+    WARN( "item uids: original " << original.second << ", seeded " << seeded.second <<
+          ", one copy " << one_copy.second );
+}
+
+namespace
+{
+void describe_spawned( const item &it, std::string &out, int depth )
+{
+    out += std::string( depth, ' ' ) + it.typeId().str() + " " + it.tname( 1, false ) + " c" +
+           std::to_string( it.charges ) + " d" + std::to_string( it.damage() ) + " v" +
+           ( it.has_itype_variant() ? it.itype_variant().id : std::string() ) + "\n";
+    for( const item *inner : it.all_items_top() ) {
+        describe_spawned( *inner, out, depth + 1 );
+    }
+}
+
+// Every item group spawned once the normal way, each from a fixed seed, with the
+// messages given.
+std::string spawn_every_group()
+{
+    std::string out;
+    const rng_engines_snapshot rng_before = rng_snapshot_engines();
+    out += capture_debugmsg_during( [&out]() {
+        std::vector<item_group_id> groups = item_controller->get_all_group_names();
+        std::sort( groups.begin(), groups.end() );
+        unsigned int seed = 1;
+        for( const item_group_id &group : groups ) {
+            rng_set_engine_seed( seed++ );
+            out += group.str() + ":\n";
+            for( const item &it : item_group::items_from( group, calendar::turn_zero ) ) {
+                describe_spawned( it, out, 1 );
+            }
+        }
+    } );
+    rng_restore_engines( rng_before );
+    return out;
+}
+} // namespace
+
+// Keeping each spawn entry's item type (load_perf::item_spawn_type_cache) and testing
+// for an empty trait group id first (load_perf::trait_group_empty_check) make the same
+// items from the same random numbers.
+TEST_CASE( "item_spawn_fast_paths_same_items", "[item][load_equivalence]" )
+{
+    CHECK_FALSE( trait_group::Trait_group_tag().is_valid() );
+    const bool was_cache = load_perf::item_spawn_type_cache;
+    const bool was_trait = load_perf::trait_group_empty_check;
+    load_perf::item_spawn_type_cache = false;
+    load_perf::trait_group_empty_check = false;
+    const std::string slow = spawn_every_group();
+    load_perf::item_spawn_type_cache = true;
+    load_perf::trait_group_empty_check = true;
+    const std::string fast = spawn_every_group();
+    // and again, now that the entries have their types cached
+    const std::string fast_again = spawn_every_group();
+    load_perf::item_spawn_type_cache = was_cache;
+    load_perf::trait_group_empty_check = was_trait;
+    check_same_description( slow, fast );
+    check_same_description( slow, fast_again );
+}
+
+// Checking once whether the chosen pocket can hold an item
+// (item_pocket_perf::insert_one_check) puts the same items in the same containers, with
+// the same messages and item uids, as checking again when inserting.
+TEST_CASE( "pocket_insert_one_check_same_items", "[item][load_equivalence]" )
+{
+    const bool was = item_pocket_perf::insert_one_check;
+    item_pocket_perf::insert_one_check = false;
+    const std::string slow = spawn_every_group();
+    const std::pair<std::string, int64_t> slow_checks = item_checks( true, true );
+    item_pocket_perf::insert_one_check = true;
+    const std::string fast = spawn_every_group();
+    const std::pair<std::string, int64_t> fast_checks = item_checks( true, true );
+    item_pocket_perf::insert_one_check = was;
+    check_same_description( slow, fast );
+    CHECK( fast_checks.first == slow_checks.first );
+    CHECK( fast_checks.second == slow_checks.second );
+}
+
+namespace
+{
+std::string reload_and_describe_cached_ammos()
+{
+    std::string out = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    out += "\n";
+    for( const itype *t : item_controller->all() ) {
+        const std::map<ammotype, std::set<itype_id>> *lists[] = {
+            t->magazine ? &t->magazine->cached_ammos : nullptr,
+            t->gun ? &t->gun->cached_ammos : nullptr
+        };
+        for( const std::map<ammotype, std::set<itype_id>> *cached : lists ) {
+            if( cached == nullptr ) {
+                continue;
+            }
+            out += t->get_id().str();
+            for( const auto &[am, ids] : *cached ) {
+                out += " " + am.str() + ":";
+                for( const itype_id &id : ids ) {
+                    out += " " + id.str();
+                }
+            }
+            out += "\n";
+        }
+    }
+    return out;
+}
+} // namespace
+
+// Listing each gun's and magazine's ammo items from one index by ammo type
+// (item_factory_perf::ammo_index) gives the same lists as scanning every item type.
+TEST_CASE( "ammo_index_same_cached_ammos", "[item][load_equivalence]" )
+{
+    const bool was = item_factory_perf::ammo_index;
+    item_factory_perf::ammo_index = false;
+    const std::string slow = reload_and_describe_cached_ammos();
+    item_factory_perf::ammo_index = true;
+    const std::string fast = reload_and_describe_cached_ammos();
+    item_factory_perf::ammo_index = was;
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 500 );
+    CHECK( fast == slow );
+}
+
+// The whole armor setup (every armor type's per-limb data, sub-limb coverage included),
+// written to the file CATA_ARMOR_DESCRIPTION_OUT names, to compare builds whose armor
+// data types differ.
+TEST_CASE( "armor_description_to_file", "[.][item][armor]" )
+{
+    const std::string description = reload_and_describe_armor();
+    CHECK( std::count( description.begin(), description.end(), '\n' ) > 1000 );
+    if( const char *path = std::getenv( "CATA_ARMOR_DESCRIPTION_OUT" ) ) {
+        std::ofstream( path ) << description;
+    }
+}
+
+namespace
+{
+// Every condition and effect parser chosen during a full reload, in order, then the
+// reload's messages.
+std::string reload_and_log_dispatch()
+{
+    std::vector<std::string> log;
+    load_perf::json_dispatch_log = &log;
+    const std::string messages = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    load_perf::json_dispatch_log = nullptr;
+    std::string out;
+    for( const std::string &l : log ) {
+        out += l + "\n";
+    }
+    return out + messages;
+}
+} // namespace
+
+// Finding a condition's or effect's parser from the object's own keys
+// (load_perf::json_key_dispatch) chooses the same parser, by the same key, for every
+// condition and effect read, as asking every parser in turn.
+TEST_CASE( "json_key_dispatch_same_parsers", "[load_equivalence]" )
+{
+    const bool was = load_perf::json_key_dispatch;
+    load_perf::json_key_dispatch = false;
+    const std::string slow = reload_and_log_dispatch();
+    load_perf::json_key_dispatch = true;
+    const std::string fast = reload_and_log_dispatch();
+    load_perf::json_key_dispatch = was;
+    CHECK( std::count( slow.begin(), slow.end(), 'e' ) > 1000 );
+    check_same_description( slow, fast );
 }
 
 namespace
