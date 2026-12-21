@@ -1445,6 +1445,9 @@ std::string verification_result( const bool in_parallel )
 // item uids and leaves the random engines in the same state.
 TEST_CASE( "parallel_verify_same_result", "[load_equivalence]" )
 {
+    // The first verification in a process takes a few more item uids than later ones
+    // (one-time setup makes items on the main thread), so compare after one.
+    verification_result( false );
     const std::string serial = verification_result( false );
     const std::string parallel = verification_result( true );
     CHECK( background_load::extra_workers.load() == 0 );
