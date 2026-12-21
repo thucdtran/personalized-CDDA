@@ -131,9 +131,23 @@ npc &follower( const tripoint_bub_ms &spot )
     return guy;
 }
 
+// the overmap tile a fresh test process starts on
+const tripoint_abs_omt scene_omt( 2, 2, 0 );
+
 void base_scene()
 {
     bench_compat::ensure_gamemode();
+    // Every scene plays on the tile a fresh test process starts on, whichever
+    // test ran before. dormant_monsters_materialize_correctly leaves the avatar
+    // at (93,90), where the catchup scene's two reference runs disagreed. Only
+    // move when elsewhere: the move itself does not replay identically, and the
+    // warm-up run in compare_games absorbs it.
+    if( get_avatar().pos_abs_omt() != scene_omt ) {
+        clear_creatures();
+        clear_npcs();
+        get_avatar().setpos( get_map(), tripoint_bub_ms( HALF_MAPSIZE_X, HALF_MAPSIZE_Y, 0 ), false );
+        g->place_player_overmap( scene_omt );
+    }
     clear_avatar();
     clear_map_without_vision();
     clear_vehicles();
