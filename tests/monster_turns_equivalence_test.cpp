@@ -254,29 +254,30 @@ uint64_t mix_point( uint64_t h, const tripoint_abs_ms &p )
     return mix( mix( mix( h, p.x() ), p.y() ), p.z() );
 }
 
-// Experimental switches (monster_perf::same_level_first, danger_roll_run),
-// set for the life of the object.
-struct experimental_mode {
-    explicit experimental_mode( bool on ) : old_level( monster_perf::same_level_first ),
-        old_rolls( monster_perf::danger_roll_run ) {
-        monster_perf::same_level_first = on;
-        monster_perf::danger_roll_run = on;
+// The two serial paths from PARALLEL_MONSTERS.md (same_level_first,
+// danger_roll_run), on or off for the life of the object.
+struct serial_paths_mode {
+    explicit serial_paths_mode( bool on ) :
+        old_level( monster_perf::path_enabled( monster_perf::fast::same_level_first ) ),
+        old_rolls( monster_perf::path_enabled( monster_perf::fast::danger_roll_run ) ) {
+        monster_perf::set( monster_perf::fast::same_level_first, on );
+        monster_perf::set( monster_perf::fast::danger_roll_run, on );
     }
-    ~experimental_mode() {
-        monster_perf::same_level_first = old_level;
-        monster_perf::danger_roll_run = old_rolls;
+    ~serial_paths_mode() {
+        monster_perf::set( monster_perf::fast::same_level_first, old_level );
+        monster_perf::set( monster_perf::fast::danger_roll_run, old_rolls );
     }
-    experimental_mode( const experimental_mode & ) = delete;
-    experimental_mode &operator=( const experimental_mode & ) = delete;
+    serial_paths_mode( const serial_paths_mode & ) = delete;
+    serial_paths_mode &operator=( const serial_paths_mode & ) = delete;
     bool old_level;
     bool old_rolls;
 };
 
 game_trace play( const std::function<void()> &build, const int turns, const bool reference,
-                 const unsigned seed, const bool experimental = false )
+                 const unsigned seed, const bool serial_paths = true )
 {
     const reference_mode mode( reference );
-    const experimental_mode exp( experimental );
+    const serial_paths_mode serial( serial_paths );
     // as determinism_test.cpp: state the harness carries between scenes
     rng_set_engine_seed( seed );
     g->new_game = false;
@@ -321,17 +322,19 @@ game_trace play( const std::function<void()> &build, const int turns, const bool
     return tr;
 }
 
-// experimental: compare the fast paths with the experimental switches off
-// (twice) against the same with them on, instead of original against fast.
+// serial_paths_only: compare the fast paths with same_level_first and
+// danger_roll_run off (twice) against all fast paths on, instead of the
+// original code against all fast paths.
 void compare_games( const std::function<void()> &build, const int turns, const unsigned seed,
-                    const bool experimental = false )
+                    const bool serial_paths_only = false )
 {
-    const bool base_reference = !experimental;
+    const bool base_reference = !serial_paths_only;
+    const bool base_serial = !serial_paths_only;
     // warm-up: the first scene of a process carries lazily built state
-    play( build, turns, base_reference, seed );
-    const game_trace ref = play( build, turns, base_reference, seed );
-    const game_trace ref2 = play( build, turns, base_reference, seed );
-    const game_trace fast = play( build, turns, false, seed, experimental );
+    play( build, turns, base_reference, seed, base_serial );
+    const game_trace ref = play( build, turns, base_reference, seed, base_serial );
+    const game_trace ref2 = play( build, turns, base_reference, seed, base_serial );
+    const game_trace fast = play( build, turns, false, seed, true );
     CAPTURE( ref.monsters );
     // the scene must replay identically, or the comparison means nothing
     REQUIRE( ref.per_turn == ref2.per_turn );
@@ -531,7 +534,8 @@ TEST_CASE( "monster_turns_field_facts_match_loaded_types", "[monster][perf_equiv
     CHECK( monster_perf::field_facts_match_data() );
 }
 
-// Experimental switches (tools/perf/PARALLEL_MONSTERS.md §5), off by default.
+// The two serial paths from tools/perf/PARALLEL_MONSTERS.md §5
+// (CATA_NO_FAST_MONSTER=same_level_first, danger_roll_run).
 
 // same_level_first: the "is any neighbouring square free?" answer with the
 // monster's own level first equals the original order, for every monster in
@@ -628,10 +632,10 @@ TEST_CASE( "one_in_run_matches_one_in", "[rng][perf_equivalence]" )
     rng_perf::fast = old_fast;
 }
 
-// Both experimental switches against both off (the fast paths on in both),
+// Both serial paths on against both off (the other fast paths on in both),
 // over 60 turns of the three monster scenes: every monster's state after every
 // turn and the next random numbers must match.
-TEST_CASE( "monster_experimental_same_game", "[monster][perf_equivalence]" )
+TEST_CASE( "monster_serial_paths_same_game", "[monster][perf_equivalence]" )
 {
     override_option no_autosave( "AUTOSAVE", "false" );
     SECTION( "burning city" ) {

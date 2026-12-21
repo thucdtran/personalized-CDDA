@@ -3445,9 +3445,9 @@ bool mattack::parrot_at_danger( monster *parrot )
 {
     const map &here = get_map();
 
-    // Same creatures, same order, same rolls. With the switch on, the rolls go
+    // Same creatures, same order, same rolls. On the fast path the rolls go
     // through one run that fetches the engine once (PARALLEL_MONSTERS.md §5).
-    const bool roll_run = monster_perf::danger_roll_run_on();
+    const bool roll_run = monster_perf::on( monster_perf::fast::danger_roll_run );
     one_in_run rolls( roll_run ? 20 : 1 );
     Creature *other = get_creature_tracker().find_reachable( *parrot, [parrot,
     &here, roll_run, &rolls]( Creature * creature ) {

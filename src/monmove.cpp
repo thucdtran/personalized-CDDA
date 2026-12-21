@@ -122,15 +122,13 @@ static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
 // Kill switch for A/B runs: CATA_NO_FAST_MONSTER_TURNS=1 takes the original
 // code paths everywhere monster_perf::reference_paths is checked.
 bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" ) != nullptr;
-bool monster_perf::same_level_first = std::getenv( "CATA_MONSTER_SAME_LEVEL_FIRST" ) != nullptr &&
-                                      std::string( std::getenv( "CATA_MONSTER_SAME_LEVEL_FIRST" ) ) != "0";
-bool monster_perf::danger_roll_run = std::getenv( "CATA_MONSTER_DANGER_ROLL_RUN" ) != nullptr &&
-                                     std::string( std::getenv( "CATA_MONSTER_DANGER_ROLL_RUN" ) ) != "0";
 
 namespace
 {
 constexpr int fast_count = static_cast<int>( monster_perf::fast::num );
-const std::array<const char *, fast_count> fast_names = { "tile_flags", "field_facts" };
+const std::array<const char *, fast_count> fast_names = { "tile_flags", "field_facts",
+                                                            "same_level_first", "danger_roll_run"
+                                                          };
 
 std::array<bool, fast_count> fast_disabled_from_env()
 {
@@ -1440,7 +1438,7 @@ void monster::move()
     creature_tracker &creatures = get_creature_tracker();
 
     // Check z-level neighbors too so creatures on stairs aren't falsely stuck
-    try_to_move = any_free_neighbour( here, creatures, *this, monster_perf::same_level_first_on() );
+    try_to_move = any_free_neighbour( here, creatures, *this, monster_perf::on( monster_perf::fast::same_level_first ) );
 
     // If true, don't try to greedily avoid locally bad paths
     bool pathed = false;

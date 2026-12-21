@@ -29,27 +29,17 @@ enum class fast : int {
     // impassable, so the field loop reads only those types' data, and is
     // skipped when no loaded field type can do either ("field_facts")
     field_facts,
+    // monster::move's "is any neighbouring square free?" test tries the
+    // monster's own level before the levels above and below; same answer, it
+    // only asks whether one exists and only reads ("same_level_first",
+    // tools/perf/PARALLEL_MONSTERS.md)
+    same_level_first,
+    // the danger call (PARROT_AT_DANGER) rolls its one_in( 20 ) per creature
+    // through one_in_run, which fetches the engine once per scan; same rolls
+    // in the same order ("danger_roll_run")
+    danger_roll_run,
     num
 };
-// Experimental exact paths, off by default (tools/perf/PARALLEL_MONSTERS.md §5,
-// tools/perf/SWITCHES.md). Each runs only when its switch is on and
-// reference_paths is false.
-// monster::move's "is any neighbouring square free?" test tries the monster's
-// own level before the levels above and below. CATA_MONSTER_SAME_LEVEL_FIRST=1.
-extern bool same_level_first;
-// The danger call (PARROT_AT_DANGER) rolls its one_in( 20 ) per creature
-// through one_in_run, which fetches the engine once per scan.
-// CATA_MONSTER_DANGER_ROLL_RUN=1.
-extern bool danger_roll_run;
-inline bool same_level_first_on()
-{
-    return same_level_first && !reference_paths;
-}
-inline bool danger_roll_run_on()
-{
-    return danger_roll_run && !reference_paths;
-}
-
 // For tests: monster::move's "is any neighbouring square free?" answer, in
 // the original order or with the monster's own level first.
 bool any_free_neighbour_for_test( const monster &mon, bool same_level_first );
