@@ -1631,6 +1631,19 @@ small_fake_map::small_fake_map( const ter_id &ter_type, const bool start_uniform
 
 small_fake_map::~small_fake_map() = default;
 
+bool small_fake_map::level_untouched( const int z, const ter_id &base_ter )
+{
+    for( int gridx = 0; gridx < get_my_MAPSIZE(); gridx++ ) {
+        for( int gridy = 0; gridy < get_my_MAPSIZE(); gridy++ ) {
+            const submap *sm = get_submap_at_grid( tripoint_rel_sm{ gridx, gridy, z } );
+            if( sm == nullptr || !sm->is_uniform() || sm->get_ter( point_sm_ms::zero ) != base_ter ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 //////////
 ///// coordinate helpers
 

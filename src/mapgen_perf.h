@@ -37,8 +37,9 @@ extern bool row_symbol_cache;
 // true (the default) unless CATA_NO_CENSUS_UNIFORM_MAP is set at startup: the
 // blueprint census (get_changed_ids_from_update) runs each blueprint on a scratch
 // map whose submaps start uniform, so only those the blueprint writes to get
-// per-tile storage.  Same terrain and furniture counts.  false: every submap
-// filled tile by tile first.
+// per-tile storage, and the count skips levels still uniform in the base terrain
+// (they add nothing).  Same terrain and furniture counts.  false: every submap
+// filled tile by tile first, and every tile counted.
 extern bool census_uniform_map;
 
 // Tests: every json mapgen loaded (overmap terrain, nested and update), named, with

@@ -2897,6 +2897,7 @@ class tinymap : private map
         using map::set_abs_sub;
         using map::setsubmap;
         using map::get_nonant;
+        using map::get_submap_at_grid;
         int get_my_MAPSIZE() {
             return my_MAPSIZE;
         }
@@ -2940,6 +2941,9 @@ class small_fake_map : public smallmap
         explicit small_fake_map( const ter_id &ter_type = ter_str_id( "t_dirt" ).id(),
                                  bool start_uniform = false );
         ~small_fake_map() override;
+        // Whether every submap on level z is still uniform base_ter: nothing has been
+        // written there (with start_uniform), so it holds base_ter and no furniture.
+        bool level_untouched( int z, const ter_id &base_ter );
 };
 
 #endif // CATA_SRC_MAP_H

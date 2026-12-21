@@ -8135,6 +8135,10 @@ std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_up
 
     if( update_function->second.funcs()[0]->update_map( fake_md ).success() ) {
         for( int z = -OVERMAP_DEPTH; z <= OVERMAP_DEPTH; z++ ) {
+            // A level the update didn't write to adds nothing to either count.
+            if( mapgen_perf::census_uniform_map && tmp_map.level_untouched( z, base_ter ) ) {
+                continue;
+            }
             for( const tripoint_omt_ms &pos : tmp_map.points_on_zlevel( z ) ) {
                 const ter_id &ter_at_pos = tmp_map.ter( pos );
                 if( ter_at_pos != base_ter ) {
