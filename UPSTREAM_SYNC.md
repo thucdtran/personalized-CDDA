@@ -427,3 +427,20 @@ from main's new "Verify caches" framework (761ffff2).
   - `random_actions_fast_paths_on_and_off_agree`
   - `random_actions_fast_paths_on_and_off_agree_long`
   - `reading_noise_digest_dump`
+
+### Follow-up: `npc_ai_fast_same_game` bisected and fixed (`4ff42c14`)
+- Culprit: running `dormant_monsters_materialize_correctly` (monster_test)
+  first. That test leaves the avatar on overmap tile (93,90). There, the
+  catchup scene's two reference runs disagree: one follower's path differs on
+  turn 2.
+- Trigger: upstream #90011, which moved NPC `make_footstep_noise()` after
+  `setpos` in `npc::move_to`. Moving that one call back makes the pair pass.
+  Upstream #90042 (not merged yet) may revert #90011.
+- Fix (test only): `base_scene()` moves the avatar back to (2,2) when a
+  previous test left it elsewhere. That's the tile a fresh process starts on.
+  The warm-up run absorbs the move. It passes alone, with the three npc_ai
+  file tests, and after the dormant test.
+- Main doesn't need this until #90011 reaches it.
+- Full suite with the fix: **2456/2459**. Remaining failures, all also on
+  main: `available_reloadables`, `random_actions_fast_paths_on_and_off_agree`,
+  `zone_jobs_match_legacy`.
