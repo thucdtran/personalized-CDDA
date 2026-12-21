@@ -209,6 +209,63 @@ These don't use threads and change nothing about the game.
 Together: about **10–15% of the wait** (37 → about 32 s here; 25 → about 22 s
 on the Mac).
 
+## 5a. Built: both serial changes (default on)
+
+Both are now monster fast paths, on by default:
+`CATA_NO_FAST_MONSTER=same_level_first` / `danger_roll_run` (or `all`) turns
+them off, and `CATA_NO_FAST_MONSTER_TURNS=1` turns off every path. Both appear
+in the debug menu and in [SWITCHES.md](SWITCHES.md).
+
+- **Own level first** (`any_free_neighbour`, src/monmove.cpp). One gap: for
+  `SUNDEATH` monsters the check reads weather conditions from JSON, and if a
+  mod wrote a random roll into one, the order would change which rolls
+  happen. No loaded data does this.
+- **One roll run** (`one_in_run`, src/rng.h). It fetches the world engine once
+  per danger scan and rolls with the fast dice formula. It falls back to
+  `one_in()` while draws are recorded or traced, while a background load
+  watches draws, or with `CATA_NO_FAST_RNG`.
+
+**Equivalence** (8 mods, seed 1, fresh user dir):
+- `monster_same_level_first_free_neighbour_matches`: every monster in the
+  burning city and two quiet towns, plus probes on stairs, ramps and roofs.
+  Both orders give the same answer.
+- `one_in_run_matches_one_in`: 7 chances × 4 seeds × 3,000 rolls, with
+  other draws in between, fast dice on and off. Same rolls, same engine
+  state at the end.
+- `monster_serial_paths_same_game`: 60 turns of three scenes, paths off
+  twice and then on. Every monster's state after every turn, and the next 8
+  random numbers, match.
+- `[load_equivalence],[random_actions],[rng],[determinism]` pass with the
+  paths on and with them off: 37,581 assertions in 34 cases each.
+- **Sensitivity**, by breaking the code on purpose:
+  - rolling one in 19: the same-game test fails on every turn of every scene
+    (183 assertions);
+  - never checking the levels above and below: the free-neighbour test fails
+    (37 assertions).
+- Found on the way, in the test only: the healed avatar kept a pointer to the
+  monster that last brought it to 0 hp. With the 8 mods that monster could be
+  freed before the next drop to 0 hp, which then crashed. The scenes now
+  clear it each turn.
+- Not from this change: with the 8 mods, `npc_ai_fast_same_game`
+  (tree-chopping followers) fails its own replay check. It fails the same way
+  with every monster fast path off.
+
+**Speed.** On this VM, wall time for the 8 h wait varies 28.8–44.0 s between
+identical runs, so 7 alternating runs could not show a 10% effect, and there
+are no hardware counters. CPU-time samples from `perf record`, 999 Hz, one
+run each:
+
+| part | paths off | paths on | change |
+|---|---:|---:|---:|
+| whole turn (`do_turn`) | 33,644 | 30,530 | −9.3% |
+| monster turns | 20,321 | 17,188 | −15% |
+| danger call | 3,768 | 1,923 | −49% |
+| free-neighbour test | 4,508 | 3,022 | −33% |
+
+The two pieces lost 3,331 samples and the whole turn lost 3,114: the saving
+is where it was expected, and nothing else moved. On the Mac that would be
+about 25 → 22.7 s for the 8 h wait, if its split is similar.
+
 ## 6. Recommendation
 
 - Don't build a parallel monster turn. The best exact parallel design (A)
