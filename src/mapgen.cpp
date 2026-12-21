@@ -496,6 +496,23 @@ static void describe_json_mapgen_setup( const mapgen_function *f, std::string &o
         return;
     }
     json->jmapgen_objects_for_check().describe_for_test( out );
+    // Its parameters after finalizing: name, scope, type and every possible value.
+    const mapgen_parameters &params = json->get_parameters();
+    std::vector<std::string> names;
+    for( const std::pair<const std::string, mapgen_parameter> &p : params.map ) {
+        names.push_back( p.first );
+    }
+    std::sort( names.begin(), names.end() );
+    for( const std::string &name : names ) {
+        const mapgen_parameter &param = params.map.at( name );
+        out += string_format( " param %s scope %d type %s:", name,
+                              static_cast<int>( param.scope() ),
+                              io::enum_to_string( param.type() ) );
+        for( const std::string &value : param.all_possible_values( params ) ) {
+            out += " " + value;
+        }
+        out += "\n";
+    }
 }
 
 namespace
@@ -1034,6 +1051,14 @@ static bool common_check_bounds( const jmapgen_int &x, const jmapgen_int &y, con
 void mapgen_function_json_base::merge_non_nest_parameters_into(
     mapgen_parameters &params, const std::string &outer_context ) const
 {
+    if( mapgen_perf::merge_parameters_once &&
+        std::none_of( parameters.map.begin(), parameters.map.end(),
+    []( const std::pair<const std::string, mapgen_parameter> &p ) {
+    return p.second.scope() < mapgen_parameter_scope::nest;
+} ) ) {
+        // check_and_merge would skip every one of them, so the context is never used.
+        return;
+    }
     // NOLINTNEXTLINE(cata-translate-string-literal)
     const std::string context = string_format( "%s within %s", context_, outer_context );
     params.check_and_merge( parameters, context, mapgen_parameter_scope::nest );
@@ -5298,11 +5323,37 @@ void jmapgen_objects::check( const std::string &context, const mapgen_parameters
     }
 }
 
+bool mapgen_perf::merge_parameters_once = std::getenv( "CATA_NO_MAPGEN_MERGE_ONCE" ) == nullptr;
+
 void jmapgen_objects::merge_parameters_into( mapgen_parameters &params,
         const std::string &outer_context ) const
 {
+    if( !mapgen_perf::merge_parameters_once ) {
+        for( const jmapgen_obj &obj : objects ) {
+            obj.second->merge_parameters_into( params, outer_context );
+        }
+        return;
+    }
+    // A palette places the same piece at every tile of its symbol.  Merging only adds
+    // parameters (never changes or removes one), so params holding as many as it did
+    // when a piece's last merge started means it is the same as then.  If that merge
+    // reported nothing, it added nothing (or the count would differ) and merging again
+    // would do exactly the same: nothing.  Otherwise the piece is merged again.
+    std::unordered_map<const jmapgen_piece *, size_t> quiet_at_size;
     for( const jmapgen_obj &obj : objects ) {
-        obj.second->merge_parameters_into( params, outer_context );
+        const jmapgen_piece *piece = obj.second.get();
+        const size_t size_before = params.map.size();
+        const auto it = quiet_at_size.find( piece );
+        if( it != quiet_at_size.end() && it->second == size_before ) {
+            continue;
+        }
+        const uint64_t errors_before = debug_error_record::thread_error_count();
+        piece->merge_parameters_into( params, outer_context );
+        if( debug_error_record::thread_error_count() == errors_before ) {
+            quiet_at_size[piece] = size_before;
+        } else if( it != quiet_at_size.end() ) {
+            quiet_at_size.erase( it );
+        }
     }
 }
 

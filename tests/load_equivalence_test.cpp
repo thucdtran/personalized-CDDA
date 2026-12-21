@@ -929,6 +929,39 @@ TEST_CASE( "mapgen_overlap_checks_same_decisions", "[mapgen][load_equivalence]" 
 // Recording each piece's phase as it is added and reading ASCII rows a byte per symbol
 // (mapgen_perf::setup_trims) places the same pieces at the same places in the same
 // order, with the same messages, with the row symbol cache on and off.
+TEST_CASE( "mapgen_merge_once_same_parameters", "[mapgen][load_equivalence]" )
+{
+    // The description includes each map's parameters after finalizing.
+    const bool was = mapgen_perf::merge_parameters_once;
+    std::string slow_messages;
+    std::string fast_messages;
+    mapgen_perf::merge_parameters_once = false;
+    const std::vector<std::pair<std::string, std::string>> slow =
+        reload_and_describe_mapgen( slow_messages );
+    mapgen_perf::merge_parameters_once = true;
+    const std::vector<std::pair<std::string, std::string>> fast =
+        reload_and_describe_mapgen( fast_messages );
+    mapgen_perf::merge_parameters_once = was;
+    CHECK( fast_messages == slow_messages );
+    CHECK( slow.size() > 1000 );
+    int with_params = 0;
+    for( const std::pair<std::string, std::string> &one : slow ) {
+        if( one.second.find( " param " ) != std::string::npos ) {
+            ++with_params;
+        }
+    }
+    CHECK( with_params > 50 );
+    REQUIRE( fast.size() == slow.size() );
+    int differing = 0;
+    for( size_t i = 0; i < slow.size(); ++i ) {
+        if( fast[i] != slow[i] && ++differing <= 5 ) {
+            INFO( slow[i].first );
+            CHECK( fast[i] == slow[i] );
+        }
+    }
+    CHECK( differing == 0 );
+}
+
 TEST_CASE( "mapgen_setup_trims_same_setup", "[mapgen][load_equivalence]" )
 {
     const bool trims_was = mapgen_perf::setup_trims;
