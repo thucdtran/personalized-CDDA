@@ -473,7 +473,8 @@ std::optional<std::string> current_key()
 }
 
 bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
-                                 std::vector<debug_error_record::debugmsg_entry> &errors )
+                                 std::vector<debug_error_record::debugmsg_entry> &errors,
+                                 int64_t &item_uids_used )
 {
     state_t &s = state();
     if( !verification_stamp_enabled || s.verification_stamp_disabled || !s.key ||
@@ -481,6 +482,7 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
         return false;
     }
     bool matched = false;
+    int64_t uids = -1;
     std::vector<std::string> ids;
     std::vector<debug_error_record::debugmsg_entry> msgs;
     bool clean = true;
@@ -493,6 +495,13 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
             for( const std::string id : jo.get_array( "runtime_itypes" ) ) {
                 ids.push_back( id );
             }
+            // Absent in older stamps: a load skipping verification with those
+            // would give items other uids than a verified load, so they are not used.
+            if( !jo.has_int( "item_uids_used" ) ) {
+                jo.allow_omitted_members();
+                return;
+            }
+            uids = jo.get_int64( "item_uids_used" );
             // Absent in stamps written before errors were recorded: those were
             // written only after loads without errors.
             clean = jo.get_bool( "clean_load", true );
@@ -517,13 +526,14 @@ bool verification_stamp_matches( std::vector<std::string> &runtime_itypes,
     if( matched ) {
         runtime_itypes = std::move( ids );
         errors = std::move( msgs );
+        item_uids_used = uids;
         s.stamp_used = true;
     }
     return matched;
 }
 
 void record_verification( const std::vector<std::string> &runtime_itypes,
-                          const debug_error_record::recorder &errors )
+                          const debug_error_record::recorder &errors, int64_t item_uids_used )
 {
     const state_t &s = state();
     if( !verification_stamp_enabled || s.verification_stamp_disabled || !s.key ) {
@@ -536,6 +546,7 @@ void record_verification( const std::vector<std::string> &runtime_itypes,
         jsout.start_object();
         jsout.member( "key", *s.key );
         jsout.member( "runtime_itypes", runtime_itypes );
+        jsout.member( "item_uids_used", item_uids_used );
         // Whether the load reported no error at all (before and during verification):
         // only such stamps are used with CATA_NO_STAMP_ERROR_REPLAY=1.
         jsout.member( "clean_load", !debug_has_error_been_observed() );
