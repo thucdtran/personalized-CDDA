@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -271,6 +272,53 @@ bool same_lists( const std::vector<std::vector<T>> &a, const std::vector<std::ve
 }
 
 } // namespace
+
+// The blueprint census is cached without the turn (load_cache::census_key): a census
+// that drew no random numbers must not depend on calendar::turn, in any season.
+TEST_CASE( "blueprint_census_independent_of_turn", "[recipe][load_equivalence]" )
+{
+    const time_point saved_turn = calendar::turn;
+    const std::vector<time_point> turns = {
+        calendar::turn_zero,
+        calendar::start_of_cataclysm,
+        calendar::start_of_cataclysm + calendar::season_length() + 3_hours,
+        calendar::start_of_cataclysm + 2 * calendar::season_length() + 15_hours,
+        calendar::start_of_cataclysm + 3 * calendar::season_length() + 8_hours,
+        calendar::start_of_cataclysm + 7 * calendar::season_length() + 2_days,
+    };
+    int compared = 0;
+    for( const auto &p : recipe_dict ) {
+        const recipe &r = p.second;
+        if( !r.is_blueprint() || r.get_blueprint().is_empty() ) {
+            continue;
+        }
+        for( const auto &reqs : r.blueprint_build_reqs().reqs_by_parameters ) {
+            const mapgen_arguments args( reqs.first );
+            CAPTURE( r.ident().str(), load_cache::census_key( r.get_blueprint(), args ) );
+            std::optional<load_cache::ter_furn_census> first;
+            bool random = false;
+            for( const time_point &t : turns ) {
+                calendar::turn = t;
+                const rng_state_snapshot before = rng_snapshot_state();
+                const load_cache::ter_furn_census c = get_changed_ids_from_update( r.get_blueprint(), args );
+                if( !( rng_snapshot_state() == before ) ) {
+                    random = true;
+                    break;
+                }
+                if( !first ) {
+                    first = c;
+                } else {
+                    CHECK( c == *first );
+                }
+            }
+            if( !random ) {
+                ++compared;
+            }
+        }
+    }
+    calendar::turn = saved_turn;
+    CHECK( compared > 100 );
+}
 
 // Faction camp blueprint requirements come from a terrain/furniture census that is
 // cached between runs (load_cache).  Every requirement set loaded must equal one built

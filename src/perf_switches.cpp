@@ -8,6 +8,7 @@
 
 #include "butcher_stack_display.h"
 #include "cache_verify.h"
+#include "catacharset.h"
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
@@ -25,6 +26,7 @@
 #include "map.h"
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
+#include "mapgen.h"
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
@@ -485,6 +487,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BLUEPRINT_CACHE", "Load: mapgen blueprint cache",
                    "Reuse parsed mapgen blueprints from the load cache.  Applies the next time game data loads.",
                    load_cache::blueprint_cache_enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MAPGEN_PHASE_BUCKETS", "Load: mapgen phase grouping",
+                   "Mapgen setup orders each map's pieces by phase in one pass (one phase lookup per piece) instead of a stable sort.  Same order.  Applies the next time game data loads.",
+                   mapgen_perf::phase_buckets, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
+                   "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
+                   catacharset_perf::ascii_glyph_split, 1, now ),
         PERF_BOOL( "CATA_NO_STAMP_ERROR_REPLAY", "Load: stamp loads with errors",
                    "Write the verification stamp even when the load reported errors, and report verification's errors again when the stamp skips it.  Off: no stamp after a load with errors.  Applies the next time game data loads.",
                    load_cache::stamp_error_replay_enabled, 1, next_load ),

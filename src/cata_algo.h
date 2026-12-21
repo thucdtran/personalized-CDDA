@@ -3,6 +3,7 @@
 #define CATA_SRC_CATA_ALGO_H
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <unordered_map>
 #include <unordered_set>
@@ -120,6 +121,41 @@ std::vector<std::vector<T>> find_cycles( const std::unordered_map<T, std::vector
     }
 
     return result;
+}
+
+/**
+ * Reorders @p v as std::stable_sort would by the small integer key( element ), which
+ * must be below @p num_keys: ascending key, equal keys in their original order.  The
+ * key is computed once per element and the elements move once (a counting sort).
+ */
+template<typename T, typename Key>
+void stable_bucket_sort( std::vector<T> &v, size_t num_keys, Key key )
+{
+    std::vector<size_t> key_of;
+    key_of.reserve( v.size() );
+    std::vector<size_t> start( num_keys + 1, 0 );
+    for( const T &e : v ) {
+        const size_t k = key( e );
+        cata_assert( k < num_keys );
+        key_of.push_back( k );
+        ++start[k + 1];
+    }
+    if( std::is_sorted( key_of.begin(), key_of.end() ) ) {
+        return;
+    }
+    for( size_t k = 1; k <= num_keys; ++k ) {
+        start[k] += start[k - 1];
+    }
+    std::vector<size_t> order( v.size() );
+    for( size_t i = 0; i < v.size(); ++i ) {
+        order[start[key_of[i]]++] = i;
+    }
+    std::vector<T> sorted;
+    sorted.reserve( v.size() );
+    for( const size_t i : order ) {
+        sorted.push_back( std::move( v[i] ) );
+    }
+    v = std::move( sorted );
 }
 
 } // namespace cata

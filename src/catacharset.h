@@ -62,6 +62,13 @@ std::u32string utf8_to_utf32( std::string_view str );
 std::vector<std::string> utf8_display_split( const std::string & );
 void utf8_display_split_into( const std::string &, std::vector<std::string_view> & );
 
+namespace catacharset_perf
+{
+/** utf8_display_split_into takes printable ASCII (one byte, width 1) without decoding it
+ * (CATA_NO_ASCII_GLYPH_SPLIT: decode and measure every character). */
+extern bool ascii_glyph_split;
+} // namespace catacharset_perf
+
 /**
  * UTF8-Wrapper over std::string.
  * It looks and feels like a std::string, but uses code points counts
