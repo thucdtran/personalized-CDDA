@@ -5,6 +5,8 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <dlfcn.h>
@@ -17,6 +19,135 @@
 #include "cata_utility.h"
 #include "debug.h"
 #include "units.h"
+
+namespace
+{
+// The value std::uniform_int_distribution<int>( lo, hi )( eng ) gives for a
+// minstd_rand0 engine on this platform's standard library, computed inline.
+// Returns false (eng untouched) for a range it doesn't cover; then use std.
+template<class Eng>
+bool fast_uniform_int( Eng &eng, const int lo, const int hi, int &out )
+{
+#if defined(__GLIBCXX__)
+    // libstdc++'s downscaling path.  For this engine every value fits in 32 bits,
+    // so 32-bit arithmetic gives the same numbers as its common_type arithmetic.
+    using uctype = std::common_type_t<typename Eng::result_type, unsigned int>;
+    constexpr uctype urngmin = Eng::min();
+    constexpr uctype urngrange = static_cast<uctype>( Eng::max() ) - urngmin;
+    static_assert( urngrange <= UINT32_MAX, "engine range must fit in 32 bits" );
+    const uctype urange = static_cast<uctype>( hi ) - static_cast<uctype>( lo );
+    if( !( urngrange > urange ) ) {
+        return false;
+    }
+    const uint32_t uerange = static_cast<uint32_t>( urange ) + 1;
+    const uint32_t scaling = static_cast<uint32_t>( urngrange ) / uerange;
+    const uint32_t past = uerange * scaling;
+    uint32_t ret;
+    do {
+        ret = static_cast<uint32_t>( eng() - urngmin );
+    } while( ret >= past );
+    out = static_cast<int>( static_cast<uctype>( ret / scaling ) + static_cast<uctype>( lo ) );
+    return true;
+#elif defined(_LIBCPP_VERSION)
+    // libc++: the fewest bits w covering the range, taken by __independent_bits_engine
+    // from one engine call (rejecting the top of the engine's range), and the value
+    // rejected if not below the range.  Ranges needing more than 30 bits take more
+    // than one engine call per value; those go to std.
+    using utype = uint32_t;
+    using eresult = typename Eng::result_type;
+    const utype rp = static_cast<utype>( hi ) - static_cast<utype>( lo ) + 1U;
+    if( rp == 1 ) {
+        out = lo;
+        return true;
+    }
+    if( rp == 0 ) {
+        return false;
+    }
+    size_t w = 32 - __builtin_clz( rp ) - 1;
+    if( ( rp & ( UINT32_MAX >> ( 32 - w ) ) ) != 0 ) {
+        ++w;
+    }
+    if( w > 30 ) {
+        return false;
+    }
+    using wtype = std::conditional_t < sizeof( eresult ) <= sizeof( utype ), utype, eresult >;
+    constexpr wtype engine_range = static_cast<wtype>( Eng::max() ) - static_cast<wtype>
+                                   ( Eng::min() ) + 1;
+    const wtype y0 = ( engine_range >> w ) << w;
+    const eresult mask0 = static_cast<eresult>( ~0U ) >> ( 32 - w );
+    utype u;
+    do {
+        eresult e;
+        do {
+            e = eng() - Eng::min();
+        } while( e >= y0 );
+        u = static_cast<utype>( e & mask0 );
+    } while( u >= rp );
+    out = static_cast<int>( u + static_cast<utype>( lo ) );
+    return true;
+#else
+    ( void )eng;
+    ( void )lo;
+    ( void )hi;
+    ( void )out;
+    return false;
+#endif
+}
+
+// Whether the fast generator step and fast_uniform_int give exactly what
+// std::minstd_rand0 and std::uniform_int_distribution give on this platform.
+bool fast_path_matches_std()
+{
+    for( const unsigned long s : {
+             0UL, 1UL, 2UL, 16807UL, 2147483646UL, 2147483647UL, 2147483648UL, 4294967295UL, 4242UL
+         } ) {
+        // NOLINTNEXTLINE(cata-determinism)
+        std::minstd_rand0 reference( static_cast<std::minstd_rand0::result_type>( s ) );
+        // NOLINTNEXTLINE(cata-determinism)
+        cata_minstd_rand0 plain( static_cast<cata_minstd_rand0::result_type>( s ) );
+        cata_minstd_rand0::result_type x = plain();
+        if( x != reference() ) {
+            return false;
+        }
+        for( int i = 0; i < 2000; ++i ) {
+            x = cata_minstd_rand0::step_fast( x );
+            if( x != reference() ) {
+                return false;
+            }
+        }
+    }
+    static const int los[] = { 0, 0, 0, 0, 1, -5, -100, 0, INT_MIN / 2, -1, 0, 0, 10, 7 };
+    static const int his[] = { 0, 1, 19, 99, 6, 5, 100, 1 << 20, 0, 1, ( 1 << 30 ) - 1, 1 << 30, 10000000, 7 };
+    // NOLINTNEXTLINE(cata-determinism)
+    std::minstd_rand0 a( 4242 );
+    // NOLINTNEXTLINE(cata-determinism)
+    std::minstd_rand0 b( 4242 );
+    std::uniform_int_distribution<int> dist;
+    for( int round = 0; round < 300; ++round ) {
+        for( size_t k = 0; k < std::size( los ); ++k ) {
+            const int lo = los[k];
+            const int hi = his[k] + round % 37;
+            const std::uniform_int_distribution<int>::param_type param( lo, hi );
+            const int expected = dist( a, param );
+            int got;
+            if( !fast_uniform_int( b, lo, hi, got ) ) {
+                got = dist( b, param );
+            }
+            if( got != expected || a != b ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+} // namespace
+
+bool rng_perf::fast = std::getenv( "CATA_NO_FAST_RNG" ) == nullptr && fast_path_matches_std();
+
+bool rng_perf_fast_path_matches_std_for_test()
+{
+    return fast_path_matches_std();
+}
 
 static rng_draw_log *rng_recording = nullptr;
 
@@ -39,7 +170,14 @@ int rng( int lo, int hi )
     if( lo > hi ) {
         std::swap( lo, hi );
     }
-    return rng_int_dist( rng_get_engine(), std::uniform_int_distribution<>::param_type( lo, hi ) );
+    cata_default_random_engine &eng = rng_get_engine();
+    if( rng_perf::fast ) {
+        int out;
+        if( fast_uniform_int( eng, lo, hi, out ) ) {
+            return out;
+        }
+    }
+    return rng_int_dist( eng, std::uniform_int_distribution<>::param_type( lo, hi ) );
 }
 
 double rng_float( double lo, double hi )

@@ -19,6 +19,7 @@
 #include "event_statistics.h"
 #include "fault.h"
 #include "field.h"
+#include "field_perf.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
 #include "inventory_listing_fastpath.h"
@@ -30,6 +31,7 @@
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapgen.h"
+#include "rng.h"
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
@@ -283,6 +285,13 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_OVERMAP_SAFE_SCAN_FULL", "Overmap safe-spawn scan shortcut",
                    "Placing a special skips the lookup of tiles that cannot hold a SAFE_AT_WORLDGEN special.",
                    overmap_safe_scan_fast, 1, now ),
+        PERF_BOOL( "CATA_NO_MONSTER_FIELD_IDS", "Monster in field: ids converted once",
+                   "A monster standing in a field compares its type with the 17 types it reacts to using ids converted once per load, instead of converting each name at every comparison.  Same comparisons.  Takes effect immediately.",
+                   field_perf::monster_field_ids, 1, now ),
+        // --- random numbers ----------------------------------------------------------------
+        PERF_BOOL( "CATA_NO_FAST_RNG", "Fast exact dice rolls",
+                   "The game's random number generator steps without a division, and rng() turns its output into a roll inline, the way this platform's standard library does.  Same numbers in the same order.  Off if the startup self-check finds any difference on this platform.  Takes effect immediately.",
+                   rng_perf::fast, 1, now ),
         // --- monsters ----------------------------------------------------------------------
         PERF_BOOL( "CATA_NO_FAST_MONSTER_TURNS", "Reference monster turns",
                    "On: per-turn monster processing takes the original code paths everywhere.",
@@ -501,6 +510,12 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_CENSUS_UNIFORM_MAP", "Load: blueprint census on a lazy map",
                    "The blueprint census runs each blueprint on a scratch map whose 84 submaps start uniform, so only the ones it writes to get per-tile storage, and counts only the levels it wrote to.  Same terrain and furniture counts.  Applies the next time game data loads.",
                    mapgen_perf::census_uniform_map, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MAPGEN_MERGE_ONCE", "Load: mapgen parameters merged once per piece",
+                   "Finalizing a map's parameters merges each repeated nested piece once while nothing could come out differently (no parameter added since, and its last merge reported nothing), and skips building a message context when a nested map has no parameters to merge.  Same parameters, same messages.  Applies the next time game data loads.",
+                   mapgen_perf::merge_parameters_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MAPGEN_SETUP_TRIMS", "Load: mapgen setup trims",
+                   "Mapgen setup records each piece's phase as it is added (once per row symbol) so the phase sort doesn't ask every piece again, and reads rows of plain ASCII one byte per symbol.  Same pieces in the same order.  Applies the next time game data loads.",
+                   mapgen_perf::setup_trims, 1, next_load ),
         PERF_BOOL( "CATA_NO_MAPGEN_ROW_SYMBOL_CACHE", "Load: mapgen row symbols once per map",
                    "Mapgen setup works out what each symbol in a map's rows stands for in its palette the first time it appears, instead of at every tile.  Same pieces in the same order, same messages.  Applies the next time game data loads.",
                    mapgen_perf::row_symbol_cache, 1, next_load ),

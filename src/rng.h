@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <iterator>
 #include <optional>
@@ -27,7 +28,101 @@ class tripoint_range;
 // seeded (or re-seeded) with the given seed.
 void rng_set_engine_seed( unsigned int seed );
 
-using cata_default_random_engine = std::minstd_rand0;
+// Personal fork (tools/perf/SWITCHES.md, CATA_NO_FAST_RNG): true (the default) unless
+// CATA_NO_FAST_RNG is set at startup, or the startup self-check finds the fast path
+// giving a different number from the standard library's on this platform.
+// The engine below steps without a division, and rng() maps its output to a range
+// the way this platform's std::uniform_int_distribution does, inline.  Same numbers
+// in the same order either way.  false: the plain formula and the standard
+// distribution.
+namespace rng_perf
+{
+extern bool fast;
+} // namespace rng_perf
+// Tests only: runs the startup self-check again.
+bool rng_perf_fast_path_matches_std_for_test();
+
+// The same generator as std::minstd_rand0 (x = x * 16807 mod 2^31 - 1, same seeding,
+// same outputs), with the step computed without a division.
+class cata_minstd_rand0
+{
+    public:
+        using result_type = std::minstd_rand0::result_type;
+        static constexpr result_type multiplier = 16807;
+        static constexpr result_type increment = 0;
+        static constexpr result_type modulus = 2147483647;
+        static constexpr result_type default_seed = 1;
+        static constexpr result_type min() {
+            return 1;
+        }
+        static constexpr result_type max() {
+            return modulus - 1;
+        }
+        cata_minstd_rand0() = default;
+        explicit cata_minstd_rand0( result_type s ) {
+            seed( s );
+        }
+        void seed( result_type s = default_seed ) {
+            const result_type r = s % modulus;
+            x_ = r == 0 ? default_seed : r;
+        }
+        result_type operator()() {
+            x_ = rng_perf::fast ? step_fast( x_ ) : step_plain( x_ );
+            return x_;
+        }
+        static result_type step_plain( result_type x ) {
+            return static_cast<result_type>( static_cast<uint64_t>( x ) * multiplier % modulus );
+        }
+        static result_type step_fast( result_type x ) {
+            // 2^31 is 1 mod (2^31 - 1), so t = hi * 2^31 + lo is hi + lo mod it.
+            const uint64_t t = static_cast<uint64_t>( x ) * multiplier;
+            uint64_t r = ( t & modulus ) + ( t >> 31 );
+            if( r >= modulus ) {
+                r -= modulus;
+            }
+            return static_cast<result_type>( r );
+        }
+        void discard( unsigned long long n ) {
+            for( ; n > 0; --n ) {
+                ( *this )();
+            }
+        }
+        friend bool operator==( const cata_minstd_rand0 &a, const cata_minstd_rand0 &b ) {
+            return a.x_ == b.x_;
+        }
+        friend bool operator!=( const cata_minstd_rand0 &a, const cata_minstd_rand0 &b ) {
+            return a.x_ != b.x_;
+        }
+        // Written and read as std::minstd_rand0 is: its state as one decimal number.
+        template<class CharT, class Traits>
+        friend std::basic_ostream<CharT, Traits> &operator<<( std::basic_ostream<CharT, Traits> &os,
+                const cata_minstd_rand0 &e ) {
+            const typename std::basic_ostream<CharT, Traits>::fmtflags flags = os.flags();
+            const CharT fill = os.fill();
+            os.flags( std::ios_base::dec | std::ios_base::left );
+            os.fill( os.widen( ' ' ) );
+            os << e.x_;
+            os.flags( flags );
+            os.fill( fill );
+            return os;
+        }
+        template<class CharT, class Traits>
+        friend std::basic_istream<CharT, Traits> &operator>>( std::basic_istream<CharT, Traits> &is,
+                cata_minstd_rand0 &e ) {
+            const typename std::basic_istream<CharT, Traits>::fmtflags flags = is.flags();
+            is.flags( std::ios_base::dec );
+            result_type x;
+            if( is >> x ) {
+                e.x_ = x;
+            }
+            is.flags( flags );
+            return is;
+        }
+    private:
+        result_type x_ = default_seed;
+};
+
+using cata_default_random_engine = cata_minstd_rand0;
 cata_default_random_engine::result_type rng_get_first_seed();
 cata_default_random_engine &rng_get_engine();
 unsigned int rng_bits();
