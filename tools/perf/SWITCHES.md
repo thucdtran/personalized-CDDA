@@ -493,6 +493,21 @@ changeable ones are code-only knobs. 81 are checked by the mid-run flip test
 - Test-only flags with no variable that would be unsafe or meaningless in a
   game: `overmap_safe_scan_skip_all_for_test`.
 
+### Exact changes without a switch
+
+A data type change can't be switched at runtime. Each one here was checked by
+comparing the old and new builds' output instead.
+
+- **Armor sub-limb coverage as a sorted vector** (`armor_portion_data::sub_coverage`,
+  `std::set` → `cata::flat_set`, `itype.h`). Armor setup copies a portion for every
+  limb it covers, and each copy allocated a set node per covered sub-limb: most of
+  `finalize_post_armor`'s time went to those allocations and their page faults. Same
+  contents in the same order (both sort with `operator<`). Checked with the hidden test
+  `armor_description_to_file` (`CATA_ARMOR_DESCRIPTION_OUT=<file>`): the whole armor
+  setup with the usual mods is byte-identical between the two builds (3,515 lines), and
+  `[armor],[load_equivalence]` pass. "Items" finalize ~440 → ~266 ms (4-core Linux,
+  usual mods, 3 runs each).
+
 ## Adding a switch
 
 Put the variable where the code reads it, as before, seeded from its variable:
