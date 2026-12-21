@@ -1411,6 +1411,12 @@ TEST_CASE( "mapgen_setup_trims_same_setup", "[mapgen][load_equivalence]" )
     mapgen_perf::row_symbol_cache = cache_was;
 }
 
+// Defined in src/init.cpp: DynamicDataLoader::check_consistency, which is protected.
+namespace load_perf
+{
+void run_verification_checks_for_test();
+} // namespace load_perf
+
 namespace
 {
 // Verification's checks (DynamicDataLoader::check_consistency) from a fixed random
@@ -1423,7 +1429,7 @@ std::string verification_result( const bool in_parallel )
     rng_set_engine_seed( 4242 );
     const int64_t uid_before = g->peek_next_item_uid();
     std::string out = capture_debugmsg_during( []() {
-        DynamicDataLoader::get_instance().check_consistency();
+        load_perf::run_verification_checks_for_test();
     } );
     out += "\nitem uids " + std::to_string( g->peek_next_item_uid() - uid_before );
     out += "\nnext random " + std::to_string( rng( 0, 1000000000 ) ) + " " +

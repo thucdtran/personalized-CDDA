@@ -1133,6 +1133,27 @@ struct parallel_mapgen_checks {
 };
 } // namespace
 
+// For tests (tests/load_equivalence_test.cpp declares it too): verification's checks,
+// which DynamicDataLoader keeps protected.  Declared here rather than in a header so
+// changing it rebuilds one file.
+namespace load_perf
+{
+void run_verification_checks_for_test();
+} // namespace load_perf
+
+namespace
+{
+// Names the protected member through a derived class, so its pointer can be taken.
+struct verification_access : DynamicDataLoader {
+    static constexpr void ( DynamicDataLoader::*checks )() = &verification_access::check_consistency;
+};
+} // namespace
+
+void load_perf::run_verification_checks_for_test()
+{
+    ( DynamicDataLoader::get_instance().*verification_access::checks )();
+}
+
 void DynamicDataLoader::check_consistency()
 {
     parallel_mapgen_checks parallel;
