@@ -49,6 +49,7 @@
 #include "recipe_dictionary.h"
 #include "requirements.h"
 #include "rng.h"
+#include "rng_snapshot.h"
 #include "type_id.h"
 #include "magic.h"
 #include "monstergenerator.h"
@@ -1071,4 +1072,46 @@ TEST_CASE( "reserve_load_lists_same_data", "[load_equivalence]" )
     const std::string fast = reload_and_describe_loaded_types();
     load_perf::reserve_load_lists = was;
     check_same_description( slow, fast );
+}
+
+namespace
+{
+// The item checks of verification (items::check_consistency): their messages and how
+// many item uids they take.
+std::pair<std::string, int64_t> item_checks( const bool seeded, const bool one_copy )
+{
+    const bool was_seeded = load_perf::item_check_seeded;
+    const bool was_one_copy = load_perf::item_check_one_copy;
+    load_perf::item_check_seeded = seeded;
+    load_perf::item_check_one_copy = one_copy;
+    const rng_engines_snapshot rng_before = rng_snapshot_engines();
+    rng_set_engine_seed( 4242 );
+    const int64_t uid_before = g->peek_next_item_uid();
+    const std::string messages = capture_debugmsg_during( []() {
+        items::check_consistency();
+    } );
+    const int64_t uids = g->peek_next_item_uid() - uid_before;
+    rng_restore_engines( rng_before );
+    load_perf::item_check_seeded = was_seeded;
+    load_perf::item_check_one_copy = was_one_copy;
+    return { messages, uids };
+}
+} // namespace
+
+// Making one copy of a plain item entry's items (load_perf::item_check_one_copy) gives
+// the same messages and takes the same item uids as making them all.  Seeding each check
+// (load_perf::item_check_seeded) changes which items are rolled but, on this data, not
+// the messages.
+TEST_CASE( "item_check_one_copy_same_messages", "[item][load_equivalence]" )
+{
+    const std::pair<std::string, int64_t> original = item_checks( false, false );
+    const std::pair<std::string, int64_t> seeded = item_checks( true, false );
+    const std::pair<std::string, int64_t> one_copy = item_checks( true, true );
+    CHECK( original.second > 100000 );
+    INFO( "original messages:\n" << original.first << "\nseeded messages:\n" << seeded.first );
+    CHECK( seeded.first == original.first );
+    CHECK( one_copy.first == seeded.first );
+    CHECK( one_copy.second == seeded.second );
+    WARN( "item uids: original " << original.second << ", seeded " << seeded.second <<
+          ", one copy " << one_copy.second );
 }

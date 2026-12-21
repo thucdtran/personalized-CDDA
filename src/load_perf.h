@@ -30,6 +30,15 @@ extern bool factory_move_insert;
 // CATA_NO_RESERVE_LOAD_LISTS: lists whose final size is known up front get room for it
 // before they are filled: a dialogue topic's responses, a vehicle prototype's parts.
 extern bool reserve_load_lists;
+// CATA_NO_ITEM_CHECK_SEEDED: verifying item groups seeds the random engines from each
+// spawn check's own context before it spawns, so a check's items (and any messages that
+// depend on a random pick) don't depend on the checks made before it.  The engines are
+// put back after verification as before.  Changes which items the checks roll.
+extern bool item_check_seeded;
+// CATA_NO_ITEM_CHECK_ONE_COPY: a plain item entry without a container, checked with its
+// maximized count, makes copies only until one is made without a message; the item uids
+// the others would take are skipped.  Only with item_check_seeded.
+extern bool item_check_one_copy;
 // The recipes of a nested subcategory that are in no nested group, in recipe id order,
 // found with the set (use_set) or by the original search.  For the equivalence test.
 std::vector<recipe_id> nested_recipes_without_group( bool use_set );
