@@ -17,6 +17,7 @@
 #include "eoc_fastpath.h"
 #include "eoc_profile.h"
 #include "event_statistics.h"
+#include "fault.h"
 #include "field.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
@@ -495,8 +496,11 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),
-        PERF_BOOL( "CATA_NO_WOUND_FIX_ONE_PASS", "Load: wound fixes, one requirement pass",
-                   "Finalizing wound fixes runs the pass over every requirement set once, not once per wound fix (123).  The earlier crafting requirements step already ran it and a further pass changes nothing.  Same data.  Applies the next time game data loads.",
+        PERF_BOOL( "CATA_NO_FAULT_FIX_ONE_PASS", "Load: fault fixes, requirement passes until settled",
+                   "Finalizing fault fixes stops running the pass over every requirement set (once per fault fix) after a pass changes nothing; the rest would change nothing either.  Same data.  Applies the next time game data loads.",
+                   fault_perf::one_pass, 1, next_load ),
+        PERF_BOOL( "CATA_NO_WOUND_FIX_ONE_PASS", "Load: wound fixes, requirement passes until settled",
+                   "Finalizing wound fixes stops running the pass over every requirement set (once per wound fix, 123) after a pass changes nothing; the rest would change nothing either.  Same data.  Applies the next time game data loads.",
                    wound_perf::one_pass, 1, next_load ),
         PERF_BOOL( "CATA_NO_BUILD_SEQUENCE_MEMO", "Load: camp build routes once per target",
                    "Faction camp blueprint requirements remember the shortest construction route to each terrain or furniture for the loaded constructions, instead of rebuilding the construction table and searching again for every blueprint.  Same routes.  Applies at once (the remembered routes are cleared when constructions load).",

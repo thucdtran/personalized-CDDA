@@ -344,8 +344,8 @@ struct wound_proficiency {
 
 namespace wound_perf
 {
-/** Run requirement_data::finalize() once for all wound fixes instead of once per fix
- * (CATA_NO_WOUND_FIX_ONE_PASS: once per fix). */
+/** Skip a wound fix's requirement pass once a pass has changed nothing
+ * (CATA_NO_WOUND_FIX_ONE_PASS: a pass for every fix).  See wound_fix::finalize. */
 extern bool one_pass;
 } // namespace wound_perf
 

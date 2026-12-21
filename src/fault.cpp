@@ -1,5 +1,6 @@
 #include "fault.h"
 
+#include <cstdlib>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -42,7 +43,13 @@ generic_factory<fault_group> fault_group_factory( "fault_group", "id" );
 // Have a list of faults by type, the type right now is item prefix to avoid adding more JSON data
 std::map<std::string, std::vector<fault_id>> faults_by_type;
 
+// Whether a fault fix's requirement pass has changed nothing since faults::finalize
+// started; see fault_fix::finalize.
+bool fault_fix_requirements_settled = false;
+
 } // namespace
+
+bool fault_perf::one_pass = std::getenv( "CATA_NO_FAULT_FIX_ONE_PASS" ) == nullptr;
 
 std::vector<fault_id> faults::all_of_type( const std::string &type )
 {
@@ -96,9 +103,15 @@ void faults::reset()
     faults_by_type.clear();
 }
 
+const std::vector<fault_fix> &faults::all_fixes()
+{
+    return fault_fixes_factory.get_all();
+}
+
 void faults::finalize()
 {
     fault_factory.finalize();
+    fault_fix_requirements_settled = false;
     fault_fixes_factory.finalize();
 
     for( const fault &f : fault_factory.get_all() ) {
@@ -380,7 +393,17 @@ void fault_fix::finalize()
     }
     pending_requirements.clear();
     requirements->consolidate();
-    requirement_data::finalize();
+    // Every fault fix ran a pass over all requirement sets (about 11,000), once per fix.
+    // Passes are not idempotent (requirement_data::finalize_reporting_change), so each
+    // fix still runs one until a pass changes nothing.  This finalize does not change
+    // the table, so from then on every pass would change nothing: they are skipped.
+    // The first fix copies sets before any pass, as before, and the later ones copy the
+    // same sets they always did.
+    if( !fault_perf::one_pass ) {
+        requirement_data::finalize();
+    } else if( !fault_fix_requirements_settled ) {
+        fault_fix_requirements_settled = !requirement_data::finalize_reporting_change();
+    }
 
     for( const fault_id &fid : faults_removed ) {
         const_cast<fault &>( *fid ).fixes.emplace( id );

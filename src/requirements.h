@@ -321,6 +321,14 @@ struct requirement_data {
 
         /** Finalizes requirements, must be called AFTER finalizing items, but before recipes! */
         static void finalize();
+        /**
+         * The same pass as finalize(), returning whether it changed any requirement set.
+         * A pass is not idempotent: it merges duplicate alternatives and then appends tool
+         * subtypes, so the second pass over a list holding a tool and its subtypes appends
+         * them again.  Repeated passes settle within a few; once a pass changes nothing,
+         * further passes change nothing until the table itself changes.
+         */
+        static bool finalize_reporting_change();
 
         /** Check consistency of all loaded requirements */
         static void check_consistency();
@@ -424,6 +432,8 @@ struct requirement_data {
         translation name_; // NOLINT(cata-serialize)
 
         bool blacklisted = false;
+
+        static bool finalize_pass( bool report_change );
 
         bool check_enough_materials( const Character *actor,
                                      const temp_crafting_inventory &crafting_inv,

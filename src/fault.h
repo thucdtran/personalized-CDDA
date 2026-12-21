@@ -23,6 +23,13 @@ class item;
 template <typename T> class generic_factory;
 template <typename E> struct enum_traits;
 
+/** Skip a fault fix's requirement pass once a pass has changed nothing
+ * (CATA_NO_FAULT_FIX_ONE_PASS turns it off).  See fault_fix::finalize. */
+namespace fault_perf
+{
+extern bool one_pass;
+} // namespace fault_perf
+
 namespace faults
 {
 void load_fault( const JsonObject &jo, const std::string &src );
@@ -34,6 +41,7 @@ void finalize();
 void check_consistency();
 
 std::vector<fault_id> all_of_type( const std::string &type );
+const std::vector<fault_fix> &all_fixes();
 
 const fault_id &random_of_type( const std::string &type );
 const fault_id &random_of_type_item_has( const item &it, const std::string &type );
