@@ -76,6 +76,8 @@
 #include "item_group.h"
 #include "item_location.h"
 #include "itype.h"
+#include "key_dispatch.h"
+#include "load_perf.h"
 #include "kill_tracker.h"
 #include "line.h"
 #include "localized_comparator.h"
@@ -7434,7 +7436,28 @@ parsers = {
 
 void talk_effect_t::parse_sub_effect( const JsonObject &jo, std::string_view src )
 {
+    if( load_perf::json_key_dispatch ) {
+        static const key_dispatch_index<sub_effect_parser> index( parsers );
+        for( const key_dispatch_index<sub_effect_parser>::candidate &c : index.candidates( jo ) ) {
+            const sub_effect_parser &p = parsers[c.first];
+            if( !c.second ? p.check( jo ) : p.check( jo, true ) ) {
+                if( load_perf::json_dispatch_log ) {
+                    load_perf::json_dispatch_log->push_back( "e" + std::to_string( c.first ) +
+                            ( c.second ? "b" : "a" ) );
+                }
+                set_effect( p.f( jo, c.second ? p.key_beta : p.key_alpha, src, c.second ) );
+                return;
+            }
+        }
+        jo.throw_error( "invalid sub effect syntax: " + jo.str() );
+    }
+    uint32_t index = 0;
     for( const sub_effect_parser &p : parsers ) {
+        if( load_perf::json_dispatch_log && ( p.check( jo ) || ( p.has_beta && p.check( jo, true ) ) ) ) {
+            load_perf::json_dispatch_log->push_back( "e" + std::to_string( index ) +
+                    ( p.check( jo ) ? "a" : "b" ) );
+        }
+        ++index;
         if( p.has_beta ) {
             if( p.check( jo ) ) {
                 set_effect( p.f( jo, p.key_alpha, src, false ) );

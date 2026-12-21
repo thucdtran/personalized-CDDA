@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_LOAD_PERF_H
 #define CATA_SRC_LOAD_PERF_H
 
+#include <string>
 #include <vector>
 
 #include "type_id.h"
@@ -48,6 +49,13 @@ extern bool item_spawn_type_cache;
 // group by first testing for an empty id, which is never a valid group, before looking
 // it up.
 extern bool trait_group_empty_check;
+// CATA_NO_JSON_KEY_DISPATCH: reading a condition or a dialogue effect finds its parser
+// from the object's own keys (key_dispatch_index) instead of asking every parser in the
+// table, in order, whether its key is present.  Same parser chosen.
+extern bool json_key_dispatch;
+// Test only: when not null, each condition and effect parser chosen while reading is
+// appended ("c" or "e", the table index, and whether by the beta key).
+extern std::vector<std::string> *json_dispatch_log;
 // The recipes of a nested subcategory that are in no nested group, in recipe id order,
 // found with the set (use_set) or by the original search.  For the equivalence test.
 std::vector<recipe_id> nested_recipes_without_group( bool use_set );

@@ -660,6 +660,11 @@ class JsonObject : JsonWithPath
         size_t size() const {
             return keys_.size();
         }
+        // The name of the i-th key, in the object's sorted key order.  Doesn't mark the
+        // member as visited.
+        std::string_view key_name( size_t i ) const {
+            return keys_[ i ].AsKey();
+        }
 
         std::string get_string( const std::string &key ) const;
         std::string get_string( const char *key ) const;

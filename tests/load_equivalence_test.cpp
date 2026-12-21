@@ -1251,3 +1251,39 @@ TEST_CASE( "armor_description_to_file", "[.][item][armor]" )
         std::ofstream( path ) << description;
     }
 }
+
+namespace
+{
+// Every condition and effect parser chosen during a full reload, in order, then the
+// reload's messages.
+std::string reload_and_log_dispatch()
+{
+    std::vector<std::string> log;
+    load_perf::json_dispatch_log = &log;
+    const std::string messages = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    load_perf::json_dispatch_log = nullptr;
+    std::string out;
+    for( const std::string &l : log ) {
+        out += l + "\n";
+    }
+    return out + messages;
+}
+} // namespace
+
+// Finding a condition's or effect's parser from the object's own keys
+// (load_perf::json_key_dispatch) chooses the same parser, by the same key, for every
+// condition and effect read, as asking every parser in turn.
+TEST_CASE( "json_key_dispatch_same_parsers", "[load_equivalence]" )
+{
+    const bool was = load_perf::json_key_dispatch;
+    load_perf::json_key_dispatch = false;
+    const std::string slow = reload_and_log_dispatch();
+    load_perf::json_key_dispatch = true;
+    const std::string fast = reload_and_log_dispatch();
+    load_perf::json_key_dispatch = was;
+    CHECK( std::count( slow.begin(), slow.end(), 'e' ) > 1000 );
+    check_same_description( slow, fast );
+}
