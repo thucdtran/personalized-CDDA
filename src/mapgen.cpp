@@ -8108,6 +8108,8 @@ bool apply_construction_marker( const update_mapgen_id &update_mapgen_id,
     return true;
 }
 
+bool mapgen_perf::census_uniform_map = std::getenv( "CATA_NO_CENSUS_UNIFORM_MAP" ) == nullptr;
+
 std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_update(
             const update_mapgen_id &update_mapgen_id,
             const mapgen_arguments &mapgen_args, ter_id const &base_ter, bool place_items )
@@ -8121,7 +8123,7 @@ std::pair<std::map<ter_id, int>, std::map<furn_id, int>> get_changed_ids_from_up
         return std::make_pair( terrains, furnitures );
     }
 
-    small_fake_map tmp_map( base_ter );
+    small_fake_map tmp_map( base_ter, mapgen_perf::census_uniform_map );
 
     mapgendata base_fake_md( *tmp_map.cast_to_map(), mapgendata::dummy_settings );
     mapgendata fake_md( base_fake_md, mapgen_args );

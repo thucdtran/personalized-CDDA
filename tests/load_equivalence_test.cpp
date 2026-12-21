@@ -813,3 +813,62 @@ TEST_CASE( "mapgen_row_symbol_cache_same_setup", "[mapgen][load_equivalence]" )
     CHECK( pieces > 100000 );
     CHECK( differing == 0 );
 }
+
+namespace
+{
+std::string census_all_blueprints()
+{
+    std::string out;
+    const std::string messages = capture_debugmsg_during( [&out]() {
+        rng_set_engine_seed( 4242 );
+        for( const std::pair<const recipe_id, recipe> &r : recipe_dict ) {
+            if( !r.second.is_blueprint() ) {
+                continue;
+            }
+            for( const auto &by_args : r.second.blueprint_build_reqs().reqs_by_parameters ) {
+                const std::pair<std::map<ter_id, int>, std::map<furn_id, int>> census =
+                    get_changed_ids_from_update( r.second.get_blueprint(), by_args.first );
+                out += r.first.str() + ":";
+                for( const std::pair<const ter_id, int> &t : census.first ) {
+                    out += " " + t.first.id().str() + "=" + std::to_string( t.second );
+                }
+                out += " |";
+                for( const std::pair<const furn_id, int> &f : census.second ) {
+                    out += " " + f.first.id().str() + "=" + std::to_string( f.second );
+                }
+                out += "\n";
+            }
+        }
+    } );
+    // The engines' next numbers stand for their states.
+    rng_state_snapshot after = rng_snapshot_state();
+    out += "messages " + messages + "\nrng " + std::to_string( after.world() ) + " " +
+           std::to_string( after.item_seed() ) + "\n";
+    return out;
+}
+} // namespace
+
+// The blueprint census on a scratch map whose submaps start uniform (mapgen_perf::
+// census_uniform_map) counts the same terrain and furniture for every blueprint and
+// parameter choice, reports the same messages and draws the same random numbers.
+TEST_CASE( "census_uniform_map_same_counts", "[recipe][mapgen][load_equivalence]" )
+{
+    const bool was = mapgen_perf::census_uniform_map;
+    mapgen_perf::census_uniform_map = false;
+    const std::string slow = census_all_blueprints();
+    mapgen_perf::census_uniform_map = true;
+    const std::string fast = census_all_blueprints();
+    mapgen_perf::census_uniform_map = was;
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 100 );
+    CHECK( std::count( slow.begin(), slow.end(), '=' ) > 500 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
+    }
+}

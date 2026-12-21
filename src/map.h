@@ -2934,7 +2934,11 @@ class small_fake_map : public smallmap
     private:
         std::vector<std::unique_ptr<submap>> temp_submaps_;
     public:
-        explicit small_fake_map( const ter_id &ter_type = ter_str_id( "t_dirt" ).id() );
+        // start_uniform: each submap starts uniform (all ter_type, no furniture or
+        // traps, which is what the fill below makes) and gets per-tile storage only
+        // where something is written, instead of all of them up front.
+        explicit small_fake_map( const ter_id &ter_type = ter_str_id( "t_dirt" ).id(),
+                                 bool start_uniform = false );
         ~small_fake_map() override;
 };
 
