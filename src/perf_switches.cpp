@@ -22,6 +22,7 @@
 #include "fire_burn.h"
 #include "fire_fuel.h"
 #include "inventory_listing_fastpath.h"
+#include "item_factory_perf.h"
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
 #include "light_parallel.h"
@@ -496,6 +497,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),
+        PERF_BOOL( "CATA_NO_ARMOR_COVERAGE_ONCE", "Load: armor coverage once per portion",
+                   "Finalizing armor sums each armor portion's sub-limb coverage per limb in one pass, instead of again for every covered limb and material, and moves new per-limb entries into place instead of copying them.  Same armor data.  Applies the next time game data loads.",
+                   item_factory_perf::armor_coverage_once, 1, next_load ),
         PERF_BOOL( "CATA_NO_FAULT_FIX_ONE_PASS", "Load: fault fixes, requirement passes until settled",
                    "Finalizing fault fixes stops running the pass over every requirement set (once per fault fix) after a pass changes nothing; the rest would change nothing either.  Same data.  Applies the next time game data loads.",
                    fault_perf::one_pass, 1, next_load ),

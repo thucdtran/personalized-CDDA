@@ -4,8 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -40,6 +42,7 @@
 #include "input.h"
 #include "item.h"
 #include "item_contents.h"
+#include "item_factory_perf.h"
 #include "item_group.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
@@ -987,8 +990,42 @@ void Item_factory::finalize_post( itype &obj )
     }
 }
 
+bool item_factory_perf::armor_coverage_once =
+    std::getenv( "CATA_NO_ARMOR_COVERAGE_ONCE" ) == nullptr;
+
+namespace
+{
+// armor_portion_data::max_coverage( bp ) for every limb at once: per parent limb, the
+// summed max coverage of the primary and of the hanging (secondary) sub-limbs the
+// portion covers.  The sums are of ints, so their order does not matter.
+class portion_max_coverage
+{
+    public:
+        explicit portion_max_coverage( const armor_portion_data &portion ) {
+            for( const sub_bodypart_str_id &sbp : portion.sub_coverage ) {
+                std::pair<int, int> &sums = by_parent[sbp->parent.id()];
+                ( sbp->secondary ? sums.second : sums.first ) += sbp->max_coverage;
+            }
+        }
+        int operator()( const bodypart_str_id &bp ) const {
+            if( bp->sub_parts.empty() ) {
+                // as in max_coverage: a limb without sub-limbs is always fully covered
+                return 100;
+            }
+            const auto found = by_parent.find( bp.id() );
+            if( found == by_parent.end() ) {
+                return 0;
+            }
+            return std::max( found->second.first, found->second.second );
+        }
+    private:
+        std::map<bodypart_id, std::pair<int, int>> by_parent;
+};
+} // namespace
+
 void Item_factory::finalize_post_armor( itype &obj )
 {
+    const bool coverage_once = item_factory_perf::armor_coverage_once;
     // Collect all explicitly-covered BPs across all armor portions
     body_part_set all_explicit_covers;
     for( const armor_portion_data &data : obj.armor->sub_data ) {
@@ -1177,6 +1214,14 @@ void Item_factory::finalize_post_armor( itype &obj )
     for( const armor_portion_data &sub_armor : obj.armor->sub_data ) {
         // for each body part this covers we need to add to the overall data for that bp
         if( sub_armor.covers.has_value() ) {
+            std::optional<portion_max_coverage> sub_armor_max;
+            if( coverage_once ) {
+                sub_armor_max.emplace( sub_armor );
+            }
+            // sub_armor.max_coverage( bp ); also the new limb's, which has the same sub-limbs
+            const auto sub_armor_max_coverage = [&]( const bodypart_str_id & bp ) {
+                return sub_armor_max ? ( *sub_armor_max )( bp ) : sub_armor.max_coverage( bp );
+            };
             for( const bodypart_str_id &bp : sub_armor.covers.value() ) {
                 bool found = false;
                 // go through and find if the body part already exists
@@ -1197,9 +1242,12 @@ void Item_factory::finalize_post_armor( itype &obj )
 
                         // get the amount of the limb that is covered with sublocations
                         // for overall coverage we need to scale coverage by that
-                        float scale = sub_armor.max_coverage( bp ) / 100.0;
+                        // (its sub-limbs only change after the materials, below)
+                        const int sub_armor_max_bp = sub_armor_max_coverage( bp );
+                        const int it_max_bp = it.max_coverage( bp );
+                        float scale = sub_armor_max_bp / 100.0;
 
-                        float it_scale = it.max_coverage( bp ) / 100.0;
+                        float it_scale = it_max_bp / 100.0;
 
                         it.coverage += sub_armor.coverage * scale;
                         it.cover_melee += sub_armor.cover_melee * scale;
@@ -1234,8 +1282,9 @@ void Item_factory::finalize_post_armor( itype &obj )
                                 if( old_mat.id == new_mat.id ) {
                                     mat_found = true;
                                     // values should be averaged
-                                    float max_coverage_new = sub_armor.max_coverage( bp );
-                                    float max_coverage_mats = it.max_coverage( bp );
+                                    float max_coverage_new = coverage_once ? sub_armor_max_bp :
+                                                             sub_armor.max_coverage( bp );
+                                    float max_coverage_mats = coverage_once ? it_max_bp : it.max_coverage( bp );
 
                                     // the percent of the coverable bits that this armor does cover
                                     float coverage_multiplier = sub_armor.coverage * max_coverage_new / 100.0f;
@@ -1251,7 +1300,8 @@ void Item_factory::finalize_post_armor( itype &obj )
                             // if we didn't find an entry for this material
                             // create new entry with a scaled material coverage
                             if( !mat_found ) {
-                                float max_coverage_new = sub_armor.max_coverage( bp );
+                                float max_coverage_new = coverage_once ? sub_armor_max_bp :
+                                                         sub_armor.max_coverage( bp );
 
                                 // the percent of the coverable bits that this armor does cover
                                 float coverage_multiplier = sub_armor.coverage * max_coverage_new / 100.0f;
@@ -1282,7 +1332,8 @@ void Item_factory::finalize_post_armor( itype &obj )
 
                     // get the amount of the limb that is covered with sublocations
                     // for overall coverage we need to scale coverage by that
-                    float scale = new_limb.max_coverage( bp ) / 100.0;
+                    float scale = ( coverage_once ? sub_armor_max_coverage( bp ) :
+                                    new_limb.max_coverage( bp ) ) / 100.0;
 
                     new_limb.coverage = new_limb.coverage * scale;
                     new_limb.cover_melee = new_limb.cover_melee * scale;
@@ -1294,7 +1345,11 @@ void Item_factory::finalize_post_armor( itype &obj )
                         mat.cover = static_cast<float>( mat.cover ) * new_limb.coverage / 100.0f;
                     }
 
-                    obj.armor->data.push_back( new_limb );
+                    if( coverage_once ) {
+                        obj.armor->data.push_back( std::move( new_limb ) );
+                    } else {
+                        obj.armor->data.push_back( new_limb );
+                    }
                 }
             }
         }
