@@ -444,3 +444,52 @@ from main's new "Verify caches" framework (761ffff2).
 - Full suite with the fix: **2456/2459**. Remaining failures, all also on
   main: `available_reloadables`, `random_actions_fast_paths_on_and_off_agree`,
   `zone_jobs_match_legacy`.
+
+## 2026-12-21: daily sync
+- Upstream: `3bd34130` (merge `1d1b05fa`). New: #90048 (bodypart ids made
+  static), #90044 (Xedra: NPCs dislike shapeshifting), #90039 (no-CBM
+  mutation), #90047 (fae meat), #90032 and #90049 (activity_handlers),
+  #89994 (raw vegetable fun).
+- Main: `4a6ed636` (merge `f7716863`): blueprint census cache key without the
+  turn, mapgen phase bucket sort, ASCII glyph split; tileset sprite layering.
+- Conflicts: none.
+- Perf areas: #90048 only. It's a mechanical swap of `bodypart_id( "torso" )`
+  and similar for static ids, in fields (map_field), monsters (monmove) and
+  NPCs (npcmove). No fast path needed changes.
+- Incremental build: clean.
+- clang `-Werror` on the 51 changed .cpp files: clean.
+
+### Tests (`--rng-seed 1`, fresh test_user_dir)
+- Full suite: **2461/2462**, in ~47 min.
+  - The only failure is `available_reloadables` (upstream test-order revert
+    #90030), which also fails on main.
+  - `random_actions` and `zone_jobs` passed this time.
+- Two invalid runs before that:
+  - The first was killed at the 2-hour background limit inside the portal
+    test. The log showed the SIGTERM as a "fatal error".
+  - The second used the filter `'~portal_storm_dungeon_arrival_is_safe'`. A
+    filter that only excludes also runs hidden `[.]` tests, so it ran the
+    background_load child tests, `crafting_with_a_companion` and the
+    recipe CSV dumps, and it segfaulted after the hidden melee test. Use
+    `'~[.]~[X]'` instead.
+- Portal sweep, 300 landings: 0 bad, in 88 min.
+  - It logged one `map::board_vehicle: vehicle with unbroken and BOARDABLE
+    part not found` error, in start site 21 (landings 200-209). This is
+    new: none of the four earlier sweeps logged it.
+  - Landings 200-209 replayed alone run clean
+    (`PORTAL_DUNGEON_FIRST=200 PORTAL_DUNGEON_TRIALS=10`), so it depends on
+    state from earlier landings.
+  - Not yet checked on plain upstream or main.
+
+### Test speed (1.9 h → ~40 min, the rest pending a timed run)
+- `4cc6d4d6`: the portal test defaults to 10 landings (one site, 2-3 min).
+  The full sweep (`PORTAL_DUNGEON_TRIALS=300`) runs on Sundays.
+- `5020f89a`: debugmsg backtraces skip the addr2line pass in tests
+  (`CATA_NO_BACKTRACE_SYMBOLS`, set by cata_test and inherited by child
+  test processes).
+  - It took 44 s a trace and printed only `??` with `-g1`.
+  - `pocket_sum_cache_verify_detects_stale_sum` went from 85 s to 0.002 s,
+    and `npc_vision_memo_verify_catches_stale` from 86 s to 0.1 s.
+- The daily suite is now `'~[.]~[slow]'` (2445 tests). Upstream's 17
+  `[slow]` tests (~8 min) run on Sundays.
+- These are only on this branch; main still has the 300-landing default.
