@@ -356,6 +356,11 @@ int main( int argc, const char *argv[] )
     _set_abort_behavior( 0, _CALL_REPORTFAULT | _WRITE_ABORT_MSG );
 #endif
     cata::init_allocator();
+#if !defined(_WIN32)
+    // Debugmsg backtraces skip the addr2line pass (44 s a trace on this binary, and
+    // only ?? with -g1). Child test processes inherit it. Set it to 0 to keep that pass.
+    setenv( "CATA_NO_BACKTRACE_SYMBOLS", "1", 0 );
+#endif
     // Every cached pocket sum a test uses is checked against a fresh sum (debugmsg on mismatch).
     // NOLINTNEXTLINE(cata-tests-must-restore-global-state)
     pocket_sum_cache::verify = std::getenv( "CATA_POCKET_SUM_CACHE_NO_VERIFY" ) == nullptr;

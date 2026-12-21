@@ -1483,6 +1483,17 @@ void debug_write_backtrace( std::ostream &out )
     for( int i = 0; i < count; ++i ) {
         write_demangled_frame( out, funcNames[i] );
     }
+    // addr2line over a large binary can take most of a minute per trace; the
+    // test runner turns it off (CATA_NO_BACKTRACE_SYMBOLS=0 turns it back on).
+    static const bool skip_symbols = []() {
+        const char *v = std::getenv( "CATA_NO_BACKTRACE_SYMBOLS" );
+        return v != nullptr && std::string( v ) != "0";
+    }();
+    if( skip_symbols ) {
+        out << "\n\n    (debug-symbol stack trace skipped: CATA_NO_BACKTRACE_SYMBOLS is set)\n";
+        free( funcNames );  // NOLINT( bugprone-multi-level-implicit-pointer-conversion )
+        return;
+    }
     out << "\n\n    Attempting to repeat stack trace using debug symbols…\n";
     // Try to print the backtrace again, but this time using addr2line
     // to extract debug info and thus get a more detailed / useful
