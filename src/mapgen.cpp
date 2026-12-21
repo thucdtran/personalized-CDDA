@@ -753,11 +753,8 @@ void calculate_mapgen_weights()   // TODO: rename as it runs jsonfunction setup 
     }
 }
 
-static void clear_nested_terrain_caches()
-{
-    nested_terrain_data_cache().clear();
-    nested_variant_terrain_memo().clear();
-}
+// Defined with the caches it clears, near check_nested_overlaps.
+static void clear_nested_terrain_caches();
 
 void check_mapgen_definitions()
 {
@@ -5452,6 +5449,12 @@ static std::unordered_map<const mapgen_function_json_nested *, terrain_coord_map
 {
     static std::unordered_map<const mapgen_function_json_nested *, terrain_coord_map> memo;
     return memo;
+}
+
+static void clear_nested_terrain_caches()
+{
+    nested_terrain_data_cache().clear();
+    nested_variant_terrain_memo().clear();
 }
 
 static const terrain_coord_map &nested_variant_terrain( const mapgen_function_json_nested &variant,
