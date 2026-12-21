@@ -254,10 +254,30 @@ uint64_t mix_point( uint64_t h, const tripoint_abs_ms &p )
     return mix( mix( mix( h, p.x() ), p.y() ), p.z() );
 }
 
+// The two serial paths from PARALLEL_MONSTERS.md (same_level_first,
+// danger_roll_run), on or off for the life of the object.
+struct serial_paths_mode {
+    explicit serial_paths_mode( bool on ) :
+        old_level( monster_perf::path_enabled( monster_perf::fast::same_level_first ) ),
+        old_rolls( monster_perf::path_enabled( monster_perf::fast::danger_roll_run ) ) {
+        monster_perf::set( monster_perf::fast::same_level_first, on );
+        monster_perf::set( monster_perf::fast::danger_roll_run, on );
+    }
+    ~serial_paths_mode() {
+        monster_perf::set( monster_perf::fast::same_level_first, old_level );
+        monster_perf::set( monster_perf::fast::danger_roll_run, old_rolls );
+    }
+    serial_paths_mode( const serial_paths_mode & ) = delete;
+    serial_paths_mode &operator=( const serial_paths_mode & ) = delete;
+    bool old_level;
+    bool old_rolls;
+};
+
 game_trace play( const std::function<void()> &build, const int turns, const bool reference,
-                 const unsigned seed )
+                 const unsigned seed, const bool serial_paths = true )
 {
     const reference_mode mode( reference );
+    const serial_paths_mode serial( serial_paths );
     // as determinism_test.cpp: state the harness carries between scenes
     rng_set_engine_seed( seed );
     g->new_game = false;
@@ -277,6 +297,10 @@ game_trace play( const std::function<void()> &build, const int turns, const bool
         u.set_moves( 0 );
         u.set_all_parts_hp_to_max();
         u.set_stamina( u.get_stamina_max() );
+        // Healed avatars keep the creature that last brought them to 0 hp;
+        // that monster may be gone by now (an earlier turn or scene), and a
+        // later drop to 0 hp would read it (Creature::check_dead_state).
+        u.clear_killer();
         try {
             g->do_turn();
         } catch( const std::runtime_error & ) {
@@ -302,13 +326,19 @@ game_trace play( const std::function<void()> &build, const int turns, const bool
     return tr;
 }
 
-void compare_games( const std::function<void()> &build, const int turns, const unsigned seed )
+// serial_paths_only: compare the fast paths with same_level_first and
+// danger_roll_run off (twice) against all fast paths on, instead of the
+// original code against all fast paths.
+void compare_games( const std::function<void()> &build, const int turns, const unsigned seed,
+                    const bool serial_paths_only = false )
 {
+    const bool base_reference = !serial_paths_only;
+    const bool base_serial = !serial_paths_only;
     // warm-up: the first scene of a process carries lazily built state
-    play( build, turns, true, seed );
-    const game_trace ref = play( build, turns, true, seed );
-    const game_trace ref2 = play( build, turns, true, seed );
-    const game_trace fast = play( build, turns, false, seed );
+    play( build, turns, base_reference, seed, base_serial );
+    const game_trace ref = play( build, turns, base_reference, seed, base_serial );
+    const game_trace ref2 = play( build, turns, base_reference, seed, base_serial );
+    const game_trace fast = play( build, turns, false, seed, true );
     CAPTURE( ref.monsters );
     // the scene must replay identically, or the comparison means nothing
     REQUIRE( ref.per_turn == ref2.per_turn );
@@ -506,4 +536,126 @@ TEST_CASE( "monster_turns_field_facts_match_loaded_types", "[monster][perf_equiv
     // is impassable, so the per-type table, not the skip, is what runs here
     REQUIRE( field_type_str_id( "fd_test_blocks_zombie" ).is_valid() );
     CHECK( monster_perf::field_facts_match_data() );
+}
+
+// The two serial paths from tools/perf/PARALLEL_MONSTERS.md §5
+// (CATA_NO_FAST_MONSTER=same_level_first, danger_roll_run).
+
+// same_level_first: the "is any neighbouring square free?" answer with the
+// monster's own level first equals the original order, for every monster in
+// three scenes and for probes on roofs, stairs and ramps.
+TEST_CASE( "monster_same_level_first_free_neighbour_matches", "[monster][perf_equivalence]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    const reference_mode mode( false );
+    int compared = 0;
+    int free_count = 0;
+    int blocked_count = 0;
+    const auto compare_all = [&]() {
+        for( monster *m : monsters_now() ) {
+            const bool original = monster_perf::any_free_neighbour_for_test( *m, false );
+            const bool same_level = monster_perf::any_free_neighbour_for_test( *m, true );
+            CAPTURE( m->type->id.str(), m->pos_bub().to_string_writable() );
+            REQUIRE( original == same_level );
+            ++compared;
+            ( original ? free_count : blocked_count )++;
+        }
+    };
+    SECTION( "burning city" ) {
+        burning_scene( 6, 120, 77 );
+        compare_all();
+    }
+    SECTION( "quiet town, crowded, with roofs, stairs and ramps" ) {
+        quiet_scene( 300, 2024, false );
+        map &here = get_map();
+        // stairs and ramps between ground and roof, and probes standing on
+        // them, on the roofs and in tight corners
+        const std::vector<std::string> probes = { "mon_zombie", "mon_dog", "mon_zombie_tough", "mon_chicken" };
+        int k = 0;
+        for( int b = 0; b < 6; ++b ) {
+            const tripoint_bub_ms c( 20 + ( b % 3 ) * 30, 25 + ( b / 3 ) * 50, 0 );
+            here.ter_set( c + point( 2, 2 ), ter_str_id( "t_stairs_up" ) );
+            here.ter_set( c + tripoint( 2, 2, 1 ), ter_str_id( "t_stairs_down" ) );
+            here.ter_set( c + point( 6, 6 ), ter_str_id( "t_ramp_up_high" ) );
+            here.ter_set( c + tripoint( 6, 6, 1 ), ter_str_id( "t_ramp_up_low" ) );
+            for( const tripoint &d : { tripoint( 2, 2, 0 ), tripoint( 2, 2, 1 ), tripoint( 6, 6, 0 ),
+                                       tripoint( 4, 4, 1 ), tripoint( 1, 1, 0 ), tripoint( 7, 7, 1 ), tripoint( 4, -1, 0 )
+                                     } ) {
+                const tripoint_bub_ms p = c + d;
+                if( get_creature_tracker().creature_at( p ) == nullptr ) {
+                    spawn_test_monster( probes[k++ % probes.size()], p );
+                }
+            }
+        }
+        rebuild_caches();
+        compare_all();
+    }
+    SECTION( "quiet town, avatar hidden" ) {
+        quiet_scene( 150, 4321, true );
+        compare_all();
+    }
+    CAPTURE( compared, free_count, blocked_count );
+    CHECK( compared > 100 );
+    CHECK( free_count > 0 );
+    clear_creatures();
+}
+
+// danger_roll_run: one_in_run gives what one_in gives, roll for roll, and
+// leaves the engine where one_in leaves it, with other draws in between.
+TEST_CASE( "one_in_run_matches_one_in", "[rng][perf_equivalence]" )
+{
+    const bool old_fast = rng_perf::fast;
+    for( const bool fast : { true, false } ) {
+        rng_perf::fast = fast;
+        for( const int chance : { 1, 2, 3, 7, 20, 100, 1000000 } ) {
+            for( const unsigned seed : { 1U, 7U, 4242U, 2147483646U } ) {
+                CAPTURE( fast, chance, seed );
+                rng_set_engine_seed( seed );
+                std::vector<int> expected;
+                for( int i = 0; i < 3000; ++i ) {
+                    expected.push_back( one_in( chance ) ? 1 : 0 );
+                    if( i % 97 == 0 ) {
+                        expected.push_back( rng( -50, 50 ) + 1000 );
+                    }
+                }
+                const rng_state_snapshot expected_end = rng_snapshot_state();
+                rng_set_engine_seed( seed );
+                std::vector<int> got;
+                one_in_run run( chance );
+                for( int i = 0; i < 3000; ++i ) {
+                    got.push_back( run.roll() ? 1 : 0 );
+                    if( i % 97 == 0 ) {
+                        got.push_back( rng( -50, 50 ) + 1000 );
+                    }
+                }
+                CHECK( got == expected );
+                CHECK( rng_snapshot_state() == expected_end );
+            }
+        }
+    }
+    rng_perf::fast = old_fast;
+}
+
+// Both serial paths on against both off (the other fast paths on in both),
+// over 60 turns of the three monster scenes: every monster's state after every
+// turn and the next random numbers must match.
+TEST_CASE( "monster_serial_paths_same_game", "[monster][perf_equivalence]" )
+{
+    override_option no_autosave( "AUTOSAVE", "false" );
+    SECTION( "burning city" ) {
+        compare_games( [] {
+            burning_scene( 6, 80, 99 );
+        }, 60, 99, true );
+    }
+    SECTION( "quiet town, monsters close in" ) {
+        compare_games( [] {
+            quiet_scene( 150, 1234, false );
+        }, 60, 1234, true );
+    }
+    SECTION( "quiet town, avatar hidden, monsters wander" ) {
+        compare_games( [] {
+            quiet_scene( 150, 4321, true );
+        }, 60, 4321, true );
+    }
+    clear_creatures();
 }
