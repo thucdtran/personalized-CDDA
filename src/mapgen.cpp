@@ -4093,9 +4093,25 @@ bool jmapgen_objects::check_bounds( const jmapgen_place &place, const JsonObject
     return common_check_bounds( place.x, place.y, place.z, mapgensize, jso );
 }
 
+bool mapgen_perf::setup_trims = std::getenv( "CATA_NO_MAPGEN_SETUP_TRIMS" ) == nullptr;
+
 void jmapgen_objects::add( const jmapgen_place &place,
                            const shared_ptr_fast<const jmapgen_piece> &piece )
 {
+    if( mapgen_perf::setup_trims ) {
+        add( place, piece, piece->phase() );
+        return;
+    }
+    objects.emplace_back( place, piece );
+}
+
+void jmapgen_objects::add( const jmapgen_place &place,
+                           const shared_ptr_fast<const jmapgen_piece> &piece, const mapgen_phase phase )
+{
+    // Phases are kept only while every object so far has one.
+    if( phases_.size() == objects.size() ) {
+        phases_.push_back( phase );
+    }
     objects.emplace_back( place, piece );
 }
 
@@ -4789,6 +4805,8 @@ struct row_symbol {
     bool not_one_column = false;
     bool has_terrain = false;
     const std::vector<shared_ptr_fast<const jmapgen_piece>> *placings = nullptr;
+    // each placing's phase(), for jmapgen_objects::add (mapgen_perf::setup_trims)
+    std::vector<mapgen_phase> phases;
 };
 
 class row_symbol_cache
@@ -4820,11 +4838,17 @@ class row_symbol_cache
                                 const std::unordered_set<map_key> &keys_with_terrain,
                                 const mapgen_palette::placing_map &format_placings ) {
             const std::string str( symbol );
-            row_symbol r{ map_key( str ), utf8_width( str ) != 1, false, nullptr };
+            row_symbol r{ map_key( str ), utf8_width( str ) != 1, false, nullptr, {} };
             r.has_terrain = keys_with_terrain.count( r.key ) > 0;
             const auto fpi = format_placings.find( r.key );
             if( fpi != format_placings.end() ) {
                 r.placings = &fpi->second;
+                if( mapgen_perf::setup_trims ) {
+                    r.phases.reserve( fpi->second.size() );
+                    for( const shared_ptr_fast<const jmapgen_piece> &piece : fpi->second ) {
+                        r.phases.push_back( piece->phase() );
+                    }
+                }
             }
             return r;
         }
@@ -4878,35 +4902,48 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
     row_symbol_cache symbols;
     for( int c = m_offset.y(); c < expected_dim.y(); c++ ) {
         const std::string row = default_rows ? default_row : parray.get_string( c );
+        // A row of printable ASCII splits into one symbol per byte (what
+        // utf8_display_split_into gives it), so symbol i is byte i.
+        const bool ascii_row = mapgen_perf::setup_trims &&
+        std::all_of( row.begin(), row.end(), []( const char ch ) {
+            const unsigned char byte = static_cast<unsigned char>( ch );
+            return byte >= 0x20 && byte < 0x7f;
+        } );
         static std::vector<std::string_view> row_keys;
         row_keys.clear();
-        row_keys.reserve( total_size.x() );
-        utf8_display_split_into( row, row_keys );
-        if( row_keys.size() < static_cast<size_t>( expected_dim.x() ) ) {
+        if( !ascii_row ) {
+            row_keys.reserve( total_size.x() );
+            utf8_display_split_into( row, row_keys );
+        }
+        const size_t row_columns = ascii_row ? row.size() : row_keys.size();
+        const auto symbol_at = [&]( const int i ) -> std::string_view {
+            return ascii_row ? std::string_view( row ).substr( i, 1 ) : row_keys[i];
+        };
+        if( row_columns < static_cast<size_t>( expected_dim.x() ) ) {
             cata_assert( !default_rows );
             parray.throw_error(
                 string_format( "format: row %d must have at least %d columns, not %d",
-                               c + 1, expected_dim.x(), row_keys.size() ) );
+                               c + 1, expected_dim.x(), row_columns ) );
         }
-        if( row_keys.size() != static_cast<size_t>( total_size.x() ) ) {
+        if( row_columns != static_cast<size_t>( total_size.x() ) ) {
             cata_assert( !default_rows );
             parray.throw_error(
                 string_format( "format: row %d must have %d columns, not %d; check mapgensize if applicable",
-                               c + 1, total_size.x(), row_keys.size() ) );
+                               c + 1, total_size.x(), row_columns ) );
         }
         for( int i = m_offset.x(); i < expected_dim.x(); i++ ) {
             const tripoint_rel_ms p = tripoint_rel_ms( i, c, 0 ) - m_offset;
             const row_symbol *cached = nullptr;
             if( use_symbol_cache ) {
                 bool made = false;
-                cached = &symbols.get( row_keys[i], keys_with_terrain, format_placings, made );
+                cached = &symbols.get( symbol_at( i ), keys_with_terrain, format_placings, made );
                 if( cached->not_one_column && !made ) {
                     // what map_key's constructor said at the first tile, for every tile, as before
                     debugmsg( "map key '%s' must be 1 column", cached->key.str );
                 }
             }
             const std::optional<map_key> uncached_key = use_symbol_cache ? std::nullopt :
-                    std::optional<map_key>( map_key{ std::string( row_keys[i] ) } );
+                    std::optional<map_key>( map_key{ std::string( symbol_at( i ) ) } );
             const map_key &key = use_symbol_cache ? cached->key : *uncached_key;
             const std::vector<shared_ptr_fast<const jmapgen_piece>> *placings = nullptr;
             bool has_terrain;
@@ -4941,8 +4978,14 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
             }
             if( has_placing ) {
                 jmapgen_place where( p );
-                for( const auto &what : *placings ) {
-                    objects.add( where, what );
+                if( cached != nullptr && cached->phases.size() == placings->size() ) {
+                    for( size_t k = 0; k < placings->size(); ++k ) {
+                        objects.add( where, ( *placings )[k], cached->phases[k] );
+                    }
+                } else {
+                    for( const auto &what : *placings ) {
+                        objects.add( where, what );
+                    }
                 }
             }
         }
@@ -5202,7 +5245,29 @@ void jmapgen_objects::describe_for_test( std::string &out ) const
 
 void jmapgen_objects::finalize()
 {
-    sort_by_phase( objects );
+    if( mapgen_perf::phase_buckets && phases_.size() == objects.size() ) {
+        // sort_by_phase's order (ascending phase, equal phases as added), from the
+        // phases recorded at add.
+        if( !std::is_sorted( phases_.begin(), phases_.end() ) ) {
+            const size_t num_phases = static_cast<size_t>( mapgen_phase::last ) + 1;
+            std::vector<size_t> start( num_phases + 1, 0 );
+            for( const mapgen_phase ph : phases_ ) {
+                ++start[static_cast<size_t>( ph ) + 1];
+            }
+            for( size_t k = 1; k <= num_phases; ++k ) {
+                start[k] += start[k - 1];
+            }
+            std::vector<jmapgen_obj> sorted( objects.size() );
+            for( size_t i = 0; i < objects.size(); ++i ) {
+                sorted[start[static_cast<size_t>( phases_[i] )]++] = std::move( objects[i] );
+            }
+            objects = std::move( sorted );
+        }
+    } else {
+        sort_by_phase( objects );
+    }
+    phases_.clear();
+    phases_.shrink_to_fit();
     objects.shrink_to_fit();
 }
 

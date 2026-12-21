@@ -48,6 +48,13 @@ extern bool census_uniform_map;
 // Building it reports nothing, so the messages are the same.  false: built for each.
 extern bool lazy_parent_terrain;
 
+// true (the default) unless CATA_NO_MAPGEN_SETUP_TRIMS is set at startup: setting up a
+// json mapgen records each piece's phase as it is added (from the row symbol cache for
+// row pieces, once per symbol), so finalizing sorts by the recorded phases instead of
+// asking every piece; and a row of printable ASCII is read one byte per symbol instead
+// of going through the UTF-8 splitter.  Same pieces in the same order.  false: as before.
+extern bool setup_trims;
+
 // true (the default) unless CATA_NO_SIBLING_OVERLAP_MEMO is set at startup: the sibling
 // overlap check works out each nested variant's terrain and furniture tiles once per
 // verification, not once per parent placing it, and looks each terrain tile up among a

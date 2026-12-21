@@ -405,6 +405,9 @@ struct jmapgen_objects {
         bool check_bounds( const jmapgen_place &place, const JsonObject &jso );
 
         void add( const jmapgen_place &place, const shared_ptr_fast<const jmapgen_piece> &piece );
+        // The same, given the piece's phase() already (mapgen_perf::setup_trims).
+        void add( const jmapgen_place &place, const shared_ptr_fast<const jmapgen_piece> &piece,
+                  mapgen_phase phase );
 
         /**
          * PieceType must be inheriting from jmapgen_piece. It must have constructor that accepts a
@@ -467,6 +470,9 @@ struct jmapgen_objects {
          */
         using jmapgen_obj = std::pair<jmapgen_place, shared_ptr_fast<const jmapgen_piece> >;
         std::vector<jmapgen_obj> objects;
+        // With mapgen_perf::setup_trims, each object's phase as it was added, so
+        // finalize() sorts without asking each piece again; emptied there.
+        std::vector<mapgen_phase> phases_;
         tripoint_rel_ms m_offset;
         point_rel_ms mapgensize;
         point_rel_ms total_size;
