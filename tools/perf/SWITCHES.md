@@ -321,6 +321,7 @@ their caches below.
 | *(code)* `sunlight_incremental` | on | A level under roofs redoes only the tiles whose sunlight inputs changed ([MAP_CACHES.md](MAP_CACHES.md)) | `lightmap.cpp`; per pass | now (state is keyed on sun revisions) |
 | `CATA_PERF_FOV_TRACE=1` | off | Debug: print what marks the field of view for a recast ([FOV.md](FOV.md)) | `lightmap.cpp` `perf_fov_trace`, startup; per build. Was three function-local `static const`s | now |
 | `CATA_PERF_FOV_TILE=x,y,z` | unset | Debug: the FOV trace also prints this tile | `lightmap.cpp`, function-local static on first trace | **restart only** (a coordinate, shown as on/off) |
+| `CATA_NO_MONSTER_FIELD_IDS=1` | on | `map::monster_in_field` compared the field's type with each of the 17 types a monster reacts to (acid, sap, fire, smoke, gases, electricity, ...) as `cur_field_type == fd_x`, converting the string id `fd_x` to an int id (two factory lookups, one for the `fd_null` fallback) at every comparison, for every field under every monster, every turn: 1.75% of a modded 8-hour waiting turn. The int ids are now converted once per load of the field types (the same conversion), with the factory's version, as `cached_field_type_facts` does. Same comparisons. Test: `monster_field_ids_same_effects` | `map_field.cpp` `field_perf::monster_field_ids`, startup; per field under a monster | now |
 
 ### Generation
 

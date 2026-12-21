@@ -19,6 +19,7 @@
 #include "event_statistics.h"
 #include "fault.h"
 #include "field.h"
+#include "field_perf.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
 #include "inventory_listing_fastpath.h"
@@ -284,6 +285,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_OVERMAP_SAFE_SCAN_FULL", "Overmap safe-spawn scan shortcut",
                    "Placing a special skips the lookup of tiles that cannot hold a SAFE_AT_WORLDGEN special.",
                    overmap_safe_scan_fast, 1, now ),
+        PERF_BOOL( "CATA_NO_MONSTER_FIELD_IDS", "Monster in field: ids converted once",
+                   "A monster standing in a field compares its type with the 17 types it reacts to using ids converted once per load, instead of converting each name at every comparison.  Same comparisons.  Takes effect immediately.",
+                   field_perf::monster_field_ids, 1, now ),
         // --- random numbers ----------------------------------------------------------------
         PERF_BOOL( "CATA_NO_FAST_RNG", "Fast exact dice rolls",
                    "The game's random number generator steps without a division, and rng() turns its output into a roll inline, the way this platform's standard library does.  Same numbers in the same order.  Off if the startup self-check finds any difference on this platform.  Takes effect immediately.",
