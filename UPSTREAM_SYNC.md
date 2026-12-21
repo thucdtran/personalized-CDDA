@@ -493,3 +493,21 @@ from main's new "Verify caches" framework (761ffff2).
 - The daily suite is now `'~[.]~[slow]'` (2445 tests). Upstream's 17
   `[slow]` tests (~8 min) run on Sundays.
 - These are only on this branch; main still has the 300-landing default.
+
+### Follow-up: the portal sweep's `board_vehicle` error, fixed (upstream bug)
+- Cause: `game::travel_to_dimension` boarded the avatar on any vehicle at
+  the arrival tile. Every other boarding path in game.cpp first checks for an
+  unbroken BOARDABLE part. Arriving on a wreck, a frame or a rack logged
+  `map::board_vehicle: vehicle with unbroken and BOARDABLE part not found`.
+- The sweep hit it on the trip back to the normal world, between landings,
+  which is why its per-landing debugmsg count showed 0. Upstream master has
+  the same code. It's not from today's merge: main's mapgen bucket sort gives
+  exactly stable_sort's order, and the lazy-cache switch made no difference.
+- Fix: board only when that part exists, as the other paths do.
+- New test `dimension_travel_onto_unboardable_vehicle_part`
+  (tests/dimension_travel_boarding_test.cpp):
+  - It goes to the portal dungeon and back, once standing on a board tile
+    and once on a seat.
+  - It fails without the fix and passes with it.
+  - `[vehicle]` (140 cases) and the portal smoke test also pass.
+- Upstream candidate, but we don't post upstream; that's the user's call.

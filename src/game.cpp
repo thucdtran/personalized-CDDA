@@ -10074,7 +10074,9 @@ bool game::travel_to_dimension( dimension_id dimension_destination,
     }
     // Without this vehicles only load in after walking around a bit
     here.reset_vehicles_sm_pos();
-    if( here.veh_at( player.pos_bub() ) ) {
+    // Only board a part that can be boarded, as every other boarding path does:
+    // arriving on a wreck, frame or rack used to log a debugmsg.
+    if( here.veh_at( player.pos_bub() ).part_with_feature( VPFLAG_BOARDABLE, true ) ) {
         here.board_vehicle( player.pos_bub(), &player );
         player.controlling_vehicle = controlling_vehicle;
     }
