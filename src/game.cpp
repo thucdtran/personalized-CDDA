@@ -3816,6 +3816,16 @@ int64_t game::assign_item_uid()
     return next_item_uid++;
 }
 
+int64_t game::peek_next_item_uid() const
+{
+    return next_item_uid;
+}
+
+void game::advance_item_uids( int64_t n )
+{
+    next_item_uid += n;
+}
+
 Creature *game::is_hostile_nearby()
 {
     int distance = ( get_option<int>( "SAFEMODEPROXIMITY" ) <= 0 ) ? MAX_VIEW_DISTANCE :

@@ -706,6 +706,10 @@ class game
         void reset_light_level();
         character_id assign_npc_id();
         int64_t assign_item_uid();
+        /** The uid the next item will get (nothing is assigned). */
+        int64_t peek_next_item_uid() const;
+        /** Skip @p n item uids, as if @p n items had been made. */
+        void advance_item_uids( int64_t n );
         Creature *is_hostile_nearby();
         Creature *is_hostile_very_close( bool dangerous = false );
         field_entry *is_in_dangerous_field();
