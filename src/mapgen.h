@@ -103,6 +103,12 @@ namespace mapgen_perf
 /** Group mapgen pieces by phase in one pass, same order as std::stable_sort
  * (CATA_NO_MAPGEN_PHASE_BUCKETS: std::stable_sort). */
 extern bool phase_buckets;
+/** Verification checks a piece placed at many positions once, when its check does not
+ * read the position and reported no error (CATA_NO_MAPGEN_CHECK_ONCE: every placement). */
+extern bool check_pieces_once;
+/** Verification works out each nested mapgen's terrain once for the overlap check
+ * (CATA_NO_NESTED_TERRAIN_MEMO: once per parent mapgen using it). */
+extern bool nested_terrain_memo;
 } // namespace mapgen_perf
 
 template<>
@@ -216,6 +222,10 @@ class jmapgen_piece
         /** Sanity-check this piece */
         virtual void check( const std::string &/*context*/, const mapgen_parameters &,
                             const jmapgen_int &/*x*/, const jmapgen_int &/*y*/, const jmapgen_int &/*z*/ ) const { }
+        /** Whether check() reads its x, y or z (most pieces' checks do not). */
+        virtual bool check_uses_position() const {
+            return false;
+        }
 
         virtual void merge_parameters_into( mapgen_parameters &,
                                             const std::string &/*outer_context*/ ) const {}

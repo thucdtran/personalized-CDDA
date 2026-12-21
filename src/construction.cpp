@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <queue>
@@ -2490,6 +2492,7 @@ void construction::load( const JsonObject &jo, const std::string_view )
 void reset_constructions()
 {
     construction_factory.reset();
+    construction_perf::clear_build_sequence_memo();
 }
 
 void check_constructions()
@@ -2589,6 +2592,7 @@ static std::vector<item_comp> frame_items;
 
 void finalize_constructions()
 {
+    construction_perf::clear_build_sequence_memo();
     frame_items.clear();
     for( const vpart_info &vpi : vehicles::parts::get_all() ) {
         if( !vpi.has_flag( flag_INITIAL_PART.str() ) ) {
@@ -2769,26 +2773,73 @@ std::vector<construction_id> find_build_sequence( const std::string &target_id,
     return ret;
 }
 
+bool construction_perf::build_sequence_memo =
+    std::getenv( "CATA_NO_BUILD_SEQUENCE_MEMO" ) == nullptr;
+
+namespace
+{
+// Shortest build route per target for get_build_reqs_for_furn_ter_ids, whose filter
+// and starting terrain (dirt) never change: the search depends only on the target and
+// the loaded constructions.  Cleared when constructions are reset or finalized.
+struct build_sequence_memo_t {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::vector<construction_id>> chains;
+};
+build_sequence_memo_t &build_sequence_memo_storage()
+{
+    static build_sequence_memo_t memo;
+    return memo;
+}
+} // namespace
+
+void construction_perf::clear_build_sequence_memo()
+{
+    build_sequence_memo_t &memo = build_sequence_memo_storage();
+    std::lock_guard<std::mutex> lock( memo.mutex );
+    memo.chains.clear();
+}
+
+static std::vector<construction_id> blueprint_build_sequence( const std::string &target_id )
+{
+    const std::string base_ter = ter_t_dirt.id().id().str();
+    const auto search = [&]() {
+        return find_build_sequence( target_id, []( construction const & cons ) {
+            return !( cons.post_terrain.empty() || cons.pre_terrain.size() > 1 ||
+                      cons.category == construction_category_REPAIR ||
+                      cons.category == construction_category_DECONSTRUCT );
+        }, [&base_ter]( construction const & cons ) {
+            return cons.pre_terrain.empty() || *cons.pre_terrain.begin() == base_ter;
+        } );
+    };
+    if( !construction_perf::build_sequence_memo ) {
+        return search();
+    }
+    build_sequence_memo_t &memo = build_sequence_memo_storage();
+    {
+        std::lock_guard<std::mutex> lock( memo.mutex );
+        const auto it = memo.chains.find( target_id );
+        if( it != memo.chains.end() ) {
+            return it->second;
+        }
+    }
+    std::vector<construction_id> chain = search();
+    std::lock_guard<std::mutex> lock( memo.mutex );
+    memo.chains.emplace( target_id, chain );
+    return chain;
+}
+
 build_reqs get_build_reqs_for_furn_ter_ids(
     const std::pair<std::map<ter_id, int>, std::map<furn_id, int>> &changed_ids )
 {
-    ter_id const &base_ter = ter_t_dirt.id();
     build_reqs total_reqs;
 
     std::map<construction_id, int> total_builds;
 
     // find the shortest route to create target terrain from empty or base terrain,
     // adding the constructions to the total_builds map
-    const auto add_builds = [&total_builds, &base_ter]( const std::string & target_id, int count ) {
+    const auto add_builds = [&total_builds]( const std::string & target_id, int count ) {
 
-        std::vector<construction_id> construction_chain = find_build_sequence( target_id, [](
-        construction const & cons ) {
-            return !( cons.post_terrain.empty() || cons.pre_terrain.size() > 1 ||
-                      cons.category == construction_category_REPAIR ||
-                      cons.category == construction_category_DECONSTRUCT );
-        }, [&base_ter]( construction const & cons ) {
-            return cons.pre_terrain.empty() || *cons.pre_terrain.begin() == base_ter.id().str();
-        } );
+        std::vector<construction_id> construction_chain = blueprint_build_sequence( target_id );
 
         // count == 0 means we cannot find a valid route to construct this terrain from the ground up
         // thus skip it.

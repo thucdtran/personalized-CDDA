@@ -9,6 +9,7 @@
 #include "butcher_stack_display.h"
 #include "cache_verify.h"
 #include "catacharset.h"
+#include "construction.h"
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
@@ -49,6 +50,7 @@
 #include "uilist.h"
 #include "vehicle_perf.h"
 #include "weather_decay_switch.h"
+#include "wound.h"
 #include "zone_perf.h"
 
 // Switches with no header of their own (defined next to the code that reads them).
@@ -493,6 +495,18 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),
+        PERF_BOOL( "CATA_NO_WOUND_FIX_ONE_PASS", "Load: wound fixes, one requirement pass",
+                   "Finalizing wound fixes runs the pass over every requirement set once, not once per wound fix (123).  The earlier crafting requirements step already ran it and a further pass changes nothing.  Same data.  Applies the next time game data loads.",
+                   wound_perf::one_pass, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BUILD_SEQUENCE_MEMO", "Load: camp build routes once per target",
+                   "Faction camp blueprint requirements remember the shortest construction route to each terrain or furniture for the loaded constructions, instead of rebuilding the construction table and searching again for every blueprint.  Same routes.  Applies at once (the remembered routes are cleared when constructions load).",
+                   construction_perf::build_sequence_memo, 1, now ),
+        PERF_BOOL( "CATA_NO_MAPGEN_CHECK_ONCE", "Verify: mapgen pieces once",
+                   "Verification checks a map piece placed at many tiles once when its check does not read the position and reported no error; after an error every placement is checked.  Same messages.  Applies the next time game data is verified.",
+                   mapgen_perf::check_pieces_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_NESTED_TERRAIN_MEMO", "Verify: nested terrain once",
+                   "The nested mapgen overlap check works out each nested mapgen's terrain once per verification instead of once per parent mapgen placing it.  Same messages.  Applies the next time game data is verified.",
+                   mapgen_perf::nested_terrain_memo, 1, next_load ),
         PERF_BOOL( "CATA_NO_STAMP_ERROR_REPLAY", "Load: stamp loads with errors",
                    "Write the verification stamp even when the load reported errors, and report verification's errors again when the stamp skips it.  Off: no stamp after a load with errors.  Applies the next time game data loads.",
                    load_cache::stamp_error_replay_enabled, 1, next_load ),
