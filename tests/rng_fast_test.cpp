@@ -1,6 +1,7 @@
 #include <climits>
 #include <cstdint>
 #include <random>
+#include <sstream>
 #include <vector>
 
 #include "cata_catch.h"
@@ -43,6 +44,15 @@ TEST_CASE( "fast_rng_engine_same_as_std_minstd_rand0", "[rng]" )
             reference.discard( 37 );
             ours.discard( 37 );
             CHECK( ours() == reference() );
+            std::ostringstream ours_text;
+            std::ostringstream reference_text;
+            ours_text << ours;
+            reference_text << reference;
+            CHECK( ours_text.str() == reference_text.str() );
+            cata_minstd_rand0 read_back;
+            std::istringstream in( reference_text.str() );
+            in >> read_back;
+            CHECK( read_back == ours );
         }
     }
     rng_perf::fast = was;

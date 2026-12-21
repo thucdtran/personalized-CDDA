@@ -93,6 +93,31 @@ class cata_minstd_rand0
         friend bool operator!=( const cata_minstd_rand0 &a, const cata_minstd_rand0 &b ) {
             return a.x_ != b.x_;
         }
+        // Written and read as std::minstd_rand0 is: its state as one decimal number.
+        template<class CharT, class Traits>
+        friend std::basic_ostream<CharT, Traits> &operator<<( std::basic_ostream<CharT, Traits> &os,
+                const cata_minstd_rand0 &e ) {
+            const typename std::basic_ostream<CharT, Traits>::fmtflags flags = os.flags();
+            const CharT fill = os.fill();
+            os.flags( std::ios_base::dec | std::ios_base::left );
+            os.fill( os.widen( ' ' ) );
+            os << e.x_;
+            os.flags( flags );
+            os.fill( fill );
+            return os;
+        }
+        template<class CharT, class Traits>
+        friend std::basic_istream<CharT, Traits> &operator>>( std::basic_istream<CharT, Traits> &is,
+                cata_minstd_rand0 &e ) {
+            const typename std::basic_istream<CharT, Traits>::fmtflags flags = is.flags();
+            is.flags( std::ios_base::dec );
+            result_type x;
+            if( is >> x ) {
+                e.x_ = x;
+            }
+            is.flags( flags );
+            return is;
+        }
     private:
         result_type x_ = default_seed;
 };
