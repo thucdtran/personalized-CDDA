@@ -800,7 +800,26 @@ static void inline_requirements( std::vector<std::vector<T>> &list,
 
 void requirement_data::finalize()
 {
+    finalize_pass( false );
+}
+
+bool requirement_data::finalize_reporting_change()
+{
+    return finalize_pass( true );
+}
+
+bool requirement_data::finalize_pass( bool report_change )
+{
+    bool changed = false;
     for( auto &r : const_cast<std::map<requirement_id, requirement_data> &>( all() ) ) {
+        // A reporting pass keeps the old lists to compare, until it has seen a change.
+        const bool compare = report_change && !changed;
+        alter_tool_comp_vector old_tools;
+        alter_item_comp_vector old_components;
+        if( compare ) {
+            old_tools = r.second.tools;
+            old_components = r.second.components;
+        }
         inline_requirements<tool_comp>( r.second.tools, []( const requirement_data & d ) -> const auto & {
             return d.get_tools();
         } );
@@ -824,7 +843,11 @@ void requirement_data::finalize()
 
             list = new_list;
         }
+        if( compare ) {
+            changed = old_tools != r.second.tools || old_components != r.second.components;
+        }
     }
+    return changed;
 }
 
 void requirement_data::reset()

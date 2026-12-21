@@ -19,6 +19,8 @@
 #include "cata_catch.h"
 #include "condition.h"
 #include "debug.h"
+#include "fault.h"
+#include "game.h"
 #include "dialogue_helpers.h"
 #include "flexbuffer_json.h"
 #include "iexamine_actors.h"
@@ -41,6 +43,7 @@
 #include "requirements.h"
 #include "rng.h"
 #include "type_id.h"
+#include "wound.h"
 
 // get_changed_ids_from_update() runs mapgen in census mode: it skips pieces that only
 // place items, doesn't evaluate parameter defaults whose values are given, and takes
@@ -595,4 +598,73 @@ TEST_CASE( "mapgen_checks_same_messages", "[mapgen][load_equivalence]" )
     mapgen_perf::check_pieces_once = once_was;
     mapgen_perf::nested_terrain_memo = memo_was;
     CHECK( fast == slow );
+}
+
+namespace
+{
+std::string describe_requirement( const requirement_data &req )
+{
+    std::string out = "{";
+    describe_alternatives( req.get_tools(), out );
+    describe_alternatives( req.get_qualities(), out );
+    describe_alternatives( req.get_components(), out );
+    return out + "}";
+}
+
+// Everything the fault and wound fix finalizing builds or touches: every requirement set,
+// each fix's own requirements, and the messages the load printed.
+std::string describe_fix_load()
+{
+    std::string out = describe_all_requirements();
+    for( const fault_fix &fix : faults::all_fixes() ) {
+        out += "fault_fix " + fix.id.str() + describe_requirement( fix.get_requirements() ) + "\n";
+    }
+    std::set<wound_fix_id> wound_fixes;
+    for( const wound_type &w : wound_type::get_all() ) {
+        wound_fixes.insert( w.fixes.begin(), w.fixes.end() );
+    }
+    for( const wound_fix_id &fix : wound_fixes ) {
+        out += "wound_fix " + fix.str() + describe_requirement( fix->get_requirements() ) + "\n";
+    }
+    return out;
+}
+
+std::string reload_and_describe_fixes()
+{
+    std::string messages = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    return describe_fix_load() + "messages:\n" + messages;
+}
+} // namespace
+
+// Fault and wound fixes each ran a pass over every requirement set; now a fix runs one
+// only until a pass changes nothing (fault_perf::one_pass, wound_perf::one_pass).  Loads
+// the game data again with both off and then on, and compares what they built.
+TEST_CASE( "fix_requirement_passes_same_data", "[requirement][load_equivalence]" )
+{
+    const bool fault_was = fault_perf::one_pass;
+    const bool wound_was = wound_perf::one_pass;
+    fault_perf::one_pass = false;
+    wound_perf::one_pass = false;
+    const std::string slow = reload_and_describe_fixes();
+    fault_perf::one_pass = true;
+    wound_perf::one_pass = true;
+    const std::string fast = reload_and_describe_fixes();
+    fault_perf::one_pass = fault_was;
+    wound_perf::one_pass = wound_was;
+    CHECK( faults::all_fixes().size() > 10 );
+    CHECK( slow.size() > 100000 );
+    CHECK( fast == slow );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 200 ? at - 200 : 0;
+        INFO( "first difference near: " << slow.substr( from, 400 ) << "\n---\n" << fast.substr( from,
+                400 ) );
+        CHECK( false );
+    }
 }
