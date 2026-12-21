@@ -2,6 +2,7 @@
 // loading path against the slower computation it replaced, on the loaded data.
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -26,6 +27,7 @@
 #include "iexamine_actors.h"
 #include "item.h"
 #include "item_factory.h"
+#include "item_factory_perf.h"
 #include "itype.h"
 #include "json_loader.h"
 #include "load_cache.h"
@@ -669,5 +671,99 @@ TEST_CASE( "fix_requirement_passes_same_data", "[requirement][load_equivalence]"
         INFO( "first difference near: " << slow.substr( from, 400 ) << "\n---\n" << fast.substr( from,
                 400 ) );
         CHECK( false );
+    }
+}
+
+namespace
+{
+// Exact, so a float that differs in its last bit shows.
+std::string exact( float f )
+{
+    char buf[64];
+    std::snprintf( buf, sizeof( buf ), "%a", static_cast<double>( f ) );
+    return buf;
+}
+
+void describe_portion( const armor_portion_data &p, std::string &out )
+{
+    out += "{enc " + std::to_string( p.encumber ) + "/" + std::to_string( p.max_encumber ) +
+           " vem " + exact( p.volume_encumber_modifier ) +
+           " cov " + std::to_string( p.coverage ) + "/" + std::to_string( p.cover_melee ) + "/" +
+           std::to_string( p.cover_ranged ) + "/" + std::to_string( p.cover_vitals ) +
+           " thick " + exact( p.avg_thickness ) +
+           " env " + std::to_string( p.env_resist ) + "/" + std::to_string( p.env_resist_w_filter ) +
+           " prot " + std::to_string( p.best_protection_chance ) + "/" +
+           std::to_string( p.worst_protection_chance ) +
+           " flags " + std::to_string( p.has_unique_layering ) + std::to_string( p.rigid ) +
+           std::to_string( p.rigid_layer_only ) + std::to_string( p.comfortable ) +
+           " breath " + std::to_string( p.breathability ) + " mods " +
+           std::to_string( p.encumber_modifiers.size() ) + " covers";
+    if( p.covers ) {
+        for( const bodypart_str_id &bp : *p.covers ) {
+            out += " " + bp.str();
+        }
+    }
+    out += " sub";
+    for( const sub_bodypart_str_id &sbp : p.sub_coverage ) {
+        out += " " + sbp.str();
+    }
+    out += " layers";
+    for( const layer_level &l : p.layers ) {
+        out += " " + std::to_string( static_cast<int>( l ) );
+    }
+    out += " mats";
+    for( const part_material &m : p.materials ) {
+        out += " " + m.id.str() + ":" + std::to_string( m.cover ) + ":" + exact( m.thickness ) + ":" +
+               std::to_string( m.ignore_sheet_thickness );
+    }
+    out += "}";
+}
+
+std::string reload_and_describe_armor()
+{
+    std::string out = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    out += "\n";
+    for( const itype *t : item_controller->all() ) {
+        if( !t->armor ) {
+            continue;
+        }
+        out += t->get_id().str() + " sub_coverage " + std::to_string( t->armor->has_sub_coverage ) +
+               " data";
+        for( const armor_portion_data &p : t->armor->data ) {
+            describe_portion( p, out );
+        }
+        out += " sub_data";
+        for( const armor_portion_data &p : t->armor->sub_data ) {
+            describe_portion( p, out );
+        }
+        out += "\n";
+    }
+    return out;
+}
+} // namespace
+
+// Armor setup with each portion's coverage summed once (item_factory_perf::
+// armor_coverage_once) builds the same armor data, to the last bit of every float.
+TEST_CASE( "armor_setup_same_data", "[item][armor][load_equivalence]" )
+{
+    const bool was = item_factory_perf::armor_coverage_once;
+    item_factory_perf::armor_coverage_once = false;
+    const std::string slow = reload_and_describe_armor();
+    item_factory_perf::armor_coverage_once = true;
+    const std::string fast = reload_and_describe_armor();
+    item_factory_perf::armor_coverage_once = was;
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 1000 );
+    if( fast != slow ) {
+        size_t at = 0;
+        while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
+            ++at;
+        }
+        const size_t from = at > 300 ? at - 300 : 0;
+        INFO( "first difference near: " << slow.substr( from, 600 ) << "\n---\n" << fast.substr( from,
+                600 ) );
+        CHECK( fast == slow );
     }
 }
