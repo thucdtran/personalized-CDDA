@@ -4108,6 +4108,13 @@ bool cata_tiles::draw_field_or_item( const tripoint_bub_ms &p, const lit_level l
     bool ret_draw_field = false;
     bool ret_draw_items = false;
 
+    // Layering data can name a sprite the tileset never shipped (a tileset
+    // packaging gap, not a game error).
+    auto layer_sprite_missing = [&]( const std::string & sprite ) {
+        return tileset_ptr->find_tile_type_by_season( sprite,
+                season_of_year( calendar::turn ) ) == std::nullopt;
+    };
+
     auto draw_layer_field = [&]( const std::string & terfurn_key,
     const lit_level & ll, const field_entry & fe, const std::array<int, 4> &neighborhood ) {
         auto itt = tileset_ptr->field_layer_data.find( terfurn_key );
@@ -4131,6 +4138,13 @@ bool cata_tiles::draw_field_or_item( const tripoint_bub_ms &p, const lit_level l
                             sprite_to_draw = sprite_list.first;
                             break;
                         }
+                    }
+
+                    // A sprite the tileset lacks would fall through to the field id
+                    // lookup and raise a pop-up; draw nothing, as an unmatched layer does.
+                    if( layer_sprite_missing( sprite_to_draw ) &&
+                        !field_type_id( sprite_to_draw ).is_valid() ) {
+                        break;
                     }
 
                     // if we have found info on the item go through and draw its stuff
@@ -4168,6 +4182,13 @@ bool cata_tiles::draw_field_or_item( const tripoint_bub_ms &p, const lit_level l
                                 sprite_to_draw = sprite_list.first;
                                 break;
                             }
+                        }
+
+                        // A sprite the tileset lacks would fall through to the item id
+                        // lookup and raise a pop-up; draw the item normally instead.
+                        if( layer_sprite_missing( sprite_to_draw ) &&
+                            !item::type_is_defined( itype_id( sprite_to_draw ) ) ) {
+                            break;
                         }
 
                         if( i.has_itype_variant() ) {
