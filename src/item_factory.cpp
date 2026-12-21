@@ -1173,7 +1173,8 @@ void Item_factory::finalize_post_armor( itype &obj )
                 }
             }
         }
-        data.sub_coverage.merge( similar_sbp );
+        // (std::set::merge when this was a set: the union, similar_sbp is not used again)
+        data.sub_coverage.insert( similar_sbp.begin(), similar_sbp.end() );
         // We populated substitutes
         // Handle incomplete matches (ie defined sub coverage without parent coverage)
         if( !data.sub_coverage.empty() ) {
