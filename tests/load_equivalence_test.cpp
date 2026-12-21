@@ -31,6 +31,7 @@
 #include "item_factory_perf.h"
 #include "itype.h"
 #include "item_group.h"
+#include "item_pocket_perf.h"
 #include "iuse.h"
 #include "json_loader.h"
 #include "load_perf.h"
@@ -1172,4 +1173,22 @@ TEST_CASE( "item_spawn_fast_paths_same_items", "[item][load_equivalence]" )
     load_perf::trait_group_empty_check = was_trait;
     check_same_description( slow, fast );
     check_same_description( slow, fast_again );
+}
+
+// Checking once whether the chosen pocket can hold an item
+// (item_pocket_perf::insert_one_check) puts the same items in the same containers, with
+// the same messages and item uids, as checking again when inserting.
+TEST_CASE( "pocket_insert_one_check_same_items", "[item][load_equivalence]" )
+{
+    const bool was = item_pocket_perf::insert_one_check;
+    item_pocket_perf::insert_one_check = false;
+    const std::string slow = spawn_every_group();
+    const std::pair<std::string, int64_t> slow_checks = item_checks( true, true );
+    item_pocket_perf::insert_one_check = true;
+    const std::string fast = spawn_every_group();
+    const std::pair<std::string, int64_t> fast_checks = item_checks( true, true );
+    item_pocket_perf::insert_one_check = was;
+    check_same_description( slow, fast );
+    CHECK( fast_checks.first == slow_checks.first );
+    CHECK( fast_checks.second == slow_checks.second );
 }

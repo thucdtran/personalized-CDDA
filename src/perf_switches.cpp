@@ -23,6 +23,7 @@
 #include "fire_fuel.h"
 #include "inventory_listing_fastpath.h"
 #include "item_factory_perf.h"
+#include "item_pocket_perf.h"
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
 #include "light_parallel.h"
@@ -529,6 +530,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_TRAIT_GROUP_EMPTY_CHECK", "Items: skip the empty trait group lookup",
                    "Making an item tests whether its type's trait group id is empty before looking it up (almost no item type has one).  Same items.  Applies at once.",
                    load_perf::trait_group_empty_check, 1, now ),
+        PERF_BOOL( "CATA_NO_POCKET_INSERT_ONE_CHECK", "Items: one fit check per insert",
+                   "Putting an item in a container checks once whether the chosen pocket can hold it, instead of again when inserting (the same check, with nothing changed in between).  Same items.  Applies at once.",
+                   item_pocket_perf::insert_one_check, 1, now ),
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),
