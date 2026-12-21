@@ -297,6 +297,10 @@ game_trace play( const std::function<void()> &build, const int turns, const bool
         u.set_moves( 0 );
         u.set_all_parts_hp_to_max();
         u.set_stamina( u.get_stamina_max() );
+        // Healed avatars keep the creature that last brought them to 0 hp;
+        // that monster may be gone by now (an earlier turn or scene), and a
+        // later drop to 0 hp would read it (Creature::check_dead_state).
+        u.clear_killer();
         try {
             g->do_turn();
         } catch( const std::runtime_error & ) {
