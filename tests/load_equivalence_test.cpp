@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
@@ -1191,4 +1192,62 @@ TEST_CASE( "pocket_insert_one_check_same_items", "[item][load_equivalence]" )
     check_same_description( slow, fast );
     CHECK( fast_checks.first == slow_checks.first );
     CHECK( fast_checks.second == slow_checks.second );
+}
+
+namespace
+{
+std::string reload_and_describe_cached_ammos()
+{
+    std::string out = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    out += "\n";
+    for( const itype *t : item_controller->all() ) {
+        const std::map<ammotype, std::set<itype_id>> *lists[] = {
+            t->magazine ? &t->magazine->cached_ammos : nullptr,
+            t->gun ? &t->gun->cached_ammos : nullptr
+        };
+        for( const std::map<ammotype, std::set<itype_id>> *cached : lists ) {
+            if( cached == nullptr ) {
+                continue;
+            }
+            out += t->get_id().str();
+            for( const auto &[am, ids] : *cached ) {
+                out += " " + am.str() + ":";
+                for( const itype_id &id : ids ) {
+                    out += " " + id.str();
+                }
+            }
+            out += "\n";
+        }
+    }
+    return out;
+}
+} // namespace
+
+// Listing each gun's and magazine's ammo items from one index by ammo type
+// (item_factory_perf::ammo_index) gives the same lists as scanning every item type.
+TEST_CASE( "ammo_index_same_cached_ammos", "[item][load_equivalence]" )
+{
+    const bool was = item_factory_perf::ammo_index;
+    item_factory_perf::ammo_index = false;
+    const std::string slow = reload_and_describe_cached_ammos();
+    item_factory_perf::ammo_index = true;
+    const std::string fast = reload_and_describe_cached_ammos();
+    item_factory_perf::ammo_index = was;
+    CHECK( std::count( slow.begin(), slow.end(), '\n' ) > 500 );
+    CHECK( fast == slow );
+}
+
+// The whole armor setup (every armor type's per-limb data, sub-limb coverage included),
+// written to the file CATA_ARMOR_DESCRIPTION_OUT names, to compare builds whose armor
+// data types differ.
+TEST_CASE( "armor_description_to_file", "[.][item][armor]" )
+{
+    const std::string description = reload_and_describe_armor();
+    CHECK( std::count( description.begin(), description.end(), '\n' ) > 1000 );
+    if( const char *path = std::getenv( "CATA_ARMOR_DESCRIPTION_OUT" ) ) {
+        std::ofstream( path ) << description;
+    }
 }
