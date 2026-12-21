@@ -3,6 +3,7 @@
 #define CATA_SRC_MAPGEN_H
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -441,7 +442,8 @@ struct jmapgen_objects {
             const std::string &context,
             const mapgen_parameters &parameters,
             const std::set<point_rel_ms> &extra_furn_positions,
-            const terrain_coord_map &parent_explicit_terrain,
+            // The parent's own terrain, built when first asked for.
+            const std::function<const terrain_coord_map &()> &parent_explicit_terrain,
             const mapgen_value<ter_id> *fill_ter ) const;
 
         void apply( const mapgendata &dat, mapgen_phase, const std::string &context ) const;
