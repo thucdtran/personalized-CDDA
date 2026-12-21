@@ -5,6 +5,7 @@
 #include <array>
 #include <climits>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <map>
@@ -21,6 +22,7 @@
 #include "all_enum_values.h"
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_algo.h"
 #include "cata_assert.h"
 #include "cata_utility.h"
 #include "catacharset.h"
@@ -4656,6 +4658,23 @@ struct phase_comparator {
 
 static const phase_comparator compare_phases{};
 
+bool mapgen_perf::phase_buckets = std::getenv( "CATA_NO_MAPGEN_PHASE_BUCKETS" ) == nullptr;
+
+// The order std::stable_sort( v, compare_phases ) gives, with one phase() call per
+// element instead of two per comparison.
+template<typename T>
+static void sort_by_phase( std::vector<T> &v )
+{
+    if( !mapgen_perf::phase_buckets ) {
+        std::stable_sort( v.begin(), v.end(), compare_phases );
+        return;
+    }
+    cata::stable_bucket_sort( v, static_cast<size_t>( mapgen_phase::last ) + 1,
+    []( const T & e ) {
+        return static_cast<size_t>( compare_phases.get_phase( e ) );
+    } );
+}
+
 /*
  * Parse json, pre-calculating values for stuff, then cheerfully throw json away. Faster than regular mapf, in theory
  */
@@ -4814,7 +4833,7 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
 
     objects.finalize();
 
-    std::stable_sort( setmap_points.begin(), setmap_points.end(), compare_phases );
+    sort_by_phase( setmap_points );
 
     if( !mapgen_defer::defer ) {
         is_ready = true; // skip setup attempts from any additional pointers
@@ -4995,7 +5014,7 @@ void update_mapgen::add( std::unique_ptr<update_mapgen_function_json> &&p )
 
 void jmapgen_objects::finalize()
 {
-    std::stable_sort( objects.begin(), objects.end(), compare_phases );
+    sort_by_phase( objects );
     objects.shrink_to_fit();
 }
 

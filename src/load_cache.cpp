@@ -10,7 +10,6 @@
 #include <unordered_map>
 
 #include "cached_options.h"
-#include "calendar.h"
 #include "cata_path.h"
 #include "cata_utility.h"
 #include "cata_variant.h"
@@ -363,7 +362,7 @@ void end_finalize()
     // so errors elsewhere in the load don't stop the file being written.
     if( s.key && s.census_dirty &&
         ( stamp_error_replay_enabled || !debug_has_error_been_observed() ) ) {
-        write_key_file( *s.key, "blueprint_census.json", [&]( JsonOut & jsout ) {
+        write_key_file( *s.key, "blueprint_census_v2.json", [&]( JsonOut & jsout ) {
             jsout.start_object();
             jsout.member( "key", *s.key );
             jsout.member( "entries" );
@@ -556,9 +555,14 @@ std::string census_key( const update_mapgen_id &id, const mapgen_arguments &args
         sorted.emplace_back( name, io::enum_to_string( value.type() ) + ":" + value.get_string() );
     }
     std::sort( sorted.begin(), sorted.end() );
-    // The scratch map's mapgendata records the current turn; include it.
-    std::string k = id.str() + "@" + std::to_string( to_turns<int64_t>( calendar::turn -
-                    calendar::turn_zero ) );
+    // Not the turn.  The scratch map's mapgendata records calendar::turn, but in an
+    // update mapgen run it reaches terrain and furniture only through random rolls
+    // (vending machines; only results that drew no random numbers are stored) or
+    // not at all (item ages, item groups).  Temperature phase changes, which read the
+    // turn without a roll, run in map::generate and map::loadn, not in update_map.
+    // With the turn in the key, a load after a game (the turn left over from it)
+    // never hit, and the file grew by a full set of entries per game.
+    std::string k = id.str();
     for( const auto &[name, value] : sorted ) {
         k += "|" + name + "=" + value;
     }
@@ -599,7 +603,7 @@ std::map<std::string, ter_furn_census> read_census_file()
         return result;
     }
     try {
-        read_from_file_optional_json( key_dir( *s.key ) / "blueprint_census.json",
+        read_from_file_optional_json( key_dir( *s.key ) / "blueprint_census_v2.json",
         [&]( const JsonValue & jv ) {
             JsonObject jo = jv.get_object();
             if( jo.get_string( "key" ) != *s.key ) {

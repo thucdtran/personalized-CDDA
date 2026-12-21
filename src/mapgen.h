@@ -98,6 +98,13 @@ enum class mapgen_phase {
     last
 };
 
+namespace mapgen_perf
+{
+/** Group mapgen pieces by phase in one pass, same order as std::stable_sort
+ * (CATA_NO_MAPGEN_PHASE_BUCKETS: std::stable_sort). */
+extern bool phase_buckets;
+} // namespace mapgen_perf
+
 template<>
 struct enum_traits<mapgen_phase> {
     static constexpr mapgen_phase last = mapgen_phase::last;
