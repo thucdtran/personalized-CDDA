@@ -6168,7 +6168,9 @@ void jmapgen_objects::check_nested_overlaps(
             auto check_pair = [&]( const size_t furn_index, const size_t ter_index ) {
                 const sibling_info &furn_sib = siblings[furn_index];
                 const sibling_info &ter_sib = siblings[ter_index];
-                if( ter_sib.reliably_clears || ter_sib.terrain->empty() ||
+                // Tracing also compares the pairs a clearing flag makes safe: they are
+                // the ones that overlap, so the trace shows found overlaps too.
+                if( ( ter_sib.reliably_clears && !trace ) || ter_sib.terrain->empty() ||
                     furn_sib.furniture->empty() ) {
                     return;
                 }
@@ -6209,8 +6211,8 @@ void jmapgen_objects::check_nested_overlaps(
                     }
                 }
                 if( trace ) {
-                    *trace += string_format( "p2 %s %s/%s", context, furn_sib.nest_id_str,
-                                             ter_sib.nest_id_str );
+                    *trace += string_format( "p2 %s %s/%s%s", context, furn_sib.nest_id_str,
+                                             ter_sib.nest_id_str, ter_sib.reliably_clears ? " clears" : "" );
                     *trace += overlap ? string_format( " %d,%d\n", overlap->x(), overlap->y() ) :
                               std::string( " none\n" );
                     return;

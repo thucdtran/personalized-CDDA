@@ -912,6 +912,8 @@ TEST_CASE( "mapgen_overlap_checks_same_decisions", "[mapgen][load_equivalence]" 
     INFO( "parent lookups " << count( slow, "\np1 " ) << ", sibling pairs " << count( slow, "\np2 " ) <<
           ", pairs overlapping " << count( slow, "\np2 " ) - count( slow, " none\n" ) );
     CHECK( count( slow, "\np2 " ) > 100 );
+    // Overlaps found, so the test compares where they are found, not only that none are.
+    CHECK( count( slow, "\np2 " ) - count( slow, " none\n" ) > 10 );
     if( fast != slow ) {
         size_t at = 0;
         while( at < fast.size() && at < slow.size() && fast[at] == slow[at] ) {
