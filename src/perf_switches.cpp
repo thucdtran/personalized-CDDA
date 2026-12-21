@@ -49,6 +49,7 @@
 #include "string_formatter.h"
 #include "submap.h"
 #include "sunlight_cache.h"
+#include "tileset_perf.h"
 #include "uilist.h"
 #include "vehicle_perf.h"
 #include "weather_decay_switch.h"
@@ -568,6 +569,9 @@ std::vector<entry> build()
         as( role::debug, PERF_BOOL( "CATA_DISABLE_TINT_OVERLAY", "Disable colored-light tint overlay",
                    "Debug: draw without the colored-light tint overlay.",
                    tint_overlay_off, 0, now ) ),
+        PERF_BOOL( "CATA_NO_OPAQUE_SCAN_BY_MASK", "Tileset: opaque bounds by alpha mask",
+                   "Tiles: finding each sprite's opaque bounds while the tileset bakes reads each pixel's alpha with the surface's alpha mask instead of asking SDL for all four channels (a locked format lookup per pixel).  Same sprites.  Applies the next time the tileset loads.",
+                   tileset_perf::opaque_scan_by_mask, 1, next_load ),
         PERF_BOOL( "CATA_NO_OM_TILE_CACHE", "Disable overmap tile graphic cache",
                    "Tiles: the overmap resolves every tile graphic the slow way (tools/perf/OVERMAP_UI.md).  Entries depend on the tileset only.",
                    om_tile_cache_disabled(), 0, now ),
