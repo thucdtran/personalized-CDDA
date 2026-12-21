@@ -38,6 +38,24 @@ TEST_CASE( "utf8_display_split", "[catacharset][nogame]" )
     CHECK( utf8_display_split( "    " ) == std::vector<std::string> { " ", " ", " ", " " } );
 }
 
+TEST_CASE( "utf8_display_split_ascii_fast_path", "[catacharset][nogame]" )
+{
+    const std::vector<std::string> samples = {
+        "", " ", "abc", "a\u0300b", "..##..", "a\tb", std::string( "a\x01b" ), "\x7f~",
+        "x你y", "à̸̠a你⃫b", "~\u20ebZ", "|_+ \u0301", "\u0301abc",
+    };
+    const bool was = catacharset_perf::ascii_glyph_split;
+    for( const std::string &s : samples ) {
+        CAPTURE( s );
+        catacharset_perf::ascii_glyph_split = false;
+        const std::vector<std::string> slow = utf8_display_split( s );
+        catacharset_perf::ascii_glyph_split = true;
+        const std::vector<std::string> fast = utf8_display_split( s );
+        CHECK( fast == slow );
+    }
+    catacharset_perf::ascii_glyph_split = was;
+}
+
 TEST_CASE( "base64", "[catacharset][nogame]" )
 {
     CHECK( base64_encode( "hello" ) == "#aGVsbG8=" );

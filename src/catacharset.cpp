@@ -394,13 +394,28 @@ std::vector<std::string> utf8_display_split( const std::string &s )
     return result;
 }
 
+bool catacharset_perf::ascii_glyph_split = std::getenv( "CATA_NO_ASCII_GLYPH_SPLIT" ) == nullptr;
+
 void utf8_display_split_into( const std::string &s, std::vector<std::string_view> &result )
 {
     const char *pos = s.c_str();
     const char *glyph_begin = pos;
     const char *glyph_end = pos;
     int len = s.length();
+    const bool ascii_fast = catacharset_perf::ascii_glyph_split;
     while( len > 0 ) {
+        // Printable ASCII: UTF8_getch would read the one byte and mk_wcwidth give 1.
+        const unsigned char byte = static_cast<unsigned char>( *pos );
+        if( ascii_fast && byte >= 0x20 && byte < 0x7f ) {
+            if( glyph_begin != glyph_end ) {
+                result.emplace_back( glyph_begin, std::distance( glyph_begin, glyph_end ) );
+                glyph_begin = glyph_end;
+            }
+            ++pos;
+            --len;
+            glyph_end = pos;
+            continue;
+        }
         const uint32_t ch = UTF8_getch( &pos, &len );
         const int width = mk_wcwidth( ch );
         if( width > 0 && glyph_begin != glyph_end ) {
