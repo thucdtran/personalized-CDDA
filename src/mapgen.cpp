@@ -1,4 +1,5 @@
 #include "mapgen.h"
+#include "mapgen_perf.h"
 #include "mapgen_post_process.h"
 
 #include <algorithm>
@@ -14,7 +15,10 @@
 #include <ostream>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <typeinfo>
 #include <type_traits>
 #include <typeinfo>
 #include <unordered_map>
@@ -482,6 +486,17 @@ void mapgen_function_builtin::generate( mapgendata &mgd )
 ///// mapgen_function class.
 ///// all sorts of ways to apply our hellish reality to a grid-o-squares
 
+// Tests: a json mapgen's pieces; a line saying so for any other kind.
+static void describe_json_mapgen_setup( const mapgen_function *f, std::string &out )
+{
+    const mapgen_function_json_base *json = dynamic_cast<const mapgen_function_json_base *>( f );
+    if( json == nullptr ) {
+        out += " not json\n";
+        return;
+    }
+    json->jmapgen_objects_for_check().describe_for_test( out );
+}
+
 namespace
 {
 class mapgen_basic_container
@@ -571,6 +586,14 @@ class mapgen_basic_container
             }
         }
 
+        // Tests: every function's weight and, for json mapgens, its pieces.
+        void describe_setup( std::string &out ) const {
+            for( const std::pair<std::shared_ptr<mapgen_function>, int> &p : weights_ ) {
+                out += " w" + std::to_string( p.second );
+                describe_json_mapgen_setup( p.first.get(), out );
+            }
+        }
+
         mapgen_parameters get_mapgen_params( mapgen_parameter_scope scope,
                                              const std::string &context ) const {
             mapgen_parameters result;
@@ -619,6 +642,14 @@ class mapgen_factory
         void finalize_parameters() {
             for( std::pair<const std::string, mapgen_basic_container> &omw : mapgens_ ) {
                 omw.second.finalize_parameters();
+            }
+        }
+        // Tests: each key's functions, with weights and pieces.
+        void describe_setup( std::vector<std::pair<std::string, std::string>> &out ) const {
+            for( const std::pair<const std::string, mapgen_basic_container> &omw : mapgens_ ) {
+                std::string description;
+                omw.second.describe_setup( description );
+                out.emplace_back( "oter " + omw.first, std::move( description ) );
             }
         }
         void check_consistency() const {
@@ -678,6 +709,29 @@ static mapgen_factory oter_mapgen;
 std::map<nested_mapgen_id, nested_mapgen> nested_mapgens;
 std::map<update_mapgen_id, update_mapgen> update_mapgens;
 static std::unordered_map<std::string, tripoint_abs_ms> queued_points;
+
+std::vector<std::pair<std::string, std::string>> mapgen_perf::describe_json_mapgen_setups()
+{
+    std::vector<std::pair<std::string, std::string>> result;
+    oter_mapgen.describe_setup( result );
+    for( const std::pair<const nested_mapgen_id, nested_mapgen> &nested : nested_mapgens ) {
+        std::string description;
+        for( const std::pair<std::shared_ptr<mapgen_function_json_nested>, int> &f :
+             nested.second.funcs() ) {
+            description += " w" + std::to_string( f.second );
+            f.first->jmapgen_objects_for_check().describe_for_test( description );
+        }
+        result.emplace_back( "nested " + nested.first.str(), std::move( description ) );
+    }
+    for( const std::pair<const update_mapgen_id, update_mapgen> &update : update_mapgens ) {
+        std::string description;
+        for( const std::unique_ptr<update_mapgen_function_json> &f : update.second.funcs() ) {
+            f->jmapgen_objects_for_check().describe_for_test( description );
+        }
+        result.emplace_back( "update " + update.first.str(), std::move( description ) );
+    }
+    return result;
+}
 
 template<>
 bool string_id<nested_mapgen>::is_valid() const
@@ -4721,6 +4775,63 @@ void mapgen_function_json_base::setup_common()
     }
 }
 
+bool mapgen_perf::row_symbol_cache = std::getenv( "CATA_NO_MAPGEN_ROW_SYMBOL_CACHE" ) == nullptr;
+
+namespace
+{
+// What a symbol in a mapgen's rows stands for in its palette, worked out the first time
+// the symbol appears instead of at every tile (mapgen_perf::row_symbol_cache).
+struct row_symbol {
+    map_key key;
+    // not 1 column wide: map_key's constructor said so when the entry was made, at the
+    // symbol's first tile
+    bool not_one_column = false;
+    bool has_terrain = false;
+    const std::vector<shared_ptr_fast<const jmapgen_piece>> *placings = nullptr;
+};
+
+class row_symbol_cache
+{
+    public:
+        // `made` tells whether this call made the entry (the symbol's first tile).
+        const row_symbol &get( const std::string_view symbol,
+                               const std::unordered_set<map_key> &keys_with_terrain,
+                               const mapgen_palette::placing_map &format_placings, bool &made ) {
+            made = false;
+            if( symbol.size() == 1 && static_cast<unsigned char>( symbol[0] ) < 0x80 ) {
+                std::optional<row_symbol> &slot = ascii[static_cast<unsigned char>( symbol[0] )];
+                if( !slot ) {
+                    slot = make( symbol, keys_with_terrain, format_placings );
+                    made = true;
+                }
+                return *slot;
+            }
+            auto found = others.find( symbol );
+            if( found == others.end() ) {
+                found = others.emplace( std::string( symbol ),
+                                        make( symbol, keys_with_terrain, format_placings ) ).first;
+                made = true;
+            }
+            return found->second;
+        }
+    private:
+        static row_symbol make( const std::string_view symbol,
+                                const std::unordered_set<map_key> &keys_with_terrain,
+                                const mapgen_palette::placing_map &format_placings ) {
+            const std::string str( symbol );
+            row_symbol r{ map_key( str ), utf8_width( str ) != 1, false, nullptr };
+            r.has_terrain = keys_with_terrain.count( r.key ) > 0;
+            const auto fpi = format_placings.find( r.key );
+            if( fpi != format_placings.end() ) {
+                r.placings = &fpi->second;
+            }
+            return r;
+        }
+        std::array<std::optional<row_symbol>, 0x80> ascii;
+        std::map<std::string, row_symbol, std::less<>> others;
+};
+} // namespace
+
 bool mapgen_function_json_base::setup_common( const JsonObject &jo )
 {
     bool fallback_terrain_exists = setup_internal( jo );
@@ -4762,6 +4873,8 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
 
     parameters = palette.get_parameters();
 
+    const bool use_symbol_cache = mapgen_perf::row_symbol_cache;
+    row_symbol_cache symbols;
     for( int c = m_offset.y(); c < expected_dim.y(); c++ ) {
         const std::string row = default_rows ? default_row : parray.get_string( c );
         static std::vector<std::string_view> row_keys;
@@ -4782,12 +4895,31 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
         }
         for( int i = m_offset.x(); i < expected_dim.x(); i++ ) {
             const tripoint_rel_ms p = tripoint_rel_ms( i, c, 0 ) - m_offset;
-            const map_key key{ std::string( row_keys[i] ) };
-            const auto iter_ter = keys_with_terrain.find( key );
-            const auto fpi = format_placings.find( key );
-
-            const bool has_terrain = iter_ter != keys_with_terrain.end();
-            const bool has_placing = fpi != format_placings.end();
+            const row_symbol *cached = nullptr;
+            if( use_symbol_cache ) {
+                bool made = false;
+                cached = &symbols.get( row_keys[i], keys_with_terrain, format_placings, made );
+                if( cached->not_one_column && !made ) {
+                    // what map_key's constructor said at the first tile, for every tile, as before
+                    debugmsg( "map key '%s' must be 1 column", cached->key.str );
+                }
+            }
+            const std::optional<map_key> uncached_key = use_symbol_cache ? std::nullopt :
+                    std::optional<map_key>( map_key{ std::string( row_keys[i] ) } );
+            const map_key &key = use_symbol_cache ? cached->key : *uncached_key;
+            const std::vector<shared_ptr_fast<const jmapgen_piece>> *placings = nullptr;
+            bool has_terrain;
+            if( use_symbol_cache ) {
+                has_terrain = cached->has_terrain;
+                placings = cached->placings;
+            } else {
+                has_terrain = keys_with_terrain.find( key ) != keys_with_terrain.end();
+                const auto fpi = format_placings.find( key );
+                if( fpi != format_placings.end() ) {
+                    placings = &fpi->second;
+                }
+            }
+            const bool has_placing = placings != nullptr;
 
             if( !has_terrain && !fallback_terrain_exists ) {
                 cata_assert( !default_rows );
@@ -4808,7 +4940,7 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
             }
             if( has_placing ) {
                 jmapgen_place where( p );
-                for( auto &what : fpi->second ) {
+                for( const auto &what : *placings ) {
                     objects.add( where, what );
                 }
             }
@@ -5036,6 +5168,23 @@ void nested_mapgen::add( const std::shared_ptr<mapgen_function_json_nested> &p, 
 void update_mapgen::add( std::unique_ptr<update_mapgen_function_json> &&p )
 {
     funcs_.push_back( std::move( p ) );
+}
+
+void jmapgen_objects::describe_for_test( std::string &out ) const
+{
+    // A piece by its kind and where it first appears here: the pointers differ from
+    // one load to the next, but which places share a piece does not.
+    std::unordered_map<const jmapgen_piece *, size_t> first_at;
+    for( size_t i = 0; i < objects.size(); ++i ) {
+        const jmapgen_place &where = objects[i].first;
+        const jmapgen_piece *what = objects[i].second.get();
+        const size_t first = first_at.emplace( what, i ).first->second;
+        out += string_format( " [%d %d,%d %d,%d %d,%d %d %s #%zu]", where.x.val, where.x.valmax,
+                              where.y.val, where.y.valmax, where.z.val, where.z.valmax,
+                              where.repeat.val, where.repeat.valmax,
+                              what == nullptr ? "null" : typeid( *what ).name(), first );
+    }
+    out += '\n';
 }
 
 void jmapgen_objects::finalize()

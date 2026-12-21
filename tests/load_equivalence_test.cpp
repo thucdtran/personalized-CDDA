@@ -35,6 +35,7 @@
 #include "mapgen.h"
 #include "mapgen_functions.h"
 #include "mapgen_parameter.h"
+#include "mapgen_perf.h"
 #include "mapgendata.h"
 #include "options.h"
 #include "path_info.h"
@@ -766,4 +767,49 @@ TEST_CASE( "armor_setup_same_data", "[item][armor][load_equivalence]" )
                 600 ) );
         CHECK( fast == slow );
     }
+}
+
+namespace
+{
+std::vector<std::pair<std::string, std::string>> reload_and_describe_mapgen( std::string &messages )
+{
+    messages = capture_debugmsg_during( []() {
+        g->load_core_data();
+        g->load_world_modfiles();
+    } );
+    return mapgen_perf::describe_json_mapgen_setups();
+}
+} // namespace
+
+// Setting up json mapgens with each row symbol looked up once (mapgen_perf::
+// row_symbol_cache) places the same pieces at the same places in the same order,
+// and gives the same messages.
+TEST_CASE( "mapgen_row_symbol_cache_same_setup", "[mapgen][load_equivalence]" )
+{
+    const bool was = mapgen_perf::row_symbol_cache;
+    std::string slow_messages;
+    std::string fast_messages;
+    mapgen_perf::row_symbol_cache = false;
+    const std::vector<std::pair<std::string, std::string>> slow =
+        reload_and_describe_mapgen( slow_messages );
+    mapgen_perf::row_symbol_cache = true;
+    const std::vector<std::pair<std::string, std::string>> fast =
+        reload_and_describe_mapgen( fast_messages );
+    mapgen_perf::row_symbol_cache = was;
+
+    CHECK( fast_messages == slow_messages );
+    CHECK( slow.size() > 1000 );
+    REQUIRE( fast.size() == slow.size() );
+    size_t pieces = 0;
+    int differing = 0;
+    for( size_t i = 0; i < slow.size(); ++i ) {
+        pieces += std::count( slow[i].second.begin(), slow[i].second.end(), '[' );
+        if( fast[i] != slow[i] && ++differing <= 5 ) {
+            INFO( slow[i].first << "\n" << slow[i].second.substr( 0, 600 ) << "\n---\n" <<
+                  fast[i].first << "\n" << fast[i].second.substr( 0, 600 ) );
+            CHECK( fast[i] == slow[i] );
+        }
+    }
+    CHECK( pieces > 100000 );
+    CHECK( differing == 0 );
 }
