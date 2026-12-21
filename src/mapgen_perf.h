@@ -4,6 +4,10 @@
 
 // Personal fork: generation speedups (tools/perf/MAPGEN.md).
 
+#include <string>
+#include <utility>
+#include <vector>
+
 // true (the default) unless CATA_MAPGEN_EAGER_CACHES is set at startup: marking
 // a level's lightmap dirty, asking for its vehicle zones, and adding a submap
 // with no vehicles to the vehicle list leave a level with no cache yet as it
@@ -21,5 +25,18 @@ extern bool overmap_safe_scan_fast;
 // Tests only: with overmap_safe_scan_fast, skip every tile, so a test can tell
 // which refusals the scan alone made.
 extern bool overmap_safe_scan_skip_all_for_test;
+
+// true (the default) unless CATA_NO_MAPGEN_ROW_SYMBOL_CACHE is set at startup: setting
+// up a json mapgen works out what each symbol of its rows stands for in its palette
+// (the map_key, whether it has terrain, its pieces) the first time the symbol appears,
+// not at every tile.  Same pieces in the same order, same messages.  false: every tile.
+namespace mapgen_perf
+{
+extern bool row_symbol_cache;
+
+// Tests: every json mapgen loaded (overmap terrain, nested and update), named, with
+// its functions' weights and the places and pieces setting them up made.
+std::vector<std::pair<std::string, std::string>> describe_json_mapgen_setups();
+} // namespace mapgen_perf
 
 #endif // CATA_SRC_MAPGEN_PERF_H

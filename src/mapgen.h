@@ -456,6 +456,9 @@ struct jmapgen_objects {
 
         void collect_terrain_coords_for_sibling( std::set<point_rel_ms> &coords,
                 const mapgen_parameters &params ) const;
+
+        // Tests: each place and its piece, in order, as text.
+        void describe_for_test( std::string &out ) const;
     private:
         /**
          * Combination of where to place something and what to place.
