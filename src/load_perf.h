@@ -56,6 +56,10 @@ extern bool json_key_dispatch;
 // Test only: when not null, each condition and effect parser chosen while reading is
 // appended ("c" or "e", the table index, and whether by the beta key).
 extern std::vector<std::string> *json_dispatch_log;
+// CATA_NO_PARALLEL_VERIFY: verification runs the mapgen definition checks on a helper
+// thread while the item checks run, and reports their messages at their own step, in
+// the same order as before.
+extern bool parallel_verify;
 // The recipes of a nested subcategory that are in no nested group, in recipe id order,
 // found with the set (use_set) or by the original search.  For the equivalence test.
 std::vector<recipe_id> nested_recipes_without_group( bool use_set );
