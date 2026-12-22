@@ -552,6 +552,24 @@ from main's new "Verify caches" framework (761ffff2).
     - It finds no highway leading out of its overmap cluster.
     - It passes alone (30/30 seeds) and with the other `[overmap]` tests, so
       an earlier test leaves state behind.
-    - Bisect over the 1834 earlier tests: in progress.
+    - Cause: fragile test, no single culprit. It builds its overmap cluster
+      on the clean block nearest the origin. Alone that's (0,0); after
+      earlier tests have saved overmaps it's (5,-4), and that cluster had no
+      highway leading out.
+      - The bisect narrowed it to tests 558-572, and dropping any one of the
+        15 made it pass.
+      - One extra random draw also flipped a combination from pass to fail.
+    - Fix (test only): it tries clean blocks, nearest first, up to 8, until
+      one has an outward highway. It passes alone, after tests 558-572,
+      after all 1834 earlier tests, and with `[overmap]`.
+- Also found: `dimension_travel_onto_unboardable_vehicle_part` (new
+  2026-12-21) caught an unrelated debugmsg after tests 558-567:
+  `Tried to add a basecamp faction_camp at (-139,-77) when basecamp
+  Isherwood Stables is already present`.
+  - A camp an earlier test left in the world is registered again when dimension
+    travel reloads the overmaps.
+  - The test now checks only for the boarding message.
+  - The duplicate camp registration is a separate dimension-travel issue,
+    not fixed.
 - Portal smoke test (10 landings): 0 bad.
 - Not Sunday: no `[slow]` or 300-landing run.
