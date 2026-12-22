@@ -35,6 +35,7 @@
 #include "city.h"
 #include "clone_ptr.h"
 #include "color.h"
+#include "combat_exertion.h"
 #include "coordinates.h"
 #include "craft_reservation.h"
 #include "creature_tracker.h"
@@ -1858,7 +1859,7 @@ void Character::on_try_dodge()
         const float dodge_skill_modifier = ( 20.0f - get_skill_level( skill_dodge ) ) / 20.0f;
         burn_energy_legs( - std::floor( static_cast<float>( base_burn_rate ) * 6.0f *
                                         dodge_skill_modifier ) );
-        set_activity_level( COMBAT_EXERCISE );
+        set_activity_level( combat_exercise_level() );
     }
 }
 

@@ -2958,6 +2958,17 @@ void options_manager::add_options_world_default()
          0.0, 100, 1.0, 0.01
        );
 
+    // Personal fork: how hard a turn of melee or dodging counts toward weariness
+    // and calories burned.
+    add( "COMBAT_EXERTION", "world_default",
+         to_translation( "Combat exertion" ),
+         to_translation( "How hard a turn of melee attacks or dodging counts, as a multiple of "
+                         "Extreme exercise, for weariness and calories burned.  50.0 is the current "
+                         "game (a big fight can make you weary at once); 1.0 counts combat like "
+                         "Extreme exercise, as 0.I did; 5.0 is a middle ground." ),
+         1.0, 100.0, 50.0, 0.5
+       );
+
     add_empty_line();
 
     // These optiosn are purposefully and permanently hidden. It can only be modified through the sliders when creating a new world.
