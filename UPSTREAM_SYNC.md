@@ -511,3 +511,47 @@ from main's new "Verify caches" framework (761ffff2).
   - It fails without the fix and passes with it.
   - `[vehicle]` (140 cases) and the portal smoke test also pass.
 - Upstream candidate, but we don't post upstream; that's the user's call.
+
+## 2026-12-22: daily sync
+- Upstream: `e2d3de11` (merge `d62fb4cf`). New PRs:
+  - #90055 liquid handling: open containers, a duplicate siphon drain, a
+    segfault
+  - #89928 wet towels
+  - #89983 lab books in houses
+  - #90016 cop speech
+  - #90054
+  - #90063 bionic wound JSON
+  - #89956 Xedra Gracken scenario
+- Main: `8f987c74` (merge `39a5666f`), 51 commits:
+  - parallel verification
+  - default-on monster fast paths (own level first, one roll run)
+  - exact fast dice rolls
+  - load speedups: mapgen setup, blueprint census, armor coverage, item
+    spawns, condition and effect parsers by key
+  - a Combat exertion world option
+  - fixes for vehicles read from disk outside the map and for NPC-loading
+    debugmsgs
+- Conflicts: `src/wound.cpp` includes only. Main added `<cstddef>` and
+  `<cstdlib>` for its one-pass wound fix speedup. Kept both, and our reload
+  fix (`wound_timers_all.clear()`) is intact.
+- Perf areas: upstream #90055 touches items (handle_liquid,
+  character_inventory, veh_interact). No fast path needed changes, and the
+  item and pocket tests pass.
+- Incremental build: clean.
+- clang `-Werror` on the 47 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2475/2478 in 20 min.** The first run with the new filter; it was 1.9 h
+  for the full suite on 2026-12-20.
+- Failures:
+  - `available_reloadables`: known, also on main.
+  - `random_actions_fast_paths_on_and_off_agree`: known, full-suite order
+    only.
+  - **New:** `highway_neighbor_missing_connections_no_crash` (upstream
+    test, unchanged).
+    - It finds no highway leading out of its overmap cluster.
+    - It passes alone (30/30 seeds) and with the other `[overmap]` tests, so
+      an earlier test leaves state behind.
+    - Bisect over the 1834 earlier tests: in progress.
+- Portal smoke test (10 landings): 0 bad.
+- Not Sunday: no `[slow]` or 300-landing run.
