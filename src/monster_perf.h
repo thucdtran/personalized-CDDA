@@ -29,8 +29,21 @@ enum class fast : int {
     // impassable, so the field loop reads only those types' data, and is
     // skipped when no loaded field type can do either ("field_facts")
     field_facts,
+    // monster::move's "is any neighbouring square free?" test tries the
+    // monster's own level before the levels above and below; same answer, it
+    // only asks whether one exists and only reads ("same_level_first",
+    // tools/perf/PARALLEL_MONSTERS.md)
+    same_level_first,
+    // the danger call (PARROT_AT_DANGER) rolls its one_in( 20 ) per creature
+    // through one_in_run, which fetches the engine once per scan; same rolls
+    // in the same order ("danger_roll_run")
+    danger_roll_run,
     num
 };
+// For tests: monster::move's "is any neighbouring square free?" answer, in
+// the original order or with the monster's own level first.
+bool any_free_neighbour_for_test( const monster &mon, bool same_level_first );
+
 bool on( fast f );
 // the path's own switch, whatever reference_paths says
 bool path_enabled( fast f );

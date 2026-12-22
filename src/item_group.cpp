@@ -1,6 +1,8 @@
 #include "item_group.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <iterator>
 #include <set>
@@ -12,10 +14,12 @@
 #include "cata_scope_helpers.h"
 #include "cata_utility.h"
 #include "debug.h"
+#include "debug_error_record.h"
 #include "enum_traits.h"
 #include "enums.h"
 #include "flag.h"
 #include "flexbuffer_json.h"
+#include "game.h"
 #include "generic_factory.h"
 #include "item.h"
 #include "item_components.h"
@@ -25,6 +29,7 @@
 #include "itype.h"
 #include "iuse.h"
 #include "iuse_actor.h"
+#include "load_perf.h"
 #include "math_parser_diag_value.h"
 #include "options.h"
 #include "pocket_type.h"
@@ -53,6 +58,21 @@ item Item_spawn_data::create_single( const time_point &birthday ) const
     return create_single( birthday, rec );
 }
 
+bool load_perf::item_check_seeded = std::getenv( "CATA_NO_ITEM_CHECK_SEEDED" ) == nullptr;
+bool load_perf::item_check_one_copy = std::getenv( "CATA_NO_ITEM_CHECK_ONE_COPY" ) == nullptr;
+
+// Seeds the random engines from the spawn data's context, so what a check spawns does
+// not depend on the checks made before it (load_perf::item_check_seeded).  FNV-1a, so
+// the seed is the same on every platform.
+static void seed_item_check( const std::string &context )
+{
+    uint32_t h = 2166136261U;
+    for( const char c : context ) {
+        h = ( h ^ static_cast<unsigned char>( c ) ) * 16777619U;
+    }
+    rng_set_engine_seed( h | 1U );
+}
+
 void Item_spawn_data::check_consistency( bool actually_spawn ) const
 {
     if( on_overflow != overflow_behaviour::none && !container_item ) {
@@ -62,6 +82,9 @@ void Item_spawn_data::check_consistency( bool actually_spawn ) const
     // to verify e.g. that if a container item was specified it can actually
     // contain what was wanted.
     if( actually_spawn ) {
+        if( load_perf::item_check_seeded ) {
+            seed_item_check( context() );
+        }
         ItemList dummy_list;
         dummy_list.reserve( 20 );
         create( dummy_list, calendar::turn_zero, spawn_flags::maximized );
@@ -235,6 +258,8 @@ item Single_item_creator::create_single_without_container( const time_point &bir
             cata_assert( type == S_ITEM );
             if( id == "corpse" ) {
                 return item::make_corpse( mtype_id::NULL_ID(), birthday );
+            } else if( load_perf::item_spawn_type_cache ) {
+                return item( spawn_type(), birthday );
             } else {
                 return item( itype_id( id ), birthday );
             }
@@ -261,7 +286,11 @@ item Single_item_creator::create_single_without_container( const time_point &bir
         }
     }
     if( modifier ) {
-        modifier->modify( tmp, "modifier for " + context() );
+        if( load_perf::item_spawn_type_cache ) {
+            modifier->modify( tmp, modifier_context() );
+        } else {
+            modifier->modify( tmp, "modifier for " + context() );
+        }
     } else {
         int qty = tmp.count();
         if( modifier ) {
@@ -276,6 +305,27 @@ item Single_item_creator::create_single_without_container( const time_point &bir
         tmp.overwrite_relic( artifact->generate_relic( tmp.typeId() ) );
     }
     return tmp;
+}
+
+bool load_perf::trait_group_empty_check = std::getenv( "CATA_NO_TRAIT_GROUP_EMPTY_CHECK" ) ==
+        nullptr;
+bool load_perf::item_spawn_type_cache = std::getenv( "CATA_NO_ITEM_SPAWN_TYPE_CACHE" ) == nullptr;
+
+const itype *Single_item_creator::spawn_type() const
+{
+    if( cached_type_ == nullptr || cached_type_for_ != id ) {
+        cached_type_ = item::find_type( itype_id( id ) );
+        cached_type_for_ = id;
+    }
+    return cached_type_;
+}
+
+const std::string &Single_item_creator::modifier_context() const
+{
+    if( modifier_context_.empty() ) {
+        modifier_context_ = "modifier for " + context();
+    }
+    return modifier_context_;
 }
 
 std::size_t Single_item_creator::create( ItemList &list,
@@ -364,8 +414,40 @@ void Single_item_creator::check_consistency( bool actually_spawn ) const
     }
     // If this is to create a group and there's no container to restrain it, no need to actually create it,
     // since groups are processed separately.
-    Item_spawn_data::check_consistency( ( type == S_ITEM_GROUP &&
-                                          !container_item ) ? false : actually_spawn );
+    const bool spawn = ( type == S_ITEM_GROUP && !container_item ) ? false : actually_spawn;
+    // A plain item entry without a container makes its maximized count of items and
+    // throws them away: each is made the same way (a few random values aside, but not
+    // its charges, which are items of their own and so take item uids), so
+    // once the first has been made without a message, the others are not made; the
+    // item uids they would have taken are skipped instead.  The random engines were
+    // seeded for this check alone (item_check_seeded), so the draws not made don't
+    // change any other check.
+    if( spawn && load_perf::item_check_seeded && load_perf::item_check_one_copy &&
+        type == S_ITEM && !container_item && !artifact && modifier && modifier->count.second > 1 &&
+        modifier->charges.first == modifier->charges.second &&
+        !modifier->ammo && !modifier->contents && !modifier->container ) {
+        Item_spawn_data::check_consistency( false );
+        seed_item_check( context() );
+        const int count = modifier->count.second;
+        RecursionList rec;
+        const uint64_t errors_before = debug_error_record::thread_error_count();
+        const int64_t uid_before = g ? g->peek_next_item_uid() : 0;
+        {
+            item first = create_single_without_container( calendar::turn_zero, rec );
+        }
+        if( debug_error_record::thread_error_count() == errors_before ) {
+            if( g ) {
+                g->advance_item_uids( ( g->peek_next_item_uid() - uid_before ) * ( count - 1 ) );
+            }
+        } else {
+            // The first copy said something: make the rest, as the original check does.
+            for( int made = 1; made < count; ++made ) {
+                item itm = create_single_without_container( calendar::turn_zero, rec );
+            }
+        }
+        return;
+    }
+    Item_spawn_data::check_consistency( spawn );
 }
 
 bool Single_item_creator::remove_item( const itype_id &itemid )

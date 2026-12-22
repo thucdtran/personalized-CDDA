@@ -31,6 +31,7 @@
 #include "item_factory.h"
 #include "item_location.h"
 #include "item_pocket.h"
+#include "item_pocket_perf.h"
 #include "iteminfo_query.h"
 #include "itype.h"
 #include "localized_comparator.h"
@@ -973,6 +974,14 @@ ret_val<item *> item_contents::insert_item( const item &it,
         return ret_val<item *>::make_failure( nullptr, pocket.str() );
     }
 
+    // For these pocket types find_pocket_for chose the pocket by pocket.can_contain( it ),
+    // the same check insert_item makes when ignore_contents is false.
+    if( item_pocket_perf::insert_one_check && !ignore_contents &&
+        ( pk_type == pocket_type::CONTAINER || pk_type == pocket_type::MAGAZINE ||
+          pk_type == pocket_type::MAGAZINE_WELL ) ) {
+        item_pocket_perf::prechecked_pocket = pocket.value();
+        item_pocket_perf::prechecked_item = &it;
+    }
     ret_val<item *> inserted = pocket.value()->insert_item( it, false, true, ignore_contents );
     if( inserted.success() ) {
         if( unseal_pockets ) {

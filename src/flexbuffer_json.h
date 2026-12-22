@@ -589,6 +589,9 @@ class JsonObject : JsonWithPath
         // json_key_bit of every key, built on the first lookup (key_summary_ready_).
         mutable uint64_t key_summary_ = 0;
         mutable bool key_summary_ready_ = false;
+        // Whether this object has any of the members that modify an inherited value
+        // ("extend", "delete", "relative", "proportional"): -1 not yet known.
+        mutable int8_t modifier_members_ = -1;
 
         static const auto &empty_object_() {
             // NOLINTNEXTLINE(cata-almost-never-auto)
@@ -644,6 +647,7 @@ class JsonObject : JsonWithPath
             keys_ = json_map.Keys();
             values_ = json_map.Values();
             key_summary_ready_ = false;
+            modifier_members_ = -1;
             if( moved_visited_fields ) {
                 using namespace std;
                 swap( visited_fields_bitset_, *moved_visited_fields );
@@ -655,6 +659,11 @@ class JsonObject : JsonWithPath
     public:
         size_t size() const {
             return keys_.size();
+        }
+        // The name of the i-th key, in the object's sorted key order.  Doesn't mark the
+        // member as visited.
+        std::string_view key_name( size_t i ) const {
+            return keys_[ i ].AsKey();
         }
 
         std::string get_string( const std::string &key ) const;
@@ -693,6 +702,15 @@ class JsonObject : JsonWithPath
         std::set<std::string> get_as_string_set( const std::string &name ) const;
 
         bool has_member( std::string_view key ) const;
+        // Whether any of "extend", "delete", "relative" or "proportional" is a member;
+        // looked up once per object.
+        bool has_modifier_member() const {
+            if( modifier_members_ < 0 ) {
+                modifier_members_ = has_member( "extend" ) || has_member( "delete" ) ||
+                                    has_member( "relative" ) || has_member( "proportional" );
+            }
+            return modifier_members_ != 0;
+        }
         bool has_null( std::string_view key ) const;
         bool has_string( std::string_view key ) const;
         bool has_bool( std::string_view key ) const;

@@ -28,6 +28,7 @@
 #include "cata_utility.h"
 #include "character_attire.h"
 #include "color.h"
+#include "combat_exertion.h"
 #include "coordinates.h"
 #include "creature.h"
 #include "cursesdef.h"
@@ -1380,7 +1381,7 @@ float Character::maximum_exertion_level() const
 {
     switch( weariness_level() ) {
         case 0:
-            return COMBAT_EXERCISE;
+            return std::max( COMBAT_EXERCISE, combat_exercise_level() );
         case 1:
             return ACTIVE_EXERCISE;
         case 2:
@@ -1403,8 +1404,9 @@ float Character::exertion_adjusted_move_multiplier( float level ) const
     if( level <= 0 ) {
         level = activity_history.activity( in_sleep_state() );
     }
-    // We penalize COMBAT_EXERCISE as if it were EXTRA_EXERCISE.
-    if( level == COMBAT_EXERCISE ) {
+    // We penalize COMBAT_EXERCISE as if it were EXTRA_EXERCISE.  Only combat logs
+    // more than EXTRA_EXERCISE (see combat_exercise_level()).
+    if( level > EXTRA_EXERCISE ) {
         level = EXTRA_EXERCISE;
     }
     const float max = maximum_exertion_level();
@@ -1412,6 +1414,11 @@ float Character::exertion_adjusted_move_multiplier( float level ) const
         return 1.0f;
     }
     return max / level;
+}
+
+float combat_exercise_level()
+{
+    return get_option<float>( "COMBAT_EXERTION" ) * EXTRA_EXERCISE;
 }
 
 bool Character::needs_food() const

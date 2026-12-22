@@ -1,6 +1,8 @@
 #include "wound.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <set>
@@ -333,8 +335,15 @@ void wound_fix::check() const
     }
 }
 
+bool wound_perf::one_pass = std::getenv( "CATA_NO_WOUND_FIX_ONE_PASS" ) == nullptr;
+
+// Whether a wound fix's requirement pass has changed nothing since wound_fix::finalize_all
+// started; see wound_fix::finalize.
+static bool wound_fix_requirements_settled = false;
+
 void wound_fix::finalize_all()
 {
+    wound_fix_requirements_settled = false;
     wound_fix_factory.finalize();
 }
 
@@ -387,7 +396,17 @@ void wound_fix::finalize()
     }
     pending_requirements.clear();
     requirements->consolidate();
-    requirement_data::finalize();
+    // Every wound fix ran a pass over all requirement sets (about 11,000; not its own
+    // requirements, which are not among them), once per fix: 123 passes.  Passes are not
+    // idempotent (requirement_data::finalize_reporting_change), so each fix still runs
+    // one until a pass changes nothing.  This finalize does not change the table, so from
+    // then on every pass would change nothing: they are skipped.  By this step earlier
+    // passes have settled the table, so the first fix's pass is normally the only one.
+    if( !wound_perf::one_pass ) {
+        requirement_data::finalize();
+    } else if( !wound_fix_requirements_settled ) {
+        wound_fix_requirements_settled = !requirement_data::finalize_reporting_change();
+    }
 
     for( const wound_type_id &fid : wounds_removed ) {
         const_cast<wound_type &>( *fid ).fixes.emplace( id );

@@ -356,6 +356,16 @@ class Single_item_creator : public Item_spawn_data
         bool has_item( const itype_id &itemid ) const override;
         std::set<const itype *> every_item() const override;
         std::map<const itype *, std::pair<int, int>> every_item_min_max() const override;
+
+    private:
+        // The item type `id` names, worked out once (load_perf::item_spawn_type_cache) and
+        // looked up again if `id` changes.
+        mutable std::string cached_type_for_;
+        mutable const itype *cached_type_ = nullptr;
+        // "modifier for " + context(), made once.
+        mutable std::string modifier_context_;
+        const itype *spawn_type() const;
+        const std::string &modifier_context() const;
 };
 
 /**

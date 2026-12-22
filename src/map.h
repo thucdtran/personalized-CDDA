@@ -1044,6 +1044,11 @@ class map
 
         // Terrain
         ter_id ter( const tripoint_bub_ms &p ) const;
+        // Whether p is in bounds but its submap is not loaded (yet), e.g. while
+        // a save loads. ter() and furn() print a debug message there.
+        bool submap_missing_at( const tripoint_bub_ms &p ) const {
+            return inbounds( p ) && unsafe_get_submap_at( p ) == nullptr;
+        }
         ter_id ter( const point_bub_ms &p ) const {
             return ter( tripoint_bub_ms( p, abs_sub.z() ) );
         }
@@ -2894,6 +2899,7 @@ class tinymap : private map
         using map::set_abs_sub;
         using map::setsubmap;
         using map::get_nonant;
+        using map::get_submap_at_grid;
         int get_my_MAPSIZE() {
             return my_MAPSIZE;
         }
@@ -2931,8 +2937,15 @@ class small_fake_map : public smallmap
     private:
         std::vector<std::unique_ptr<submap>> temp_submaps_;
     public:
-        explicit small_fake_map( const ter_id &ter_type = ter_str_id( "t_dirt" ).id() );
+        // start_uniform: each submap starts uniform (all ter_type, no furniture or
+        // traps, which is what the fill below makes) and gets per-tile storage only
+        // where something is written, instead of all of them up front.
+        explicit small_fake_map( const ter_id &ter_type = ter_str_id( "t_dirt" ).id(),
+                                 bool start_uniform = false );
         ~small_fake_map() override;
+        // Whether every submap on level z is still uniform base_ter: nothing has been
+        // written there (with start_uniform), so it holds base_ter and no furniture.
+        bool level_untouched( int z, const ter_id &base_ter );
 };
 
 #endif // CATA_SRC_MAP_H

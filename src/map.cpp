@@ -1604,7 +1604,7 @@ fake_map::fake_map( const ter_id &ter_type )
 
 fake_map::~fake_map() = default;
 
-small_fake_map::small_fake_map( const ter_id &ter_type )
+small_fake_map::small_fake_map( const ter_id &ter_type, const bool start_uniform )
 {
     set_abs_sub( tripoint_abs_sm::zero );
 
@@ -1613,9 +1613,13 @@ small_fake_map::small_fake_map( const ter_id &ter_type )
             for( int gridz = -OVERMAP_DEPTH; gridz <= OVERMAP_HEIGHT; gridz++ ) {
                 std::unique_ptr<submap> sm = std::make_unique<submap>();
 
-                sm->set_all_ter( ter_type );
-                sm->set_all_furn( furn_str_id::NULL_ID() );
-                sm->set_all_traps( tr_null );
+                if( start_uniform ) {
+                    sm->set_all_ter( ter_type, true );
+                } else {
+                    sm->set_all_ter( ter_type );
+                    sm->set_all_furn( furn_str_id::NULL_ID() );
+                    sm->set_all_traps( tr_null );
+                }
 
                 setsubmap( get_nonant( tripoint_rel_sm{ gridx, gridy, gridz } ), sm.get() );
 
@@ -1626,6 +1630,19 @@ small_fake_map::small_fake_map( const ter_id &ter_type )
 }
 
 small_fake_map::~small_fake_map() = default;
+
+bool small_fake_map::level_untouched( const int z, const ter_id &base_ter )
+{
+    for( int gridx = 0; gridx < get_my_MAPSIZE(); gridx++ ) {
+        for( int gridy = 0; gridy < get_my_MAPSIZE(); gridy++ ) {
+            const submap *sm = get_submap_at_grid( tripoint_rel_sm{ gridx, gridy, z } );
+            if( sm == nullptr || !sm->is_uniform() || sm->get_ter( point_sm_ms::zero ) != base_ter ) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 //////////
 ///// coordinate helpers

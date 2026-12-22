@@ -33,6 +33,7 @@
 #include "init.h"
 #include "int_id.h"
 #include "json.h"
+#include "load_perf.h"
 #include "mod_tracker.h"
 #include "string_formatter.h"
 #include "string_id.h"
@@ -320,7 +321,7 @@ class generic_factory
                 def.id = string_id<T>( jo.get_string( id_member_name ) );
                 mod_tracker::assign_src( def, src );
                 if( def.load( jo, src ) ) {
-                    insert( def );
+                    insert_loaded( def );
                 } else {
                     def.was_loaded = false;
                     deferred.emplace_back( jo, src );
@@ -336,7 +337,7 @@ class generic_factory
                     def.id = string_id<T>( e );
                     mod_tracker::assign_src( def, src );
                     if( def.load( jo, src ) ) {
-                        insert( def );
+                        insert_loaded( def );
                     } else {
                         def.was_loaded = false;
                         deferred.emplace_back( jo, src );
@@ -363,7 +364,7 @@ class generic_factory
                 def.id = string_id<T>( jo.get_string( id_member_name ) );
                 mod_tracker::assign_src( def, src );
                 def.load( jo, src );
-                insert( def );
+                insert_loaded( def );
 
             } else if( jo.has_array( id_member_name ) ) {
                 for( JsonValue e : jo.get_array( id_member_name ) ) {
@@ -376,7 +377,7 @@ class generic_factory
                     // def is a local stack object; virtual dispatch is fine here.
                     // NOLINTNEXTLINE(clang-analyzer-optin.cplusplus.VirtualCall)
                     def.load( jo, src );
-                    insert( def );
+                    insert_loaded( def );
                 }
 
             } else if( !jo.has_string( abstract_member_name ) ) {
@@ -389,6 +390,36 @@ class generic_factory
          * The new object replaces any existing object of the same id.
          * The function returns the actual object reference.
          */
+        // The same as insert( const T & ), moving the object in instead of copying it.
+        T &insert_moved( T &&obj ) {
+            inc_version();
+            const auto iter = map.find( obj.id );
+            if( iter != map.end() ) {
+                mod_tracker::check_duplicate_entries( obj, list[iter->second.to_i()] );
+                T &result = list[iter->second.to_i()];
+                result = std::move( obj );
+                result.id.set_cid_version( iter->second.to_i(), version );
+                return result;
+            }
+
+            const int_id<T> cid( list.size() );
+            list.push_back( std::move( obj ) );
+
+            T &result = list.back();
+            result.id.set_cid_version( cid.to_i(), version );
+            map[result.id] = cid;
+            return result;
+        }
+
+        // A loaded object, inserted: moved in (load_perf::factory_move_insert) or copied.
+        void insert_loaded( T &def ) {
+            if( load_perf::factory_move_insert ) {
+                insert_moved( std::move( def ) );
+            } else {
+                insert( static_cast<const T &>( def ) );
+            }
+        }
+
         T &insert( const T &obj ) {
             // this invalidates `_cid` cache for all previously added string_ids,
             // but! it's necessary to invalidate cache for all possibly cached "missed" lookups

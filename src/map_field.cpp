@@ -34,6 +34,7 @@
 #include "emit.h"
 #include "enums.h"
 #include "field.h"
+#include "field_perf.h"
 #include "field_perf_probe.h"
 #include "field_type.h"
 #include "fire_burn.h"
@@ -42,6 +43,7 @@
 #include "field_batch.h"
 #include "fungal_effects.h"
 #include "game.h"
+#include "generic_factory.h"
 #include "item.h"
 #include "itype.h"
 #include "level_cache.h"
@@ -2533,6 +2535,68 @@ void map::creature_in_field( Creature &critter )
     }
 }
 
+bool field_perf::monster_field_ids = std::getenv( "CATA_NO_MONSTER_FIELD_IDS" ) == nullptr;
+
+namespace
+{
+// The int ids of the field types map::monster_in_field reacts to, converted from
+// their string ids exactly as comparing with the string id converts it.
+struct monster_field_id_set {
+    field_type_id acid;
+    field_type_id sap;
+    field_type_id sludge;
+    field_type_id fire;
+    field_type_id smoke;
+    field_type_id tear_gas;
+    field_type_id relax_gas;
+    field_type_id dazzling;
+    field_type_id toxic_gas;
+    field_type_id nuke_gas;
+    field_type_id flame_burst;
+    field_type_id electricity;
+    field_type_id fatigue;
+    field_type_id incendiary;
+    field_type_id fungal_haze;
+    field_type_id fungicidal_gas;
+    field_type_id insecticidal_gas;
+
+    static monster_field_id_set convert_now() {
+        monster_field_id_set ids;
+        ids.acid = fd_acid;
+        ids.sap = fd_sap;
+        ids.sludge = fd_sludge;
+        ids.fire = fd_fire;
+        ids.smoke = fd_smoke;
+        ids.tear_gas = fd_tear_gas;
+        ids.relax_gas = fd_relax_gas;
+        ids.dazzling = fd_dazzling;
+        ids.toxic_gas = fd_toxic_gas;
+        ids.nuke_gas = fd_nuke_gas;
+        ids.flame_burst = fd_flame_burst;
+        ids.electricity = fd_electricity;
+        ids.fatigue = fd_fatigue;
+        ids.incendiary = fd_incendiary;
+        ids.fungal_haze = fd_fungal_haze;
+        ids.fungicidal_gas = fd_fungicidal_gas;
+        ids.insecticidal_gas = fd_insecticidal_gas;
+        return ids;
+    }
+};
+
+// Converted again whenever the field types are reloaded.
+const monster_field_id_set &cached_monster_field_ids()
+{
+    static monster_field_id_set ids;
+    static generic_factory<field_type>::Version version;
+    generic_factory<field_type> &factory = get_all_field_types();
+    if( !factory.is_valid( version ) ) {
+        ids = monster_field_id_set::convert_now();
+        version = factory.get_version();
+    }
+    return ids;
+}
+} // namespace
+
 void map::monster_in_field( monster &z )
 {
     if( z.digging() ) {
@@ -2548,17 +2612,23 @@ void map::monster_in_field( monster &z )
     // Iterate through all field effects on this tile.
     // Do not remove the field with remove_field, instead set it's intensity to 0. It will be removed
     // later by the field processing, which will also adjust field_count accordingly.
+    const bool cached_ids = field_perf::monster_field_ids;
+    monster_field_id_set fresh_ids;
     for( auto &field_list_it : curfield ) {
         field_entry &cur = field_list_it.second;
         if( !cur.is_field_alive() ) {
             continue;
         }
+        if( !cached_ids ) {
+            fresh_ids = monster_field_id_set::convert_now();
+        }
+        const monster_field_id_set &ids = cached_ids ? cached_monster_field_ids() : fresh_ids;
 
         // How much damage does this field do?
         // Resets on every iteration through the list, otherwise the damage stacks.
         int dam = 0;
         const field_type_id cur_field_type = cur.get_field_type();
-        if( cur_field_type == fd_acid ) {
+        if( cur_field_type == ids.acid ) {
             if( !z.flies() ) {
                 const int d = rng( cur.get_field_intensity(), cur.get_field_intensity() * 3 );
                 z.deal_damage( nullptr, body_part_torso, damage_instance( damage_acid, d ) );
@@ -2566,18 +2636,18 @@ void map::monster_in_field( monster &z )
             }
 
         }
-        if( cur_field_type == fd_sap ) {
+        if( cur_field_type == ids.sap ) {
             z.mod_moves( -cur.get_field_intensity() * 5 );
             mod_field_intensity( get_bub( z.pos_abs() ), cur.get_field_type(), -1 );
         }
-        if( cur_field_type == fd_sludge ) {
+        if( cur_field_type == ids.sludge ) {
             if( !z.digs() && !z.flies() &&
                 !z.has_flag( mon_flag_SLUDGEPROOF ) ) {
                 z.mod_moves( -cur.get_field_intensity() * 300 );
                 cur.set_field_intensity( 0 );
             }
         }
-        if( cur_field_type == fd_fire ) {
+        if( cur_field_type == ids.fire ) {
             // TODO: MATERIALS Use fire resistance
             if( z.has_flag( mon_flag_FIREPROOF ) || z.has_flag( mon_flag_FIREY ) ) {
                 continue; // Fireproof monsters aren't affected by fire
@@ -2629,7 +2699,7 @@ void map::monster_in_field( monster &z )
                 cur.mod_field_age( 1_minutes * dam );
             }
         }
-        if( cur_field_type == fd_smoke ) {
+        if( cur_field_type == ids.smoke ) {
             if( !z.has_flag( mon_flag_NO_BREATHE ) ) {
                 if( cur.get_field_intensity() == 3 ) {
                     z.mod_moves( -to_moves<int>( 1_seconds ) * rng_float( 0.1, 0.2 ) );
@@ -2641,7 +2711,7 @@ void map::monster_in_field( monster &z )
             }
 
         }
-        if( cur_field_type == fd_tear_gas ) {
+        if( cur_field_type == ids.tear_gas ) {
             if( z.made_of_any( Creature::cmat_fleshnveg ) && !z.has_flag( mon_flag_NO_BREATHE ) ) {
                 if( cur.get_field_intensity() == 3 ) {
                     z.add_effect( effect_stunned, rng( 1_minutes, 2_minutes ) );
@@ -2656,27 +2726,27 @@ void map::monster_in_field( monster &z )
             }
 
         }
-        if( cur_field_type == fd_relax_gas ) {
+        if( cur_field_type == ids.relax_gas ) {
             if( z.made_of_any( Creature::cmat_fleshnveg ) && !z.has_flag( mon_flag_NO_BREATHE ) ) {
                 z.add_effect( effect_stunned, rng( cur.get_field_intensity() * 4_turns,
                                                    cur.get_field_intensity() * 8_turns ) );
             }
         }
-        if( cur_field_type == fd_dazzling ) {
+        if( cur_field_type == ids.dazzling ) {
             if( z.has_flag( mon_flag_SEES ) && !z.has_flag( mon_flag_ELECTRONIC ) ) {
                 z.add_effect( effect_blind, cur.get_field_intensity() * 12_turns );
                 z.add_effect( effect_stunned, cur.get_field_intensity() * rng( 5_turns, 12_turns ) );
             }
 
         }
-        if( cur_field_type == fd_toxic_gas ) {
+        if( cur_field_type == ids.toxic_gas ) {
             if( !z.has_flag( mon_flag_NO_BREATHE ) ) {
                 dam += cur.get_field_intensity();
                 z.mod_moves( -cur.get_field_intensity() );
             }
 
         }
-        if( cur_field_type == fd_nuke_gas ) {
+        if( cur_field_type == ids.nuke_gas ) {
             if( !z.has_flag( mon_flag_NO_BREATHE ) ) {
                 if( cur.get_field_intensity() == 3 ) {
                     z.mod_moves( -to_moves<int>( 1_seconds ) * rng_float( 0.6, 1.2 ) );
@@ -2696,7 +2766,7 @@ void map::monster_in_field( monster &z )
             }
 
         }
-        if( cur_field_type == fd_flame_burst ) {
+        if( cur_field_type == ids.flame_burst ) {
             // TODO: MATERIALS Use fire resistance
             if( z.has_flag( mon_flag_FIREPROOF ) || z.has_flag( mon_flag_FIREY ) ) {
                 return;
@@ -2716,19 +2786,19 @@ void map::monster_in_field( monster &z )
             dam += rng( 0, 8 );
             z.mod_moves( -to_moves<int>( 1_seconds ) * 0.2 );
         }
-        if( cur_field_type == fd_electricity ) {
+        if( cur_field_type == ids.electricity ) {
             // We don't want to increase dam, but deal a separate hit so that it can apply effects
             const int field_dmg = std::max( 1, rng( cur.get_field_intensity() / 2,
                                                     cur.get_field_intensity() ) );
             z.deal_damage( nullptr, body_part_torso, damage_instance( damage_electric, field_dmg ) );
         }
-        if( cur_field_type == fd_fatigue ) {
+        if( cur_field_type == ids.fatigue ) {
             if( rng( 0, 2 ) < cur.get_field_intensity() ) {
                 dam += cur.get_field_intensity();
                 teleport::teleport_creature( z );
             }
         }
-        if( cur_field_type == fd_incendiary ) {
+        if( cur_field_type == ids.incendiary ) {
             // TODO: MATERIALS Use fire resistance
             if( z.has_flag( mon_flag_FIREPROOF ) || z.has_flag( mon_flag_FIREY ) ) {
                 return;
@@ -2762,7 +2832,7 @@ void map::monster_in_field( monster &z )
                 }
             }
         }
-        if( cur_field_type == fd_fungal_haze ) {
+        if( cur_field_type == ids.fungal_haze ) {
             if( !z.type->in_species( species_FUNGUS ) &&
                 !z.type->has_flag( mon_flag_NO_BREATHE ) &&
                 !z.make_fungus() ) {
@@ -2772,14 +2842,14 @@ void map::monster_in_field( monster &z )
                 dam += rng( 0, 10 * intensity );
             }
         }
-        if( cur_field_type == fd_fungicidal_gas ) {
+        if( cur_field_type == ids.fungicidal_gas ) {
             if( z.type->in_species( species_FUNGUS ) ) {
                 const int intensity = cur.get_field_intensity();
                 z.mod_moves( -rng( 10 * intensity, 30 * intensity ) );
                 dam += rng( 4, 7 * intensity );
             }
         }
-        if( cur_field_type == fd_insecticidal_gas ) {
+        if( cur_field_type == ids.insecticidal_gas ) {
             if( z.made_of( material_iflesh ) && !z.has_flag( mon_flag_INSECTICIDEPROOF ) ) {
                 const int intensity = cur.get_field_intensity();
                 z.mod_moves( -rng( 10 * intensity, 30 * intensity ) );

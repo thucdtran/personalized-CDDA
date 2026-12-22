@@ -1,11 +1,16 @@
 #include "item_factory.h"
+#include "background_load.h"
 
 #include <algorithm>
+#include <mutex>
+#include <shared_mutex>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -40,6 +45,8 @@
 #include "input.h"
 #include "item.h"
 #include "item_contents.h"
+#include "item_factory_perf.h"
+#include "load_perf.h"
 #include "item_group.h"
 #include "item_pocket.h"
 #include "item_transformation.h"
@@ -347,6 +354,47 @@ static bool load_min_max( std::pair<T, T> &pa, const JsonObject &obj, const std:
     return result;
 }
 
+bool item_factory_perf::ammo_index = std::getenv( "CATA_NO_AMMO_INDEX" ) == nullptr;
+
+namespace
+{
+// The non-blacklisted ammo items of each ammo type, in item_controller->all() order,
+// for the list it was built from (item_factory_perf::ammo_index).
+struct ammo_items_index {
+    size_t built_size = 0;
+    const itype *const *built_data = nullptr;
+    bool built = false;
+    std::unordered_map<ammotype, std::vector<itype_id>> by_type;
+};
+ammo_items_index ammo_index_data;
+
+void reset_ammo_index()
+{
+    ammo_index_data = ammo_items_index();
+}
+
+// The ids Item_factory::find( e.ammo && !blacklisted && e.ammo->type == am ) gives.
+const std::vector<itype_id> &ammo_items_of( const ammotype &am )
+{
+    const std::vector<const itype *> &all = item_controller->all();
+    if( !ammo_index_data.built || ammo_index_data.built_size != all.size() ||
+        ammo_index_data.built_data != all.data() ) {
+        ammo_index_data.by_type.clear();
+        for( const itype *e : all ) {
+            if( e->ammo && !item_is_blacklisted( e->get_id() ) ) {
+                ammo_index_data.by_type[e->ammo->type].push_back( e->get_id() );
+            }
+        }
+        ammo_index_data.built = true;
+        ammo_index_data.built_size = all.size();
+        ammo_index_data.built_data = all.data();
+    }
+    static const std::vector<itype_id> none;
+    const auto found = ammo_index_data.by_type.find( am );
+    return found == ammo_index_data.by_type.end() ? none : found->second;
+}
+} // namespace
+
 void Item_factory::finalize_pre( itype &obj )
 {
     //a gunmod slot needs a toolmod slot even if one wasn't loaded
@@ -631,6 +679,12 @@ void Item_factory::finalize_pre( itype &obj )
 
         // list all the ammo types that work
         for( const ammotype &am : obj.magazine->type ) {
+            if( item_factory_perf::ammo_index ) {
+                for( const itype_id &id : ammo_items_of( am ) ) {
+                    obj.magazine->cached_ammos[am].insert( id );
+                }
+                continue;
+            }
             auto temp_vec = Item_factory::find( [obj, am]( const itype & e ) {
                 if( !e.ammo || item_is_blacklisted( e.get_id() ) ) {
                     return false;
@@ -771,6 +825,12 @@ void Item_factory::finalize_pre( itype &obj )
 
         // list all the ammo types that work
         for( const ammotype &am : obj.gun->ammo ) {
+            if( item_factory_perf::ammo_index ) {
+                for( const itype_id &id : ammo_items_of( am ) ) {
+                    obj.gun->cached_ammos[am].insert( id );
+                }
+                continue;
+            }
             auto temp_vec = Item_factory::find( [obj, am]( const itype & e ) {
                 if( !e.ammo || item_is_blacklisted( e.get_id() ) ) {
                     return false;
@@ -986,8 +1046,49 @@ void Item_factory::finalize_post( itype &obj )
     }
 }
 
+bool item_factory_perf::armor_coverage_once =
+    std::getenv( "CATA_NO_ARMOR_COVERAGE_ONCE" ) == nullptr;
+
+bool load_perf::item_actions_once = std::getenv( "CATA_NO_ITEM_ACTIONS_ONCE" ) == nullptr;
+
+
+
+// Whether the item action table is built (Item_factory::init ran since the last clear).
+static bool item_actions_built = false;
+
+namespace
+{
+// armor_portion_data::max_coverage( bp ) for every limb at once: per parent limb, the
+// summed max coverage of the primary and of the hanging (secondary) sub-limbs the
+// portion covers.  The sums are of ints, so their order does not matter.
+class portion_max_coverage
+{
+    public:
+        explicit portion_max_coverage( const armor_portion_data &portion ) {
+            for( const sub_bodypart_str_id &sbp : portion.sub_coverage ) {
+                std::pair<int, int> &sums = by_parent[sbp->parent.id()];
+                ( sbp->secondary ? sums.second : sums.first ) += sbp->max_coverage;
+            }
+        }
+        int operator()( const bodypart_str_id &bp ) const {
+            if( bp->sub_parts.empty() ) {
+                // as in max_coverage: a limb without sub-limbs is always fully covered
+                return 100;
+            }
+            const auto found = by_parent.find( bp.id() );
+            if( found == by_parent.end() ) {
+                return 0;
+            }
+            return std::max( found->second.first, found->second.second );
+        }
+    private:
+        std::map<bodypart_id, std::pair<int, int>> by_parent;
+};
+} // namespace
+
 void Item_factory::finalize_post_armor( itype &obj )
 {
+    const bool coverage_once = item_factory_perf::armor_coverage_once;
     // Collect all explicitly-covered BPs across all armor portions
     body_part_set all_explicit_covers;
     for( const armor_portion_data &data : obj.armor->sub_data ) {
@@ -1074,7 +1175,8 @@ void Item_factory::finalize_post_armor( itype &obj )
                 }
             }
         }
-        data.sub_coverage.merge( similar_sbp );
+        // (std::set::merge when this was a set: the union, similar_sbp is not used again)
+        data.sub_coverage.insert( similar_sbp.begin(), similar_sbp.end() );
         // We populated substitutes
         // Handle incomplete matches (ie defined sub coverage without parent coverage)
         if( !data.sub_coverage.empty() ) {
@@ -1176,6 +1278,14 @@ void Item_factory::finalize_post_armor( itype &obj )
     for( const armor_portion_data &sub_armor : obj.armor->sub_data ) {
         // for each body part this covers we need to add to the overall data for that bp
         if( sub_armor.covers.has_value() ) {
+            std::optional<portion_max_coverage> sub_armor_max;
+            if( coverage_once ) {
+                sub_armor_max.emplace( sub_armor );
+            }
+            // sub_armor.max_coverage( bp ); also the new limb's, which has the same sub-limbs
+            const auto sub_armor_max_coverage = [&]( const bodypart_str_id & bp ) {
+                return sub_armor_max ? ( *sub_armor_max )( bp ) : sub_armor.max_coverage( bp );
+            };
             for( const bodypart_str_id &bp : sub_armor.covers.value() ) {
                 bool found = false;
                 // go through and find if the body part already exists
@@ -1196,9 +1306,12 @@ void Item_factory::finalize_post_armor( itype &obj )
 
                         // get the amount of the limb that is covered with sublocations
                         // for overall coverage we need to scale coverage by that
-                        float scale = sub_armor.max_coverage( bp ) / 100.0;
+                        // (its sub-limbs only change after the materials, below)
+                        const int sub_armor_max_bp = sub_armor_max_coverage( bp );
+                        const int it_max_bp = it.max_coverage( bp );
+                        float scale = sub_armor_max_bp / 100.0;
 
-                        float it_scale = it.max_coverage( bp ) / 100.0;
+                        float it_scale = it_max_bp / 100.0;
 
                         it.coverage += sub_armor.coverage * scale;
                         it.cover_melee += sub_armor.cover_melee * scale;
@@ -1233,8 +1346,9 @@ void Item_factory::finalize_post_armor( itype &obj )
                                 if( old_mat.id == new_mat.id ) {
                                     mat_found = true;
                                     // values should be averaged
-                                    float max_coverage_new = sub_armor.max_coverage( bp );
-                                    float max_coverage_mats = it.max_coverage( bp );
+                                    float max_coverage_new = coverage_once ? sub_armor_max_bp :
+                                                             sub_armor.max_coverage( bp );
+                                    float max_coverage_mats = coverage_once ? it_max_bp : it.max_coverage( bp );
 
                                     // the percent of the coverable bits that this armor does cover
                                     float coverage_multiplier = sub_armor.coverage * max_coverage_new / 100.0f;
@@ -1250,7 +1364,8 @@ void Item_factory::finalize_post_armor( itype &obj )
                             // if we didn't find an entry for this material
                             // create new entry with a scaled material coverage
                             if( !mat_found ) {
-                                float max_coverage_new = sub_armor.max_coverage( bp );
+                                float max_coverage_new = coverage_once ? sub_armor_max_bp :
+                                                         sub_armor.max_coverage( bp );
 
                                 // the percent of the coverable bits that this armor does cover
                                 float coverage_multiplier = sub_armor.coverage * max_coverage_new / 100.0f;
@@ -1281,7 +1396,8 @@ void Item_factory::finalize_post_armor( itype &obj )
 
                     // get the amount of the limb that is covered with sublocations
                     // for overall coverage we need to scale coverage by that
-                    float scale = new_limb.max_coverage( bp ) / 100.0;
+                    float scale = ( coverage_once ? sub_armor_max_coverage( bp ) :
+                                    new_limb.max_coverage( bp ) ) / 100.0;
 
                     new_limb.coverage = new_limb.coverage * scale;
                     new_limb.cover_melee = new_limb.cover_melee * scale;
@@ -1293,7 +1409,11 @@ void Item_factory::finalize_post_armor( itype &obj )
                         mat.cover = static_cast<float>( mat.cover ) * new_limb.coverage / 100.0f;
                     }
 
-                    obj.armor->data.push_back( new_limb );
+                    if( coverage_once ) {
+                        obj.armor->data.push_back( std::move( new_limb ) );
+                    } else {
+                        obj.armor->data.push_back( new_limb );
+                    }
                 }
             }
         }
@@ -1612,6 +1732,8 @@ void Item_factory::finalize()
 {
 
     finalize_item_blacklist();
+    // built from this load's items and blacklist
+    reset_ammo_index();
 
     // we can no longer add or adjust static item templates
     frozen = true;
@@ -2259,6 +2381,7 @@ void Item_factory::init()
     // id valid, so it can be used all over the place without need to explicitly check for it.
     m_template_groups[Item_spawn_data_EMPTY_GROUP] =
         std::make_unique<Item_group>( Item_group::G_COLLECTION, 100, 0, 0, "EMPTY_GROUP" );
+    item_actions_built = true;
 }
 
 //reads snippet as array or string
@@ -3049,9 +3172,21 @@ void Item_factory::check_definitions() const
     }
 }
 
+// Guards m_runtimes while a helper thread may read it (background_load::worker_alive():
+// the parallel mapgen checks look item types up while the item checks may add one).
+static std::shared_mutex &runtimes_mutex()
+{
+    static std::shared_mutex m;
+    return m;
+}
+
 const itype *Item_factory::add_runtime( const itype_id &id, translation name,
                                         translation description ) const
 {
+    std::unique_lock<std::shared_mutex> lock( runtimes_mutex(), std::defer_lock );
+    if( background_load::worker_alive() ) {
+        lock.lock();
+    }
     itype *def = new itype();
     def->id = id;
     def->name = std::move( name );
@@ -3074,9 +3209,15 @@ const itype *Item_factory::find_template( const itype_id &id ) const
         return &found->get();
     }
 
-    auto rt = m_runtimes.find( id );
-    if( rt != m_runtimes.end() ) {
-        return rt->second.get();
+    {
+        std::shared_lock<std::shared_mutex> lock( runtimes_mutex(), std::defer_lock );
+        if( background_load::worker_alive() ) {
+            lock.lock();
+        }
+        auto rt = m_runtimes.find( id );
+        if( rt != m_runtimes.end() ) {
+            return rt->second.get();
+        }
     }
 
     //If we didn't find the item maybe it is a building instead!
@@ -4848,6 +4989,7 @@ void Item_factory::clear()
     armor_containers.clear();
 
     iuse_function_list.clear();
+    item_actions_built = false;
 
     m_runtimes.clear();
     m_runtimes_dirty = true;
@@ -5324,7 +5466,14 @@ std::vector<item_group_id> Item_factory::get_all_group_names()
 
 bool Item_factory::has_template( const itype_id &id ) const
 {
-    return template_list_contains( id ) || m_runtimes.count( id );
+    if( template_list_contains( id ) ) {
+        return true;
+    }
+    std::shared_lock<std::shared_mutex> lock( runtimes_mutex(), std::defer_lock );
+    if( background_load::worker_alive() ) {
+        lock.lock();
+    }
+    return m_runtimes.count( id );
 }
 
 const std::vector<const itype *> &Item_factory::all() const
@@ -5423,7 +5572,11 @@ std::list<itype_id> Item_factory::subtype_replacement( const itype_id &base ) co
 
 void items::load( const JsonObject &jo, const std::string &src )
 {
-    item_controller->init();
+    // init() builds the same table every time; once built, building it again only
+    // replaces each entry with an equal one.
+    if( !load_perf::item_actions_once || !item_actions_built ) {
+        item_controller->init();
+    }
     item_controller->get_generic_factory().load( jo, src );
 }
 

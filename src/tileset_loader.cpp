@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -42,6 +43,7 @@
 #include "sdl_version_wrappers.h"
 #include "sdl_wrappers.h"
 #include "sdltiles.h"
+#include "tileset_perf.h"
 #include "smooth_lighting.h"
 #include "translation.h"
 #include "type_id.h"
@@ -140,7 +142,10 @@ static SDL_Surface_Ptr apply_color_filter( const SDL_Surface_Ptr &original,
 // a sprite rect. The surface must be 32-bit RGBA (e.g. from create_surface_32).
 // Returns coordinates relative to the sprite rect origin. A fully transparent
 // sprite returns {0, 0, 0, 0}.
-static SDL_Rect compute_opaque_rect( const SDL_Surface_Ptr &surf, const SDL_Rect &rect )
+bool tileset_perf::opaque_scan_by_mask =
+    std::getenv( "CATA_NO_OPAQUE_SCAN_BY_MASK" ) == nullptr;
+
+SDL_Rect tileset_perf::compute_opaque_rect( const SDL_Surface_Ptr &surf, const SDL_Rect &rect )
 {
     int min_x = rect.w; // NOLINT(cata-combine-locals-into-point)
     int min_y = rect.h;
@@ -148,15 +153,28 @@ static SDL_Rect compute_opaque_rect( const SDL_Surface_Ptr &surf, const SDL_Rect
     int max_y = -1;
     const int pitch = surf->pitch / 4;
     const Uint32 *pixels = static_cast<const Uint32 *>( surf->pixels );
+    // SDL_GetRGBA gives a pixel of a format without an alpha mask an alpha of 255, and
+    // otherwise expands the masked alpha bits, which is above 0 exactly when one of
+    // them is set.  An indexed format takes alpha from the palette: no shortcut.
+    const SDL_PixelFormatDetails *const details = SDL_GetPixelFormatDetails( surf->format );
+    const bool by_mask = opaque_scan_by_mask && details != nullptr &&
+                         !SDL_ISPIXELFORMAT_INDEXED( surf->format );
+    const Uint32 alpha_mask = by_mask ? details->Amask : 0;
     for( int y = 0; y < rect.h; ++y ) {
         for( int x = 0; x < rect.w; ++x ) {
             const Uint32 pixel = pixels[( rect.y + y ) * pitch + ( rect.x + x )];
-            Uint8 r;
-            Uint8 g;
-            Uint8 b;
-            Uint8 a;
-            GetRGBA( pixel, surf, r, g, b, a );
-            if( a > 0 ) {
+            bool opaque;
+            if( by_mask ) {
+                opaque = alpha_mask == 0 || ( pixel & alpha_mask ) != 0;
+            } else {
+                Uint8 r;
+                Uint8 g;
+                Uint8 b;
+                Uint8 a;
+                GetRGBA( pixel, surf, r, g, b, a );
+                opaque = a > 0;
+            }
+            if( opaque ) {
                 if( x < min_x ) {
                     min_x = x;
                 }
@@ -293,7 +311,7 @@ baked_atlas_chunk tileset_cache::loader::bake_chunk( const SDL_Surface_Ptr &tile
                                 ( tile_atlas->h / sprite_height ), SDL_Rect{ 0, 0, 0, 0 } );
     for( const SDL_Rect rect : scan_range ) {
         chunk.opaque_bounds[( rect.x / sprite_width ) + ( rect.y / sprite_height ) * chunk_cols] =
-            compute_opaque_rect( chunk.scan, rect );
+            tileset_perf::compute_opaque_rect( chunk.scan, rect );
     }
 
     /** perform color filter conversion here */

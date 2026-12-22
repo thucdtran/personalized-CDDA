@@ -436,7 +436,9 @@ struct armor_portion_data {
     // Where does this cover if any
     std::optional<body_part_set> covers;
 
-    std::set<sub_bodypart_str_id> sub_coverage;
+    // A sorted vector (same order and contents as a std::set): armor setup copies a
+    // portion for every limb it covers, and a set allocated a node per sub-limb.
+    cata::flat_set<sub_bodypart_str_id> sub_coverage;
 
     // What layer does it cover if any
     std::set<layer_level> layers;

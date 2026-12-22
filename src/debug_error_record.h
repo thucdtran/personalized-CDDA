@@ -86,6 +86,25 @@ class deferred_prompts
         bool active = false;
 };
 
+/**
+ * While alive on a helper thread: debugmsgs are only recorded (by a recorder on this
+ * thread), not logged, captured or shown, and log lines go to `log` instead of the log
+ * file, so the main thread can report both later (replay(), log_to_file()).
+ */
+class record_only_scope
+{
+    public:
+        record_only_scope();
+        ~record_only_scope();
+        record_only_scope( const record_only_scope & ) = delete;
+        record_only_scope &operator=( const record_only_scope & ) = delete;
+        std::string log;
+};
+/** Write log lines collected on a helper thread to the log file. */
+void log_to_file( const std::string &lines );
+/** The recorder on this thread, if any, notes an error it can't replay. */
+void mark_unreplayable();
+
 /** Report @p entries again, in order, exactly as realDebugmsg() did the first time. */
 void replay( const std::vector<debugmsg_entry> &entries );
 

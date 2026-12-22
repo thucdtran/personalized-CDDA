@@ -1,4 +1,5 @@
 #include "item_pocket.h"
+#include "item_pocket_perf.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2590,15 +2591,26 @@ ret_val<item *> item_pocket::insert_item( item &&it,
     return insert_item_impl( std::move( it ), into_bottom, restack_charges, ignore_contents );
 }
 
+bool item_pocket_perf::insert_one_check = std::getenv( "CATA_NO_POCKET_INSERT_ONE_CHECK" ) ==
+        nullptr;
+thread_local const item_pocket *item_pocket_perf::prechecked_pocket = nullptr;
+thread_local const item *item_pocket_perf::prechecked_item = nullptr;
+
 // Item is const item & (copied in) or item (moved in; left as it was on failure).
 template<typename Item>
 ret_val<item *> item_pocket::insert_item_impl( Item &&it,
         const bool into_bottom, bool restack_charges, bool ignore_contents )
 {
-    ret_val<item_pocket::contain_code> containable = can_contain( it, ignore_contents );
+    const bool prechecked = item_pocket_perf::prechecked_pocket == this &&
+                            item_pocket_perf::prechecked_item == &it && !ignore_contents;
+    item_pocket_perf::prechecked_pocket = nullptr;
+    item_pocket_perf::prechecked_item = nullptr;
+    if( !prechecked ) {
+        ret_val<item_pocket::contain_code> containable = can_contain( it, ignore_contents );
 
-    if( !containable.success() ) {
-        return ret_val<item *>::make_failure( nullptr, containable.str() );
+        if( !containable.success() ) {
+            return ret_val<item *>::make_failure( nullptr, containable.str() );
+        }
     }
 
     // If the cached contents weight is current, the insertion is the only

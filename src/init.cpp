@@ -1,6 +1,9 @@
 #include "init.h"
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
+#include <exception>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -54,11 +57,13 @@
 #include "faction_camp.h"
 #include "fault.h"
 #include "field_type.h"
+#include "load_perf.h"
 #include "mapgen_post_process.h"
 #include "filesystem.h"
 #include "fire_burn.h"
 #include "flag.h"
 #include "flexbuffer_json.h"
+#include "game.h"
 #include "gates.h"
 #include "global_vars.h"
 #include "harvest.h"
@@ -113,6 +118,7 @@
 #include "regional_settings.h"
 #include "relic.h"
 #include "requirements.h"
+#include "rng_snapshot.h"
 #include "rotatable_symbols.h"
 #include "scenario.h"
 #include "scent_map.h"
@@ -1023,7 +1029,9 @@ void DynamicDataLoader::finalize_loaded_data()
     if( !get_option<bool>( "SKIP_VERIFICATION" ) ) {
         std::vector<std::string> runtime_itypes;
         std::vector<debug_error_record::debugmsg_entry> stamped_errors;
-        if( load_cache::verification_stamp_matches( runtime_itypes, stamped_errors ) ) {
+        int64_t item_uids_used = 0;
+        if( load_cache::verification_stamp_matches( runtime_itypes, stamped_errors,
+                item_uids_used ) ) {
             // The same data, binary and options were verified before.
             // Verification can create placeholder item types for building ids; make
             // the same ones so the loaded data matches a verified load.
@@ -1033,6 +1041,12 @@ void DynamicDataLoader::finalize_loaded_data()
             // Verification changes a little data when it finds errors; do the same.
             Skill::redo_check_side_effects();
             scenario::redo_check_side_effects();
+            // Verification makes items to check them, using up item uids; skip as many,
+            // so the items made after the load get the same uids as after a verified
+            // load (items are processed in uid order, so play would differ otherwise).
+            if( g ) {
+                g->advance_item_uids( item_uids_used );
+            }
             DebugLog( D_INFO, D_MAIN ) << "Load phase timings: Verifying skipped: "
                                        "unchanged since an earlier verification ("
                                        << stamped_errors.size() << " errors reported again)";
@@ -1044,22 +1058,106 @@ void DynamicDataLoader::finalize_loaded_data()
                 types_before.insert( t->get_id() );
             }
             debug_error_record::recorder errors;
+            const int64_t uid_before = g ? g->peek_next_item_uid() : 0;
+            // Verification makes items, which draw item seeds (and may draw from the
+            // world engine); a load that skips it draws nothing, so put the engines
+            // back: the game's random numbers do not depend on whether it ran.
+            const rng_engines_snapshot rng_before = rng_snapshot_engines();
             check_consistency();
+            rng_restore_engines( rng_before );
+            const int64_t uids_used = g ? g->peek_next_item_uid() - uid_before : 0;
             std::vector<std::string> created;
             for( const itype *t : item_controller->all() ) {
                 if( !types_before.count( t->get_id() ) ) {
                     created.push_back( t->get_id().str() );
                 }
             }
-            load_cache::record_verification( created, errors );
+            load_cache::record_verification( created, errors, uids_used );
         }
     }
     load_cache::end_finalize();
     finalized = true;
 }
 
+bool load_perf::parallel_verify = std::getenv( "CATA_NO_PARALLEL_VERIFY" ) == nullptr;
+
+namespace
+{
+// The mapgen definition checks, run on a helper thread while the item checks run
+// (load_perf::parallel_verify).  They make no items, draw no random numbers and take no
+// item uids; what both threads share (string_id interning, the options, runtime item
+// types) is locked while background_load::extra_workers is non-zero.  Their messages and
+// log lines are recorded on the helper and reported at the "Mapgen definitions" step,
+// so they come out in the same order as checked one after the other.
+struct parallel_mapgen_checks {
+    bool ran = false;
+    std::vector<debug_error_record::debugmsg_entry> messages;
+    std::string log;
+    bool unreplayable = false;
+    std::exception_ptr error;
+
+    // the "Items" step
+    void run_with_item_checks() {
+        ran = true;
+        background_load::extra_workers.fetch_add( 1 );
+        std::thread helper( [this]() {
+            debug_error_record::recorder errors;
+            debug_error_record::record_only_scope record_only;
+            try {
+                check_mapgen_definitions();
+            } catch( ... ) {
+                error = std::current_exception();
+            }
+            messages = errors.debugmsgs;
+            unreplayable = errors.unreplayable;
+            log = record_only.log;
+        } );
+        on_out_of_scope join_helper( [&helper]() {
+            helper.join();
+            background_load::extra_workers.fetch_sub( 1 );
+        } );
+        items::check_consistency();
+    }
+
+    // the "Mapgen definitions" step
+    void report() const {
+        debug_error_record::log_to_file( log );
+        debug_error_record::replay( messages );
+        if( unreplayable ) {
+            debug_error_record::mark_unreplayable();
+        }
+        if( error ) {
+            std::rethrow_exception( error );
+        }
+    }
+};
+} // namespace
+
+// For tests (tests/load_equivalence_test.cpp declares it too): verification's checks,
+// which DynamicDataLoader keeps protected.  Declared here rather than in a header so
+// changing it rebuilds one file.
+namespace load_perf
+{
+void run_verification_checks_for_test();
+} // namespace load_perf
+
+namespace
+{
+// Names the protected member through a derived class, so its pointer can be taken.
+struct verification_access : DynamicDataLoader {
+    static constexpr void ( DynamicDataLoader::*checks )() = &verification_access::check_consistency;
+};
+} // namespace
+
+void load_perf::run_verification_checks_for_test()
+{
+    ( DynamicDataLoader::get_instance().*verification_access::checks )();
+}
+
 void DynamicDataLoader::check_consistency()
 {
+    parallel_mapgen_checks parallel;
+    const bool in_parallel = load_perf::parallel_verify;
     const std::vector<named_entry> entries = {{
             { _( "Flags" ), &json_flag::check_consistency },
             { _( "Option sliders" ), &option_slider::check_consistency },
@@ -1082,7 +1180,16 @@ void DynamicDataLoader::check_consistency()
             { _( "Activities" ), &activity_type::check_consistency },
             { _( "Addiction types" ), &add_type::check_add_types },
             { _( "Bash damage profiles" ), &bash_damage_profile::check_all },
-            { _( "Items" ), &items::check_consistency },
+            {
+                _( "Items" ), [&parallel, in_parallel]()
+                {
+                    if( in_parallel ) {
+                        parallel.run_with_item_checks();
+                    } else {
+                        items::check_consistency();
+                    }
+                }
+            },
             { _( "Materials" ), &materials::check },
             { _( "Faults" ), &faults::check_consistency },
             { _( "Post-process generators" ), &pp_generators::check_consistency },
@@ -1090,7 +1197,16 @@ void DynamicDataLoader::check_consistency()
             { _( "Vehicle parts" ), &vehicles::parts::check },
             { _( "Vehicle part locations" ), &vpart_location::check_all },
             { _( "Vehicle part migrations" ), &vpart_migration::check },
-            { _( "Mapgen definitions" ), &check_mapgen_definitions },
+            {
+                _( "Mapgen definitions" ), [&parallel]()
+                {
+                    if( parallel.ran ) {
+                        parallel.report();
+                    } else {
+                        check_mapgen_definitions();
+                    }
+                }
+            },
             { _( "Mapgen palettes" ), &mapgen_palette::check_definitions },
             {
                 _( "Monster types" ), []()

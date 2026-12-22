@@ -31,6 +31,7 @@
 #include "item_pocket.h"
 #include "itype.h"
 #include "json.h"
+#include "load_perf.h"
 #include "magic_enchantment.h"
 #include "map.h"
 #include "output.h"
@@ -1551,6 +1552,9 @@ void vehicles::finalize_prototypes()
         blueprint.name = proto.name.translated();
 
         blueprint.suspend_refresh();
+        if( load_perf::reserve_load_lists ) {
+            blueprint.reserve_parts( proto.parts.size() );
+        }
         for( vehicle_prototype::part_def &pt : proto.parts ) {
             if( const vpart_migration *migration = vpart_migration::find_migration( pt.part ) ) {
                 debugmsg( "veh prototype '%s' needs fixing, part '%s' is migrated to '%s'",

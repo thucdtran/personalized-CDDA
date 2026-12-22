@@ -3,6 +3,7 @@
 #define CATA_SRC_MAPGEN_H
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -103,6 +104,12 @@ namespace mapgen_perf
 /** Group mapgen pieces by phase in one pass, same order as std::stable_sort
  * (CATA_NO_MAPGEN_PHASE_BUCKETS: std::stable_sort). */
 extern bool phase_buckets;
+/** Verification checks a piece placed at many positions once, when its check does not
+ * read the position and reported no error (CATA_NO_MAPGEN_CHECK_ONCE: every placement). */
+extern bool check_pieces_once;
+/** Verification works out each nested mapgen's terrain once for the overlap check
+ * (CATA_NO_NESTED_TERRAIN_MEMO: once per parent mapgen using it). */
+extern bool nested_terrain_memo;
 } // namespace mapgen_perf
 
 template<>
@@ -216,6 +223,10 @@ class jmapgen_piece
         /** Sanity-check this piece */
         virtual void check( const std::string &/*context*/, const mapgen_parameters &,
                             const jmapgen_int &/*x*/, const jmapgen_int &/*y*/, const jmapgen_int &/*z*/ ) const { }
+        /** Whether check() reads its x, y or z (most pieces' checks do not). */
+        virtual bool check_uses_position() const {
+            return false;
+        }
 
         virtual void merge_parameters_into( mapgen_parameters &,
                                             const std::string &/*outer_context*/ ) const {}
@@ -394,6 +405,9 @@ struct jmapgen_objects {
         bool check_bounds( const jmapgen_place &place, const JsonObject &jso );
 
         void add( const jmapgen_place &place, const shared_ptr_fast<const jmapgen_piece> &piece );
+        // The same, given the piece's phase() already (mapgen_perf::setup_trims).
+        void add( const jmapgen_place &place, const shared_ptr_fast<const jmapgen_piece> &piece,
+                  mapgen_phase phase );
 
         /**
          * PieceType must be inheriting from jmapgen_piece. It must have constructor that accepts a
@@ -431,7 +445,8 @@ struct jmapgen_objects {
             const std::string &context,
             const mapgen_parameters &parameters,
             const std::set<point_rel_ms> &extra_furn_positions,
-            const terrain_coord_map &parent_explicit_terrain,
+            // The parent's own terrain, built when first asked for.
+            const std::function<const terrain_coord_map &()> &parent_explicit_terrain,
             const mapgen_value<ter_id> *fill_ter ) const;
 
         void apply( const mapgendata &dat, mapgen_phase, const std::string &context ) const;
@@ -446,12 +461,18 @@ struct jmapgen_objects {
 
         void collect_terrain_coords_for_sibling( std::set<point_rel_ms> &coords,
                 const mapgen_parameters &params ) const;
+
+        // Tests: each place and its piece, in order, as text.
+        void describe_for_test( std::string &out ) const;
     private:
         /**
          * Combination of where to place something and what to place.
          */
         using jmapgen_obj = std::pair<jmapgen_place, shared_ptr_fast<const jmapgen_piece> >;
         std::vector<jmapgen_obj> objects;
+        // With mapgen_perf::setup_trims, each object's phase as it was added, so
+        // finalize() sorts without asking each piece again; emptied there.
+        std::vector<mapgen_phase> phases_;
         tripoint_rel_ms m_offset;
         point_rel_ms mapgensize;
         point_rel_ms total_size;

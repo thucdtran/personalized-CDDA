@@ -1,6 +1,7 @@
 #include "condition.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <climits>
 #include <cstdint>
@@ -46,6 +47,8 @@
 #include "item.h"
 #include "item_category.h"
 #include "item_location.h"
+#include "key_dispatch.h"
+#include "load_perf.h"
 #include "map.h"
 #include "map_iterator.h"
 #include "map_scale_constants.h"
@@ -2513,6 +2516,27 @@ conditional_t::func f_is_deaf( bool is_npc )
     };
 }
 
+// The terrain and furniture under a talker. While a save loads, NPCs stored in
+// an overmap are read (and their enchantment conditions checked) before the
+// submaps around them are; map::ter and map::furn then return the null id with
+// a debug message for each check. These return the same null id without the
+// message, so every condition result is unchanged.
+ter_id ter_under( const map &here, const tripoint_bub_ms &p )
+{
+    if( here.submap_missing_at( p ) ) {
+        return ter_str_id::NULL_ID().id();
+    }
+    return here.ter( p );
+}
+
+furn_id furn_under( const map &here, const tripoint_bub_ms &p )
+{
+    if( here.submap_missing_at( p ) ) {
+        return furn_str_id::NULL_ID();
+    }
+    return here.furn( p );
+}
+
 conditional_t::func f_is_on_terrain( const JsonObject &jo, std::string_view member,
                                      bool is_npc )
 {
@@ -2520,7 +2544,8 @@ conditional_t::func f_is_on_terrain( const JsonObject &jo, std::string_view memb
 
     str_or_var terrain_type = get_str_or_var( jo.get_member( member ), member, true );
     return [terrain_type, is_npc, &here]( const_dialogue const & d ) {
-        return here.ter( d.const_actor( is_npc )->pos_bub( here ) ) == ter_id( terrain_type.evaluate( d ) );
+        return ter_under( here, d.const_actor( is_npc )->pos_bub( here ) ) ==
+               ter_id( terrain_type.evaluate( d ) );
     };
 }
 
@@ -2531,7 +2556,8 @@ conditional_t::func f_is_on_furniture( const JsonObject &jo, std::string_view me
 
     str_or_var furn_type = get_str_or_var( jo.get_member( member ), member, true );
     return [furn_type, is_npc, &here]( const_dialogue const & d ) {
-        return here.furn( d.const_actor( is_npc )->pos_bub( here ) ) == furn_id( furn_type.evaluate( d ) );
+        return furn_under( here, d.const_actor( is_npc )->pos_bub( here ) ) ==
+               furn_id( furn_type.evaluate( d ) );
     };
 }
 
@@ -2542,7 +2568,8 @@ conditional_t::func f_is_on_terrain_with_flag( const JsonObject &jo, std::string
 
     str_or_var terrain_type = get_str_or_var( jo.get_member( member ), member, true );
     return [terrain_type, is_npc, &here]( const_dialogue const & d ) {
-        return here.ter( d.const_actor( is_npc )->pos_bub( here ) )->has_flag( terrain_type.evaluate( d ) );
+        return ter_under( here, d.const_actor( is_npc )->pos_bub( here ) )->has_flag(
+                   terrain_type.evaluate( d ) );
     };
 }
 
@@ -2553,7 +2580,8 @@ conditional_t::func f_is_on_furniture_with_flag( const JsonObject &jo, std::stri
 
     str_or_var furn_type = get_str_or_var( jo.get_member( member ), member, true );
     return [furn_type, is_npc, &here]( const_dialogue const & d ) {
-        return here.furn( d.const_actor( is_npc )->pos_bub( here ) )->has_flag( furn_type.evaluate( d ) );
+        return furn_under( here, d.const_actor( is_npc )->pos_bub( here ) )->has_flag(
+                   furn_type.evaluate( d ) );
     };
 }
 
@@ -2965,6 +2993,9 @@ double eoc_math::act( D &d ) const
 template double eoc_math::act( dialogue &d ) const;
 template double eoc_math::act( const_dialogue const &d ) const;
 
+bool load_perf::json_key_dispatch = std::getenv( "CATA_NO_JSON_KEY_DISPATCH" ) == nullptr;
+std::vector<std::string> *load_perf::json_dispatch_log = nullptr;
+
 static const
 std::vector<condition_parser>
 parsers = {
@@ -3209,24 +3240,63 @@ conditional_t::conditional_t( const JsonObject &jo )
         }
     }
     bool found = false;
-    for( const condition_parser &p : parsers ) {
-        if( p.has_beta ) {
-            if( p.check( jo ) ) {
-                condition = p.f_beta( jo, p.key_alpha, false );
-                found = true;
+    if( load_perf::json_key_dispatch ) {
+        static const key_dispatch_index<condition_parser> index( parsers );
+        for( const key_dispatch_index<condition_parser>::candidate &c : index.candidates( jo ) ) {
+            const condition_parser &p = parsers[c.first];
+            if( !c.second ) {
+                if( p.has_beta ) {
+                    if( p.check( jo ) ) {
+                        condition = p.f_beta( jo, p.key_alpha, false );
+                        found = true;
+                    }
+                } else if( p.check( jo ) ) {
+                    condition = p.f( jo, p.key_alpha );
+                    if( jo.has_member( "math" ) ) {
+                        found_sub_member = true;
+                    }
+                    found = true;
+                }
             } else if( p.check( jo, true ) ) {
                 condition = p.f_beta( jo, p.key_beta, true );
                 found = true;
             }
-        } else if( p.check( jo ) ) {
-            condition = p.f( jo, p.key_alpha );
-            if( jo.has_member( "math" ) ) {
-                found_sub_member = true;
+            if( found ) {
+                if( load_perf::json_dispatch_log ) {
+                    load_perf::json_dispatch_log->push_back( "c" + std::to_string( c.first ) +
+                            ( c.second ? "b" : "a" ) );
+                }
+                break;
             }
-            found = true;
         }
-        if( found ) {
-            break;
+    } else {
+        uint32_t index = 0;
+        for( const condition_parser &p : parsers ) {
+            bool beta = false;
+            if( p.has_beta ) {
+                if( p.check( jo ) ) {
+                    condition = p.f_beta( jo, p.key_alpha, false );
+                    found = true;
+                } else if( p.check( jo, true ) ) {
+                    condition = p.f_beta( jo, p.key_beta, true );
+                    found = true;
+                    beta = true;
+                }
+            } else if( p.check( jo ) ) {
+                condition = p.f( jo, p.key_alpha );
+                if( jo.has_member( "math" ) ) {
+                    found_sub_member = true;
+                }
+                found = true;
+            }
+            if( found ) {
+                if( load_perf::json_dispatch_log ) {
+                    load_perf::json_dispatch_log->push_back( "c" + std::to_string( index ) +
+                            ( beta ? "b" : "a" ) );
+                }
+                break;
+            }
+            ++index;
         }
     }
     if( !found ) {

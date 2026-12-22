@@ -9,6 +9,7 @@
 #include "butcher_stack_display.h"
 #include "cache_verify.h"
 #include "catacharset.h"
+#include "construction.h"
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
@@ -16,17 +17,23 @@
 #include "eoc_fastpath.h"
 #include "eoc_profile.h"
 #include "event_statistics.h"
+#include "fault.h"
 #include "field.h"
+#include "field_perf.h"
 #include "fire_burn.h"
 #include "fire_fuel.h"
 #include "inventory_listing_fastpath.h"
+#include "item_factory_perf.h"
+#include "item_pocket_perf.h"
 #include "item_processing_fastpath.h"
 #include "item_weight_epoch.h"
 #include "light_parallel.h"
+#include "load_perf.h"
 #include "map.h"
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapgen.h"
+#include "rng.h"
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
@@ -46,9 +53,11 @@
 #include "string_formatter.h"
 #include "submap.h"
 #include "sunlight_cache.h"
+#include "tileset_perf.h"
 #include "uilist.h"
 #include "vehicle_perf.h"
 #include "weather_decay_switch.h"
+#include "wound.h"
 #include "zone_perf.h"
 
 // Switches with no header of their own (defined next to the code that reads them).
@@ -278,6 +287,13 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_OVERMAP_SAFE_SCAN_FULL", "Overmap safe-spawn scan shortcut",
                    "Placing a special skips the lookup of tiles that cannot hold a SAFE_AT_WORLDGEN special.",
                    overmap_safe_scan_fast, 1, now ),
+        PERF_BOOL( "CATA_NO_MONSTER_FIELD_IDS", "Monster in field: ids converted once",
+                   "A monster standing in a field compares its type with the 17 types it reacts to using ids converted once per load, instead of converting each name at every comparison.  Same comparisons.  Takes effect immediately.",
+                   field_perf::monster_field_ids, 1, now ),
+        // --- random numbers ----------------------------------------------------------------
+        PERF_BOOL( "CATA_NO_FAST_RNG", "Fast exact dice rolls",
+                   "The game's random number generator steps without a division, and rng() turns its output into a roll inline, the way this platform's standard library does.  Same numbers in the same order.  Off if the startup self-check finds any difference on this platform.  Takes effect immediately.",
+                   rng_perf::fast, 1, now ),
         // --- monsters ----------------------------------------------------------------------
         PERF_BOOL( "CATA_NO_FAST_MONSTER_TURNS", "Reference monster turns",
                    "On: per-turn monster processing takes the original code paths everywhere.",
@@ -290,6 +306,14 @@ std::vector<entry> build()
                             "will_move_to reads only the field types that can block a monster or be impassable.",
                             monster_perf::path_enabled( mf::field_facts ),
                             []( bool on ) { set_monster_path( mf::field_facts, on ); }, 1, now ), "field_facts" ),
+        flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=same_level_first", "Monster move: own level first",
+                            "A monster's \"is any neighbouring square free?\" test tries its own level before the levels above and below.  Same answer: the test only asks whether one exists, and only reads.",
+                            monster_perf::path_enabled( mf::same_level_first ),
+                            []( bool on ) { set_monster_path( mf::same_level_first, on ); }, 1, now ), "same_level_first" ),
+        flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=danger_roll_run", "Monster danger call: one roll run",
+                            "The zombie danger call rolls its one-in-20 per creature through one run that fetches the random engine once.  Same rolls in the same order.",
+                            monster_perf::path_enabled( mf::danger_roll_run ),
+                            []( bool on ) { set_monster_path( mf::danger_roll_run, on ); }, 1, now ), "danger_roll_run" ),
         PERF_BOOL( "CATA_NO_FAST_REACHABILITY", "Fast reachability tile test",
                    "The reachability flood reads terrain and furniture straight from the submaps.  Same zones either way.",
                    reachability_fast_predicate, 1, now ),
@@ -487,12 +511,87 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_BLUEPRINT_CACHE", "Load: mapgen blueprint cache",
                    "Reuse parsed mapgen blueprints from the load cache.  Applies the next time game data loads.",
                    load_cache::blueprint_cache_enabled, 1, next_load ),
+        PERF_BOOL( "CATA_NO_LAZY_PARENT_TERRAIN", "Verify: map terrain only when overlap check needs it",
+                   "Checking a json mapgen builds its own tile-by-tile terrain only when the nested-overlap check first needs it, instead of for every mapgen.  Building it reports nothing, so the messages are the same.  Applies the next time game data is verified.",
+                   mapgen_perf::lazy_parent_terrain, 1, next_load ),
+        PERF_BOOL( "CATA_NO_SIBLING_OVERLAP_MEMO", "Verify: sibling overlap data once per variant",
+                   "The sibling overlap check works out each nested variant's terrain and furniture tiles once per verification, and looks terrain tiles up among furniture tiles instead of comparing each pair.  Same first overlap for every pair, same messages.  Applies the next time game data is verified.",
+                   mapgen_perf::sibling_overlap_memo, 1, next_load ),
+        PERF_BOOL( "CATA_NO_CENSUS_UNIFORM_MAP", "Load: blueprint census on a lazy map",
+                   "The blueprint census runs each blueprint on a scratch map whose 84 submaps start uniform, so only the ones it writes to get per-tile storage, and counts only the levels it wrote to.  Same terrain and furniture counts.  Applies the next time game data loads.",
+                   mapgen_perf::census_uniform_map, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MAPGEN_MERGE_ONCE", "Load: mapgen parameters merged once per piece",
+                   "Finalizing a map's parameters merges each repeated nested piece once while nothing could come out differently (no parameter added since, and its last merge reported nothing), and skips building a message context when a nested map has no parameters to merge.  Same parameters, same messages.  Applies the next time game data loads.",
+                   mapgen_perf::merge_parameters_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MAPGEN_SETUP_TRIMS", "Load: mapgen setup trims",
+                   "Mapgen setup records each piece's phase as it is added (once per row symbol) so the phase sort doesn't ask every piece again, and reads rows of plain ASCII one byte per symbol.  Same pieces in the same order.  Applies the next time game data loads.",
+                   mapgen_perf::setup_trims, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MAPGEN_ROW_SYMBOL_CACHE", "Load: mapgen row symbols once per map",
+                   "Mapgen setup works out what each symbol in a map's rows stands for in its palette the first time it appears, instead of at every tile.  Same pieces in the same order, same messages.  Applies the next time game data loads.",
+                   mapgen_perf::row_symbol_cache, 1, next_load ),
         PERF_BOOL( "CATA_NO_MAPGEN_PHASE_BUCKETS", "Load: mapgen phase grouping",
                    "Mapgen setup orders each map's pieces by phase in one pass (one phase lookup per piece) instead of a stable sort.  Same order.  Applies the next time game data loads.",
                    mapgen_perf::phase_buckets, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_ACTIONS_ONCE", "Load: item action table once",
+                   "Reading item definitions builds the table of item actions (use functions) once per data load, instead of again for every item definition.  Same table.  Applies the next time game data loads.",
+                   load_perf::item_actions_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_NESTED_RECIPE_SET", "Load: nested recipe check",
+                   "Finalizing recipes checks that each recipe in a nested subcategory is in some nested group with one set of every nested group's members, instead of searching all recipes for each one.  Same messages.  Applies the next time game data loads.",
+                   load_perf::nested_recipe_set, 1, next_load ),
+        PERF_BOOL( "CATA_NO_MODIFIER_MEMBERS_ONCE", "Load: modifier members once per object",
+                   "Reading a field checks whether \"extend\", \"delete\", \"relative\" or \"proportional\" names it where that isn't allowed.  Whether the object has any of those four is looked up once per object, not four times per field.  Same errors.  Applies the next time game data loads.",
+                   load_perf::modifier_members_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_FACTORY_MOVE_INSERT", "Load: move definitions into place",
+                   "A definition read from JSON (items, monsters, spells and every other type kept by a generic factory) is moved into its list instead of copied.  Same data.  Applies the next time game data loads.",
+                   load_perf::factory_move_insert, 1, next_load ),
+        PERF_BOOL( "CATA_NO_RESERVE_LOAD_LISTS", "Load: size lists up front",
+                   "A dialogue topic's responses and a vehicle prototype's parts get room for all their entries before they are filled, instead of growing (and copying) as each is added.  Same data.  Applies the next time game data loads.",
+                   load_perf::reserve_load_lists, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_CHECK_SEEDED", "Load: item group checks seeded",
+                   "Verifying item groups seeds the random engines from each check's own name before it spawns, so what one check spawns doesn't depend on the checks before it.  Changes which items the checks roll (not the game's random numbers, which are put back after verifying).  Applies the next time game data is verified.",
+                   load_perf::item_check_seeded, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_CHECK_ONE_COPY", "Load: item entry checks make one copy",
+                   "Verifying a plain item entry without a container makes its items only until one is made without a message, instead of its whole maximized count (thousands for powders and liquids), and skips the item uids the rest would take.  Same messages and item uids.  Needs the seeded checks.  Applies the next time game data is verified.",
+                   load_perf::item_check_one_copy, 1, next_load ),
+        PERF_BOOL( "CATA_NO_ITEM_SPAWN_TYPE_CACHE", "Items: spawn entries keep their item type",
+                   "An item group entry works out the item type it spawns once, instead of turning its id into an item type id and looking the type up for every item, and makes its message context once.  Same items.  Applies at once.",
+                   load_perf::item_spawn_type_cache, 1, now ),
+        PERF_BOOL( "CATA_NO_TRAIT_GROUP_EMPTY_CHECK", "Items: skip the empty trait group lookup",
+                   "Making an item tests whether its type's trait group id is empty before looking it up (almost no item type has one).  Same items.  Applies at once.",
+                   load_perf::trait_group_empty_check, 1, now ),
+        PERF_BOOL( "CATA_NO_POCKET_INSERT_ONE_CHECK", "Items: one fit check per insert",
+                   "Putting an item in a container checks once whether the chosen pocket can hold it, instead of again when inserting (the same check, with nothing changed in between).  Same items.  Applies at once.",
+                   item_pocket_perf::insert_one_check, 1, now ),
+        PERF_BOOL( "CATA_NO_AMMO_INDEX", "Load: ammo items indexed by type",
+                   "Finalizing guns and magazines lists the ammo items of each ammo type they take from one index built per load, instead of scanning every item type for each gun or magazine and ammo type.  Same lists.  Applies the next time game data loads.",
+                   item_factory_perf::ammo_index, 1, next_load ),
+        PERF_BOOL( "CATA_NO_JSON_KEY_DISPATCH", "Load: conditions and effects by key",
+                   "Reading a dialogue or effect-on-condition condition or effect finds its parser from the object's own keys, instead of asking each of several hundred parsers in turn whether its key is present.  Same parser chosen.  Applies the next time game data loads.",
+                   load_perf::json_key_dispatch, 1, next_load ),
+        PERF_BOOL( "CATA_NO_PARALLEL_VERIFY", "Load: mapgen and item checks together",
+                   "Verifying game data runs the mapgen definition checks on a second thread while the item checks run, and reports their messages at their own step, in the same order.  Same messages.  Applies the next time game data is verified.",
+                   load_perf::parallel_verify, 1, next_load ),
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),
+        PERF_BOOL( "CATA_NO_ARMOR_COVERAGE_ONCE", "Load: armor coverage once per portion",
+                   "Finalizing armor sums each armor portion's sub-limb coverage per limb in one pass, instead of again for every covered limb and material, and moves new per-limb entries into place instead of copying them.  Same armor data.  Applies the next time game data loads.",
+                   item_factory_perf::armor_coverage_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_FAULT_FIX_ONE_PASS", "Load: fault fixes, requirement passes until settled",
+                   "Finalizing fault fixes stops running the pass over every requirement set (once per fault fix) after a pass changes nothing; the rest would change nothing either.  Same data.  Applies the next time game data loads.",
+                   fault_perf::one_pass, 1, next_load ),
+        PERF_BOOL( "CATA_NO_WOUND_FIX_ONE_PASS", "Load: wound fixes, requirement passes until settled",
+                   "Finalizing wound fixes stops running the pass over every requirement set (once per wound fix, 123) after a pass changes nothing; the rest would change nothing either.  Same data.  Applies the next time game data loads.",
+                   wound_perf::one_pass, 1, next_load ),
+        PERF_BOOL( "CATA_NO_BUILD_SEQUENCE_MEMO", "Load: camp build routes once per target",
+                   "Faction camp blueprint requirements remember the shortest construction route to each terrain or furniture for the loaded constructions, instead of rebuilding the construction table and searching again for every blueprint.  Same routes.  Applies at once (the remembered routes are cleared when constructions load).",
+                   construction_perf::build_sequence_memo, 1, now ),
+        PERF_BOOL( "CATA_NO_MAPGEN_CHECK_ONCE", "Verify: mapgen pieces once",
+                   "Verification checks a map piece placed at many tiles once when its check does not read the position and reported no error; after an error every placement is checked.  Same messages.  Applies the next time game data is verified.",
+                   mapgen_perf::check_pieces_once, 1, next_load ),
+        PERF_BOOL( "CATA_NO_NESTED_TERRAIN_MEMO", "Verify: nested terrain once",
+                   "The nested mapgen overlap check works out each nested mapgen's terrain once per verification instead of once per parent mapgen placing it.  Same messages.  Applies the next time game data is verified.",
+                   mapgen_perf::nested_terrain_memo, 1, next_load ),
         PERF_BOOL( "CATA_NO_STAMP_ERROR_REPLAY", "Load: stamp loads with errors",
                    "Write the verification stamp even when the load reported errors, and report verification's errors again when the stamp skips it.  Off: no stamp after a load with errors.  Applies the next time game data loads.",
                    load_cache::stamp_error_replay_enabled, 1, next_load ),
@@ -546,6 +645,9 @@ std::vector<entry> build()
         as( role::debug, PERF_BOOL( "CATA_DISABLE_TINT_OVERLAY", "Disable colored-light tint overlay",
                    "Debug: draw without the colored-light tint overlay.",
                    tint_overlay_off, 0, now ) ),
+        PERF_BOOL( "CATA_NO_OPAQUE_SCAN_BY_MASK", "Tileset: opaque bounds by alpha mask",
+                   "Tiles: finding each sprite's opaque bounds while the tileset bakes reads each pixel's alpha with the surface's alpha mask instead of asking SDL for all four channels (a locked format lookup per pixel).  Same sprites.  Applies the next time the tileset loads.",
+                   tileset_perf::opaque_scan_by_mask, 1, next_load ),
         PERF_BOOL( "CATA_NO_OM_TILE_CACHE", "Disable overmap tile graphic cache",
                    "Tiles: the overmap resolves every tile graphic the slow way (tools/perf/OVERMAP_UI.md).  Entries depend on the tileset only.",
                    om_tile_cache_disabled(), 0, now ),

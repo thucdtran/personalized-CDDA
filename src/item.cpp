@@ -57,6 +57,7 @@
 #include "itype.h"
 #include "iuse.h"
 #include "iuse_actor.h"
+#include "load_perf.h"
 #include "localized_comparator.h"
 #include "magic.h"
 #include "magic_enchantment.h"
@@ -247,7 +248,9 @@ item::item( const itype *type, time_point turn, int qty ) : type( type ), bday( 
         set_var( "NANOFAB_ITEM_ID", nanofab_recipe.str() );
     }
 
-    if( type->trait_group.is_valid() ) {
+    // An empty trait group id is never a valid one (load_perf::trait_group_empty_check).
+    if( ( !load_perf::trait_group_empty_check || !type->trait_group.is_empty() ) &&
+        type->trait_group.is_valid() ) {
         for( const trait_and_var &tr : trait_group::traits_from( type->trait_group ) ) {
             template_traits.push_back( tr.trait );
         }

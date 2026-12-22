@@ -765,6 +765,14 @@ void mapbuffer::deserialize( const JsonArray &ja )
             }
         }
 
+        // A vehicle's submap position isn't saved; map::loadn sets it when the
+        // submap enters the map. Set it here too, so a vehicle that is only in
+        // the buffer (e.g. a power grid partner just outside the map) reports
+        // its real position instead of (0,0,0).
+        for( const std::unique_ptr<vehicle> &veh : sm->vehicles ) {
+            veh->sm_pos = submap_coordinates;
+        }
+
         if( !add_submap( submap_coordinates, sm ) ) {
             debugmsg( "submap %s was already loaded", submap_coordinates.to_string() );
         }

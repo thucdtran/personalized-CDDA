@@ -56,6 +56,7 @@ bool again_after_game = std::getenv( "CATA_NO_BG_LOAD_AGAIN" ) == nullptr;
 bool cosmetic_menu_sounds = std::getenv( "CATA_NO_BG_LOAD_COSMETIC_SOUNDS" ) == nullptr;
 bool new_world = std::getenv( "CATA_NO_BG_LOAD_NEW_WORLD" ) == nullptr;
 std::atomic<bool> worker_alive_flag{ false };
+std::atomic<int> extra_workers{ 0 };
 
 namespace
 {
