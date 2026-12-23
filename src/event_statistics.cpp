@@ -361,6 +361,11 @@ struct transformation_memo {
     int depth = 0;
     const stats_tracker *stats = nullptr;
     std::map<string_id<event_transformation>, event_multiset> sets;
+
+    void forget() {
+        sets.clear();
+        stats = nullptr;
+    }
 };
 
 transformation_memo &memo()
@@ -379,8 +384,7 @@ load_scope::~load_scope()
 {
     transformation_memo &m = memo();
     if( --m.depth == 0 ) {
-        m.sets.clear();
-        m.stats = nullptr;
+        m.forget();
     }
 }
 
@@ -388,8 +392,7 @@ void invalidate( const stats_tracker &stats )
 {
     transformation_memo &m = memo();
     if( m.stats == &stats ) {
-        m.sets.clear();
-        m.stats = nullptr;
+        m.forget();
     }
 }
 

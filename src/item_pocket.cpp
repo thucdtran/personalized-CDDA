@@ -6,7 +6,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -341,18 +340,23 @@ namespace
 using contents_change = pocket_sum_cache::suspend;
 } // namespace
 
+// Adds one item's terms: the same ones, in the same order, as contents_volume(),
+// contains_weight() and item_weight_modifier() add up.
+static void add_sum_terms( item_pocket::contents_sums &s, const item &it, const float multiplier )
+{
+    const units::mass w = it.weight();
+    s.volume += it.volume();
+    s.weight += w;
+    s.modified_weight += w * multiplier;
+    s.charge_items += it.count_by_charges() ? 1 : 0;
+}
+
 item_pocket::contents_sums item_pocket::compute_sums() const
 {
     contents_sums s;
-    // the same per-item terms, in the same order, as contents_volume(),
-    // contains_weight() and item_weight_modifier() add up
     const float multiplier = data->weight_multiplier;
     for( const item &it : contents ) {
-        const units::mass w = it.weight();
-        s.volume += it.volume();
-        s.weight += w;
-        s.modified_weight += w * multiplier;
-        s.charge_items += it.count_by_charges() ? 1 : 0;
+        add_sum_terms( s, it, multiplier );
     }
     return s;
 }
@@ -402,12 +406,7 @@ const item_pocket::contents_sums *item_pocket::cached_sums() const
         sums_cache.epoch = pocket_sum_cache::epoch;
         return &sums_cache;
     }
-    if( pocket_sum_cache::verify || cache_verify::on() ) {
-        cache_verify::check( [&]() {
-            verify_sums();
-        } );
-    }
-    return &sums_cache;
+    return valid_sums();
 }
 
 void item_pocket::note_appended( std::list<item>::const_iterator first )
@@ -420,11 +419,7 @@ void item_pocket::note_appended( std::list<item>::const_iterator first )
     // appended at the end: adding their terms in order gives what the full sums give
     const float multiplier = data->weight_multiplier;
     for( auto it = first; it != contents.end(); ++it ) {
-        const units::mass w = it->weight();
-        sums_cache.volume += it->volume();
-        sums_cache.weight += w;
-        sums_cache.modified_weight += w * multiplier;
-        sums_cache.charge_items += it->count_by_charges() ? 1 : 0;
+        add_sum_terms( sums_cache, *it, multiplier );
     }
 }
 
@@ -890,39 +885,53 @@ void set_cache_verify( const bool verify )
 }
 } // namespace item_weight_epoch
 
-// Cached while nothing item::weight() reads has changed anywhere since (see
-// src/item_weight_epoch.h). The sum is recomputed in the same order as the
-// uncached one: it accumulates float-valued terms, so it is order-dependent
-// and is never updated incrementally.
-units::mass item_pocket::item_weight_modifier() const
+namespace
+{
+// compute(), cached in `cached` while nothing item::weight() reads has changed
+// anywhere since (see src/item_weight_epoch.h). `kind` and `name` label a
+// verification mismatch.
+template<typename Compute>
+units::mass epoch_cached_weight( units::mass &cached, uint64_t &stamp, const char *kind,
+                                 const char *name, const Compute &compute )
 {
     if( !item_weight_epoch::cache_enabled() ) {
-        return item_weight_modifier_uncached();
+        return compute();
     }
     const uint64_t epoch = item_weight_epoch::value;
-    if( cached_weight_modifier_stamp == epoch ) {
+    if( stamp == epoch ) {
         if( item_weight_epoch::cache_verify() || cache_verify::on() ) {
             cache_verify::check( [&]() {
                 cache_verify::checked();
-                const units::mass fresh = item_weight_modifier_uncached();
-                if( fresh != cached_weight_modifier ) {
-                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "weight_modifier",
-                                          string_format( "cached item_weight_modifier %d mg != %d mg recomputed",
-                                                  static_cast<int>( to_milligram( cached_weight_modifier ) ),
+                const units::mass fresh = compute();
+                if( fresh != cached ) {
+                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", kind,
+                                          string_format( "cached %s %d mg != %d mg recomputed", name,
+                                                  static_cast<int>( to_milligram( cached ) ),
                                                   static_cast<int>( to_milligram( fresh ) ) ) );
                 }
             } );
         }
-        return cached_weight_modifier;
+        return cached;
     }
-    const units::mass ret = item_weight_modifier_uncached();
+    const units::mass ret = compute();
     // only stamp if computing it changed nothing (it can't, but a const path
     // reaching a non-const accessor would bump)
     if( item_weight_epoch::value == epoch ) {
-        cached_weight_modifier = ret;
-        cached_weight_modifier_stamp = epoch;
+        cached = ret;
+        stamp = epoch;
     }
     return ret;
+}
+} // namespace
+
+// The sum is recomputed in the same order as the uncached one: it accumulates
+// float-valued terms, so it is order-dependent and never updated incrementally.
+units::mass item_pocket::item_weight_modifier() const
+{
+    return epoch_cached_weight( cached_weight_modifier, cached_weight_modifier_stamp,
+                                "weight_modifier", "item_weight_modifier", [this]() {
+        return item_weight_modifier_uncached();
+    } );
 }
 
 units::mass item_pocket::item_weight_modifier_uncached() const
@@ -2810,31 +2819,10 @@ units::mass item_pocket::contains_weight() const
     if( const contents_sums *sums = cached_sums() ) {
         return sums->weight;
     }
-    if( !item_weight_epoch::cache_enabled() ) {
+    return epoch_cached_weight( cached_contains_weight, cached_contains_weight_stamp,
+                                "contains_weight", "contains_weight", [this]() {
         return contains_weight_uncached();
-    }
-    const uint64_t epoch = item_weight_epoch::value;
-    if( cached_contains_weight_stamp == epoch ) {
-        if( item_weight_epoch::cache_verify() || cache_verify::on() ) {
-            cache_verify::check( [&]() {
-                cache_verify::checked();
-                const units::mass fresh = contains_weight_uncached();
-                if( fresh != cached_contains_weight ) {
-                    cache_verify::report( item_weight_epoch::cache_verify(), "item weight", "contains_weight",
-                                          string_format( "cached contains_weight %d mg != %d mg recomputed",
-                                                  static_cast<int>( to_milligram( cached_contains_weight ) ),
-                                                  static_cast<int>( to_milligram( fresh ) ) ) );
-                }
-            } );
-        }
-        return cached_contains_weight;
-    }
-    const units::mass ret = contains_weight_uncached();
-    if( item_weight_epoch::value == epoch ) {
-        cached_contains_weight = ret;
-        cached_contains_weight_stamp = epoch;
-    }
-    return ret;
+    } );
 }
 
 units::mass item_pocket::contains_weight_uncached() const

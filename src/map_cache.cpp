@@ -58,14 +58,8 @@ static const efftype_id effect_onfire( "onfire" );
 static const field_type_str_id field_fd_clairvoyant( "fd_clairvoyant" );
 
 // CATA_PERF_FOV_TRACE=1 prints to stderr what marks the avatar's field of
-// view for a recast (tools/perf/FOV.md)
-// lightmap.cpp (CATA_PERF_FOV_TRACE)
+// view for a recast (tools/perf/FOV.md); defined in lightmap.cpp
 extern bool perf_fov_trace;
-
-static bool fov_trace()
-{
-    return perf_fov_trace;
-}
 
 static level_cache nullcache; // Dummy cache for z-levels outside bounds
 
@@ -320,7 +314,7 @@ void map::build_map_cache( const int zlev, bool skip_lightmap )
     for( int z = minz; z <= maxz; z++ ) {
         const bool level_dirty = get_cache( z ).seen_cache_dirty;
         const bool overlay_changed = build_vision_transparency_cache( z );
-        if( fov_trace() && ( level_dirty || overlay_changed ) ) {
+        if( perf_fov_trace && ( level_dirty || overlay_changed ) ) {
             fprintf( stderr, "FOV recast cause: z=%d%s%s\n", z, level_dirty ? " level marked" : "",
                      overlay_changed ? " vision overlay or transparency changed" : "" );
         }
@@ -345,18 +339,17 @@ void map::build_map_cache( const int zlev, bool skip_lightmap )
     const float eye = inbounds( p ) ? eye_level( u ) : 0.0f;
     std::vector<int> vision_parts = inbounds( p ) ? vision_parts_key( get_bub( p ), sr ) :
                                     std::vector<int>();
-    if( fov_trace() ) {
-        if( avatar_fov_pos != p || sr != avatar_fov_range || eye != avatar_fov_eye_level ||
-            vision_parts != avatar_fov_vision_parts || camera_cache_dirty ) {
-            fprintf( stderr, "FOV recast cause:%s%s%s%s%s\n", avatar_fov_pos != p ? " position" : "",
-                     sr != avatar_fov_range ? " range" : "", eye != avatar_fov_eye_level ? " eye level" : "",
-                     vision_parts != avatar_fov_vision_parts ? " vehicle vision parts" : "",
-                     camera_cache_dirty ? " monster cameras" : "" );
-        }
+    const bool view_changed = avatar_fov_pos != p || sr != avatar_fov_range ||
+                              eye != avatar_fov_eye_level || vision_parts != avatar_fov_vision_parts ||
+                              camera_cache_dirty;
+    if( perf_fov_trace && view_changed ) {
+        fprintf( stderr, "FOV recast cause:%s%s%s%s%s\n", avatar_fov_pos != p ? " position" : "",
+                 sr != avatar_fov_range ? " range" : "", eye != avatar_fov_eye_level ? " eye level" : "",
+                 vision_parts != avatar_fov_vision_parts ? " vehicle vision parts" : "",
+                 camera_cache_dirty ? " monster cameras" : "" );
     }
-    seen_cache_dirty |= avatar_fov_pos != p || sr != avatar_fov_range || eye != avatar_fov_eye_level ||
-                        vision_parts != avatar_fov_vision_parts || camera_cache_dirty;
-    if( fov_trace() && seen_cache_dirty ) {
+    seen_cache_dirty |= view_changed;
+    if( perf_fov_trace && seen_cache_dirty ) {
         fprintf( stderr, "FOV recast\n" );
     }
     if( seen_cache_dirty ) {

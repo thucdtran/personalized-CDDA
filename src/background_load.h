@@ -43,13 +43,19 @@ extern bool browse_while_loading;
 /** Set from just before a worker starts until it has been joined. */
 extern std::atomic<bool> worker_alive_flag;
 /**
+ * Other helper threads that may touch the same shared structures while alive (the
+ * mapgen checks of a parallel verification, load_perf::parallel_verify).
+ */
+extern std::atomic<int> extra_workers;
+/**
  * Whether a worker thread may be running.  Shared structures lock only then, so the
  * check costs one relaxed load otherwise.  The main thread sets and clears it around
  * the thread's life, so on both threads the answer is stable while it matters.
  */
 inline bool worker_alive()
 {
-    return worker_alive_flag.load( std::memory_order_relaxed );
+    return worker_alive_flag.load( std::memory_order_relaxed ) ||
+           extra_workers.load( std::memory_order_relaxed ) > 0;
 }
 
 /** True on the background loading thread. */

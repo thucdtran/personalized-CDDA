@@ -67,10 +67,6 @@ struct open_sky_memo {
     int bottom = OVERMAP_HEIGHT;
 };
 open_sky_memo sky_memo;
-} // namespace
-
-namespace
-{
 
 /**
  * creature_tracker::flood_fill_zone's tile test, computing the same values

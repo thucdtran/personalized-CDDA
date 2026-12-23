@@ -2,6 +2,7 @@
 #ifndef CATA_SRC_FIELD_H
 #define CATA_SRC_FIELD_H
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iterator>
@@ -36,6 +37,30 @@ struct field_plane_data {
     std::array<int32_t, SEEX * SEEY> decay;   // turn; 0: not drawn yet
     std::array<uint8_t, SEEX * SEEY> alive;
     std::array<uint8_t, SEEX * SEEY> has_causer;
+
+    // field_entry::is_field_alive()
+    bool is_alive( int tile ) const {
+        return intensity[tile] > 0 && alive[tile];
+    }
+    // field_entry::set_field_age()
+    void set_age( int tile, int age_turns ) {
+        decay[tile] = 0;
+        age[tile] = age_turns;
+    }
+    // field_entry::set_field_intensity()
+    void set_intensity( int tile, int v, int max_intensity ) {
+        alive[tile] = v > 0;
+        intensity[tile] = std::max( std::min( v, max_intensity ), 1 );
+    }
+    // field::add_field() on an existing entry, apart from its causer
+    void add( int tile, int amount, int age_turns, int max_intensity ) {
+        int prev_intensity = intensity[tile];
+        if( !is_alive( tile ) ) {
+            set_age( tile, age_turns );
+            prev_intensity = 0;
+        }
+        set_intensity( tile, prev_intensity + amount, max_intensity );
+    }
 };
 
 /**
@@ -125,7 +150,7 @@ class field_entry
 
         //Returns true if this is an active field, false if it should be removed.
         bool is_field_alive() const {
-            return home ? home->intensity[tile] > 0 && home->alive[tile] : intensity > 0 && is_alive;
+            return home ? home->is_alive( tile ) : intensity > 0 && is_alive;
         }
 
         bool gas_can_spread() const {
@@ -258,18 +283,10 @@ class field_block
         }
         /** The lowest type id above @p after_type present at @p tile, -1 if none */
         int next_type( int tile, int after_type ) const {
-            int s = find_slot( field_type_id( after_type ) );
-            uint64_t m = mask[tile];
-            if( s >= 0 ) {
-                m = s >= 63 ? 0 : m & ( ~uint64_t( 0 ) << ( s + 1 ) );
-            } else {
-                // the type is gone from the block: the first slot above it
-                int r = 0;
-                while( r < static_cast<int>( slots.size() ) && slot_type( r ) < after_type ) {
-                    ++r;
-                }
-                m = r >= 64 ? 0 : m & ( ~uint64_t( 0 ) << r );
-            }
+            // the first slot above the type (which may be gone from the block)
+            const int s = find_slot( field_type_id( after_type ) );
+            const int r = s >= 0 ? s + 1 : first_slot_from( after_type );
+            const uint64_t m = r >= 64 ? 0 : mask[tile] & ( ~uint64_t( 0 ) << r );
             return m == 0 ? -1 : slot_type( __builtin_ctzll( m ) );
         }
         int count( int tile ) const {
@@ -294,6 +311,14 @@ class field_block
         // sorted by type id; bit s of a mask word is slots[s]
         std::vector<slot> slots;
         std::vector<int8_t> slot_of_type;
+        /** The first slot whose type id is not below @p type (slots.size() if none) */
+        int first_slot_from( int type ) const {
+            int r = 0;
+            while( r < static_cast<int>( slots.size() ) && slot_type( r ) < type ) {
+                ++r;
+            }
+            return r;
+        }
         int make_slot( const field_type_id &t );
         void index_slots();
 };

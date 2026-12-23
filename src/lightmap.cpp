@@ -167,11 +167,6 @@ void map::add_light_from_items( const tripoint_bub_ms &p, const item_stack &item
 // view for a recast (tools/perf/FOV.md)
 bool perf_fov_trace = std::getenv( "CATA_PERF_FOV_TRACE" ) != nullptr;
 
-static bool fov_trace()
-{
-    return perf_fov_trace;
-}
-
 // flat fields (field.h): the transparency build reads entries from the block's
 // arrays (own kill switch for A/B: CATA_NO_FLAT_TRANSPARENCY=1)
 bool flat_transparency_enabled = std::getenv( "CATA_NO_FLAT_TRANSPARENCY" ) == nullptr;
@@ -267,7 +262,7 @@ bool map::build_transparency_cache( const int zlev )
         changed |= tile_changed;
         // only a change where a cast reached alters what any cast sees
         if( tile_changed && cast_reached( tripoint_bub_ms( p, zlev ) ) ) {
-            if( fov_trace() && !map_cache.seen_cache_dirty ) {
+            if( perf_fov_trace && !map_cache.seen_cache_dirty ) {
                 fprintf( stderr, "FOV marked: transparency at (%d,%d,%d) light %g -> %g, sight %g -> %g\n",
                          p.x(), p.y(), zlev, transparency_cache[p.x()][p.y()], light, sight_cache[p.x()][p.y()],
                          sight );
@@ -302,7 +297,7 @@ bool map::build_transparency_cache( const int zlev )
                     const point_bub_ms p( sx + smx * SEEX, sy + smy * SEEY );
                     const ter_t &ter = cur_submap->get_ter( sp ).obj();
                     const furn_t &furn = cur_submap->get_furn( sp ).obj();
-                    if( fov_trace() && fov_trace_what( p, zlev ) ) {
+                    if( perf_fov_trace && fov_trace_what( p, zlev ) ) {
                         std::string flds;
                         for( const auto &fld : cur_submap->get_field( sp ) ) {
                             flds += fld.first.id().str() + ":" + std::to_string( fld.second.get_field_intensity() ) + " ";
@@ -615,50 +610,48 @@ bool sunlight_slow_path_incremental( level_cache &map_cache, const level_cache &
                                             sizeof( st.above_floor ) ) != 0;
         const bool o_changed = std::memcmp( &outside_cache, &st.outside, sizeof( st.outside ) ) != 0;
         const bool m_changed = above.sun_revision != st.above_sun_revision;
-        if( t_changed || f_changed || o_changed || m_changed ) {
-            // tiles whose own inputs changed: above's (the tile and its four
-            // neighbours read it), or the tile's outside flag
-            cata::mdarray<bool, point_bub_ms, MAPSIZE_X + 2, MAPSIZE_Y + 2> todo;
-            todo.fill( false );
-            for( int x = 0; x < MAPSIZE_X; ++x ) {
-                // a column whose inputs are all as before has nothing to mark
-                if( !m_changed &&
-                    ( !t_changed || std::memcmp( &above.transparency_cache[x][0], &st.above_transparency[x][0],
-                                                 sizeof( float ) * MAPSIZE_Y ) == 0 ) &&
-                    ( !f_changed || std::memcmp( &above.floor_cache[x][0], &st.above_floor[x][0],
-                                                 sizeof( bool ) * MAPSIZE_Y ) == 0 ) &&
-                    ( !o_changed || std::memcmp( &outside_cache[x][0], &st.outside[x][0],
-                                                 sizeof( bool ) * MAPSIZE_Y ) == 0 ) ) {
-                    continue;
-                }
-                for( int y = 0; y < MAPSIZE_Y; ++y ) {
-                    if( !same_bits( above.transparency_cache[x][y], st.above_transparency[x][y] ) ||
-                        above.floor_cache[x][y] != st.above_floor[x][y] ||
-                        ( m_changed && !same_bits( above.sun_lm[x][y].max(), st.above_light_max[x][y] ) ) ) {
-                        // padded indices
-                        todo[x + 1][y + 1] = true;
-                        todo[x][y + 1] = true;
-                        todo[x + 2][y + 1] = true;
-                        todo[x + 1][y] = true;
-                        todo[x + 1][y + 2] = true;
-                    }
-                    if( outside_cache[x][y] != st.outside[x][y] ) {
-                        todo[x + 1][y + 1] = true;
-                    }
-                }
-            }
-            for( int x = 0; x < MAPSIZE_X; ++x ) {
-                for( int y = 0; y < MAPSIZE_Y; ++y ) {
-                    if( todo[x + 1][y + 1] ) {
-                        redo( x, y );
-                    }
-                }
-            }
-        }
-        if( !m_changed && !t_changed && !f_changed && !o_changed ) {
+        if( !t_changed && !f_changed && !o_changed && !m_changed ) {
             st.inside_light_level = inside_light_level;
             st.sight_penalty = sight_penalty;
             return st.lit_count == 0;
+        }
+        // tiles whose own inputs changed: above's (the tile and its four
+        // neighbours read it), or the tile's outside flag
+        cata::mdarray<bool, point_bub_ms, MAPSIZE_X + 2, MAPSIZE_Y + 2> todo;
+        todo.fill( false );
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            // a column whose inputs are all as before has nothing to mark
+            if( !m_changed &&
+                ( !t_changed || std::memcmp( &above.transparency_cache[x][0], &st.above_transparency[x][0],
+                                             sizeof( float ) * MAPSIZE_Y ) == 0 ) &&
+                ( !f_changed || std::memcmp( &above.floor_cache[x][0], &st.above_floor[x][0],
+                                             sizeof( bool ) * MAPSIZE_Y ) == 0 ) &&
+                ( !o_changed || std::memcmp( &outside_cache[x][0], &st.outside[x][0],
+                                             sizeof( bool ) * MAPSIZE_Y ) == 0 ) ) {
+                continue;
+            }
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                if( !same_bits( above.transparency_cache[x][y], st.above_transparency[x][y] ) ||
+                    above.floor_cache[x][y] != st.above_floor[x][y] ||
+                    ( m_changed && !same_bits( above.sun_lm[x][y].max(), st.above_light_max[x][y] ) ) ) {
+                    // padded indices
+                    todo[x + 1][y + 1] = true;
+                    todo[x][y + 1] = true;
+                    todo[x + 2][y + 1] = true;
+                    todo[x + 1][y] = true;
+                    todo[x + 1][y + 2] = true;
+                }
+                if( outside_cache[x][y] != st.outside[x][y] ) {
+                    todo[x + 1][y + 1] = true;
+                }
+            }
+        }
+        for( int x = 0; x < MAPSIZE_X; ++x ) {
+            for( int y = 0; y < MAPSIZE_Y; ++y ) {
+                if( todo[x + 1][y + 1] ) {
+                    redo( x, y );
+                }
+            }
         }
     }
     if( !valid || above.sun_revision != st.above_sun_revision ) {
@@ -737,6 +730,18 @@ void map::build_sunlight_cache( const int from_z )
         sunlight_flags_in[zlev + OVERMAP_DEPTH] = { fully_outside, fully_inside };
         level_cache &map_cache = get_cache( zlev );
         const float natural = g->natural_light_level( zlev );
+        // sun_lm was rewritten: one value v everywhere (sun_fill), or -1 for a grid
+        const auto mark_rewritten = [&]( const float fill ) {
+            map_cache.sun_fill = fill;
+            map_cache.natural_light_level_cache = natural;
+            map_cache.sun_revision = next_cache_generation();
+            map_cache.sun_uniform = -1.0f;
+        };
+        // sun_lm is not (yet) a per-tile grid built for this natural light level
+        const auto grid_stale = [&]() {
+            return map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
+                   map_cache.natural_light_level_cache != natural;
+        };
         // the level's sunlight is v in every quadrant of every tile
         const auto publish_fill = [&]( const float v ) {
             if( keep_unchanged && map_cache.sun_fill == v && map_cache.sun_uniform < 0.0f &&
@@ -744,10 +749,7 @@ void map::build_sunlight_cache( const int from_z )
                 return;
             }
             std::fill_n( &map_cache.sun_lm[0][0], MAPSIZE_X * MAPSIZE_Y, four_quadrants( v ) );
-            map_cache.sun_fill = v;
-            map_cache.natural_light_level_cache = natural;
-            map_cache.sun_revision = next_cache_generation();
-            map_cache.sun_uniform = -1.0f;
+            mark_rewritten( v );
         };
         // Grab illumination at ground level.
         const float outside_light_level = g->natural_light_level( 0 );
@@ -790,12 +792,8 @@ void map::build_sunlight_cache( const int from_z )
             bool changed = false;
             fully_inside = sunlight_slow_path_incremental( map_cache, get_cache_ref( zlev + 1 ),
                            inside_light_level, get_weather().weather_id->sight_penalty, changed );
-            if( changed || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
-                map_cache.natural_light_level_cache != natural ) {
-                map_cache.sun_fill = -1.0f;
-                map_cache.natural_light_level_cache = natural;
-                map_cache.sun_revision = next_cache_generation();
-                map_cache.sun_uniform = -1.0f;
+            if( changed || grid_stale() ) {
+                mark_rewritten( -1.0f );
             }
             // what the state was built against, so the next pass can use it
             sun_level_states()[&map_cache]->sun_revision = map_cache.sun_revision;
@@ -888,17 +886,13 @@ void map::build_sunlight_cache( const int from_z )
             fully_inside = incremental_fully_inside;
             continue;
         }
-        if( !keep_unchanged || map_cache.sun_fill >= 0.0f || map_cache.sun_uniform >= 0.0f ||
-            map_cache.natural_light_level_cache != natural ||
+        if( !keep_unchanged || grid_stale() ||
             std::memcmp( &lm[0][0], &map_cache.sun_lm[0][0],
                          sizeof( four_quadrants ) * MAPSIZE_X * MAPSIZE_Y ) != 0 ) {
             if( keep_unchanged ) {
                 map_cache.sun_lm = lm;
             }
-            map_cache.sun_fill = -1.0f;
-            map_cache.natural_light_level_cache = natural;
-            map_cache.sun_revision = next_cache_generation();
-            map_cache.sun_uniform = -1.0f;
+            mark_rewritten( -1.0f );
         }
     }
 }
@@ -1549,14 +1543,18 @@ static constexpr quadrant quadrant_from_x_y( int x, int y )
 
 using color_grid = cata::mdarray<light_color_rgb, point_bub_ms>;
 
+static inline void max_channels( light_color_rgb &into, const light_color_rgb &v )
+{
+    into.r = std::max( into.r, v.r );
+    into.g = std::max( into.g, v.g );
+    into.b = std::max( into.b, v.b );
+}
+
 // castLight's colour write: per-channel max into the tile
 static inline void color_max_write( color_grid &grid, const point &p,
                                     const light_color_rgb &contrib )
 {
-    light_color_rgb &cc = grid[p.x][p.y];
-    cc.r = std::max( cc.r, contrib.r );
-    cc.g = std::max( cc.g, contrib.g );
-    cc.b = std::max( cc.b, contrib.b );
+    max_channels( grid[p.x][p.y], contrib );
 }
 
 // Parallel lightmap (light_parallel.h): a worker's colour writes. A tile where a
@@ -2134,13 +2132,6 @@ struct buffered_source {
     float luminance;
     bool in_bounds;
 };
-
-inline void max_channels( light_color_rgb &into, const light_color_rgb &v )
-{
-    into.r = std::max( into.r, v.r );
-    into.g = std::max( into.g, v.g );
-    into.b = std::max( into.b, v.b );
-}
 
 } // namespace
 

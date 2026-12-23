@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "background_load.h"
-
 #include "cached_options.h"
 #include "input.h"
 #include "options.h"
@@ -352,11 +351,10 @@ void loading_ui::show( const std::string &context, const std::string &step )
         // screen's random choices are made as they would be (not in tests, which show
         // no screens).  The main thread shows the progress if the menu has to wait.
         worker_progress_t &p = worker_progress();
-        bool opened = false;
-        if( !worker_screen_open && !test_mode ) {
+        const bool opened = !worker_screen_open && !test_mode;
+        if( opened ) {
             worker_screen = choose_screen();
             worker_screen_open = true;
-            opened = true;
         }
         std::lock_guard<std::mutex> lock( p.m );
         p.context = context;

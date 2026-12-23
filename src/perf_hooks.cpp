@@ -1,29 +1,29 @@
 #include "perf_hooks.h"
 
 #include <algorithm>
-#include <map>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "avatar.h"
 #include "calendar.h"
+#include "cata_path.h"
 #include "creature_tracker.h"
 #include "field.h"
 #include "field_type.h"
+#include "filesystem.h"
 #include "game.h"
+#include "input_recorder.h"
 #include "item.h"
 #include "map.h"
 #include "map_scale_constants.h"
 #include "npc.h"
-#include "cata_path.h"
-#include "filesystem.h"
-#include "input_recorder.h"
 #include "output.h"
 #include "path_info.h"
 #include "perf.h"

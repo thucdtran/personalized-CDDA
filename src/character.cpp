@@ -3154,13 +3154,9 @@ std::map<damage_type_id, int> Character::smash_ability() const
                 ret[dam.type] = damage;
             }
         }
-        // Only bash damage takes strength (bash_conversion_factor), and the
-        // default bash profile counts only bash.  So an item with no bash
-        // damage (a suitcase or bag: no melee damage at all; a knife or spear:
-        // only cut/stab) had no smash power left, and every smash failed
-        // ("whack!") whatever your strength.  Before upstream's bash rewrite
-        // (#81838) smashing was strength + the item's bash damage; keep that
-        // for these items: your strength counts as bash.
+        // Only bash damage takes strength, so an item with no bash damage (a bag,
+        // a knife) would never smash anything.  As before upstream's bash rewrite
+        // (#81838), strength counts as bash for these items.
         if( ret.find( damage_bash ) == ret.end() && bonus > 0 ) {
             ret[damage_bash] = calculate_by_enchantment( bonus, enchant_vals::mod::MELEE_DAMAGE, true );
         }

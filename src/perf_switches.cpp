@@ -33,7 +33,6 @@
 #include "map_shift_caches.h"
 #include "mapbuffer.h"
 #include "mapgen.h"
-#include "rng.h"
 #include "mapgen_perf.h"
 #include "monster_perf.h"
 #include "name_perf.h"
@@ -46,6 +45,7 @@
 #include "pocket_sum_cache.h"
 #include "recipe_dictionary.h"
 #include "reconcile_walk.h"
+#include "rng.h"
 #include "save_accel.h"
 #include "scent_map.h"
 #include "sound_fire_memo.h"
@@ -185,24 +185,9 @@ void set_name_fastpath( bool on )
     clear_type_tname_cache();
 }
 
-void set_monster_path( monster_perf::fast f, bool on )
-{
-    monster_perf::set( f, on );
-}
-
-void set_eoc_path( eoc_fastpath::path p, bool on )
-{
-    eoc_fastpath::set_enabled( p, on );
-}
-
 void set_efile_fastpath( bool on )
 {
     efile_fastpath::set_override( on ? 1 : 0 );
-}
-
-void set_zone_change( zone_perf::change c, bool old )
-{
-    zone_perf::set_old_path( c, old );
 }
 
 std::vector<entry> build()
@@ -301,19 +286,19 @@ std::vector<entry> build()
         flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=tile_flags", "Monster move: one tile read",
                             "will_move_to reads the tile's terrain and furniture once for all its flag tests.",
                             monster_perf::path_enabled( mf::tile_flags ),
-                            []( bool on ) { set_monster_path( mf::tile_flags, on ); }, 1, now ), "tile_flags" ),
+                            []( bool on ) { monster_perf::set( mf::tile_flags, on ); }, 1, now ), "tile_flags" ),
         flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=field_facts", "Monster move: field facts",
                             "will_move_to reads only the field types that can block a monster or be impassable.",
                             monster_perf::path_enabled( mf::field_facts ),
-                            []( bool on ) { set_monster_path( mf::field_facts, on ); }, 1, now ), "field_facts" ),
+                            []( bool on ) { monster_perf::set( mf::field_facts, on ); }, 1, now ), "field_facts" ),
         flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=same_level_first", "Monster move: own level first",
                             "A monster's \"is any neighbouring square free?\" test tries its own level before the levels above and below.  Same answer: the test only asks whether one exists, and only reads.",
                             monster_perf::path_enabled( mf::same_level_first ),
-                            []( bool on ) { set_monster_path( mf::same_level_first, on ); }, 1, now ), "same_level_first" ),
+                            []( bool on ) { monster_perf::set( mf::same_level_first, on ); }, 1, now ), "same_level_first" ),
         flip( PERF_BOOL_FN( "CATA_NO_FAST_MONSTER=danger_roll_run", "Monster danger call: one roll run",
                             "The zombie danger call rolls its one-in-20 per creature through one run that fetches the random engine once.  Same rolls in the same order.",
                             monster_perf::path_enabled( mf::danger_roll_run ),
-                            []( bool on ) { set_monster_path( mf::danger_roll_run, on ); }, 1, now ), "danger_roll_run" ),
+                            []( bool on ) { monster_perf::set( mf::danger_roll_run, on ); }, 1, now ), "danger_roll_run" ),
         PERF_BOOL( "CATA_NO_FAST_REACHABILITY", "Fast reachability tile test",
                    "The reachability flood reads terrain and furniture straight from the submaps.  Same zones either way.",
                    reachability_fast_predicate, 1, now ),
@@ -394,40 +379,40 @@ std::vector<entry> build()
         PERF_BOOL_FN( "CATA_ZONE_LEGACY_REQ_INVENTORY", "Zone legacy: requirement inventory",
                       "On: a zone job's materials check sees every stockpile item, as before.",
                       zone_perf::old_path( zc::requirement_inventory ),
-                      []( bool old ) { set_zone_change( zc::requirement_inventory, old ); }, 0, now ),
+                      []( bool old ) { zone_perf::set_old_path( zc::requirement_inventory, old ); }, 0, now ),
         PERF_BOOL_FN( "CATA_ZONE_LEGACY_CONSTRUCT_INVENTORY", "Zone legacy: construction inventory",
                       "On: construction sites are checked against every reachable item, as before.",
                       zone_perf::old_path( zc::construction_inventory ),
-                      []( bool old ) { set_zone_change( zc::construction_inventory, old ); }, 0, now ),
+                      []( bool old ) { zone_perf::set_old_path( zc::construction_inventory, old ); }, 0, now ),
         PERF_BOOL_FN( "CATA_ZONE_LEGACY_DEST_CAPACITY", "Zone legacy: destination capacity",
                       "On: loot sorting sums a destination's free volume for every item considered.",
                       zone_perf::old_path( zc::dest_capacity ),
-                      []( bool old ) { set_zone_change( zc::dest_capacity, old ); }, 0, now ),
+                      []( bool old ) { zone_perf::set_old_path( zc::dest_capacity, old ); }, 0, now ),
         PERF_BOOL_FN( "CATA_ZONE_LEGACY_SCAN_ZONE_MEMO", "Zone legacy: scan zone memo",
                       "On: zone-type and filtered-zone questions are asked again every time.",
                       zone_perf::old_path( zc::scan_zone_memo ),
-                      []( bool old ) { set_zone_change( zc::scan_zone_memo, old ); }, 0, now ),
+                      []( bool old ) { zone_perf::set_old_path( zc::scan_zone_memo, old ); }, 0, now ),
         PERF_BOOL_FN( "CATA_ZONE_LEGACY_BATCH_ZONE_PREFILTER", "Zone legacy: batch prefilter",
                       "On: loot sorting's look for more to carry works out every item's destination.",
                       zone_perf::old_path( zc::batch_zone_prefilter ),
-                      []( bool old ) { set_zone_change( zc::batch_zone_prefilter, old ); }, 0, now ),
+                      []( bool old ) { zone_perf::set_old_path( zc::batch_zone_prefilter, old ); }, 0, now ),
         PERF_BOOL_FN( "CATA_ZONE_LEGACY_BATCH_ORDER", "Zone legacy: batch order",
                       "On: that look tests whether an item fits before its zone.",
                       zone_perf::old_path( zc::batch_order ),
-                      []( bool old ) { set_zone_change( zc::batch_order, old ); }, 0, now ),
+                      []( bool old ) { zone_perf::set_old_path( zc::batch_order, old ); }, 0, now ),
         // --- effects on condition ------------------------------------------------------------
         PERF_BOOL_FN( "CATA_NO_EOC_NEAR_OM", "EOC: near overmap terrain memo",
                       "u_near_om_location / npc_near_om_location answers remembered while overmap terrain is unchanged (epoch-checked) (tools/perf/EOC.md).",
-                      eoc_fastpath::enabled( ep::near_om ), []( bool on ) { set_eoc_path( ep::near_om, on ); }, 1, now ),
+                      eoc_fastpath::enabled( ep::near_om ), []( bool on ) { eoc_fastpath::set_enabled( ep::near_om, on ); }, 1, now ),
         PERF_BOOL_FN( "CATA_NO_EOC_CONST_IDS", "EOC: constant trait ids",
                       "u_has_trait / u_has_any_trait with constant names use ids resolved at load.",
-                      eoc_fastpath::enabled( ep::const_ids ), []( bool on ) { set_eoc_path( ep::const_ids, on ); }, 1, now ),
+                      eoc_fastpath::enabled( ep::const_ids ), []( bool on ) { eoc_fastpath::set_enabled( ep::const_ids, on ); }, 1, now ),
         PERF_BOOL_FN( "CATA_NO_EOC_EVENT_CTX", "EOC: event context once",
                       "Event EOCs build the event's context once per event, not once per EOC.",
-                      eoc_fastpath::enabled( ep::event_ctx ), []( bool on ) { set_eoc_path( ep::event_ctx, on ); }, 1, now ),
+                      eoc_fastpath::enabled( ep::event_ctx ), []( bool on ) { eoc_fastpath::set_enabled( ep::event_ctx, on ); }, 1, now ),
         PERF_BOOL_FN( "CATA_NO_EOC_MATH_ARGS", "EOC: math arguments by reference",
                       "Math functions read their arguments by reference instead of copying them on every evaluation.",
-                      eoc_fastpath::enabled( ep::math_args ), []( bool on ) { set_eoc_path( ep::math_args, on ); }, 1, now ),
+                      eoc_fastpath::enabled( ep::math_args ), []( bool on ) { eoc_fastpath::set_enabled( ep::math_args, on ); }, 1, now ),
         as( role::debug, PERF_BOOL( "CATA_EOC_PROFILE", "Time EOCs",
                    "Debug: time every EOC activation by id (report from the EOC profile).",
                    effect_on_conditions::profile_flag(), 0, now ) ),
@@ -568,6 +553,9 @@ std::vector<entry> build()
         PERF_BOOL( "CATA_NO_JSON_KEY_DISPATCH", "Load: conditions and effects by key",
                    "Reading a dialogue or effect-on-condition condition or effect finds its parser from the object's own keys, instead of asking each of several hundred parsers in turn whether its key is present.  Same parser chosen.  Applies the next time game data loads.",
                    load_perf::json_key_dispatch, 1, next_load ),
+        PERF_BOOL( "CATA_NO_PARALLEL_VERIFY", "Load: mapgen and item checks together",
+                   "Verifying game data runs the mapgen definition checks on a second thread while the item checks run, and reports their messages at their own step, in the same order.  Same messages.  Applies the next time game data is verified.",
+                   load_perf::parallel_verify, 1, next_load ),
         PERF_BOOL( "CATA_NO_ASCII_GLYPH_SPLIT", "Load: ASCII map rows",
                    "Splitting text into screen characters (mapgen rows at load) takes printable ASCII a byte at a time without decoding and measuring it.  Same pieces.  Applies at once.",
                    catacharset_perf::ascii_glyph_split, 1, now ),
@@ -670,8 +658,7 @@ std::vector<entry> build()
 std::string env_variable( const entry &e )
 {
     const std::string n = e.name;
-    const size_t eq = n.find( '=' );
-    return eq == std::string::npos ? n : n.substr( 0, eq );
+    return n.substr( 0, n.find( '=' ) );
 }
 
 bool env_sets( const entry &e )
@@ -679,8 +666,7 @@ bool env_sets( const entry &e )
     if( !e.from_env || e.when == applies::option ) {
         return false;
     }
-    const std::string var = env_variable( e );
-    const char *v = std::getenv( var.c_str() );
+    const char *v = std::getenv( env_variable( e ).c_str() );
     if( v == nullptr ) {
         return false;
     }

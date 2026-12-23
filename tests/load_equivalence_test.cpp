@@ -17,6 +17,7 @@
 #include "ammo.h"
 #include "build_reqs.h"
 #include "calendar.h"
+#include "background_load.h"
 #include "construction.h"
 #include "cata_catch.h"
 #include "condition.h"
@@ -27,6 +28,7 @@
 #include "dialogue_helpers.h"
 #include "flexbuffer_json.h"
 #include "iexamine_actors.h"
+#include "init.h"
 #include "item.h"
 #include "item_factory.h"
 #include "item_factory_perf.h"
@@ -1407,4 +1409,48 @@ TEST_CASE( "mapgen_setup_trims_same_setup", "[mapgen][load_equivalence]" )
     }
     mapgen_perf::setup_trims = trims_was;
     mapgen_perf::row_symbol_cache = cache_was;
+}
+
+// Defined in src/init.cpp: DynamicDataLoader::check_consistency, which is protected.
+namespace load_perf
+{
+void run_verification_checks_for_test();
+} // namespace load_perf
+
+namespace
+{
+// Verification's checks (DynamicDataLoader::check_consistency) from a fixed random
+// state: their messages, how many item uids they take, and the next random numbers.
+std::string verification_result( const bool in_parallel )
+{
+    const bool was = load_perf::parallel_verify;
+    load_perf::parallel_verify = in_parallel;
+    const rng_engines_snapshot rng_before = rng_snapshot_engines();
+    rng_set_engine_seed( 4242 );
+    const int64_t uid_before = g->peek_next_item_uid();
+    std::string out = capture_debugmsg_during( []() {
+        load_perf::run_verification_checks_for_test();
+    } );
+    out += "\nitem uids " + std::to_string( g->peek_next_item_uid() - uid_before );
+    out += "\nnext random " + std::to_string( rng( 0, 1000000000 ) ) + " " +
+           std::to_string( rng_item_seed() );
+    rng_restore_engines( rng_before );
+    load_perf::parallel_verify = was;
+    return out;
+}
+} // namespace
+
+// Running the mapgen definition checks on a second thread while the item checks run
+// (load_perf::parallel_verify) gives the same messages in the same order, takes the same
+// item uids and leaves the random engines in the same state.
+TEST_CASE( "parallel_verify_same_result", "[load_equivalence]" )
+{
+    // The first verification in a process takes a few more item uids than later ones
+    // (one-time setup makes items on the main thread), so compare after one.
+    verification_result( false );
+    const std::string serial = verification_result( false );
+    const std::string parallel = verification_result( true );
+    CHECK( background_load::extra_workers.load() == 0 );
+    INFO( serial.substr( serial.size() > 600 ? serial.size() - 600 : 0 ) );
+    CHECK( parallel == serial );
 }

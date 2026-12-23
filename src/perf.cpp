@@ -84,7 +84,7 @@ void report_recursively( std::string &out, const cata_timer::timer_stats &stats,
     if( !children.empty() && total > children_time ) {
         out += string_format( "%*s(self / untimed) %10.3f ms %6.1f%%\n", ( depth + 1 ) * 2, "",
                               static_cast<double>( total - children_time ) / 1000.0,
-                              total == 0 ? 0.0 : 100.0 * static_cast<double>( total - children_time ) /
+                              100.0 * static_cast<double>( total - children_time ) /
                               static_cast<double>( total ) );
     }
 }

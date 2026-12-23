@@ -89,13 +89,12 @@ struct entry {
     bool env_set = false;
     bool set_from_menu = false;
 
-    bool changeable() const {
-        return set != nullptr && ( when == applies::now || when == applies::flushed ||
-                                   when == applies::next_load );
-    }
     // takes effect in the running game (now or flushed)
     bool runtime() const {
         return set != nullptr && ( when == applies::now || when == applies::flushed );
+    }
+    bool changeable() const {
+        return runtime() || ( set != nullptr && when == applies::next_load );
     }
 };
 

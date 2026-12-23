@@ -550,6 +550,10 @@ thread_local uint64_t tl_error_count = 0;
 thread_local bool tl_in_debugmsg = false;
 // The source line of that debugmsg, while it is logged (for the backtrace).
 thread_local const std::string *tl_debugmsg_site = nullptr;
+// Set on a helper thread by debug_error_record::record_only_scope: debugmsgs are only
+// recorded, and log lines go to *tl_log_sink.
+thread_local std::ostringstream *tl_log_sink = nullptr;
+thread_local bool tl_record_only = false;
 } // namespace
 
 namespace debug_error_record
@@ -634,6 +638,38 @@ void deferred_prompts::drop()
     prompts.clear();
 }
 
+namespace
+{
+// The log lines of the record_only_scope alive on this thread.
+thread_local std::ostringstream tl_log_sink_stream;
+} // namespace
+
+record_only_scope::record_only_scope()
+{
+    tl_log_sink_stream.str( std::string() );
+    tl_log_sink_stream.clear();
+    tl_log_sink = &tl_log_sink_stream;
+    tl_record_only = true;
+}
+
+std::string record_only_scope::log() const
+{
+    return tl_log_sink_stream.str();
+}
+
+record_only_scope::~record_only_scope()
+{
+    tl_record_only = false;
+    tl_log_sink = nullptr;
+}
+
+void mark_unreplayable()
+{
+    if( tl_recorder != nullptr ) {
+        tl_recorder->unreplayable = true;
+    }
+}
+
 void replay( const std::vector<debugmsg_entry> &entries )
 {
     for( const debugmsg_entry &e : entries ) {
@@ -658,6 +694,11 @@ void realDebugmsg( const char *filename, const char *line, const char *funcname,
     ++tl_error_count;
     if( tl_recorder != nullptr ) {
         tl_recorder->debugmsgs.push_back( { filename, line, funcname, text } );
+    }
+    if( tl_record_only ) {
+        // a helper thread: the main thread reports it (debug_error_record::replay)
+        error_observed = true;
+        return;
     }
 
     if( background_load::on_worker() ) {
@@ -1692,8 +1733,9 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
     // Error are always logged, they are important,
     // Messages from D_MAIN come from debugmsg and are equally important.
     if( ( lev & debugLevel && cl & debugClass ) || lev & D_ERROR || cl & D_MAIN ) {
-        const bool worker = background_load::on_worker();
-        std::ostream &out = worker ? background_load::held_log() : DebugFile::instance().get_file();
+        const bool worker = background_load::on_worker() || tl_log_sink != nullptr;
+        std::ostream &out = tl_log_sink != nullptr ? *tl_log_sink :
+                            worker ? background_load::held_log() : DebugFile::instance().get_file();
 
         if( !worker ) {
             output_repetitions( out );
@@ -1715,12 +1757,12 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
         // The first error from each debugmsg source line gets one regardless of the
         // cool down, so a later, different error still shows where it came from.
         static std::set<std::string> backtraced_sites;
+        const bool backtrace_error = !worker && lev == D_ERROR;
         bool new_site = false;
-        if( !worker && lev == D_ERROR && tl_debugmsg_site != nullptr &&
-            backtraced_sites.size() < 32 ) {
+        if( backtrace_error && tl_debugmsg_site != nullptr && backtraced_sites.size() < 32 ) {
             new_site = backtraced_sites.insert( *tl_debugmsg_site ).second;
         }
-        if( !worker && lev == D_ERROR && ( now >= next_backtrace || new_site ) ) {
+        if( backtrace_error && ( now >= next_backtrace || new_site ) ) {
             out << "(error message will follow backtrace)";
             debug_write_backtrace( out );
             time_t after = time( nullptr );
@@ -2159,3 +2201,11 @@ std::string game_info::game_report()
 }
 
 // vim:tw=72:sw=4:fdm=marker:fdl=0:
+
+// Here, after DebugFile is defined.
+void debug_error_record::log_to_file( const std::string &lines )
+{
+    if( !lines.empty() ) {
+        DebugFile::instance().get_file() << lines << std::flush;
+    }
+}

@@ -26,6 +26,7 @@ bool main_thread()
 {
     return std::this_thread::get_id() == main_thread_id;
 }
+
 long checks = 0;
 
 namespace

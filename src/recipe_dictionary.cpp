@@ -621,29 +621,31 @@ const std::set<const recipe *> &recipe_subset::of_component( const itype_id &id 
     if( lazy_index_enabled() && !unindexed_component.empty() ) {
         // what component_index() would hold for `id`: the indexed part plus a scan of
         // the recipes not indexed yet
+        const auto work_out = [&]() {
+            std::set<const recipe *> answer;
+            if( index ) {
+                const auto iter = index->component.find( id );
+                if( iter != index->component.end() ) {
+                    answer = iter->second;
+                }
+            }
+            for( const recipe *r : unindexed_component ) {
+                for( const auto &opts : r->simple_requirements().get_components() ) {
+                    for( const item_comp &comp : opts ) {
+                        if( comp.type == id ) {
+                            answer.insert( r );
+                        }
+                    }
+                }
+            }
+            return answer;
+        };
         const auto known = component_answers.find( id );
         if( known != component_answers.end() ) {
             if( cache_verify::on() ) {
                 cache_verify::check( [&]() {
-                    // what component_index() would hold for it now: the indexed part
-                    // plus the recipes not indexed yet
                     cache_verify::checked();
-                    std::set<const recipe *> fresh;
-                    if( index ) {
-                        const auto iter = index->component.find( id );
-                        if( iter != index->component.end() ) {
-                            fresh = iter->second;
-                        }
-                    }
-                    for( const recipe *r : unindexed_component ) {
-                        for( const auto &opts : r->simple_requirements().get_components() ) {
-                            for( const item_comp &comp : opts ) {
-                                if( comp.type == id ) {
-                                    fresh.insert( r );
-                                }
-                            }
-                        }
-                    }
+                    const std::set<const recipe *> fresh = work_out();
                     if( fresh != known->second ) {
                         cache_verify::mismatch( "recipe set component index", "of_component",
                                                 string_format( "%s: %d remembered, %d now", id.str(), known->second.size(),
@@ -653,22 +655,7 @@ const std::set<const recipe *> &recipe_subset::of_component( const itype_id &id 
             }
             return known->second;
         }
-        std::set<const recipe *> answer;
-        if( index ) {
-            const auto iter = index->component.find( id );
-            if( iter != index->component.end() ) {
-                answer = iter->second;
-            }
-        }
-        for( const recipe *r : unindexed_component ) {
-            for( const auto &opts : r->simple_requirements().get_components() ) {
-                for( const item_comp &comp : opts ) {
-                    if( comp.type == id ) {
-                        answer.insert( r );
-                    }
-                }
-            }
-        }
+        std::set<const recipe *> answer = work_out();
         if( answer.empty() ) {
             return null_match;
         }
@@ -1134,10 +1121,14 @@ const std::map<itype_id, std::set<const recipe *>> &recipe_subset::component_ind
 
 bool recipe_subset::contains( const recipe *r ) const
 {
-    if( !lazy_index_enabled() ) {
+    // the original search: compares ids with every recipe in turn
+    const auto scan = [&]() {
         return std::any_of( recipes.begin(), recipes.end(), [r]( const recipe * elem ) {
             return elem->ident() == r->ident();
         } );
+    };
+    if( !lazy_index_enabled() ) {
+        return scan();
     }
     // the same object has the same id
     if( recipes.count( r ) > 0 ) {
@@ -1153,9 +1144,7 @@ bool recipe_subset::contains( const recipe *r ) const
         cache_verify::check( [&]() {
             // the id set kept up to date by include()
             cache_verify::checked();
-            const bool fresh = std::any_of( recipes.begin(), recipes.end(), [r]( const recipe * elem ) {
-                return elem->ident() == r->ident();
-            } );
+            const bool fresh = scan();
             if( fresh != ( idents->count( r->ident() ) > 0 ) ) {
                 cache_verify::mismatch( "recipe set ids", "contains",
                                         string_format( "%s: id set says %d, recipes say %d", r->ident().str(),

@@ -1197,6 +1197,11 @@ struct burn_simulation {
     float time_added = 0.0f;
     float smoke_added = 0.0f;
     float burn_added = 0.0f;
+
+    // adds no fuel, no smoke and no burn
+    bool inert() const {
+        return burn_added == 0.0f && time_added == 0.0f && smoke_added == 0.0f;
+    }
 };
 constexpr int burn_cache_intensities = 8;
 std::unordered_map<const itype *, std::array<burn_simulation, burn_cache_intensities>>
@@ -1263,10 +1268,7 @@ bool burn_simulation_cache_is_enabled()
 void set_burn_simulation_cache_enabled( const bool enabled )
 {
     burn_simulation_cache_enabled = enabled;
-    burn_simulation_cache.clear();
-    clear_burn_front();
-    fire_inert_types.clear();
-    ++item_fire_key_epoch;
+    clear_burn_simulation_cache();
 }
 
 namespace fire_fuel_summary
@@ -1296,7 +1298,7 @@ bool item_fire_inert( const item &it )
                 fire_data probe( intensity, false );
                 it.simulate_burn( probe );
             }
-            inert = c.known && c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f;
+            inert = c.known && c.inert();
         }
         return inert;
     };
@@ -1404,7 +1406,6 @@ float item::simulate_burn( fire_data &frd ) const
     return burn_added;
 }
 
-
 namespace
 {
 // Whether items of type `t` can hold anything in a CONTAINER pocket through
@@ -1440,7 +1441,7 @@ float item::burn_amount( fire_data &frd ) const
                         verify_burn_entry( *this, c, frd );
                     } );
                 }
-                if( c.burn_added == 0.0f && c.time_added == 0.0f && c.smoke_added == 0.0f ) {
+                if( c.inert() ) {
                     return 0.0f;
                 }
                 // UNBREAKABLE is a hot flag: its bit mirrors has_flag() (type,

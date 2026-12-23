@@ -1,6 +1,5 @@
 #include "game.h"
 #include "map_memory.h"
-#include "butcher_stack_display.h"
 
 #include <algorithm>
 #include <bitset>
@@ -49,16 +48,15 @@
 #include "auto_note.h"
 #include "auto_pickup.h"
 #include "avatar.h"
-#include "background_load.h"
-#include "debug_error_record.h"
-#include "load_cache.h"
 #include "avatar_action.h"
+#include "background_load.h"
 #include "basecamp.h"
 #include "bionics.h"
 #include "body_part_set.h"
 #include "bodygraph.h"
 #include "bodypart.h"
 #include "body_status_ui.h"
+#include "butcher_stack_display.h"
 #include "butchery_requirements.h"
 #include "butchery.h"
 #include "cache_verify.h"
@@ -92,6 +90,7 @@
 #include "damage.h"
 #include "debug.h"
 #include "debug_capture.h"
+#include "debug_error_record.h"
 #include "debug_menu.h"
 #include "dependency_tree.h"
 #include "dialogue.h"
@@ -148,6 +147,7 @@
 #include "lightmap.h"
 #include "line.h"
 #include "live_view.h"
+#include "load_cache.h"
 #include "loading_ui.h"
 #include "magic.h"
 #include "magic_enchantment.h"
@@ -6813,17 +6813,15 @@ static std::optional<input_event> get_initial_hotkey( const size_t menu_index )
            : std::nullopt;
 }
 
-// Returns a vector of pairs.
-//    Pair.first is the iterator to the first item with a unique tname.
-//    Pair.second is the number of equivalent items per unique tname
-// There are options for optimization here, but the function is hit infrequently
-// enough that optimizing now is not a useful time expenditure.
 bool &butcher_stack_index_enabled()
 {
     static bool on = std::getenv( "CATA_NO_BUTCHER_STACK_INDEX" ) == nullptr;
     return on;
 }
 
+// Returns a vector of pairs.
+//    Pair.first is the iterator to the first item with a unique tname.
+//    Pair.second is the number of equivalent items per unique tname
 std::vector<std::pair<map_stack::iterator, int>> generate_butcher_stack_display(
             const std::vector<map_stack::iterator> &its )
 {

@@ -174,11 +174,9 @@ struct crafting_session_caches {
     std::map<const Character *, crafting_cost_context> sort_contexts;
 
     // Character::expected_time_to_craft() and recipe_success_chance() of the selected
-    // recipe, which the info panel asks for on every frame (the menu redraws about every
-    // 10 ms). With many items around, the time estimate walks every item for tool
-    // speeds. Nothing they read changes while the menu is open: no game time passes and
-    // the crafting inventory is fixed for the session. Kept per crafter, recipe (and
-    // batch size). CATA_NO_CRAFT_ESTIMATE_CACHE=1 asks the character every time.
+    // recipe, which the info panel asks for on every frame. Nothing they read changes
+    // while the menu is open (no game time passes, the crafting inventory is fixed).
+    // CATA_NO_CRAFT_ESTIMATE_CACHE=1 asks the character every time.
     int64_t expected_time_to_craft( const Character &crafter, const recipe &r, int batch_size );
     float recipe_success_chance( const Character &crafter, const recipe &r );
     static bool &estimate_cache_enabled();

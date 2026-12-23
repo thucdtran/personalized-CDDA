@@ -138,13 +138,13 @@ static SDL_Surface_Ptr apply_color_filter( const SDL_Surface_Ptr &original,
     return surf;
 }
 
+bool tileset_perf::opaque_scan_by_mask =
+    std::getenv( "CATA_NO_OPAQUE_SCAN_BY_MASK" ) == nullptr;
+
 // Compute the tightest bounding box containing non-transparent pixels within
 // a sprite rect. The surface must be 32-bit RGBA (e.g. from create_surface_32).
 // Returns coordinates relative to the sprite rect origin. A fully transparent
 // sprite returns {0, 0, 0, 0}.
-bool tileset_perf::opaque_scan_by_mask =
-    std::getenv( "CATA_NO_OPAQUE_SCAN_BY_MASK" ) == nullptr;
-
 SDL_Rect tileset_perf::compute_opaque_rect( const SDL_Surface_Ptr &surf, const SDL_Rect &rect )
 {
     int min_x = rect.w; // NOLINT(cata-combine-locals-into-point)

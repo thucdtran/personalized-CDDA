@@ -36,6 +36,7 @@
 #include "enum_conversions.h"
 #include "enums.h"
 #include "field.h"
+#include "field_batch.h"
 #include "field_type.h"
 #include "flag.h"
 #include "game.h"
@@ -62,7 +63,6 @@
 #include "scent_map.h"
 #include "sounds.h"
 #include "submap.h"
-#include "field_batch.h"
 #include "translations.h"
 #include "trap.h"
 #include "type_id.h"
@@ -1201,11 +1201,9 @@ bool map::add_field( const tripoint_bub_ms &p, const field_type_id &type_id, int
         return false;
     }
 
-    // The fast path asks the same questions in a cheaper order: the field's
-    // phase (a lookup in the type) before the terrain flags (a submap lookup
-    // each), and the electricity test on the type's string id (no
-    // string_id -> int_id lookup). Neither has side effects, so the outcome
-    // is the same.
+    // The fast path asks the same side-effect-free questions more cheaply: the
+    // field's phase before the terrain flags, and the electricity test on the
+    // type's string id (no string_id -> int_id lookup).
     const bool fast = field_fast_paths_enabled();
     const field_type &orig_type = type_id.obj();
     if( fast ) {
