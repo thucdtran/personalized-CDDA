@@ -1052,8 +1052,6 @@ bool item_factory_perf::armor_coverage_once =
 
 bool load_perf::item_actions_once = std::getenv( "CATA_NO_ITEM_ACTIONS_ONCE" ) == nullptr;
 
-
-
 // Whether the item action table is built (Item_factory::init ran since the last clear).
 static bool item_actions_built = false;
 

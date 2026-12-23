@@ -1145,10 +1145,8 @@ static void process_vehicle_items( vehicle &cur_veh, int part, bool may_recharge
         }
     }
 
-    int recharge_part_idx = -1;
-    if( may_recharge ) {
-        recharge_part_idx = cur_veh.part_with_feature( part, VPFLAG_RECHARGE, true );
-    }
+    const int recharge_part_idx = may_recharge ?
+                                  cur_veh.part_with_feature( part, VPFLAG_RECHARGE, true ) : -1;
     if( recharge_part_idx >= 0 ) {
 
         vehicle_part &recharge_part = cur_veh.part( recharge_part_idx );

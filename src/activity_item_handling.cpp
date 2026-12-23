@@ -1036,10 +1036,6 @@ bool route_to_destination( Character &you, player_activity &act,
     return true;
 }
 
-static bool sort_skip_item_at_dest( const zone_manager &mgr, const item *it,
-                                    const zone_type_id &zt_id, const tripoint_abs_ms &src,
-                                    const faction_id &fac_id );
-
 bool sort_skip_item( Character &you, const item *it,
                      const std::vector<item_location> &other_activity_items,
                      bool ignore_favorite, const tripoint_abs_ms &src,
@@ -1092,24 +1088,15 @@ bool sort_skip_item( Character &you, const item *it,
 
     const faction_id fac_id = _fac_id( you );
     // the caller's answer for the same item and position, when it has one
-    if( zone_perf::legacy && dest_type != nullptr ) {
-        dest_type->reset();
+    std::optional<zone_type_id> no_answer;
+    std::optional<zone_type_id> &dest = dest_type != nullptr ? *dest_type : no_answer;
+    if( zone_perf::legacy ) {
+        dest.reset();
     }
-    if( dest_type == nullptr || !dest_type->has_value() ) {
-        const zone_type_id computed = mgr.get_near_zone_type_for_item( *it, you.pos_abs(),
-                                      MAX_VIEW_DISTANCE, fac_id );
-        if( dest_type == nullptr ) {
-            return sort_skip_item_at_dest( mgr, it, computed, src, fac_id );
-        }
-        *dest_type = computed;
+    if( !dest ) {
+        dest = mgr.get_near_zone_type_for_item( *it, you.pos_abs(), MAX_VIEW_DISTANCE, fac_id );
     }
-    return sort_skip_item_at_dest( mgr, it, **dest_type, src, fac_id );
-}
-
-static bool sort_skip_item_at_dest( const zone_manager &mgr, const item *it,
-                                    const zone_type_id &zt_id, const tripoint_abs_ms &src,
-                                    const faction_id &fac_id )
-{
+    const zone_type_id &zt_id = *dest;
     // Skip items already at their destination regardless of whether the zone
     // is bound to terrain or vehicle cargo. Delivery tries cargo first, so
     // items often land in vehicle storage even at terrain-bound zones (e.g.,
@@ -2270,7 +2257,6 @@ int requirement_scan_depth = 0;
 std::unordered_map<scan_tile_key, scan_tiles, scan_tile_key_hash> requirement_scan_tiles;
 } // namespace
 
-
 void fill_requirement_inventory( temp_crafting_inventory &temp_inv,
                                  const std::vector<tripoint_bub_ms> &loot_spots, Character &you,
                                  const activity_id &activity_to_restore, const bool in_loot_zones,
@@ -2344,28 +2330,28 @@ bool are_requirements_nearby(
             fill_requirement_inventory_with( temp_inv, you, src_loc, [&]( map & here ) {
                 for( const tripoint_bub_ms &elem : loot_spots ) {
                     const auto tile = keep ? cache->tiles.find( elem ) : cache->tiles.end();
-                    if( tile != cache->tiles.end() && cache_verify::on() ) {
-                        cache_verify::check( [&]() {
-                            // the tile sorted out again: the same items, in the same order
-                            cache_verify::checked();
-                            std::vector<const item *> fresh;
-                            for_each_spot_item( here, mgr, you, elem, rules, [&]( const item & it ) {
-                                return item_matters( it, cache->rel );
-                            }, [&]( item &, const auto & loc ) {
-                                fresh.push_back( loc().get_item() );
-                            } );
-                            std::vector<const item *> kept;
-                            for( const item_location &loc : tile->second ) {
-                                kept.push_back( loc.get_item() );
-                            }
-                            if( fresh != kept ) {
-                                cache_verify::mismatch( "zone job requirement scan", "tile items",
-                                                        string_format( "requirement %s at %s: %d items remembered, %d now",
-                                                                needed_things.str(), elem.to_string(), kept.size(), fresh.size() ) );
-                            }
-                        } );
-                    }
                     if( tile != cache->tiles.end() ) {
+                        if( cache_verify::on() ) {
+                            cache_verify::check( [&]() {
+                                // the tile sorted out again: the same items, in the same order
+                                cache_verify::checked();
+                                std::vector<const item *> fresh;
+                                for_each_spot_item( here, mgr, you, elem, rules, [&]( const item & it ) {
+                                    return item_matters( it, cache->rel );
+                                }, [&]( item &, const auto & loc ) {
+                                    fresh.push_back( loc().get_item() );
+                                } );
+                                std::vector<const item *> kept;
+                                for( const item_location &loc : tile->second ) {
+                                    kept.push_back( loc.get_item() );
+                                }
+                                if( fresh != kept ) {
+                                    cache_verify::mismatch( "zone job requirement scan", "tile items",
+                                                            string_format( "requirement %s at %s: %d items remembered, %d now",
+                                                                    needed_things.str(), elem.to_string(), kept.size(), fresh.size() ) );
+                                }
+                            } );
+                        }
                         for( const item_location &loc : tile->second ) {
                             temp_inv.add_item_loc( loc );
                         }
@@ -3475,25 +3461,15 @@ static fetch_lines open_fetch_lines( const requirement_data &reference, Characte
     return open;
 }
 
-// false only where item::has_quality( qual, level ) is false: when every pocket of the item is
-// empty (empty_with_no_mods: each pocket in its default state, so empty), has_quality visits only
-// the item itself, whose get_quality is the best of its type's qualities (charged ones when
-// charged) and 0 from the empty pockets; below level >= 1 unless its type lists the quality.
-// Otherwise true.
+// false only where item::has_quality( qual, level ) is false: an item whose pockets are all
+// empty (empty_with_no_mods) has only its type's qualities (charged ones when charged), so
+// it reaches a level >= 1 only if its type lists the quality.
 static bool may_have_quality( const item &it, const quality_id &qual, const int level )
 {
     if( !npc_craft_cache::enabled || level < 1 ) {
         return true;
     }
-    const auto lists = []( const auto & quals, const quality_id & q ) {
-        for( const auto &entry : quals ) {
-            if( entry.first == q ) {
-                return true;
-            }
-        }
-        return false;
-    };
-    if( lists( it.type->qualities, qual ) || lists( it.type->charged_qualities, qual ) ) {
+    if( it.type->qualities.count( qual ) > 0 || it.type->charged_qualities.count( qual ) > 0 ) {
         return true;
     }
     return !it.get_contents().empty_with_no_mods();

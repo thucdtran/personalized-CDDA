@@ -149,6 +149,31 @@ bool holds_nothing( const item &it )
     } ).empty();
 }
 
+// Locations of the items directly in the pockets of `container` that pass `filter`,
+// built with their pocket: otherwise every child's parent_pocket() searches the
+// whole container (#87034: O(n^2) menus).
+class child_locations
+{
+    public:
+        child_locations( item_location &container,
+                         const std::function<bool( const item_pocket & )> &filter ) : parent( container ) {
+            for( item_pocket *pocket : container->get_pockets( filter ) ) {
+                for( item *top : pocket->all_items_top() ) {
+                    direct_pocket.emplace( top, pocket );
+                }
+            }
+        }
+        item_location operator()( item *it ) const {
+            const auto found = direct_pocket.find( it );
+            return found != direct_pocket.end()
+                   ? item_location( parent, it, found->second )
+                   : item_location( parent, it );
+        }
+    private:
+        item_location &parent;
+        std::unordered_map<const item *, item_pocket *> direct_pocket;
+};
+
 // get topmost visible parent in an unbroken chain
 item_location get_topmost_parent( item_location const &topmost, item_location const &loc,
                                   bool loc_shown )
@@ -2338,26 +2363,16 @@ bool inventory_selector::add_contained_items( item_location &container, inventor
         }
     }
 
-    // Which pocket holds each item directly. Without this every child's
-    // parent_pocket() searches the whole container (#87034: O(n^2) menus).
-    std::unordered_map<const item *, item_pocket *> direct_pocket;
-    for( item_pocket *pocket : container->get_pockets( []( const item_pocket & ) {
-    return true;
-} ) ) {
-        for( item *top : pocket->all_items_top() ) {
-            direct_pocket.emplace( top, pocket );
-        }
-    }
+    const child_locations child_location( container, []( const item_pocket & ) {
+        return true;
+    } );
 
     bool vis_top = false;
     inventory_column temp( preset );
     // only add_entry() changes column in this loop (children go to temp)
     column.begin_bulk_add();
     for( item *it : items ) {
-        const auto found = direct_pocket.find( it );
-        item_location child = found != direct_pocket.end()
-                              ? item_location( container, it, found->second )
-                              : item_location( container, it );
+        item_location child = child_location( it );
         item_category const *hacked_cat = custom_category;
         inventory_column *hacked_col = &column;
         if( is_worn_ablative( container, child ) ) {
@@ -2403,23 +2418,14 @@ void inventory_selector::add_contained_gunmods( Character &you, item &gun )
 bool inventory_selector::add_contained_efiles_fast( item_location &container,
         const std::vector<item *> &files )
 {
-    std::unordered_map<const item *, item_pocket *> direct_pocket;
-    for( item_pocket *pocket : container->get_pockets( []( const item_pocket & pk ) {
-    return pk.is_type( pocket_type::E_FILE_STORAGE );
-    } ) ) {
-        for( item *top : pocket->all_items_top() ) {
-            direct_pocket.emplace( top, pocket );
-        }
-    }
+    const child_locations child_location( container, []( const item_pocket & pk ) {
+        return pk.is_type( pocket_type::E_FILE_STORAGE );
+    } );
     bool ret = false;
     // only add_entry() changes the column in this loop
     own_inv_column.begin_bulk_add();
     for( item *it : files ) {
-        const auto found = direct_pocket.find( it );
-        item_location child = found != direct_pocket.end()
-                              ? item_location( container, it, found->second )
-                              : item_location( container, it );
-        add_entry( own_inv_column, std::vector<item_location>( 1, child ) );
+        add_entry( own_inv_column, std::vector<item_location>( 1, child_location( it ) ) );
         ret = true;
     }
     own_inv_column.end_bulk_add();

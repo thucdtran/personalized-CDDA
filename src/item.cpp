@@ -2506,28 +2506,19 @@ units::volume item::corpse_volume( const mtype *corpse ) const
                                     static_cast<uint64_t>( hot_flag_bit::FIELD_DRESS_FAILED ) |
                                     static_cast<uint64_t>( hot_flag_bit::GIBBED ) |
                                     static_cast<uint64_t>( hot_flag_bit::SKINNED );
-    if( fire_fast_paths::enabled && ( combined_hot_flags() & size_flags ) == 0 ) {
-        // the rest of the function with every flag test false
-        if( corpse_volume > MAX_ITEM_VOLUME ) {
-            corpse_volume = MAX_ITEM_VOLUME;
+    if( !fire_fast_paths::enabled || ( combined_hot_flags() & size_flags ) != 0 ) {
+        if( has_flag( flag_QUARTERED ) ) {
+            corpse_volume *= 0.25;
         }
-        if( corpse_volume > 0_ml ) {
-            return corpse_volume;
+        if( has_flag( flag_FIELD_DRESS ) || has_flag( flag_FIELD_DRESS_FAILED ) ) {
+            corpse_volume *= 0.75;
         }
-        debugmsg( "invalid monster volume for corpse of %s", corpse->id.str() );
-        return 0_ml;
-    }
-    if( has_flag( flag_QUARTERED ) ) {
-        corpse_volume *= 0.25;
-    }
-    if( has_flag( flag_FIELD_DRESS ) || has_flag( flag_FIELD_DRESS_FAILED ) ) {
-        corpse_volume *= 0.75;
-    }
-    if( has_flag( flag_GIBBED ) ) {
-        corpse_volume *= 0.85;
-    }
-    if( has_flag( flag_SKINNED ) ) {
-        corpse_volume *= 0.85;
+        if( has_flag( flag_GIBBED ) ) {
+            corpse_volume *= 0.85;
+        }
+        if( has_flag( flag_SKINNED ) ) {
+            corpse_volume *= 0.85;
+        }
     }
     if( corpse_volume > MAX_ITEM_VOLUME ) {
         // Silently set volume so the corpse can still spawn but a mtype can have a volume > MAX_ITEM_VOLUME
@@ -2668,21 +2659,16 @@ uint64_t item::combined_hot_flags() const
         cache_verify::check( [&]() {
             // the hot bits mirror the type's, own and inherited flag sets
             cache_verify::checked();
-            uint64_t ty = 0;
-            if( type ) {
-                for( const flag_id &f : type->item_tags ) {
-                    ty |= hot_bit_for( f );
+            const auto bits_of = []( const FlagsSetType & flags ) {
+                uint64_t bits = 0;
+                for( const flag_id &f : flags ) {
+                    bits |= hot_bit_for( f );
                 }
-            }
-            uint64_t own = 0;
-            for( const flag_id &f : item_tags ) {
-                own |= hot_bit_for( f );
-            }
-            uint64_t inh = 0;
-            const FlagsSetType &inherited = inherited_tags_cache;
-            for( const flag_id &f : inherited ) {
-                inh |= hot_bit_for( f );
-            }
+                return bits;
+            };
+            const uint64_t ty = type ? bits_of( type->item_tags ) : 0;
+            const uint64_t own = bits_of( *item_tags );
+            const uint64_t inh = bits_of( inherited_tags_cache );
             if( ty != ( type ? type->hot_flag_bits : 0 ) || own != hot_flags_own ||
                 inh != hot_flags_inherited ) {
                 cache_verify::mismatch( "item hot flag bits", "bits",

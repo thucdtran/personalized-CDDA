@@ -1151,23 +1151,22 @@ item::aggregate_t item::aggregated_contents( int depth, int maxdepth ) const
     // is not inert the original runs.
     if( stacking_fastpath::deferred ) {
         std::vector<aggregate_member> members;
-        bool inert = true;
-        for( item_pocket const *pk : contents.get_pockets( aggregate_pocket ) ) {
-            if( pk->is_type( pocket_type::E_FILE_STORAGE ) && ( is_broken() || !is_browsed() ) ) {
-                continue;
-            }
-            for( item const *pkit : pk->all_items_top() ) {
-                if( !aggregate_inert( *pkit ) ) {
-                    inert = false;
-                    break;
+        // the items the original loop visits, unless one of them is not inert
+        const auto collect_inert = [&]() {
+            for( item_pocket const *pk : contents.get_pockets( aggregate_pocket ) ) {
+                if( pk->is_type( pocket_type::E_FILE_STORAGE ) && ( is_broken() || !is_browsed() ) ) {
+                    continue;
                 }
-                members.push_back( { pkit, item_category_id(), false } );
+                for( item const *pkit : pk->all_items_top() ) {
+                    if( !aggregate_inert( *pkit ) ) {
+                        return false;
+                    }
+                    members.push_back( { pkit, item_category_id(), false } );
+                }
             }
-            if( !inert ) {
-                break;
-            }
-        }
-        if( inert ) {
+            return true;
+        };
+        if( collect_inert() ) {
             aggregate_groups groups;
             groups.count( members, depth, maxdepth );
             if( groups.running_max == nullptr ) {
