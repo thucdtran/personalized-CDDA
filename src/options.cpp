@@ -317,7 +317,6 @@ static options_manager::cOpt::COPT_VALUE_TYPE get_value_type( const std::string 
     return result != vt_map.end() ? result->second : options_manager::cOpt::CVT_UNKNOWN;
 }
 
-//add hidden external option with value
 // While a background data load runs at the main menu (background_load.h), the worker
 // can add external options and the main thread can look options up (and import world
 // defaults) at the same time; the tables are locked then.  Elements stay where they
@@ -336,6 +335,7 @@ static std::unique_lock<std::mutex> lock_options_table()
     return std::unique_lock<std::mutex>();
 }
 
+//add hidden external option with value
 void options_manager::add_external( const std::string &sNameIn, const std::string &sPageIn,
                                     const std::string &sType )
 {

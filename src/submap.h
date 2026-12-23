@@ -66,8 +66,6 @@ struct spawn_point {
         mission_id( MIS ), friendly( F ), name( N ), data( SD ) {}
 };
 
-// Suppression due to bug in clang-tidy 12
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 // Owns a submap's field_block (flat fields); a copy owns none (the copied
 // fields keep their entries in their own std::maps).
 struct field_block_holder {
@@ -79,6 +77,8 @@ struct field_block_holder {
     }
 };
 
+// Suppression due to bug in clang-tidy 12
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 struct maptile_soa {
     // declared first so it outlives the fields that point into it
     field_block_holder fblk;
