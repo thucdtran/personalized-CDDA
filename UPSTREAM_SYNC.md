@@ -573,3 +573,46 @@ from main's new "Verify caches" framework (761ffff2).
     not fixed.
 - Portal smoke test (10 landings): 0 bad.
 - Not Sunday: no `[slow]` or 300-landing run.
+
+## 2026-12-23: daily sync
+- Upstream: `e1547cc3` (merge `c1d39999`), 20 PRs. Notable:
+  - #89665 item_location rework: active items carry a `parent_chain`, and
+    `item::process` takes an item location.
+  - #90068, #90059, #90079, #90080 wound timers: cleaning and bandaging use
+    flags and timers, and wound fixes work again.
+  - #90042: reverts #90011 (shallow-water footstep splashes), the trigger of
+    the npc_ai order failure. Our `4ff42c14` test fix is harmless without it.
+  - #90070: reverts the wheel splashes.
+  - #90072: half-face gas mask crash.
+  - Also: ASCII art, the weekly changelog, and Xedra/Exodii content.
+- Main: unchanged (`8f987c74`).
+- Conflicts:
+  - `src/wound.cpp`: upstream now clears `wound_timers_all` in
+    `wound_type::reset()` itself, the same fix as our `a6e4bb75`. Took
+    upstream's version and kept our comment.
+  - `src/map_items.cpp`, in two `process_map_items` calls:
+    - Upstream renamed `active_item_ref.parent` to `parent_chain`.
+    - Our lazy-watertight fast path (`watertight_matters(...) &&
+      has_watertight_container()`) is kept on top.
+    - It's still exact: #89665 only threads the item location through
+      `item::process`, and the watertight flag still reaches only
+      `process_temperature_rot`.
+- Perf areas:
+  - Items: #89665 touches item_pocket, item_contents, active_item_cache,
+    map_items and visitable.
+  - Sounds: #90042.
+  - Vehicles: vehicle.cpp and vehicle_part.cpp.
+  - Verified by the suite, including the pocket-sum and item-weight cache
+    tests.
+- Incremental build: clean.
+- clang `-Werror` on the 50 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2473/2475 in 24 min.**
+- Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- `highway_neighbor_missing_connections_no_crash` passes in suite order with
+  yesterday's fix (`8b4ffe7a`).
+- Portal smoke test (10 landings): 0 bad.
+- Not Sunday: no `[slow]` or 300-landing run.
