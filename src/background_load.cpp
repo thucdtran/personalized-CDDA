@@ -1,5 +1,6 @@
 #include "background_load.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -192,12 +193,17 @@ void start( WORLD *world )
     s.worker = std::thread( run_worker );
 }
 
-} // namespace
-
-namespace
+// Loading with a missing mod would ask the player what to do about it.
+bool mods_valid( const std::vector<mod_id> &mods )
 {
+    return std::all_of( mods.begin(), mods.end(), []( const mod_id & m ) {
+        return m.is_valid();
+    } );
+}
+
 // game::setup() ran in this run: the main menu is opening back from a game.
 bool game_set_up = false;
+
 } // namespace
 
 void note_game_setup()
@@ -225,11 +231,8 @@ std::string start_refusal( const WORLD *world, const bool after_game )
     if( world->world_saves.empty() && !new_world ) {
         return "no world with saves";
     }
-    for( const mod_id &m : world->active_mod_order ) {
-        if( !m.is_valid() ) {
-            // Loading would ask the player what to do about the missing mod.
-            return "a mod is missing";
-        }
+    if( !mods_valid( world->active_mod_order ) ) {
+        return "a mod is missing";
     }
     return std::string();
 }
@@ -367,9 +370,10 @@ bool take_prepared( const WORLD *world )
     }
 #if defined(TILES)
     if( s.tileset_deferred ) {
-        const std::string prepared = s.tileset_prepared && s.tileset_work ?
+        const bool have_prepared = s.tileset_prepared && s.tileset_work;
+        const std::string prepared = have_prepared ?
                                      tileset_prefetch_summary( *s.tileset_work ) : "nothing prepared";
-        if( s.tileset_prepared && s.tileset_work ) {
+        if( have_prepared ) {
             tileset_prefetch_offer( *s.tileset_work );
         }
         const auto tileset_start = std::chrono::steady_clock::now();
@@ -464,10 +468,8 @@ bool speculate( const WORLD &world, const bool testing )
         }
         drop_speculative();
     }
-    for( const mod_id &m : world.active_mod_order ) {
-        if( !m.is_valid() ) {
-            return false;
-        }
+    if( !mods_valid( world.active_mod_order ) ) {
+        return false;
     }
     // Named: WORLD() would pick a random name (a random number and a snippet).  A
     // folder that exists for no world, so no world's own mods are loaded (the world

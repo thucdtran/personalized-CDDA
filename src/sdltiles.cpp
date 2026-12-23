@@ -1,7 +1,7 @@
 #include "cursesdef.h" // IWYU pragma: associated
-#include "background_load.h"
 #include "sdltiles.h" // IWYU pragma: associated
 
+#include "background_load.h"
 #include "cata_shader.h"
 #include "cuboid_rectangle.h"
 #include "point.h"
@@ -451,14 +451,9 @@ static bool only_spirv_shader_artifacts_present()
 }
 #endif
 
-// Create an SDL renderer for the window with no render target. software picks
-// the software backend (renderer_name ignored), else accelerated. Null on
-// failure. Deferring the target lets recreation rebind variant_pass first.
-// Personal fork (tools/perf/MAP_ZOOM.md): SDL's parameter checks. At its
-// default level SDL looks every texture it is handed up in its global object
-// table (a locked hash lookup) to confirm it is a live texture: one lookup per
-// sprite drawn, and the table holds every texture of the tileset (~112k with
-// UltimateCataclysm). Level "1" keeps the quick checks (null) and skips the
+// SDL's parameter checks (tools/perf/MAP_ZOOM.md). At its default level SDL
+// confirms every texture it is handed with a locked lookup in its global object
+// table, once per sprite drawn. Level "1" keeps the null checks and skips the
 // lookup; valid calls draw exactly the same. CATA_NO_SDL_FAST_PARAM_CHECKS=1
 // keeps the full checks, which also reject a texture used after it was freed.
 static bool &sdl_fast_param_checks_flag()
@@ -482,6 +477,9 @@ void set_sdl_fast_param_checks( const bool fast )
     SDL_SetHint( SDL_HINT_INVALID_PARAM_CHECKS, fast ? "1" : "2" );
 }
 
+// Create an SDL renderer for the window with no render target. software picks
+// the software backend (renderer_name ignored), else accelerated. Null on
+// failure. Deferring the target lets recreation rebind variant_pass first.
 static SDL_Renderer_Ptr create_game_renderer( const std::string &renderer_name, bool software )
 {
     set_sdl_fast_param_checks( sdl_fast_param_checks() );
@@ -7140,8 +7138,7 @@ std::shared_ptr<tileset_prefetch> tileset_prefetch_plan()
         return p;
     }
     // what load_tileset() loads, in its order
-    const auto add = [&]( const auto &ctx, const std::string &id,
-    bool terrain ) {
+    const auto add = [&]( const auto & ctx, const std::string & id, bool terrain ) {
         if( !ctx ) {
             return;
         }

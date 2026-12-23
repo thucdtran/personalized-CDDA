@@ -1,11 +1,11 @@
 #include "condition.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <array>
 #include <climits>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
@@ -429,12 +429,10 @@ conditional_t::func f_has_any_trait( const JsonObject &jo, std::string_view memb
     return [traits_to_check, const_traits, is_npc]( const_dialogue const & d ) {
         const_talker const *actor = d.const_actor( is_npc );
         if( !const_traits.empty() && eoc_fastpath::enabled( eoc_fastpath::path::const_ids ) ) {
-            for( const trait_id &trait : const_traits ) {
-                if( actor->has_trait( trait ) ) {
-                    return true;
-                }
-            }
-            return false;
+            return std::any_of( const_traits.begin(), const_traits.end(),
+            [actor]( const trait_id & trait ) {
+                return actor->has_trait( trait );
+            } );
         }
         for( const str_or_var &trait : traits_to_check ) {
             if( actor->has_trait( trait_id( trait.evaluate( d ) ) ) ) {
@@ -3239,64 +3237,38 @@ conditional_t::conditional_t( const JsonObject &jo )
             }
         }
     }
+    // Try parser i by its alpha or beta key, as the full scan does.
+    const auto try_parser = [&]( const uint32_t i, const bool beta ) {
+        const condition_parser &p = parsers[i];
+        if( !p.check( jo, beta ) ) {
+            return false;
+        }
+        if( beta || p.has_beta ) {
+            condition = p.f_beta( jo, beta ? p.key_beta : p.key_alpha, beta );
+        } else {
+            condition = p.f( jo, p.key_alpha );
+            if( jo.has_member( "math" ) ) {
+                found_sub_member = true;
+            }
+        }
+        if( load_perf::json_dispatch_log ) {
+            load_perf::json_dispatch_log->push_back( "c" + std::to_string( i ) +
+                    ( beta ? "b" : "a" ) );
+        }
+        return true;
+    };
     bool found = false;
     if( load_perf::json_key_dispatch ) {
         static const key_dispatch_index<condition_parser> index( parsers );
         for( const key_dispatch_index<condition_parser>::candidate &c : index.candidates( jo ) ) {
-            const condition_parser &p = parsers[c.first];
-            if( !c.second ) {
-                if( p.has_beta ) {
-                    if( p.check( jo ) ) {
-                        condition = p.f_beta( jo, p.key_alpha, false );
-                        found = true;
-                    }
-                } else if( p.check( jo ) ) {
-                    condition = p.f( jo, p.key_alpha );
-                    if( jo.has_member( "math" ) ) {
-                        found_sub_member = true;
-                    }
-                    found = true;
-                }
-            } else if( p.check( jo, true ) ) {
-                condition = p.f_beta( jo, p.key_beta, true );
+            if( try_parser( c.first, c.second ) ) {
                 found = true;
-            }
-            if( found ) {
-                if( load_perf::json_dispatch_log ) {
-                    load_perf::json_dispatch_log->push_back( "c" + std::to_string( c.first ) +
-                            ( c.second ? "b" : "a" ) );
-                }
                 break;
             }
         }
     } else {
-        uint32_t index = 0;
-        for( const condition_parser &p : parsers ) {
-            bool beta = false;
-            if( p.has_beta ) {
-                if( p.check( jo ) ) {
-                    condition = p.f_beta( jo, p.key_alpha, false );
-                    found = true;
-                } else if( p.check( jo, true ) ) {
-                    condition = p.f_beta( jo, p.key_beta, true );
-                    found = true;
-                    beta = true;
-                }
-            } else if( p.check( jo ) ) {
-                condition = p.f( jo, p.key_alpha );
-                if( jo.has_member( "math" ) ) {
-                    found_sub_member = true;
-                }
-                found = true;
-            }
-            if( found ) {
-                if( load_perf::json_dispatch_log ) {
-                    load_perf::json_dispatch_log->push_back( "c" + std::to_string( index ) +
-                            ( beta ? "b" : "a" ) );
-                }
-                break;
-            }
-            ++index;
+        for( uint32_t i = 0; i < parsers.size() && !found; ++i ) {
+            found = try_parser( i, false ) || ( parsers[i].has_beta && try_parser( i, true ) );
         }
     }
     if( !found ) {

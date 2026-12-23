@@ -19,7 +19,6 @@
 #include <string>
 #include <string_view>
 #include <tuple>
-#include <typeinfo>
 #include <type_traits>
 #include <typeinfo>
 #include <unordered_map>
@@ -1051,11 +1050,11 @@ static bool common_check_bounds( const jmapgen_int &x, const jmapgen_int &y, con
 void mapgen_function_json_base::merge_non_nest_parameters_into(
     mapgen_parameters &params, const std::string &outer_context ) const
 {
+    const auto would_merge = []( const std::pair<const std::string, mapgen_parameter> &p ) {
+        return p.second.scope() < mapgen_parameter_scope::nest;
+    };
     if( mapgen_perf::merge_parameters_once &&
-        std::none_of( parameters.map.begin(), parameters.map.end(),
-    []( const std::pair<const std::string, mapgen_parameter> &p ) {
-    return p.second.scope() < mapgen_parameter_scope::nest;
-} ) ) {
+        std::none_of( parameters.map.begin(), parameters.map.end(), would_merge ) ) {
         // check_and_merge would skip every one of them, so the context is never used.
         return;
     }
@@ -4959,6 +4958,9 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
         for( int i = m_offset.x(); i < expected_dim.x(); i++ ) {
             const tripoint_rel_ms p = tripoint_rel_ms( i, c, 0 ) - m_offset;
             const row_symbol *cached = nullptr;
+            std::optional<map_key> uncached_key;
+            const std::vector<shared_ptr_fast<const jmapgen_piece>> *placings = nullptr;
+            bool has_terrain;
             if( use_symbol_cache ) {
                 bool made = false;
                 cached = &symbols.get( symbol_at( i ), keys_with_terrain, format_placings, made );
@@ -4966,22 +4968,17 @@ bool mapgen_function_json_base::setup_common( const JsonObject &jo )
                     // what map_key's constructor said at the first tile, for every tile, as before
                     debugmsg( "map key '%s' must be 1 column", cached->key.str );
                 }
-            }
-            const std::optional<map_key> uncached_key = use_symbol_cache ? std::nullopt :
-                    std::optional<map_key>( map_key{ std::string( symbol_at( i ) ) } );
-            const map_key &key = use_symbol_cache ? cached->key : *uncached_key;
-            const std::vector<shared_ptr_fast<const jmapgen_piece>> *placings = nullptr;
-            bool has_terrain;
-            if( use_symbol_cache ) {
                 has_terrain = cached->has_terrain;
                 placings = cached->placings;
             } else {
-                has_terrain = keys_with_terrain.find( key ) != keys_with_terrain.end();
-                const auto fpi = format_placings.find( key );
+                uncached_key.emplace( std::string( symbol_at( i ) ) );
+                has_terrain = keys_with_terrain.find( *uncached_key ) != keys_with_terrain.end();
+                const auto fpi = format_placings.find( *uncached_key );
                 if( fpi != format_placings.end() ) {
                     placings = &fpi->second;
                 }
             }
+            const map_key &key = cached != nullptr ? cached->key : *uncached_key;
             const bool has_placing = placings != nullptr;
 
             if( !has_terrain && !fallback_terrain_exists ) {

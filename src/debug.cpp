@@ -1757,12 +1757,12 @@ std::ostream &DebugLog( DebugLevel lev, DebugClass cl )
         // The first error from each debugmsg source line gets one regardless of the
         // cool down, so a later, different error still shows where it came from.
         static std::set<std::string> backtraced_sites;
+        const bool backtrace_error = !worker && lev == D_ERROR;
         bool new_site = false;
-        if( !worker && lev == D_ERROR && tl_debugmsg_site != nullptr &&
-            backtraced_sites.size() < 32 ) {
+        if( backtrace_error && tl_debugmsg_site != nullptr && backtraced_sites.size() < 32 ) {
             new_site = backtraced_sites.insert( *tl_debugmsg_site ).second;
         }
-        if( !worker && lev == D_ERROR && ( now >= next_backtrace || new_site ) ) {
+        if( backtrace_error && ( now >= next_backtrace || new_site ) ) {
             out << "(error message will follow backtrace)";
             debug_write_backtrace( out );
             time_t after = time( nullptr );

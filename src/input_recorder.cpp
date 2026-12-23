@@ -296,7 +296,7 @@ void on_before_load_game( const WORLD &world, const save_t &save )
 
 input_event get_input_event( input_manager &mgr, keyboard_mode preferred_keyboard_mode )
 {
-    if( !( mode == mode_t::replay && active ) ) {
+    if( !replaying() ) {
         input_event ev = mgr.get_input_event( preferred_keyboard_mode );
         if( recording() && ev.type != input_event_t::timeout && ev.type != input_event_t::error ) {
             write_event( ev );

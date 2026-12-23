@@ -1304,14 +1304,11 @@ class cata_tiles
         // Set during draw() when any tile with animated=true is rendered.
         bool has_animated_tiles_ = false;
 
-        // Personal fork (tools/perf/OVERMAP_UI.md): which tile graphic an
-        // overmap terrain or vision level id draws with, remembered while the
-        // same tileset stays loaded. A zoomed-out overmap draws ~500k tiles a
-        // frame from a few hundred ids; with a sparse tileset (ASCIITiles) each
-        // one otherwise repeats the failed lookups, looks_like chain and ASCII
-        // fallback. The answer is a function of the loaded tileset and the key
-        // (id, category, rotation, season) only; no game state is remembered.
-        // Emptied on every tileset load or change.
+        // Overmap tile resolution cache (tools/perf/OVERMAP_UI.md): which tile
+        // graphic an overmap terrain or vision level id draws with. The answer
+        // depends only on the loaded tileset and the key (id, category, rotation,
+        // season), so it is kept until the tileset is loaded or changed; a
+        // zoomed-out overmap then skips repeating the lookups and fallbacks per tile.
         // Kill switch CATA_NO_OM_TILE_CACHE=1; CATA_OM_TILE_CACHE_VERIFY=1
         // resolves every hit the slow way too and reports a difference.
         struct om_resolve_entry {
