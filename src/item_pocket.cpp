@@ -2311,16 +2311,18 @@ void item_pocket::remove_items_if( const std::function<bool( item & )> &filter )
 }
 
 void item_pocket::process( map &here, Character *carrier, const tripoint_bub_ms &pos,
-                           float insulation,
+                           const item_location &parent_loc, float insulation,
                            temperature_flag flag, float spoil_multiplier_parent, bool watertight_container )
 {
     contents_change sums_change;
     for( auto iter = contents.begin(); iter != contents.end(); ) {
-        if( iter->process( here, carrier, pos, insulation, flag,
+        const item_location child_loc =
+            parent_loc ? item_location( parent_loc, &*iter ) : item_location::nowhere;
+        if( iter->process( here, carrier, pos, child_loc, insulation, flag,
                            // spoil multipliers on pockets are not additive or multiplicative, they choose the best
                            std::min( spoil_multiplier_parent, spoil_multiplier() ),
                            watertight_container || can_contain_liquid( false ) ) ) {
-            iter->spill_contents( pos );
+            iter->spill_contents( &here, pos );
             iter = contents.erase( iter );
         } else {
             ++iter;

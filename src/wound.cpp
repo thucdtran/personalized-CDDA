@@ -9,6 +9,7 @@
 #include <unordered_set>
 
 #include "bodypart.h"
+#include "cata_utility.h"
 #include "character.h"
 #include "damage.h"
 #include "debug.h"
@@ -36,6 +37,8 @@ static const json_character_flag json_flag_PAIN_IMMUNE( "PAIN_IMMUNE" );
 
 static const vitamin_id vitamin_blood( "blood" );
 static const vitamin_id vitamin_redcells( "redcells" );
+
+static const wound_flag_id json_flag_DELETE_WOUND( "DELETE_WOUND" );
 
 static const wound_timer_flag_id json_flag_BANDAGED( "BANDAGED" );
 static const wound_timer_flag_id json_flag_CLEANED( "CLEANED" );
@@ -255,10 +258,16 @@ void wound_type::finalize()
     // tag single natural-healing timer as MAIN_TIMER
     if( progress_timer.size() == 1 ) {
         wound_type_progress_timer_id &only_id = progress_timer.front();
-        wound_type_progress_timer only = *get_progress_timer( only_id );
+        const wound_type_progress_timer &only = *get_progress_timer( only_id );
+        wound_type_progress_timer *only_mod = const_cast<wound_type_progress_timer *>( &only );
         const bool is_healing = only.has_flag( json_flag_NATURAL_HEALING );
-        if( is_healing && !only.has_flag( json_flag_MAIN_TIMER ) ) {
-            only.flags.emplace( json_flag_MAIN_TIMER );
+        if( is_healing ) {
+            if( !only.has_flag( json_flag_MAIN_TIMER ) ) {
+                only_mod->flags.emplace( json_flag_MAIN_TIMER );
+            }
+            if( !only.has_flag( json_flag_DELETE_WOUND ) ) {
+                only_mod->flags.emplace( json_flag_DELETE_WOUND );
+            }
         }
     }
 }
@@ -968,12 +977,11 @@ wound_advance_result wound::advance_timers( const Character *who, float dt_secon
 
                 if( x_in_y( timer_proc_chance, 100 ) ) {
                     result.update.progress_to_wound = timer_type->to_wound;
-                    if( result.update.progress_to_wound.has_value() ) {
-                        result.update.delete_wound = true;
-                    }
+                    result.update.delete_wound = timer.get()->has_flag( json_flag_DELETE_WOUND );
                     result.update.message = timer_type->get_message();
                     break;
                 } else {
+                    // reset timer, since it failed
                     timer.progress = 0.f;
                     timer.duration = timer_type->evaluate_time();
                 }
@@ -984,6 +992,10 @@ wound_advance_result wound::advance_timers( const Character *who, float dt_secon
             result.seconds_used = std::max( result.seconds_used, applied );
         }
     }
+
+    erase_if( progress_timer, []( const wound_progress_timer & t ) {
+        return to_seconds<float>( t.duration ) <= t.progress;
+    } );
 
     return result;
 }
@@ -1127,7 +1139,7 @@ bool wound::has_timer_flag( const wound_timer_flag_id &fl ) const
 {
     for( const wound_progress_timer &t : progress_timer ) {
         const wound_type_progress_timer *t_type = get_progress_timer( t.id );
-        if( t_type != nullptr && t_type->has_flag( fl ) ) {
+        if( t_type != nullptr && t_type->provides_flag( fl ) ) {
             return true;
         }
     }
