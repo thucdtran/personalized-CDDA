@@ -21,10 +21,10 @@
  *
  * An item is inert (item_fire_inert()) when it has no corpse and no craft
  * data, is not liquid, and its type cannot explode in a fire, is not counted
- * by charges, is not liquid, and has a cached burn result (item_degrade.cpp)
- * of no burn, no fuel and no smoke at every fire intensity 1-3. That is
- * exactly the case in which item::burn_amount() returns 0 from the per-type
- * cache without touching the fire_data.
+ * by charges, has a phase other than liquid, and has a cached burn result
+ * (item_degrade.cpp) of no burn, no fuel and no smoke at every fire intensity
+ * 1-3. That is exactly the case in which item::burn_amount() returns 0 from
+ * the per-type cache without touching the fire_data.
  *
  * A summary is valid while
  *  - the tile's item stamp (submap::item_stamp()) is unchanged: it is renewed

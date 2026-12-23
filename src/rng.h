@@ -28,13 +28,11 @@ class tripoint_range;
 // seeded (or re-seeded) with the given seed.
 void rng_set_engine_seed( unsigned int seed );
 
-// Personal fork (tools/perf/SWITCHES.md, CATA_NO_FAST_RNG): true (the default) unless
-// CATA_NO_FAST_RNG is set at startup, or the startup self-check finds the fast path
-// giving a different number from the standard library's on this platform.
-// The engine below steps without a division, and rng() maps its output to a range
-// the way this platform's std::uniform_int_distribution does, inline.  Same numbers
-// in the same order either way.  false: the plain formula and the standard
-// distribution.
+// Personal fork (tools/perf/SWITCHES.md): the engine below steps without a
+// division, and rng() maps its output to a range inline, the way this platform's
+// std::uniform_int_distribution does; same numbers in the same order. false
+// (CATA_NO_FAST_RNG set at startup, or the startup self-check failing on this
+// platform): the plain formula and the standard distribution.
 namespace rng_perf
 {
 extern bool fast;

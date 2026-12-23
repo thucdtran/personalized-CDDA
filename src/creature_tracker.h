@@ -154,7 +154,6 @@ class creature_tracker
         void loc_added( monster &mon, const tripoint_abs_ms &pos );
         void loc_removed( monster &mon );
 
-
         std::list<shared_ptr_fast<npc>> active_npc; // NOLINT(cata-serialize)
         std::vector<shared_ptr_fast<monster>> monsters_list;
         // NOLINTNEXTLINE(cata-serialize)
