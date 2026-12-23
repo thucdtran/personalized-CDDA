@@ -88,8 +88,9 @@ class deferred_prompts
 
 /**
  * While alive on a helper thread: debugmsgs are only recorded (by a recorder on this
- * thread), not logged, captured or shown, and log lines go to `log` instead of the log
- * file, so the main thread can report both later (replay(), log_to_file()).
+ * thread), not logged, captured or shown, and log lines are kept (log()) instead of
+ * written to the log file, so the main thread can report both later (replay(),
+ * log_to_file()).
  */
 class record_only_scope
 {
@@ -98,7 +99,8 @@ class record_only_scope
         ~record_only_scope();
         record_only_scope( const record_only_scope & ) = delete;
         record_only_scope &operator=( const record_only_scope & ) = delete;
-        std::string log;
+        /** The log lines written on this thread so far in this scope. */
+        std::string log() const;
 };
 /** Write log lines collected on a helper thread to the log file. */
 void log_to_file( const std::string &lines );

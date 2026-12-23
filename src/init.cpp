@@ -1110,7 +1110,7 @@ struct parallel_mapgen_checks {
             }
             messages = errors.debugmsgs;
             unreplayable = errors.unreplayable;
-            log = record_only.log;
+            log = record_only.log();
         } );
         on_out_of_scope join_helper( [&helper]() {
             helper.join();

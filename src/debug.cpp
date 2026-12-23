@@ -652,6 +652,11 @@ record_only_scope::record_only_scope()
     tl_record_only = true;
 }
 
+std::string record_only_scope::log() const
+{
+    return tl_log_sink_stream.str();
+}
+
 record_only_scope::~record_only_scope()
 {
     tl_record_only = false;
