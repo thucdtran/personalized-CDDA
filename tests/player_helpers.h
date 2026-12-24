@@ -18,6 +18,11 @@ bool character_has_item_with_var_val( const Character &they, const std::string &
                                       const std::string &val );
 void clear_character( Character &, bool skip_nutrition = false );
 void clear_avatar();
+// Loads the game data again in this process, as the test start-up does.  The load
+// frees every item type, so the items that point at them go first: the monsters', the
+// NPCs', the avatar's and every submap's in memory (unsaved).  The map is loaded again
+// after.
+void reload_game_data();
 void process_activity( Character &dummy, bool pass_time = false );
 // same as process_activity, but gives up after max_turns turns or max_dispatches
 // activity calls. for tests whose failure mode is an activity that never ends:
