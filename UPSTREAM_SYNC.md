@@ -616,3 +616,34 @@ from main's new "Verify caches" framework (761ffff2).
   yesterday's fix (`8b4ffe7a`).
 - Portal smoke test (10 landings): 0 bad.
 - Not Sunday: no `[slow]` or 300-landing run.
+
+## 2026-12-24: daily sync
+- Upstream: `39571268` (merge `d55e06d5`). New:
+  - #89948 gunshot wounds (JSON: wound types and their fixes)
+  - #90095 wound timers saved and loaded with the game
+  - #90078 MoM teleportation sickness EoCs
+  - #90089 ASCII art
+- Main: `a478db73` (merge `eb2376a3`), 6 commits:
+  - readability passes over fields, fire, lighting, monster turns, items,
+    inventory, crafting, zones, loading, saving, tiles, mapgen, switches,
+    options, vehicles and map
+  - parallel verify keeps its mapgen-check log lines
+  - a test drops items in memory before reloading game data
+- Conflicts: none. Our `wound_type::reset()` fix is intact after #90095,
+  which only adds the timers' deserialization.
+- Perf areas: none touched by upstream.
+- Incremental build: clean.
+- clang `-Werror` on the 48 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2473/2475.**
+- Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- Portal smoke test (10 landings): 0 bad.
+- Time: 35 min, against 24 min yesterday.
+  - Tests over 2 s were a median 1.35× slower (p10 1.04×, p90 1.8×), spread
+    across the suite rather than in a few tests.
+  - Main's changes are readability only, and this container was new today
+    (up 74 min at the end of the run).
+  - Likely a slower host. Watch tomorrow's time.
