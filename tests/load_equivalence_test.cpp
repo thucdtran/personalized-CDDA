@@ -47,6 +47,7 @@
 #include "mapgendata.h"
 #include "options.h"
 #include "path_info.h"
+#include "player_helpers.h"
 #include "cata_utility.h"
 #include "filesystem.h"
 #include "recipe.h"
@@ -653,8 +654,7 @@ std::string describe_fix_load()
 std::string reload_and_describe_fixes()
 {
     std::string messages = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     return describe_fix_load() + "messages:\n" + messages;
 }
@@ -738,8 +738,7 @@ void describe_portion( const armor_portion_data &p, std::string &out )
 std::string reload_and_describe_armor()
 {
     std::string out = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     out += "\n";
     for( const itype *t : item_controller->all() ) {
@@ -789,8 +788,7 @@ namespace
 std::vector<std::pair<std::string, std::string>> reload_and_describe_mapgen( std::string &messages )
 {
     messages = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     return mapgen_perf::describe_json_mapgen_setups();
 }
@@ -895,8 +893,7 @@ namespace
 std::string reload_and_describe_item_actions()
 {
     std::string out = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     out += "\nempty group defined " + std::to_string( item_group::group_is_defined(
                 Item_spawn_data_EMPTY_GROUP ) ) + "\n";
@@ -992,13 +989,11 @@ TEST_CASE( "modifier_members_once_same_errors", "[json][load_equivalence]" )
 
     load_perf::modifier_members_once = false;
     const std::string slow = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     load_perf::modifier_members_once = true;
     const std::string fast = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     load_perf::modifier_members_once = was;
     CHECK( fast == slow );
@@ -1201,8 +1196,7 @@ namespace
 std::string reload_and_describe_cached_ammos()
 {
     std::string out = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     out += "\n";
     for( const itype *t : item_controller->all() ) {
@@ -1263,8 +1257,7 @@ std::string reload_and_log_dispatch()
     std::vector<std::string> log;
     load_perf::json_dispatch_log = &log;
     const std::string messages = capture_debugmsg_during( []() {
-        g->load_core_data();
-        g->load_world_modfiles();
+        reload_game_data();
     } );
     load_perf::json_dispatch_log = nullptr;
     std::string out;
