@@ -14,8 +14,8 @@
 #include <locale>
 #include <map>
 #include <memory>
-#include <set>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -24,8 +24,8 @@
 #endif
 
 #include "auto_pickup.h"
-#include "background_load.h"
 #include "avatar.h"
+#include "background_load.h"
 #include "cata_path.h"
 #include "cata_scope_helpers.h"
 #include "cata_utility.h"
@@ -40,10 +40,10 @@
 #include "get_version.h"
 #include "help.h"
 #include "imgui_demo.h"
-#include "localized_comparator.h"
-#include "mapbuffer.h"
 #include "input_recorder.h"
 #include "loading_ui.h"
+#include "localized_comparator.h"
+#include "mapbuffer.h"
 #include "mapsharing.h"
 #include "messages.h"
 #include "music.h"
@@ -599,7 +599,6 @@ static void wait_for_background_load( const bool report = true )
             std::this_thread::sleep_for( std::chrono::milliseconds( 16 ) );
         }
         loading_ui::end_background_progress();
-        background_load::wait();
     } else if( !background_load::finished() ) {
         static_popup popup;
         popup.message( "%s", _( "Please wait while the world data loads…" ) );
@@ -608,6 +607,7 @@ static void wait_for_background_load( const bool report = true )
             ui_manager::redraw();
             refresh_display();
         }
+        // Wait here, while the pop-up is still shown.
         background_load::wait();
     }
     background_load::wait();

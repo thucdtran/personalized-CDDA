@@ -150,10 +150,7 @@ std::array<bool, fast_count> &fast_disabled()
     static std::array<bool, fast_count> off = fast_disabled_from_env();
     return off;
 }
-} // namespace
 
-namespace
-{
 // What will_move_to needs to know about each field type, by int id: can it
 // block some monster type, can any of its intensity levels be impassable.
 // Field types don't change after loading; the factory's version changes on
@@ -1209,12 +1206,6 @@ bool monster::die_if_drowning( const tripoint_bub_ms &at_pos, const int chance )
     return false;
 }
 
-// General movement.
-// Currently, priority goes:
-// 1) Special Attack
-// 2) Sight-based tracking
-// 3) Scent-based tracking
-// 4) Sound-based tracking
 // monster::move's "is any neighbouring square free?" test, z-levels above and
 // below included so creatures on stairs aren't falsely stuck.
 // same_level_first: the monster's own level before the levels above and below.
@@ -1254,6 +1245,12 @@ bool monster_perf::any_free_neighbour_for_test( const monster &mon, const bool s
     return any_free_neighbour( get_map(), get_creature_tracker(), mon, same_level_first );
 }
 
+// General movement.
+// Currently, priority goes:
+// 1) Special Attack
+// 2) Sight-based tracking
+// 3) Scent-based tracking
+// 4) Sound-based tracking
 void monster::move()
 {
     map &here = get_map();
@@ -1434,11 +1431,11 @@ void monster::move()
     bool moved = false;
     tripoint_bub_ms destination;
 
-    bool try_to_move = false;
     creature_tracker &creatures = get_creature_tracker();
 
     // Check z-level neighbors too so creatures on stairs aren't falsely stuck
-    try_to_move = any_free_neighbour( here, creatures, *this, monster_perf::on( monster_perf::fast::same_level_first ) );
+    const bool try_to_move = any_free_neighbour( here, creatures, *this,
+                             monster_perf::on( monster_perf::fast::same_level_first ) );
 
     // If true, don't try to greedily avoid locally bad paths
     bool pathed = false;

@@ -2145,18 +2145,13 @@ itype_id avatar::get_itype_by_invlet( const char invlet ) const
 
 char avatar::free_assigned_invlet( const itype_id &id )
 {
-    if( !pickup_fastpath::reference_path ) {
-        // No letter assigned to this type: skip walking the inventory for allocated letters.
-        bool any_assigned = false;
-        for( const auto &iter : assigned_invlet ) {
-            if( iter.second == id ) {
-                any_assigned = true;
-                break;
-            }
-        }
-        if( !any_assigned ) {
-            return 0;
-        }
+    // No letter assigned to this type: skip walking the inventory for allocated letters.
+    const auto assigned_to_id = [&id]( const auto & iter ) {
+        return iter.second == id;
+    };
+    if( !pickup_fastpath::reference_path &&
+        std::none_of( assigned_invlet.begin(), assigned_invlet.end(), assigned_to_id ) ) {
+        return 0;
     }
     const invlets_bitset cur_inv = allocated_invlets();
     for( const auto &iter : assigned_invlet ) {

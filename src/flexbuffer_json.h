@@ -77,13 +77,6 @@ struct JsonPath {
         small_literal_vector<index_type, kInlinePathSegments> path_;
 };
 
-
-/**
- * The sign of string_view_cmp( std::string_view( test ), key ) for @p test, a stored key's
- * C string, without measuring it first: bytes compare as unsigned (as memcmp does) and
- * the comparison stops at the first difference.  Object lookups spend most of their time
- * here (an item read from a save asks for ~45 members, most of them absent).
- */
 namespace json_fast_keys
 {
 /** flexbuffer_key_cmp in object lookups (CATA_NO_FAST_JSON_KEYS: string_view_cmp). */
@@ -104,6 +97,12 @@ inline uint64_t json_key_bit( const unsigned char c0, const unsigned char c1, co
     return uint64_t( 1 ) << ( h >> 26 );
 }
 
+/**
+ * The sign of string_view_cmp( std::string_view( test ), key ) for @p test, a stored key's
+ * C string, without measuring it first: bytes compare as unsigned (as memcmp does) and
+ * the comparison stops at the first difference.  Object lookups spend most of their time
+ * here (an item read from a save asks for ~45 members, most of them absent).
+ */
 // NOLINTNEXTLINE(cata-large-inline-function)
 inline int flexbuffer_key_cmp( const char *test, const std::string_view key )
 {

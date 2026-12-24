@@ -2,10 +2,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <thread>
-#include <exception>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -14,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -825,7 +825,6 @@ void DynamicDataLoader::unload_data()
     zone_type::reset();
 }
 
-
 namespace
 {
 using named_entry = std::pair<std::string, std::function<void()>>;
@@ -1110,7 +1109,7 @@ struct parallel_mapgen_checks {
             }
             messages = errors.debugmsgs;
             unreplayable = errors.unreplayable;
-            log = record_only.log;
+            log = record_only.log();
         } );
         on_out_of_scope join_helper( [&helper]() {
             helper.join();

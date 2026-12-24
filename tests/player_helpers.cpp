@@ -26,6 +26,7 @@
 #include "map_helpers.h"
 #include "map.h"
 #include "map_iterator.h"
+#include "mapbuffer.h"
 #include "npc.h"
 #include "perf.h"
 #include "pimpl.h"
@@ -248,6 +249,20 @@ void clear_avatar()
     // Records outlive the items they claim.
     clear_reservations();
     drop_stale_wakeups();
+}
+
+void reload_game_data()
+{
+    clear_creatures();
+    clear_npcs();
+    clear_avatar();
+    // through the map, so its vehicle caches forget them too
+    clear_vehicles();
+    MAPBUFFER.clear();
+    g->load_core_data();
+    g->load_world_modfiles();
+    map &here = get_map();
+    here.load( tripoint_abs_sm( here.get_abs_sub() ), false );
 }
 
 void equip_shooter( npc &shooter, const std::vector<itype_id> &apparel )

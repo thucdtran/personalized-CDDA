@@ -235,9 +235,7 @@ field_block::~field_block()
 
 void field_block::index_slots()
 {
-    for( int8_t &v : slot_of_type ) {
-        v = -1;
-    }
+    std::fill( slot_of_type.begin(), slot_of_type.end(), -1 );
     for( size_t i = 0; i < slots.size(); ++i ) {
         const int ti = slots[i].type.to_i();
         if( static_cast<int>( slot_of_type.size() ) <= ti ) {
@@ -255,10 +253,7 @@ int field_block::make_slot( const field_type_id &t )
     }
     // keep the slots in type id order: insert at r, move the mask bits of
     // slots r.. one up
-    int r = 0;
-    while( r < static_cast<int>( slots.size() ) && slot_type( r ) < t.to_i() ) {
-        ++r;
-    }
+    const int r = first_slot_from( t.to_i() );
     const uint64_t low = ( uint64_t( 1 ) << r ) - 1;
     for( uint64_t &m : mask ) {
         m = ( m & low ) | ( ( m & ~low ) << 1 );
@@ -429,47 +424,30 @@ bool field::add_field( const field_type_id &field_type_to_add, const int new_int
     if( blk_ ) {
         const int s = blk_->find_slot( field_type_to_add );
         if( blk_->has( s, tile_ ) ) {
-            // the code below for an existing entry, on the slot's arrays
-            // (set_field_age(), set_field_intensity()); only a causer to set
-            // or drop touches the entry
+            // the code below for an existing entry, on the slot's arrays; only
+            // a causer to set or drop touches the entry
             field_plane_data &d = blk_->plane( s );
-            int prev_intensity = d.intensity[tile_];
-            if( !( d.intensity[tile_] > 0 && d.alive[tile_] ) ) {
-                d.decay[tile_] = 0;
-                d.age[tile_] = to_turns<int>( new_age );
-                prev_intensity = 0;
-            }
-            const int v = prev_intensity + new_intensity;
-            d.alive[tile_] = v > 0;
-            d.intensity[tile_] = std::max( std::min( v, field_type_to_add.obj().get_max_intensity() ), 1 );
+            d.add( tile_, new_intensity, to_turns<int>( new_age ),
+                   field_type_to_add.obj().get_max_intensity() );
             if( d.has_causer[tile_] || !is_empty_source( source ) ) {
                 blk_->at( s, tile_ ).second.set_causer( source );
             }
             return false;
         }
-    }
-    field_entry *existing = nullptr;
-    if( blk_ ) {
-        const int s = blk_->find_slot( field_type_to_add );
-        if( blk_->has( s, tile_ ) ) {
-            existing = &blk_->at( s, tile_ ).second;
-        }
     } else {
         auto it = _field_type_list->find( field_type_to_add );
         if( it != _field_type_list->end() ) {
-            existing = &it->second;
+            //Already exists, but lets update it. This is tentative.
+            field_entry &existing = it->second;
+            int prev_intensity = existing.get_field_intensity();
+            if( !existing.is_field_alive() ) {
+                existing.set_field_age( new_age );
+                prev_intensity = 0;
+            }
+            existing.set_field_intensity( prev_intensity + new_intensity );
+            existing.set_causer( source );
+            return false;
         }
-    }
-    if( existing != nullptr ) {
-        //Already exists, but lets update it. This is tentative.
-        int prev_intensity = existing->get_field_intensity();
-        if( !existing->is_field_alive() ) {
-            existing->set_field_age( new_age );
-            prev_intensity = 0;
-        }
-        existing->set_field_intensity( prev_intensity + new_intensity );
-        existing->set_causer( source );
-        return false;
     }
     if( !_displayed_field_type ||
         field_type_to_add.obj().priority >= _displayed_field_type.obj().priority ) {

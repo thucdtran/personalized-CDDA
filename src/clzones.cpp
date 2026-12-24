@@ -294,7 +294,6 @@ static zone_tile_cache::const_iterator find_type( const zone_tile_cache &cache,
     return cache.find( type_key( type, fac ) );
 }
 
-
 const std::vector<zone_type_id> ignorable_zone_types = {
     zone_type_AUTO_EAT,
     zone_type_AUTO_DRINK,
@@ -1816,36 +1815,32 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
     }
 
     bool any = false;
+    // a tile in range: whether it takes the item, recorded; true when that settles
+    // the answer (no set of tiles wanted)
+    const auto take = [&]( const tripoint_abs_ms & point ) {
+        if( filtered && ( it == nullptr || !tile_matches( point ) ) ) {
+            return false;
+        }
+        any = true;
+        if( out != nullptr ) {
+            out->insert( point );
+        }
+        return out == nullptr;
+    };
     if( range == 0 ) {
         // only the tile itself is in range (square_dist is 3D Chebyshev): look it
         // up instead of walking every tile of the type. Same tests, same order
-        if( get_point_set( type, fac ).count( where ) > 0 &&
-            ( !filtered || ( it != nullptr && tile_matches( where ) ) ) ) {
-            any = true;
-            if( out == nullptr ) {
-                return true;
-            }
-            out->insert( where );
+        if( get_point_set( type, fac ).count( where ) > 0 && take( where ) ) {
+            return true;
         }
-        if( get_vzone_set( type, fac ).count( where ) > 0 &&
-            ( !filtered || ( it != nullptr && tile_matches( where ) ) ) ) {
-            any = true;
-            if( out == nullptr ) {
-                return true;
-            }
-            out->insert( where );
+        if( get_vzone_set( type, fac ).count( where ) > 0 && take( where ) ) {
+            return true;
         }
         return any;
     }
     for( const tripoint_abs_ms &point : get_point_set( type, fac ) ) {
-        if( square_dist( point, where ) <= range ) {
-            if( !filtered || ( it != nullptr && tile_matches( point ) ) ) {
-                any = true;
-                if( out == nullptr ) {
-                    return true;
-                }
-                out->insert( point );
-            }
+        if( square_dist( point, where ) <= range && take( point ) ) {
+            return true;
         }
     }
 
@@ -1860,16 +1855,8 @@ bool zone_manager::near_points( const zone_type_id &type, const tripoint_abs_ms 
     const std::unordered_set<tripoint_abs_ms> &vzone_set = may_rebuild ? vzone_snapshot :
             get_vzone_set( type, fac );
     for( const tripoint_abs_ms &point : vzone_set ) {
-        if( point.z() == where.z() ) {
-            if( square_dist( point, where ) <= range ) {
-                if( !filtered || ( it != nullptr && tile_matches( point ) ) ) {
-                    any = true;
-                    if( out == nullptr ) {
-                        return true;
-                    }
-                    out->insert( point );
-                }
-            }
+        if( point.z() == where.z() && square_dist( point, where ) <= range && take( point ) ) {
+            return true;
         }
     }
     return any;

@@ -226,50 +226,47 @@ void mapbuffer::save( bool delete_after_save )
     };
     // Bounds the extra memory held at once (serialised text plus its compressed form).
     static constexpr size_t flush_bytes = 64 * 1024 * 1024;
-    {
-        for( auto &elem : submaps ) {
-            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-            if( last_update + update_interval < now ) {
-                popup.message( _( "Please wait as the map saves [%d/%d]" ),
-                               num_saved_submaps, num_total_submaps );
-                ui_manager::redraw();
-                refresh_display();
-                inp_mngr.pump_events();
-                last_update = now;
-            }
-            const tripoint_abs_omt om_addr = project_to<coords::omt>( elem.first );
-            if( saved_submaps.count( om_addr ) != 0 ) {
-                continue;
-            }
-            saved_submaps.insert( om_addr );
-
-            const cata_path dirname = find_dirname( om_addr );
-            const cata_path quad_path = dirname / quad_file_name( om_addr );
-
-            bool inside_reality_bubble = here.inbounds( om_addr );
-            if( delete_after_save || !inside_reality_bubble ) {
-                // Leaves memory after this save: forget its hash too (it is
-                // recorded again if the quad is read back).
-                evicted.push_back( quad_path.generic_u8string() );
-            }
-            quad_job job = prepare_quad( dirname, quad_path, om_addr, submaps_to_delete,
-                                         delete_after_save || !inside_reality_bubble, zzips );
-            if( job.write ) {
-                pending_bytes += job.content.size();
-                jobs.push_back( std::move( job ) );
-                if( compress_ahead ) {
-                    // Compress on a worker while this thread serialises the next quad.
-                    quad_job *j = &jobs.back();
-                    pool.submit( [j, &dict]() {
-                        j->compressed = zzip::compress_detached( j->content, dict, j->compressed_checksum );
-                    } );
-                }
-                if( pending_bytes >= flush_bytes ) {
-                    flush();
-                }
-            }
-            num_saved_submaps += 4;
+    for( auto &elem : submaps ) {
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        if( last_update + update_interval < now ) {
+            popup.message( _( "Please wait as the map saves [%d/%d]" ),
+                           num_saved_submaps, num_total_submaps );
+            ui_manager::redraw();
+            refresh_display();
+            inp_mngr.pump_events();
+            last_update = now;
         }
+        const tripoint_abs_omt om_addr = project_to<coords::omt>( elem.first );
+        if( saved_submaps.count( om_addr ) != 0 ) {
+            continue;
+        }
+        saved_submaps.insert( om_addr );
+
+        const cata_path dirname = find_dirname( om_addr );
+        const cata_path quad_path = dirname / quad_file_name( om_addr );
+
+        const bool leaves_memory = delete_after_save || !here.inbounds( om_addr );
+        if( leaves_memory ) {
+            // Forget its hash too (it is recorded again if the quad is read back).
+            evicted.push_back( quad_path.generic_u8string() );
+        }
+        quad_job job = prepare_quad( dirname, quad_path, om_addr, submaps_to_delete,
+                                     leaves_memory, zzips );
+        if( job.write ) {
+            pending_bytes += job.content.size();
+            jobs.push_back( std::move( job ) );
+            if( compress_ahead ) {
+                // Compress on a worker while this thread serialises the next quad.
+                quad_job *j = &jobs.back();
+                pool.submit( [j, &dict]() {
+                    j->compressed = zzip::compress_detached( j->content, dict, j->compressed_checksum );
+                } );
+            }
+            if( pending_bytes >= flush_bytes ) {
+                flush();
+            }
+        }
+        num_saved_submaps += 4;
     }
     flush();
     for( const std::string &key : evicted ) {

@@ -3133,21 +3133,12 @@ int vehicle::avail_linkable_part( const point_rel_ms &pt, bool to_ports ) const
 
 bool vehicle::has_part( const std::string &flag, bool enabled ) const
 {
-    if( vehicle_perf::flag_bits ) {
-        // the bitflag mirrors the string flag (vpart_info::finalize); same scan
-        if( const std::optional<vpart_bitflags> bit = vpart_bitflag_of( flag ) ) {
-            for( const vpart_reference &vpr : get_all_parts() ) {
-                if( !vpr.part().removed && ( !enabled || vpr.part().enabled ) && !vpr.part().is_broken() &&
-                    vpr.part().info().has_flag( *bit ) ) {
-                    return true;
-                }
-            }
-            return false;
-        }
-    }
+    // the bitflag mirrors the string flag (vpart_info::finalize); same scan
+    const std::optional<vpart_bitflags> bit = vehicle_perf::flag_bits ? vpart_bitflag_of( flag ) :
+            std::nullopt;
     for( const vpart_reference &vpr : get_all_parts() ) {
         if( !vpr.part().removed && ( !enabled || vpr.part().enabled ) && !vpr.part().is_broken() &&
-            vpr.part().info().has_flag( flag ) ) {
+            ( bit ? vpr.part().info().has_flag( *bit ) : vpr.part().info().has_flag( flag ) ) ) {
             return true;
         }
     }

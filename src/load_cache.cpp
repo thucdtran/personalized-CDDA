@@ -51,7 +51,6 @@ constexpr const char *format_version = "load_cache v1";
 // Number of key directories kept (different mod lists, versions, ...).
 constexpr size_t max_kept_keys = 8;
 
-
 struct state_t {
     std::vector<std::pair<std::string, cata_path>> data_paths;
     std::optional<std::string> key;
@@ -331,9 +330,7 @@ void reset()
     s.data_paths.clear();
     s.key.reset();
     s.stamp_used = false;
-    s.census_loaded = false;
-    s.census.clear();
-    s.census_dirty = false;
+    forget_loaded_census();
 }
 
 void disable_verification_stamp()
@@ -346,9 +343,7 @@ void begin_finalize()
     state_t &s = state();
     s.key.reset();
     s.stamp_used = false;
-    s.census_loaded = false;
-    s.census.clear();
-    s.census_dirty = false;
+    forget_loaded_census();
     if( verification_stamp_enabled || blueprint_cache_enabled ) {
         s.key = compute_key();
         DebugLog( D_INFO, D_MAIN ) << "load_cache: key " << s.key.value_or( "(none)" );
@@ -363,6 +358,18 @@ void end_finalize()
     if( s.key && s.census_dirty &&
         ( stamp_error_replay_enabled || !debug_has_error_been_observed() ) ) {
         write_key_file( *s.key, "blueprint_census_v2.json", [&]( JsonOut & jsout ) {
+            // [[id, count], ...]
+            const auto write_counts = [&jsout]( const char *name, const auto & counts ) {
+                jsout.member( name );
+                jsout.start_array();
+                for( const auto &[id, n] : counts ) {
+                    jsout.start_array();
+                    jsout.write( id.id().str() );
+                    jsout.write( n );
+                    jsout.end_array();
+                }
+                jsout.end_array();
+            };
             jsout.start_object();
             jsout.member( "key", *s.key );
             jsout.member( "entries" );
@@ -370,24 +377,8 @@ void end_finalize()
             for( const auto &[k, census] : s.census ) {
                 jsout.start_object();
                 jsout.member( "k", k );
-                jsout.member( "ter" );
-                jsout.start_array();
-                for( const auto &[t, n] : census.first ) {
-                    jsout.start_array();
-                    jsout.write( t.id().str() );
-                    jsout.write( n );
-                    jsout.end_array();
-                }
-                jsout.end_array();
-                jsout.member( "furn" );
-                jsout.start_array();
-                for( const auto &[f, n] : census.second ) {
-                    jsout.start_array();
-                    jsout.write( f.id().str() );
-                    jsout.write( n );
-                    jsout.end_array();
-                }
-                jsout.end_array();
+                write_counts( "ter", census.first );
+                write_counts( "furn", census.second );
                 jsout.end_object();
             }
             jsout.end_array();
@@ -566,13 +557,9 @@ std::string census_key( const update_mapgen_id &id, const mapgen_arguments &args
         sorted.emplace_back( name, io::enum_to_string( value.type() ) + ":" + value.get_string() );
     }
     std::sort( sorted.begin(), sorted.end() );
-    // Not the turn.  The scratch map's mapgendata records calendar::turn, but in an
-    // update mapgen run it reaches terrain and furniture only through random rolls
-    // (vending machines; only results that drew no random numbers are stored) or
-    // not at all (item ages, item groups).  Temperature phase changes, which read the
-    // turn without a roll, run in map::generate and map::loadn, not in update_map.
-    // With the turn in the key, a load after a game (the turn left over from it)
-    // never hit, and the file grew by a full set of entries per game.
+    // Not the turn: in an update mapgen run it reaches terrain and furniture only
+    // through random rolls (whose results are not stored) or not at all, and with it
+    // in the key a load after a game (turn left over from it) would never hit.
     std::string k = id.str();
     for( const auto &[name, value] : sorted ) {
         k += "|" + name + "=" + value;

@@ -3867,17 +3867,17 @@ overmap::save_job overmap::prepare_save() const
     if( saved_terrain_hash && saved_terrain_hash->first == save_accel::content_hash( job.terrain ) ) {
         const std::string terfilename = overmapbuffer::terrain_filename( loc );
         if( world_generator->active_world->has_compression_enabled() ) {
+            const std::filesystem::path terfilename_path = std::filesystem::u8path( terfilename );
             const cata_path zzip_path = PATH_INFO::current_dimension_save_path() / zzip_overmap_directory /
-                                        std::filesystem::u8path( terfilename ) + zzip_suffix;
+                                        terfilename_path + zzip_suffix;
             if( file_exist( zzip_path ) ) {
                 std::optional<zzip> z = zzip::load( zzip_path.get_unrelative_path(),
                                                     ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path() );
-                job.write_terrain = !z || z->get_entry_size( std::filesystem::u8path( terfilename ) ) !=
-                                    saved_terrain_hash->second;
+                job.write_terrain = !z || z->get_entry_size( terfilename_path ) != saved_terrain_hash->second;
                 if( !job.write_terrain && cache_verify::on() ) {
                     cache_verify::check( [&]() {
                         cache_verify::checked();
-                        const std::vector<std::byte> bytes = z->get_file( std::filesystem::u8path( terfilename ) );
+                        const std::vector<std::byte> bytes = z->get_file( terfilename_path );
                         if( std::string( reinterpret_cast<const char *>( bytes.data() ), bytes.size() ) != job.terrain ) {
                             cache_verify::mismatch( "save skip-unchanged hashes", "overmap terrain",
                                                     string_format( "%s: hash says unchanged, but the stored entry differs; written anyway",
@@ -3939,12 +3939,7 @@ void overmap::commit_save( save_job &job ) const
                                             ( PATH_INFO::world_base_save_path() / "overmaps.dict" ).get_unrelative_path()
                                           );
         if( !z ) {
-            throw std::runtime_error(
-                string_format(
-                    "Failed to open %s",
-                    zzip_path.generic_u8string()
-                )
-            );
+            throw std::runtime_error( string_format( "Failed to open %s", zzip_path.generic_u8string() ) );
         }
 
         const bool added = job.compressed ?
@@ -3963,10 +3958,9 @@ void overmap::commit_save( save_job &job ) const
             rename_file( tmp_path, zzip_path );
         }
     } else {
-        write_to_file( PATH_INFO::current_dimension_save_path() /
-                       overmapbuffer::terrain_filename(
-                           loc ), [&](
-        std::ostream & stream ) {
+        const cata_path terrain_path = PATH_INFO::current_dimension_save_path() /
+                                       overmapbuffer::terrain_filename( loc );
+        write_to_file( terrain_path, [&]( std::ostream & stream ) {
             stream << job.terrain;
         } );
         saved_terrain_hash.emplace( save_accel::content_hash( job.terrain ), job.terrain.size() );

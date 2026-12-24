@@ -460,14 +460,10 @@ bool recipe_sort_compare(
     bool a_read, bool b_read,
     bool unread_first )
 {
-    // built on demand, a's first, as before
-    std::string names[2];
-    int asked = 0;
+    // names built only when reached, a's first, as before
     return recipe_sort_compare_impl( a, b, avail_a, avail_b, crafter, ctx, a_read, b_read,
-    unread_first, [&]( const recipe * r ) -> const std::string & {
-        std::string &slot = names[std::min( asked++, 1 )];
-        slot = r->result_name();
-        return slot;
+    unread_first, []( const recipe * r ) {
+        return r->result_name();
     } );
 }
 

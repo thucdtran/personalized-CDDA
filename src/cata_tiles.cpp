@@ -2901,6 +2901,7 @@ void cata_tiles::om_resolve_verify( const om_resolve_entry &cached, const om_res
 {
     bool same = cached.what == slow.what && cached.rota_out == slow.rota_out;
     if( same && cached.what == om_resolve_entry::kind::found ) {
+        // copies: tile_lookup_res::tile() and id() are not const
         om_resolve_entry c = cached;
         om_resolve_entry l = slow;
         same = &c.res->tile() == &l.res->tile() && &c.res->id() == &l.res->id();
@@ -3030,6 +3031,16 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
     const auto om_recorded = [&]() {
         if( om_verify ) {
             om_resolve_verify( *om_verify, *om_slow, id );
+        }
+    };
+    // no tile found: remember the ASCII fallback drawn instead (or none) and the rotation
+    const auto om_record_fallback = [&]( const om_resolve_entry::kind what,
+    const std::string & ascii_id ) {
+        if( om_new ) {
+            om_new->what = what;
+            om_new->generic_id = ascii_id;
+            om_new->rota_out = rota;
+            om_recorded();
         }
     };
 
@@ -3229,33 +3240,19 @@ bool cata_tiles::draw_from_id_string_internal( const std::string &id, TILE_CATEG
                 rota = 0;
             }
             if( tileset_ptr->find_tile_type( generic_id ) ) {
-                if( om_new ) {
-                    om_new->what = om_resolve_entry::kind::ascii;
-                    om_new->generic_id = generic_id;
-                    om_new->rota_out = rota;
-                    om_recorded();
-                }
+                om_record_fallback( om_resolve_entry::kind::ascii, generic_id );
                 return draw_from_id_string_internal( generic_id, pos, subtile, rota,
                                                      ll, retract, nv_color_active, height_3d );
             }
             // Try again without color this time (using default color).
             generic_id = get_ascii_tile_id( sym, -1, -1 );
             if( tileset_ptr->find_tile_type( generic_id ) ) {
-                if( om_new ) {
-                    om_new->what = om_resolve_entry::kind::ascii;
-                    om_new->generic_id = generic_id;
-                    om_new->rota_out = rota;
-                    om_recorded();
-                }
+                om_record_fallback( om_resolve_entry::kind::ascii, generic_id );
                 return draw_from_id_string_internal( generic_id, pos, subtile, rota,
                                                      ll, retract, nv_color_active, height_3d );
             }
         }
-        if( om_new ) {
-            om_new->what = om_resolve_entry::kind::none;
-            om_new->rota_out = rota;
-            om_recorded();
-        }
+        om_record_fallback( om_resolve_entry::kind::none, std::string() );
     }
 
     // if id is not found, try to find a tile for the category+subcategory combination
