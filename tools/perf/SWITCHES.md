@@ -345,7 +345,6 @@ their caches below.
 | `CATA_NO_FAST_MONSTER=field_facts` | on | `will_move_to` reads only fields that can block or be impassable | same; the per-field-type table is rebuilt from the field type factory's version | now |
 | `CATA_NO_FAST_MONSTER=same_level_first` | on | A monster's "is any neighbouring square free?" test (`monster::move`) tries its own level before the levels above and below. Same answer: the test only asks whether one exists, and only reads ([PARALLEL_MONSTERS.md](PARALLEL_MONSTERS.md) §5). Tests: `monster_same_level_first_free_neighbour_matches`, `monster_serial_paths_same_game` | same | now |
 | `CATA_NO_FAST_MONSTER=danger_roll_run` | on | The zombie danger call (`PARROT_AT_DANGER`) rolls its `one_in( 20 )` per creature through `one_in_run`, which fetches the engine once per scan. Same rolls in the same order; while draws are recorded or traced, or with `CATA_NO_FAST_RNG`, it rolls through `one_in()` (same section). Tests: `one_in_run_matches_one_in`, `monster_serial_paths_same_game` | same | now |
-| `CATA_NO_DANGER_GAP_ROLL=1` | on | The zombie danger call (`PARROT_AT_DANGER`) draws the gap to the next creature whose `one_in( 20 )` hits (`one_in_by_gaps`, two engine steps per hit) instead of rolling per creature. Same odds for every creature, other random numbers ([PERF_WAIT.md](PERF_WAIT.md)). Not turned off by `CATA_NO_FAST_MONSTER_TURNS`. Tests: `one_in_gaps_have_the_odds_of_one_in`, `danger_scan_by_gaps_has_the_odds_of_rolling_per_creature` | `monmove.cpp` `monster_perf::danger_gap_roll`, startup; per call | now; **changes results** (a seed gives a different game; off replays older builds' seeds) |
 | `CATA_NO_FAST_REACHABILITY=1` | on | Reachability flood reads terrain straight from submaps ([REACHABILITY_ORDER.md](REACHABILITY_ORDER.md)) | `creature_tracker.cpp` `reachability_fast_predicate`, startup; per flood | now (same zones; cached zones stay valid) |
 | option `REACHABILITY_SKY_SHORTCUT` | off | Open-air sky levels flooded in one step; same candidates, other order | `options.cpp` → `reachability_sky_shortcut` on options change | **game option**; changes results |
 
@@ -493,11 +492,11 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_PREFILTER_LOOKUP=manual` | unset | Tiles: skip the hardware lookup probe | renderer probe (TILES only) | **restart only** |
 | Profiling window | — | Debug menu → Info → Profiling hooks; `kill -USR1` | — | (its own page) |
 
-**Totals:** 100 entries in a console build (107 with TILES): 83 change in a
-running game (77 "now" + 6 "cache flushed"; 87 with TILES), 8 apply at the next
+**Totals:** 99 entries in a console build (106 with TILES): 82 change in a
+running game (76 "now" + 6 "cache flushed"; 86 with TILES), 8 apply at the next
 load, 7 are restart only (10 with TILES), 2 are game options. 5 of the
 changeable ones are code-only knobs. 81 are checked by the mid-run flip test
-(all runtime ones except `CATA_NO_VEH_STABLE_ORDER` and `CATA_NO_DANGER_GAP_ROLL`, which change results).
+(all runtime ones except `CATA_NO_VEH_STABLE_ORDER`, which changes results).
 
 ### Not registered
 

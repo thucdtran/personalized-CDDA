@@ -122,7 +122,6 @@ static const ter_str_id ter_t_pit_spiked( "t_pit_spiked" );
 // Kill switch for A/B runs: CATA_NO_FAST_MONSTER_TURNS=1 takes the original
 // code paths everywhere monster_perf::reference_paths is checked.
 bool monster_perf::reference_paths = std::getenv( "CATA_NO_FAST_MONSTER_TURNS" ) != nullptr;
-bool monster_perf::danger_gap_roll = std::getenv( "CATA_NO_DANGER_GAP_ROLL" ) == nullptr;
 
 namespace
 {

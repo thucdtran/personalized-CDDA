@@ -450,44 +450,6 @@ bool one_in_run::roll()
     return one_in( chance_ );
 }
 
-namespace
-{
-// the number of values one engine step gives (R)
-constexpr std::uint64_t engine_span = static_cast<std::uint64_t>( cata_default_random_engine::max() ) -
-                                      cata_default_random_engine::min() + 1;
-static_assert( engine_span <= ( std::uint64_t( 1 ) << 31 ), "two steps must fit in 62 bits" );
-} // namespace
-
-one_in_gaps::one_in_gaps( const int chance )
-{
-    // more_than_[n] = floor( R^2 * ( 1 - 1/chance )^( n + 1 ) ), step by step:
-    // floor( t * ( c - 1 ) / c ) without overflow is t / c * ( c - 1 ) + t % c * ( c - 1 ) / c.
-    if( chance <= 1 ) {
-        return;
-    }
-    const std::uint64_t c = chance;
-    std::uint64_t t = engine_span * engine_span;
-    while( true ) {
-        t = t / c * ( c - 1 ) + t % c * ( c - 1 ) / c;
-        if( t == 0 ) {
-            break;
-        }
-        more_than_.push_back( t );
-    }
-}
-
-int one_in_gaps::draw() const
-{
-    const std::uint64_t hi = rng_get_engine()() - cata_default_random_engine::min();
-    const std::uint64_t lo = rng_get_engine()() - cata_default_random_engine::min();
-    const std::uint64_t u = hi * engine_span + lo;
-    // the thresholds fall, so the misses are the leading ones above u
-    return static_cast<int>( std::partition_point( more_than_.begin(), more_than_.end(),
-    [u]( std::uint64_t t ) {
-        return u < t;
-    } ) - more_than_.begin() );
-}
-
 static cata_default_random_engine &rng_item_seed_engine()
 {
     // NOLINTNEXTLINE(cata-determinism)

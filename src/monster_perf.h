@@ -40,12 +40,6 @@ enum class fast : int {
     danger_roll_run,
     num
 };
-// The danger call (PARROT_AT_DANGER) draws the gap to the next creature whose
-// one_in( 20 ) would hit (one_in_by_gaps) instead of rolling per creature.  Same odds,
-// other draws: this changes the game a seed gives.  On unless the environment
-// variable CATA_NO_DANGER_GAP_ROLL is set; reference_paths doesn't turn it off.
-extern bool danger_gap_roll;
-
 // For tests: monster::move's "is any neighbouring square free?" answer, in
 // the original order or with the monster's own level first.
 bool any_free_neighbour_for_test( const monster &mon, bool same_level_first );

@@ -3445,21 +3445,13 @@ bool mattack::parrot_at_danger( monster *parrot )
 {
     const map &here = get_map();
 
-    // Each creature rolls one in 20.  By default the rolls are drawn as the gaps
-    // between hits: same odds, a few draws instead of one per creature (PERF_WAIT.md).
-    // Otherwise the rolls are made per creature, through one run that fetches the
-    // engine once on the fast path (PARALLEL_MONSTERS.md §5).
-    static const one_in_gaps danger_gaps( 20 );
-    one_in_by_gaps gap_rolls( danger_gaps );
-    const bool gap_roll = monster_perf::danger_gap_roll;
+    // Same creatures, same order, same rolls. On the fast path the rolls go
+    // through one run that fetches the engine once (PARALLEL_MONSTERS.md §5).
     const bool roll_run = monster_perf::on( monster_perf::fast::danger_roll_run );
     one_in_run rolls( roll_run ? 20 : 1 );
-    const auto roll = [&]() {
-        return gap_roll ? gap_rolls.roll() : roll_run ? rolls.roll() : one_in( 20 );
-    };
     Creature *other = get_creature_tracker().find_reachable( *parrot, [parrot,
-    &here, &roll]( Creature * creature ) {
-        if( !creature->is_hallucination() && roll() ) {
+    &here, roll_run, &rolls]( Creature * creature ) {
+        if( !creature->is_hallucination() && ( roll_run ? rolls.roll() : one_in( 20 ) ) ) {
             if( creature->is_avatar() || creature->is_npc() ) {
                 Character *character = creature->as_character();
                 return character->attitude_to( *parrot ) == Creature::Attitude::HOSTILE &&

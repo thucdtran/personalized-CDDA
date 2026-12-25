@@ -200,43 +200,6 @@ class one_in_run
         // nullptr: roll through one_in()
         cata_default_random_engine *eng_ = nullptr;
 };
-// A run of one_in( chance ) rolls drawn by gaps: for a loop that rolls once per item and
-// only acts on a hit.  Each roll() still hits with 1 in chance, independently of the
-// others, but one draw (two engine steps) gives the number of misses before the next
-// hit, so a long run of misses costs one draw.  Same odds as one_in_run, other draws:
-// a seed gives a different game than rolling per item.  Integer arithmetic only, so
-// the same on every platform.
-class one_in_gaps
-{
-    public:
-        // The gap table for one chance; build it once (it is about 900 numbers for 20).
-        explicit one_in_gaps( int chance );
-        // The number of misses before the next hit: n with odds (1 - 1/chance)^n / chance.
-        int draw() const;
-    private:
-        // a draw u in [0, R^2) gives more than n misses when u < more_than_[n]
-        std::vector<std::uint64_t> more_than_;
-};
-class one_in_by_gaps
-{
-    public:
-        explicit one_in_by_gaps( const one_in_gaps &gaps ) : gaps_( gaps ) {}
-        bool roll() {
-            if( misses_ < 0 ) {
-                misses_ = gaps_.draw();
-            }
-            if( misses_ > 0 ) {
-                --misses_;
-                return false;
-            }
-            misses_ = -1;
-            return true;
-        }
-    private:
-        const one_in_gaps &gaps_;
-        // misses left before the next hit; -1: not drawn yet
-        int misses_ = -1;
-};
 bool one_turn_in( const time_duration &duration );
 bool x_in_y( double x, double y );
 int dice( int number, int sides );
