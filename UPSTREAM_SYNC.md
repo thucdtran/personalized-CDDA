@@ -647,3 +647,31 @@ from main's new "Verify caches" framework (761ffff2).
   - Main's changes are readability only, and this container was new today
     (up 74 min at the end of the run).
   - Likely a slower host. Watch tomorrow's time.
+
+## 2026-12-25: daily sync
+- Upstream: `c8dcaf58` (merge `f6dac114`). New:
+  - #90109 wound timers UI: `has_fixable_wound` accounts for wound fix
+    timers
+  - #90094 pebbles don't deal ballistic damage
+  - #89790 segfault when drawing a weapon
+  - #90077 Gozu Hell / portal dungeon interactions (spells JSON)
+  - #90116 Xedra Balthazar overwrite
+- Main: `9eb84632` (merge `f76733de`), 4 commits:
+  - item renames so names don't clash with what recipes want (the bent stick
+    and two others)
+  - a monster danger-call gap-roll change, reverted as slower: net no
+    change
+- Conflicts: none. The wound reload fix is intact.
+- Perf areas: none touched.
+- Incremental build: clean.
+- clang `-Werror` on the 4 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2473/2475 in 25 min.** That's back to normal, so yesterday's 35 min was
+  the host.
+- Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- Portal smoke test (10 landings): 0 bad, after the Gozu Hell / portal
+  dungeon fix.
+- Not Sunday: no `[slow]` or 300-landing run.
