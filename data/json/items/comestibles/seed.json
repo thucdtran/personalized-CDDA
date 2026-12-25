@@ -1306,7 +1306,7 @@
     "subtypes": [ "SEED", "COMESTIBLE" ],
     "id": "seed_japanese_knotweed",
     "copy-from": "seed",
-    "name": { "str_sp": "Japanese knotweed stems" },
+    "name": { "str_sp": "Japanese knotweed cuttings" },
     "description": "Some Japanese knotweed stems, prepared for planting.",
     "flags": [ "PLANTABLE_SEED", "NUTRIENT_OVERRIDE", "INEDIBLE" ],
     "volume": "2 ml",
