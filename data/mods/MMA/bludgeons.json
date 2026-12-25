@@ -20,7 +20,6 @@
     "copy-from": "stick",
     "type": "ITEM",
     "subtypes": [ "TOOL" ],
-    "name": { "str": "stick" },
     "extend": { "weapon_category": [ "HYLIAN_IMPROV_WEAPONS" ] }
   },
   {
