@@ -675,3 +675,34 @@ from main's new "Verify caches" framework (761ffff2).
 - Portal smoke test (10 landings): 0 bad, after the Gozu Hell / portal
   dungeon fix.
 - Not Sunday: no `[slow]` or 300-landing run.
+
+## 2026-12-26: daily sync
+- Upstream: `d0700b4b` (merge `010b7ce4`). New:
+  - #90120 more axes (wood, felling and splitting axe, splitting maul in the
+    axes group)
+  - #90112 removes `EOC_REGEN_MUTATIONS_CLEANING_WOUNDS_EFFECTS`
+  - #90113 shoggoth flags
+  - #90119 DDotD scenario exclusions
+  - #90102 tilesets artifact in releases
+- Main: `3a60aba4` (merge `ee6b8b33`), 4 features:
+  - world settings for the hidden tuning knobs, editable in game: the
+    difficulty slider's parts, learning and weariness multipliers, and a
+    stat cap
+  - a Survivable Dermatik Larvae mod
+  - a tool's craft speed on its quality lines
+  - crafting menu colouring by what is already within reach
+- Conflicts: none.
+- Perf areas: main touches map_field.cpp and monattack.cpp, for the
+  dermatik mod's fungal effects. No fast path changed.
+- Incremental build: clean.
+- clang `-Werror` on the 11 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2481/2483 in 19 min.** 8 new tests from main (dermatik, world tuning,
+  crafting GUI) all pass.
+- Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- Portal smoke test (10 landings): 0 bad.
+- Not Sunday. Tomorrow (Sunday 12-27) also runs `[slow]` and the
+  300-landing portal sweep.
