@@ -1337,14 +1337,12 @@ void color_result_info_by_reach( std::vector<iteminfo> &info, const recipe &rec,
             break;
         }
     }
-    std::map<quality_id, int> gives;
-    for( const auto &[q, iq] : result->qualities ) {
-        gives.emplace( q, iq.level );
-    }
+    std::map<quality_id, itype::item_quality> gives = result->qualities;
     for( const auto &[q, iq] : result->charged_qualities ) {
-        gives.emplace( q, iq.level );
+        gives.emplace( q, iq );
     }
-    for( const auto &[q, level] : gives ) {
+    for( const auto &[q, iq] : gives ) {
+        const int level = iq.level;
         // the level and name as item::qualities_info marks them
         const std::string marked = replace_colors( string_format( "<info>%d %s</info>", level,
                                    q->name ) );
@@ -1367,9 +1365,18 @@ void color_result_info_by_reach( std::vector<iteminfo> &info, const recipe &rec,
             //~ %d: the best level of this quality within reach, below the crafted item's
             note = string_format( _( "you have %d" ), best );
         } else {
-            col = c_dark_gray;
-            //~ %d: the best level of this quality within reach, at least the crafted item's
-            note = string_format( _( "you have %d" ), best );
+            // as good a level within reach: an upgrade only if this crafts faster
+            const float have_speed = best_quality_speed_modifier( inv, crafter, q, level );
+            if( iq.speed < have_speed - 0.005f ) {
+                col = c_yellow;
+                //~ %1$d: the best level within reach; %2$s: how many times faster this item crafts, e.g. "3.3"
+                note = string_format( _( "you have %1$d, this is %2$s× faster" ), best,
+                                      string_format( "%.2g", have_speed / iq.speed ) );
+            } else {
+                col = c_dark_gray;
+                //~ %d: the best level of this quality within reach, at least the crafted item's
+                note = string_format( _( "you have %d" ), best );
+            }
         }
         std::string &s = line->sFmt;
         s.replace( s.find( marked ), marked.size(),

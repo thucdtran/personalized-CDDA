@@ -221,6 +221,10 @@ class item_assign_hook
         item_assign_hook &operator=( item_assign_hook &&rhs ) noexcept;
 };
 
+// ", crafts 3.3× faster" (or "… slower") for a tool quality's craft-time multiplier, as
+// item info shows it after the quality; empty at normal speed.
+std::string quality_speed_note( float speed );
+
 class item : public item_assign_hook
 {
     public:

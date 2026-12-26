@@ -20,6 +20,7 @@
 #include "recipe_dictionary.h"
 #include "game.h"
 #include "item.h"
+#include "iteminfo_query.h"
 #include "map.h"
 #include "map_helpers.h"
 #include "options_helpers.h"
@@ -41,6 +42,7 @@ static const itype_id itype_fat( "fat" );
 static const itype_id itype_hammer( "hammer" );
 static const itype_id itype_honey_scraper( "honey_scraper" );
 static const itype_id itype_knife_hunting( "knife_hunting" );
+static const itype_id itype_test_fast_cutter( "test_fast_cutter" );
 static const itype_id itype_primitive_knife( "primitive_knife" );
 static const itype_id itype_rock( "rock" );
 static const itype_id itype_soldering_iron_portable( "soldering_iron_portable" );
@@ -1353,4 +1355,28 @@ TEST_CASE( "result_info_colored_by_what_is_within_reach", "[crafting][gui]" )
         CHECK( line_with( info, "DESCRIPTION", "nearby" ).find( ", 3 nearby" ) != std::string::npos );
         CHECK( line_with( info, "QUALITIES", "cutting" ).find( "(you have 2)" ) != std::string::npos );
     }
+}
+
+// Item info names a tool's craft speed after the quality it speeds up.
+TEST_CASE( "quality_lines_show_the_tool_craft_speed", "[crafting][gui][iteminfo]" )
+{
+    CHECK( quality_speed_note( 1.0f ).empty() );
+    CHECK( remove_color_tags( replace_colors( quality_speed_note( 0.3f ) ) ) == ", crafts 3.3× faster" );
+    CHECK( remove_color_tags( replace_colors( quality_speed_note( 0.25f ) ) ) == ", crafts 4× faster" );
+    CHECK( remove_color_tags( replace_colors( quality_speed_note( 1.5f ) ) ) == ", crafts 1.5× slower" );
+
+    // test_fast_cutter: cutting 1 at 0.5× time
+    const item fast( itype_test_fast_cutter );
+    std::vector<iteminfo> info;
+    const iteminfo_query q( { iteminfo_parts::QUALITIES } );
+    fast.qualities_info( info, &q, 1, false );
+    bool found = false;
+    for( const iteminfo &i : info ) {
+        const std::string text = remove_color_tags( i.sFmt );
+        if( text.find( "cutting quality" ) != std::string::npos ) {
+            CHECK( text.find( ", crafts 2× faster" ) != std::string::npos );
+            found = true;
+        }
+    }
+    CHECK( found );
 }
