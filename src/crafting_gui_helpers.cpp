@@ -1313,6 +1313,71 @@ std::vector<iteminfo> recipe_result_info( const recipe &rec, Character &crafter,
     return info;
 }
 
+void color_result_info_by_reach( std::vector<iteminfo> &info, const recipe &rec,
+                                 const Character &crafter )
+{
+    const itype_id result = rec.result();
+    if( !result ) {
+        return;
+    }
+    const temp_crafting_inventory &inv = crafter.crafting_inventory();
+    const int nearby = inv.count_item( result );
+    for( const std::string &label : {
+             std::string( _( "Result" ) ), std::string( _( "Recipe Result" ) )
+         } ) {
+        // iteminfo keeps its text with the tags already turned into colors
+        const std::string head = replace_colors( "<bold>" + label + ": </bold>" );
+        const auto line = std::find_if( info.begin(), info.end(), [&head]( const iteminfo & i ) {
+            return i.sType == "DESCRIPTION" && string_starts_with( i.sName, head );
+        } );
+        if( line != info.end() ) {
+            //~ %d: how many of the recipe's result crafting can reach already
+            line->sName += ", " + colorize( string_format( _( "%d nearby" ), nearby ),
+                                           nearby > 0 ? c_yellow : c_light_gray );
+            break;
+        }
+    }
+    std::map<quality_id, int> gives;
+    for( const auto &[q, iq] : result->qualities ) {
+        gives.emplace( q, iq.level );
+    }
+    for( const auto &[q, iq] : result->charged_qualities ) {
+        gives.emplace( q, iq.level );
+    }
+    for( const auto &[q, level] : gives ) {
+        // the level and name as item::qualities_info marks them
+        const std::string marked = replace_colors( string_format( "<info>%d %s</info>", level,
+                                   q->name ) );
+        const auto line = std::find_if( info.begin(), info.end(), [&marked]( const iteminfo & i ) {
+            return i.sType == "QUALITIES" && i.sFmt.find( marked ) != std::string::npos;
+        } );
+        if( line == info.end() ) {
+            continue;
+        }
+        // bionics, mutations and body parts aren't items in the inventory
+        const int best = std::max( inv.max_quality( q ), crafter.max_quality( q ) );
+        nc_color col;
+        std::string note;
+        if( best <= 0 ) {
+            col = c_light_green;
+            //~ after a tool quality the crafted item has: nothing within reach has it
+            note = _( "new" );
+        } else if( best < level ) {
+            col = c_yellow;
+            //~ %d: the best level of this quality within reach, below the crafted item's
+            note = string_format( _( "you have %d" ), best );
+        } else {
+            col = c_dark_gray;
+            //~ %d: the best level of this quality within reach, at least the crafted item's
+            note = string_format( _( "you have %d" ), best );
+        }
+        std::string &s = line->sFmt;
+        s.replace( s.find( marked ), marked.size(),
+                   colorize( string_format( "%d %s", level, q->name ), col ) );
+        s += " " + colorize( "(" + note + ")", col );
+    }
+}
+
 // --- Recipe list pipeline ---
 
 // The sort's crafting_cost_context (book bonuses nearby: a walk of the crafting
