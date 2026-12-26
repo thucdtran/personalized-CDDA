@@ -711,3 +711,35 @@ from main's new "Verify caches" framework (761ffff2).
 - Portal smoke test (10 landings): 0 bad.
 - Not Sunday. Tomorrow (Sunday 12-27) also runs `[slow]` and the
   300-landing portal sweep.
+
+### Digest (added 17:10 UTC, after merging main `5a5158aa` with tools/upstream_digest.py)
+- 79 upstream PRs wait (upstream `d0700b4b` against main `5a5158aa`).
+- 25 are flagged to decide, and 3 more were moved in from the
+  "code work" and "content" lists (#90095, #90008, #90039).
+- All 28 are new rows in UPSTREAM_DECISIONS.md, marked pending.
+- Wound system (10 PRs; recommend hold until a week passes without wound
+  fix PRs):
+  - #89982 wound timers and flags
+  - #90059 cut, stab and bash cleaning and bandaging on timers
+  - #90063 and #90080: bionic wounds need treatment, and their fixes remove
+    them
+  - #89948 gunshot wounds
+  - #90095 timers saved with the game
+  - #90112 regen-mutation cleaning effects removed
+  - also related: #90068, #90079, #90109
+- Hold a few days: #89934 liquid handling rewritten as an activity; it
+  already needed the #90055 fix.
+- Switch (NPC hostility penalties in Xedra Evolved): #90044 shapeshifting
+  seen, #89989 ruach draining noticed.
+- Accept, both already reverted upstream (net no change): #90011 footstep
+  splashes, #89963 wheel splashes.
+- Accept:
+  - #89959 civilian guns with legal magazines
+  - #89951 more limb awareness
+  - #90024 spells can anger NPCs
+  - #89965 autodrive over liquid
+  - #90038 the missing-mods prompt shown once
+  - #90008 shoggoth grab and acid engulf
+  - #90039 no-CBM mutation, with its #90054 fix
+  - MoM: #90078 teleport sickness EoCs, #90033 Telepathic Shield
+  - Xedra: #90069, #90025, #89991, #90116, #90047, #89986, #89956

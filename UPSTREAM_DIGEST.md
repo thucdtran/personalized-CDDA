@@ -1,0 +1,100 @@
+Upstream `d0700b4b9` against main `5a5158aa5`: 79 upstream changes waiting.
+
+### To decide (25)
+
+| PR | Date | Title | Kind | Why |
+| --- | --- | --- | --- | --- |
+| [#90112](https://github.com/CleverRaven/Cataclysm-DDA/pull/90112) | 2026-12-25 | Remove `EOC_REGEN_MUTATIONS_CLEANING_WOUNDS_EFFECTS` (#90112) | removes content | removes or migrates content |
+| [#90116](https://github.com/CleverRaven/Cataclysm-DDA/pull/90116) | 2026-12-25 | [Xedra Evolved] Balthazar never loses power in XE | mod in the world | Xedra_Evolved |
+| [#90078](https://github.com/CleverRaven/Cataclysm-DDA/pull/90078) | 2026-12-23 | [MoM] Adjust teleportation sickness EoCs (#90078) | changes rules | changes game data |
+| [#89948](https://github.com/CleverRaven/Cataclysm-DDA/pull/89948) | 2026-12-23 | Gunshot wounds, really this time (#89948) | changes rules | changes 931 lines of game data |
+| [#90080](https://github.com/CleverRaven/Cataclysm-DDA/pull/90080) | 2026-12-23 | add DELETE_WOUND where needed in bionic wounds (#90080) | removes content |  |
+| [#90059](https://github.com/CleverRaven/Cataclysm-DDA/pull/90059) | 2026-12-23 | Switch cut, stab, and bash cleaning/bandaging to flags/timers (#90059) | removes content |  |
+| [#90069](https://github.com/CleverRaven/Cataclysm-DDA/pull/90069) | 2026-12-22 | [Xedra Evolved] Turn Anathema EoCs off for non-tier-5-vampires (#90069) | mod in the world | Xedra_Evolved |
+| [#89956](https://github.com/CleverRaven/Cataclysm-DDA/pull/89956) | 2026-12-22 | [ Xedra Evolved ] Gracken Scenario Fix (#89956) | mod in the world | XedraWood, Xedra_Evolved |
+| [#90063](https://github.com/CleverRaven/Cataclysm-DDA/pull/90063) | 2026-12-21 | remove NATURAL_HEALING from bionic wounds.  Add NO_PASSIVE_PROGRESS timers. | removes content |  |
+| [#90047](https://github.com/CleverRaven/Cataclysm-DDA/pull/90047) | 2026-12-20 | [Xedra evolved] Add fae meat to the cooking requirements used for meat (#90047) | mod in the world | Xedra_Evolved |
+| [#90044](https://github.com/CleverRaven/Cataclysm-DDA/pull/90044) | 2026-12-20 | [Xedra Evolved] NPCs don't like shapeshifting (#90044) | mod in the world | Xedra_Evolved |
+| [#89982](https://github.com/CleverRaven/Cataclysm-DDA/pull/89982) | 2026-12-19 | Merge pull request #89982 from GuardianDll/wound_timer_flag_solution | changes rules | changes game code |
+| [#90038](https://github.com/CleverRaven/Cataclysm-DDA/pull/90038) | 2026-12-19 | remove double query and adjust message when missing default recommended mods (#90038) | removes content |  |
+| [#89986](https://github.com/CleverRaven/Cataclysm-DDA/pull/89986) | 2026-12-19 | [ XEDRA EVOLVED ] SCEN_ONLY for Paraclesian traits (#89986) | mod in the world | Xedra_Evolved |
+| [#89989](https://github.com/CleverRaven/Cataclysm-DDA/pull/89989) | 2026-12-18 | [Xedra Evolved] NPCs can detect you draining ruach from them and get angry (#89989) | mod in the world | Xedra_Evolved |
+| [#90011](https://github.com/CleverRaven/Cataclysm-DDA/pull/90011) | 2026-12-19 | Add footstep splashes in shallow water (#90011) | new mechanic | adds game code |
+| [#90024](https://github.com/CleverRaven/Cataclysm-DDA/pull/90024) | 2026-12-18 | spells can make NPCs angry | changes rules | changes game code |
+| [#90033](https://github.com/CleverRaven/Cataclysm-DDA/pull/90033) | 2026-12-18 | [MoM] Telepathic Shield makes you immune to Crowned Ones' telepathy | mod in the world | MindOverMatter |
+| [#90025](https://github.com/CleverRaven/Cataclysm-DDA/pull/90025) | 2026-12-18 | [Xedra Evolved] De-EoCify lilin disease powers (#90025) | mod in the world | Xedra_Evolved |
+| [#89965](https://github.com/CleverRaven/Cataclysm-DDA/pull/89965) | 2026-12-18 | Allow autodrive to drive over spilled liquids (#89965) | new mechanic | adds game code |
+| [#89959](https://github.com/CleverRaven/Cataclysm-DDA/pull/89959) | 2026-12-17 | revive Civilian guns spawn with legal magazines (#89959) | changes rules | changes 463 lines of game data |
+| [#89963](https://github.com/CleverRaven/Cataclysm-DDA/pull/89963) | 2026-12-16 | Add speed-dependent wheel splashes in shallow water (#89963) | new mechanic | adds game code |
+| [#89934](https://github.com/CleverRaven/Cataclysm-DDA/pull/89934) | 2026-12-16 | Merge pull request #89934 from ShnitzelX2/handle-liquid-instant | changes rules | changes game code |
+| [#89951](https://github.com/CleverRaven/Cataclysm-DDA/pull/89951) | 2026-12-16 | Merge pull request #89951 from GuardianDll/limbification_of_the_code_2 | changes rules | changes game code |
+| [#89991](https://github.com/CleverRaven/Cataclysm-DDA/pull/89991) | 2026-12-16 | Merge pull request #89991 from Standing-Storm/no-scaredy-lilin | mod in the world | Xedra_Evolved |
+
+### Code work said to keep behaviour (check for side effects) (5)
+
+- [#90095](https://github.com/CleverRaven/Cataclysm-DDA/pull/90095) Deserialize wound timers
+- [#89665](https://github.com/CleverRaven/Cataclysm-DDA/pull/89665) continue a crusade of item_location stuff (#89665)
+- [#90048](https://github.com/CleverRaven/Cataclysm-DDA/pull/90048) replace ad-hoc constructed bodyparts with static definition
+- [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
+- [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
+
+### Content added or changed, no rules change flagged (19)
+
+- [#90120](https://github.com/CleverRaven/Cataclysm-DDA/pull/90120) more axes (#90120)
+- [#90113](https://github.com/CleverRaven/Cataclysm-DDA/pull/90113) Add two flags to shoggoths
+- [#90094](https://github.com/CleverRaven/Cataclysm-DDA/pull/90094) pebbles don't deal ballistic damage (#90094)
+- [#90089](https://github.com/CleverRaven/Cataclysm-DDA/pull/90089) Ascii art laptop smartphone (#90089)
+- [#90083](https://github.com/CleverRaven/Cataclysm-DDA/pull/90083) Exodii pay extra for .308 and 7.62 (and they LOVE .50 BMG) (#90083)
+- [#90081](https://github.com/CleverRaven/Cataclysm-DDA/pull/90081) Add Ascii art for water (#90081)
+- [#90082](https://github.com/CleverRaven/Cataclysm-DDA/pull/90082) Add ASCII art for murky water (#90082)
+- [#90076](https://github.com/CleverRaven/Cataclysm-DDA/pull/90076) Add ASCII art for whistle
+- [#89980](https://github.com/CleverRaven/Cataclysm-DDA/pull/89980) Exodii don't get mad when using the labyrinth terminal
+- [#90062](https://github.com/CleverRaven/Cataclysm-DDA/pull/90062) add electric forest mutable to radiosphere dimension (#90062)
+- [#89815](https://github.com/CleverRaven/Cataclysm-DDA/pull/89815) Give marloss evangelists hair (#89815)
+- [#89912](https://github.com/CleverRaven/Cataclysm-DDA/pull/89912) Add ASCII art for paper (#89912)
+- [#89913](https://github.com/CleverRaven/Cataclysm-DDA/pull/89913) Add ASCII art for adhesive bandages (#89913)
+- [#89983](https://github.com/CleverRaven/Cataclysm-DDA/pull/89983) Lab books have been spawning in houses (#89983)
+- [#89994](https://github.com/CleverRaven/Cataclysm-DDA/pull/89994) raw vegetable fun audit  (#89994)
+- [#90039](https://github.com/CleverRaven/Cataclysm-DDA/pull/90039) add new no cbm installation mutation and add it to the alpha and yuggoth category (#90039)
+- [#90013](https://github.com/CleverRaven/Cataclysm-DDA/pull/90013) [DDotD] RV overrides (#90013)
+- [#90008](https://github.com/CleverRaven/Cataclysm-DDA/pull/90008) Give shoggoths a grab and an acidic engulf attack (#90008)
+- [#89958](https://github.com/CleverRaven/Cataclysm-DDA/pull/89958) give the iotv throat guard (ballistic collar) encumberance (#89958)
+
+### Bug fixes (18)
+
+- [#90077](https://github.com/CleverRaven/Cataclysm-DDA/pull/90077) Fix Gozu Hell/Portal Dungeon interactions (#90077)
+- [#90109](https://github.com/CleverRaven/Cataclysm-DDA/pull/90109) Update display of fixable wounds in sidebar and medical menu
+- [#89790](https://github.com/CleverRaven/Cataclysm-DDA/pull/89790) Fix segfault when drawing weapon (#89790)
+- [#90073](https://github.com/CleverRaven/Cataclysm-DDA/pull/90073) Revert the rest of the prs by xeemoff (do not squash)
+- [#90072](https://github.com/CleverRaven/Cataclysm-DDA/pull/90072) fix half face gas mask crashing game once and for all (#90072)
+- [#90068](https://github.com/CleverRaven/Cataclysm-DDA/pull/90068) Multiple fixes to wound timers (#90068)
+- [#90070](https://github.com/CleverRaven/Cataclysm-DDA/pull/90070) Revert "Add speed-dependent wheel splashes in shallow water" (#90070)
+- [#90042](https://github.com/CleverRaven/Cataclysm-DDA/pull/90042) Revert "Add footstep splashes in shallow water (#90011)" (#90042)
+- [#89928](https://github.com/CleverRaven/Cataclysm-DDA/pull/89928) Fix towel iuse to they get WET
+- [#90054](https://github.com/CleverRaven/Cataclysm-DDA/pull/90054) fix the no cbm alpha mutation
+- [#90055](https://github.com/CleverRaven/Cataclysm-DDA/pull/90055) Liquid handling fixes (from #89934)
+- [#90049](https://github.com/CleverRaven/Cataclysm-DDA/pull/90049) Fix #90036
+- [#90041](https://github.com/CleverRaven/Cataclysm-DDA/pull/90041) Address maybe-uninitialized in vpar_position
+- [#90031](https://github.com/CleverRaven/Cataclysm-DDA/pull/90031) Revert "Fix firestarter detection for wood stoves, kilns and smokers"
+- [#90029](https://github.com/CleverRaven/Cataclysm-DDA/pull/90029) Revert "Fix neighboring faction camps being renamed during overmap generation"
+- [#89996](https://github.com/CleverRaven/Cataclysm-DDA/pull/89996) fixed wooden stove issue with light source (#89996)
+- [#90000](https://github.com/CleverRaven/Cataclysm-DDA/pull/90000) Fix neighboring faction camps being renamed during overmap generation
+- [#90002](https://github.com/CleverRaven/Cataclysm-DDA/pull/90002) Fix lockpick iexamine
+
+### Interface and text (3)
+
+- [#90079](https://github.com/CleverRaven/Cataclysm-DDA/pull/90079) Fix inability to use wound fixes, and conflicts between provides_flags (#90079)
+- [#90016](https://github.com/CleverRaven/Cataclysm-DDA/pull/90016) Feral Cops don't use full sentences
+- [#90032](https://github.com/CleverRaven/Cataclysm-DDA/pull/90032) Add missing GLS tools to devcontainer
+
+### Build, tests, docs and mods not in the world (9)
+
+- [#90119](https://github.com/CleverRaven/Cataclysm-DDA/pull/90119) [DDotD] More scenario exclusions (#90119) (mods not in the world: classic_zombies)
+- [#90102](https://github.com/CleverRaven/Cataclysm-DDA/pull/90102) Add tilesets artifact to release (#90102)
+- [#90058](https://github.com/CleverRaven/Cataclysm-DDA/pull/90058) Weekly Changelog 2026-12-14 to 2026-12-21 (#90058)
+- [#89888](https://github.com/CleverRaven/Cataclysm-DDA/pull/89888) Weekly Changelog 2026-11-30 to 2026-12-07 (#89888)
+- [#90030](https://github.com/CleverRaven/Cataclysm-DDA/pull/90030) Revert "Fix order-dependent test failures and files left behind by tests"
+- [#90007](https://github.com/CleverRaven/Cataclysm-DDA/pull/90007) Fix fireplace iexamine
+- [#90012](https://github.com/CleverRaven/Cataclysm-DDA/pull/90012) [DDotD] Remove fungus (mods not in the world: classic_zombies)
+- [#89998](https://github.com/CleverRaven/Cataclysm-DDA/pull/89998) Fix order-dependent test failures and files left behind by tests
+- [#89971](https://github.com/CleverRaven/Cataclysm-DDA/pull/89971) Weekly Changelog 2026-12-07 to 2026-12-14 (#89971)
