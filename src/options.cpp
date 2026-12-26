@@ -3,9 +3,13 @@
 #include <cfloat>
 #include <climits>
 #include <clocale>
+#include <functional>
 #include <iterator>
 #include <limits>
+#include <optional>
+#include <set>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "background_load.h"
 #include "cached_options.h"
@@ -2967,22 +2971,96 @@ void options_manager::add_options_world_default()
 
     add_empty_line();
 
-    // These optiosn are purposefully and permanently hidden. It can only be modified through the sliders when creating a new world.
-    // As such there is no name or description to show, those are blanked.
-    add( "SPAWN_DENSITY", "world_default", translation(), translation(), 0.0, 50.0, 1.0, 0.1,
-         COPT_ALWAYS_HIDE
+    // Personal fork: the Difficulty slider's settings, shown so each can be set on its
+    // own.  The slider still sets them when moved.  They apply to what is made from now
+    // on (new spawns, new map, new monsters), not to what already exists.
+    add( "SPAWN_DENSITY", "world_default", to_translation( "Monster spawn density" ),
+         to_translation( "Multiplies how many monsters spawn.  The Difficulty slider sets this too "
+                         "(Cataclysm: 1.0)." ),
+         0.0, 50.0, 1.0, 0.1
        );
 
-    add( "ITEM_SPAWNRATE", "world_default", translation(), translation(), 0.01, 10.0, 1.0, 0.01,
-         COPT_ALWAYS_HIDE
+    add( "ITEM_SPAWNRATE", "world_default", to_translation( "Item spawn rate" ),
+         to_translation( "Multiplies how many items spawn.  The Difficulty slider sets this too "
+                         "(Cataclysm: 1.00)." ),
+         0.01, 10.0, 1.0, 0.01
        );
 
-    add( "MONSTER_SPEED", "world_default", translation(), translation(), 1, 1000, 100, COPT_ALWAYS_HIDE,
-         "%i%%"
+    add( "MONSTER_SPEED", "world_default", to_translation( "Monster speed" ),
+         to_translation( "Monster speed, as a percentage of normal.  The Difficulty slider sets this "
+                         "too (Cataclysm: 100%)." ),
+         1, 1000, 100, COPT_NO_HIDE, "%i%%"
        );
 
-    add( "MONSTER_RESILIENCE", "world_default", translation(), translation(), 1, 1000, 100,
-         COPT_ALWAYS_HIDE, "%i%%"
+    add( "MONSTER_RESILIENCE", "world_default", to_translation( "Monster toughness" ),
+         to_translation( "Monster health, as a percentage of normal.  The Difficulty slider sets this "
+                         "too (Cataclysm: 100%)." ),
+         1, 1000, 100, COPT_NO_HIDE, "%i%%"
+       );
+
+    add_empty_line();
+
+    // Personal fork world tuning: each scales or overrides a setting the game data (core
+    // and mods) gives.  The defaults leave the data's value alone, so a world plays as
+    // upstream and its mods intend until one is changed.  Saved per world and editable
+    // in game (Options, World Defaults).
+    const std::vector<id_and_option> as_data_on_off = {
+        { "data", to_translation( "As the data says" ) },
+        { "on", to_translation( "On" ) }, { "off", to_translation( "Off" ) }
+    };
+    add( "TUNE_PROFICIENCY_SPEED", "world_default", to_translation( "Proficiency learning speed" ),
+         to_translation( "Multiplies how fast proficiencies are learned, on top of what the game and "
+                         "mods set.  2.0 is twice as fast." ),
+         0.1, 20.0, 1.0, 0.1
+       );
+    add( "TUNE_SKILL_SPEED", "world_default", to_translation( "Skill learning speed" ),
+         to_translation( "Multiplies how fast skills are learned, on top of what the game and mods "
+                         "set.  2.0 is twice as fast." ),
+         0.1, 20.0, 1.0, 0.1
+       );
+    add( "TUNE_WEARINESS_BUILDUP", "world_default", to_translation( "Weariness buildup" ),
+         to_translation( "Multiplies how fast weariness builds up from exertion, on top of what the "
+                         "game and mods set.  0.5 is half as fast, 2.0 twice as fast." ),
+         0.1, 10.0, 1.0, 0.1
+       );
+    add( "TUNE_WEARINESS_RECOVERY", "world_default", to_translation( "Weariness recovery" ),
+         to_translation( "Multiplies how fast weariness wears off while resting, on top of what the "
+                         "game and mods set.  2.0 is twice as fast." ),
+         0.1, 20.0, 1.0, 0.1
+       );
+    add( "TUNE_STAT_CAP", "world_default", to_translation( "Stat cap" ),
+         to_translation( "The highest strength, dexterity, intelligence and perception can go.  0 "
+                         "keeps what the game and mods set (20 in the base game; some mods raise it)." ),
+         0, 999, 0
+       );
+    add( "TUNE_VEHICLE_FAULTS", "world_default", to_translation( "Vehicle part faults" ),
+         to_translation( "Whether vehicle parts get faults, such as worn tires or a fouled engine." ),
+         as_data_on_off, "data"
+       );
+    add( "TUNE_VITAMINS", "world_default", to_translation( "Vitamins" ),
+         to_translation( "Whether vitamin needs and deficiencies, such as scurvy, are tracked." ),
+         as_data_on_off, "data"
+       );
+    add( "TUNE_WOUNDS", "world_default", to_translation( "Wounds" ),
+         to_translation( "Whether attacks can leave lasting wounds." ),
+         as_data_on_off, "data"
+       );
+    add( "TUNE_RAD_MUTATION", "world_default", to_translation( "Mutation from radiation" ),
+         to_translation( "Whether radiation can mutate you." ),
+         as_data_on_off, "data"
+       );
+    add( "TUNE_FUNGAL_SPREAD", "world_default", to_translation( "Fungal spread" ),
+         to_translation( "Whether fungus spreads by itself: converts terrain and furniture, and grows "
+                         "new fungal monsters (spores, blossoms, young fungaloids).  The Contained "
+                         "Fungus mod turns it off." ),
+         as_data_on_off, "data"
+       );
+    add( "TUNE_FUNGAL_SPREAD_RATE", "world_default", to_translation( "Fungal spread rate" ),
+         to_translation( "When fungus spreads by itself, how often each chance to spread goes ahead, "
+                         "as a percentage.  100% is the base game; 25% spreads a quarter as fast; 0% "
+                         "stops it.  Fungus you cause yourself, such as planting Marloss seeds, is not "
+                         "affected." ),
+         0, 100, 100, COPT_NO_HIDE, "%i%%"
        );
 
     add( "SEASON_LENGTH", "world_default", translation(), translation(), 14, 127, 91,
@@ -4333,8 +4411,100 @@ extern bool food_no_material_default_heat;
 // Defined in creature_tracker.cpp.
 extern bool reachability_sky_shortcut;
 
+// Personal fork world tuning.  The external options' values as the data last set them.
+static std::unordered_map<std::string, options_manager::cOpt> &external_bases()
+{
+    static std::unordered_map<std::string, options_manager::cOpt> bases;
+    return bases;
+}
+
+void options_manager::note_external_base( const std::string &name )
+{
+    external_bases()[name] = get_options().get_option( name );
+}
+
+void options_manager::apply_world_tuning()
+{
+    std::unordered_map<std::string, cOpt> &bases = external_bases();
+    // External options a tuning option has changed, so that setting it back to its
+    // default restores the data's value.  An external left alone by tuning is never
+    // written, so other changes to it (tests, debug) stand.
+    static std::set<std::string> tuned;
+    options_manager &opts = get_options();
+    const auto setting = [&]( const char *world_option ) -> std::optional<cOpt> {
+        if( !opts.has_option( world_option ) )
+        {
+            return std::nullopt;
+        }
+        return opts.get_option( world_option );
+    };
+    // Writes the external's tuned value, or, when the tuning is at its default and had
+    // changed it, its base again.
+    const auto write = [&]( const std::string & external, bool at_default,
+    const std::function<void( cOpt &, const cOpt & )> &set_tuned ) {
+        const auto base = bases.find( external );
+        if( base == bases.end() ) {
+            return;
+        }
+        cOpt &ext = opts.get_option( external );
+        if( !at_default ) {
+            set_tuned( ext, base->second );
+            tuned.insert( external );
+        } else if( tuned.erase( external ) ) {
+            ext = base->second;
+        }
+    };
+    // external = base * multiplier (or base / multiplier)
+    const auto scale = [&]( const char *world_option, const char *external, bool divide ) {
+        const std::optional<cOpt> mult = setting( world_option );
+        if( !mult ) {
+            return;
+        }
+        const float m = mult->value_as<float>();
+        write( external, m == 1.0f, [&]( cOpt & ext, const cOpt & base ) {
+            const float b = base.value_as<float>();
+            ext.setValue( divide ? b / m : b * m );
+        } );
+    };
+    // "data" keeps the base; "on"/"off" sets the external, whose sense may be inverted
+    // (NO_FAULTS is true when faults are off)
+    const auto toggle = [&]( const char *world_option, const char *external, bool external_means_off ) {
+        const std::optional<cOpt> choice = setting( world_option );
+        if( !choice ) {
+            return;
+        }
+        const std::string c = choice->value_as<std::string>();
+        write( external, c != "on" && c != "off", [&]( cOpt & ext, const cOpt & ) {
+            ext.setValue( ( c == "on" ) != external_means_off ? "true" : "false" );
+        } );
+    };
+    scale( "TUNE_PROFICIENCY_SPEED", "PROFICIENCY_TRAINING_SPEED", false );
+    scale( "TUNE_SKILL_SPEED", "SKILL_TRAINING_SPEED", false );
+    // the weariness threshold is the exertion before weariness grows: buildup divides it
+    scale( "TUNE_WEARINESS_BUILDUP", "WEARY_BMR_MULT", true );
+    scale( "TUNE_WEARINESS_RECOVERY", "WEARY_RECOVERY_MULT", false );
+    toggle( "TUNE_VEHICLE_FAULTS", "NO_FAULTS", true );
+    toggle( "TUNE_VITAMINS", "NO_VITAMINS", true );
+    toggle( "TUNE_WOUNDS", "DISABLE_WOUNDS", true );
+    toggle( "TUNE_RAD_MUTATION", "RAD_MUTATION", false );
+    toggle( "TUNE_FUNGAL_SPREAD", "FUNGAL_TERRAIN_SPREAD", false );
+    toggle( "TUNE_FUNGAL_SPREAD", "FUNGAL_SPAWNING", false );
+    if( const std::optional<cOpt> cap = setting( "TUNE_STAT_CAP" ) ) {
+        const int c = cap->value_as<int>();
+        for( const char *stat : {
+                 "PLAYER_MAX_STR_VALUE", "PLAYER_MAX_DEX_VALUE", "PLAYER_MAX_PER_VALUE",
+                 "PLAYER_MAX_INT_VALUE"
+             } ) {
+            write( stat, c <= 0, [c]( cOpt & ext, const cOpt & ) {
+                ext.setValue( c );
+            } );
+        }
+    }
+}
+
 void options_manager::update_options_cache()
 {
+    apply_world_tuning();
     // cache to global due to heavy usage.
     trigdist = ::get_option<bool>( "CIRCLEDIST" );
     food_no_material_default_heat = ::get_option<bool>( "FOOD_NO_MATERIAL_DEFAULT_HEAT" );

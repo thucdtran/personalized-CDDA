@@ -12,6 +12,7 @@
 #include "cata_catch.h"
 #include "character.h"
 #include "character_attire.h"
+#include "coordinates.h"
 #include "color.h"
 #include "crafting_gui_helpers.h"
 #include "flat_set.h"
@@ -19,9 +20,11 @@
 #include "recipe_dictionary.h"
 #include "game.h"
 #include "item.h"
+#include "iteminfo_query.h"
 #include "map.h"
 #include "map_helpers.h"
 #include "options_helpers.h"
+#include "output.h"
 #include "player_helpers.h"
 #include "proficiency.h"
 #include "recipe.h"
@@ -37,7 +40,10 @@ static const itype_id itype_debug_backpack( "debug_backpack" );
 static const itype_id itype_family_cookbook( "family_cookbook" );
 static const itype_id itype_fat( "fat" );
 static const itype_id itype_hammer( "hammer" );
+static const itype_id itype_honey_scraper( "honey_scraper" );
 static const itype_id itype_knife_hunting( "knife_hunting" );
+static const itype_id itype_test_fast_cutter( "test_fast_cutter" );
+static const itype_id itype_primitive_knife( "primitive_knife" );
 static const itype_id itype_rock( "rock" );
 static const itype_id itype_soldering_iron_portable( "soldering_iron_portable" );
 
@@ -56,6 +62,7 @@ static const recipe_id recipe_cudgel_test_no_tools( "cudgel_test_no_tools" );
 static const recipe_id recipe_cudgel_test_steps_required_prof( "cudgel_test_steps_required_prof" );
 static const recipe_id recipe_meat_cooked_test_no_tools( "meat_cooked_test_no_tools" );
 static const recipe_id recipe_prac_knapping( "prac_knapping" );
+static const recipe_id recipe_primitive_knife( "primitive_knife" );
 static const recipe_id recipe_test_longshirt_test_poor_fit( "test_longshirt_test_poor_fit" );
 static const recipe_id recipe_test_nested_gate_charged( "test_nested_gate_charged" );
 static const recipe_id recipe_test_nested_gate_charreq( "test_nested_gate_charreq" );
@@ -1302,4 +1309,74 @@ TEST_CASE( "list_nested_generates_tree", "[crafting][gui][recipe_list]" )
 
     CHECK( desc.find( "test nested weapons" ) != std::string::npos );
     CHECK( desc.find( "cudgel" ) != std::string::npos );
+}
+
+// The result panel colored against what crafting can reach: the primitive knife gives
+// cutting 2 and butchering 11.
+TEST_CASE( "result_info_colored_by_what_is_within_reach", "[crafting][gui]" )
+{
+    Character &guy = setup_character();
+    const recipe &rec = recipe_primitive_knife.obj();
+    REQUIRE( rec.result() == itype_primitive_knife );
+    const auto colored = [&]() {
+        guy.invalidate_crafting_inventory();
+        std::vector<iteminfo> info = recipe_result_info( rec, guy, 1, 60 );
+        color_result_info_by_reach( info, rec, guy );
+        return info;
+    };
+    // the text of the first line of a type that contains a piece, or "" if none does
+    const auto line_with = []( const std::vector<iteminfo> &info, const std::string & type,
+    const std::string & piece ) {
+        for( const iteminfo &i : info ) {
+            const std::string &text = type == "DESCRIPTION" ? i.sName : i.sFmt;
+            if( i.sType == type && text.find( piece ) != std::string::npos ) {
+                return remove_color_tags( text );
+            }
+        }
+        return std::string();
+    };
+
+    SECTION( "nothing within reach" ) {
+        const std::vector<iteminfo> info = colored();
+        CHECK( line_with( info, "DESCRIPTION", "nearby" ).find( ", 0 nearby" ) != std::string::npos );
+        CHECK( line_with( info, "QUALITIES", "cutting" ).find( "(new)" ) != std::string::npos );
+    }
+    SECTION( "a weaker cutting tool carried: an upgrade" ) {
+        guy.i_add( item( itype_honey_scraper ) );
+        const std::vector<iteminfo> info = colored();
+        CHECK( line_with( info, "QUALITIES", "cutting" ).find( "(you have 1)" ) != std::string::npos );
+    }
+    SECTION( "the same knife carried and two on the ground" ) {
+        guy.i_add( item( itype_primitive_knife ) );
+        map &here = get_map();
+        here.add_item( guy.pos_bub() + tripoint_rel_ms::east, item( itype_primitive_knife ) );
+        here.add_item( guy.pos_bub() + tripoint_rel_ms::east, item( itype_primitive_knife ) );
+        const std::vector<iteminfo> info = colored();
+        CHECK( line_with( info, "DESCRIPTION", "nearby" ).find( ", 3 nearby" ) != std::string::npos );
+        CHECK( line_with( info, "QUALITIES", "cutting" ).find( "(you have 2)" ) != std::string::npos );
+    }
+}
+
+// Item info names a tool's craft speed after the quality it speeds up.
+TEST_CASE( "quality_lines_show_the_tool_craft_speed", "[crafting][gui][iteminfo]" )
+{
+    CHECK( quality_speed_note( 1.0f ).empty() );
+    CHECK( remove_color_tags( replace_colors( quality_speed_note( 0.3f ) ) ) == ", crafts 3.3× faster" );
+    CHECK( remove_color_tags( replace_colors( quality_speed_note( 0.25f ) ) ) == ", crafts 4× faster" );
+    CHECK( remove_color_tags( replace_colors( quality_speed_note( 1.5f ) ) ) == ", crafts 1.5× slower" );
+
+    // test_fast_cutter: cutting 1 at 0.5× time
+    const item fast( itype_test_fast_cutter );
+    std::vector<iteminfo> info;
+    const iteminfo_query q( { iteminfo_parts::QUALITIES } );
+    fast.qualities_info( info, &q, 1, false );
+    bool found = false;
+    for( const iteminfo &i : info ) {
+        const std::string text = remove_color_tags( i.sFmt );
+        if( text.find( "cutting quality" ) != std::string::npos ) {
+            CHECK( text.find( ", crafts 2× faster" ) != std::string::npos );
+            found = true;
+        }
+    }
+    CHECK( found );
 }

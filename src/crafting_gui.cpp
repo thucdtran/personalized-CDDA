@@ -314,6 +314,7 @@ class recipe_result_info_cache
             cached_full_info = full_info;
             scroll_pos = 0;
             info = recipe_result_info( *rec, crafter, batch_size, panel_width, full_info );
+            color_result_info_by_reach( info, *rec, crafter );
             return item_info_data( "", "", info, {}, scroll_pos );
         }
 };
@@ -1887,21 +1888,12 @@ void crafting_ui_impl::draw_modifier_table( const recipe &recp,
         ImGui::EndTable();
     }
 
-    // Darkness and nearby count live under the Details spoiler
+    // Darkness lives under the Details spoiler; the nearby count is on the result line
     const std::string darkness = recp.has_flag( "BLIND_EASY" ) ? _( "easy" ) :
                                  recp.has_flag( "BLIND_HARD" ) ? _( "hard" ) :
                                  _( "impossible" );
     ImGui::TextColored( cataimgui::imvec4_from_color( c_light_gray ), "%s",
                         string_format( _( "Crafting in the dark: %s" ), darkness ).c_str() );
-
-    if( recp.result() ) {
-        const temp_crafting_inventory &det_inv = crafter->crafting_inventory();
-        const int nearby = det_inv.count_item( recp.result() );
-        if( nearby > 0 ) {
-            ImGui::TextColored( cataimgui::imvec4_from_color( c_yellow ), "%s",
-                                string_format( _( "%d already nearby" ), nearby ).c_str() );
-        }
-    }
     ImGui::Spacing();
 }
 
