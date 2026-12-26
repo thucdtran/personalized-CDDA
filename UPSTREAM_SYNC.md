@@ -692,8 +692,13 @@ from main's new "Verify caches" framework (761ffff2).
   - a tool's craft speed on its quality lines
   - crafting menu colouring by what is already within reach
 - Conflicts: none.
-- Perf areas: main touches map_field.cpp and monattack.cpp, for the
-  dermatik mod's fungal effects. No fast path changed.
+- Perf areas: main's world tuning commit touches fields (map_field.cpp)
+  and monsters (monattack.cpp).
+  - Fungal spread and spawning checks became `*_roll()`, gated by a new
+    `TUNE_FUNGAL_SPREAD_RATE`.
+  - It draws a random number only below 100%, so the base game's random
+    sequence is unchanged.
+  - Determinism and equivalence tests pass. No fast path changed.
 - Incremental build: clean.
 - clang `-Werror` on the 11 changed .cpp files: clean.
 
