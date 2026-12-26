@@ -227,6 +227,15 @@ class options_manager
         // updates the caches in options_cache.h
         static void update_options_cache();
 
+        // Personal fork world tuning: an external option's value as the data (core
+        // external_options.json and mods) last set it, before the world's tuning options
+        // scale or override it.  Called by load_external_option.
+        static void note_external_base( const std::string &name );
+        // Writes each tuned external option's effective value: its base from the data,
+        // scaled or overridden by the world's tuning options.  At their defaults (x1.0,
+        // "As the data says", 0) this leaves every value as the data set it.
+        static void apply_world_tuning();
+
         /**
          * Returns a copy of the options in the "world default" page. The options have their
          * current value, which acts as the default for new worlds.

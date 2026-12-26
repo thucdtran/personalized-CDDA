@@ -1813,7 +1813,7 @@ bool mattack::fungus_growth( monster *z )
 bool mattack::fungus_sprout( monster *z )
 {
     // To avoid map shift weirdness
-    if( !fungal_effects::spawning_enabled() ) {
+    if( !fungal_effects::spawning_roll() ) {
         return true;
     }
     bool push_player = false;
@@ -1892,7 +1892,7 @@ bool mattack::fungus_fortify( monster *z )
 
     bool fortified = false;
     bool push_player = false; // To avoid map shift weirdness
-    const bool can_spawn = fungal_effects::spawning_enabled();
+    const bool can_spawn = fungal_effects::spawning_roll();
     for( const tripoint_bub_ms &dest : here.points_in_radius( z->pos_bub(), 1 ) ) {
         if( !can_spawn ) {
             break;
@@ -1981,7 +1981,7 @@ bool mattack::fungus_fortify( monster *z )
 
 bool mattack::fungal_trail( monster *z )
 {
-    if( fungal_effects::terrain_spread_enabled() ) {
+    if( fungal_effects::terrain_spread_roll() ) {
         fungal_effects fe;
         fe.spread_fungus( z->pos_bub() );
     }
@@ -1994,12 +1994,12 @@ bool mattack::plant( monster *z )
     fungal_effects fe;
     const tripoint_bub_ms monster_position = z->pos_bub();
     const bool is_fungi = here.has_flag_ter( ter_furn_flag::TFLAG_FUNGUS, monster_position );
-    const bool spread = fungal_effects::terrain_spread_enabled();
+    const bool spread = fungal_effects::terrain_spread_roll();
     // Spores taking seed and growing into a fungaloid
     if( spread ) {
         fe.spread_fungus( monster_position );
     }
-    if( is_fungi && fungal_effects::spawning_enabled() && one_in( 10 + g->num_creatures() / 5 ) ) {
+    if( is_fungi && fungal_effects::spawning_roll() && one_in( 10 + g->num_creatures() / 5 ) ) {
         add_msg_if_player_sees( *z, m_warning, _( "The %s takes seed and becomes a young fungaloid!" ),
                                 z->name() );
 

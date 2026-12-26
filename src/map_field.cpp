@@ -1112,7 +1112,7 @@ static void field_processor_fd_fungal_haze( const tripoint_bub_ms &p, field_entr
         field_proc_data &/*pd*/ )
 {
     // if( cur_fd_type_id == fd_fungal_haze ) {
-    if( one_in( 10 - 2 * cur.get_field_intensity() ) && fungal_effects::terrain_spread_enabled() ) {
+    if( one_in( 10 - 2 * cur.get_field_intensity() ) && fungal_effects::terrain_spread_roll() ) {
         // Haze'd terrain
         fungal_effects().spread_fungus( p );
     }
