@@ -3408,11 +3408,26 @@ void item::disassembly_info( std::vector<iteminfo> &info, const iteminfo_query *
     }
 }
 
+std::string quality_speed_note( const float speed )
+{
+    if( speed <= 0.0f || std::fabs( speed - 1.0f ) < 0.005f ) {
+        return {};
+    }
+    if( speed < 1.0f ) {
+        //~ %s: how many times faster a tool makes recipe steps that need this quality, e.g. "3.3"
+        return string_format( _( ", <good>crafts %s× faster</good>" ),
+                              string_format( "%.2g", 1.0f / speed ) );
+    }
+    //~ %s: how many times slower a tool makes recipe steps that need this quality, e.g. "1.5"
+    return string_format( _( ", <bad>crafts %s× slower</bad>" ), string_format( "%.2g", speed ) );
+}
+
 void item::qualities_info( std::vector<iteminfo> &info, const iteminfo_query *parts, int /*batch*/,
                            bool /*debug*/ ) const
 {
-    // Inline function to emplace a given quality (and its level) onto the info vector
-    auto name_quality = [&info]( const std::pair<quality_id, int> &q ) {
+    // Inline function to emplace a given quality (and its level) onto the info vector;
+    // speed is the tool's craft-time multiplier for recipe steps that need the quality
+    auto name_quality = [&info]( const std::pair<quality_id, int> &q, float speed = 1.0f ) {
         std::string str;
         if( q.first == qual_JACK || q.first == qual_LIFT ) {
             //~ %1$d is the numeric quality level, and %2$s is the name of the quality.
@@ -3427,6 +3442,7 @@ void item::qualities_info( std::vector<iteminfo> &info, const iteminfo_query *pa
             str = string_format( _( "Level <info>%1$d %2$s</info> quality" ),
                                  q.second, q.first.obj().name );
         }
+        str += quality_speed_note( speed );
         info.emplace_back( "QUALITIES", "", str );
     };
 
@@ -3435,6 +3451,11 @@ void item::qualities_info( std::vector<iteminfo> &info, const iteminfo_query *pa
     if( parts->test( iteminfo_parts::QUALITIES ) && has_any_qualities ) {
         insert_separation_line( info );
         // List all inherent (unconditional) qualities
+        const auto speed_of = []( const std::map<quality_id, itype::item_quality> &qmap,
+        const quality_id & id ) {
+            const auto it = qmap.find( id );
+            return it == qmap.end() ? 1.0f : it->second.speed;
+        };
         // Helper to extract level-only pairs for display from item_quality maps
         const auto to_level_pairs = []( const std::map<quality_id, itype::item_quality> &qmap ) {
             std::map<quality_id, int> result;
@@ -3447,7 +3468,7 @@ void item::qualities_info( std::vector<iteminfo> &info, const iteminfo_query *pa
         if( !type->qualities.empty() ) {
             info.emplace_back( "QUALITIES", "", _( "<bold>Has qualities</bold>:" ) );
             for( const std::pair<quality_id, int> &q : sorted_lex( to_level_pairs( type->qualities ) ) ) {
-                name_quality( q );
+                name_quality( q, speed_of( type->qualities, q.first ) );
             }
         }
         // Tools with "charged_qualities" defined may have additional qualities when charged.
@@ -3467,7 +3488,7 @@ void item::qualities_info( std::vector<iteminfo> &info, const iteminfo_query *pa
             }
             for( const std::pair<quality_id, int> &q : sorted_lex(
                      to_level_pairs( type->charged_qualities ) ) ) {
-                name_quality( q );
+                name_quality( q, speed_of( type->charged_qualities, q.first ) );
             }
         }
     }
