@@ -1,0 +1,44 @@
+[
+  {
+    "type": "effect_on_condition",
+    "id": "EOC_DERMATIK_BIRTH",
+    "//": "Replaces the base game's, which ends in u_die: the hatching wounds instead of killing.",
+    "eoc_type": "EVENT",
+    "required_event": "character_loses_effect",
+    "condition": { "compare_string": [ "dermatik", { "context_val": "effect" } ] },
+    "effect": [
+      {
+        "if": { "math": [ "u_vitamin('dermatik_larva_size') >= 1440" ] },
+        "then": [
+          { "if": { "u_has_effect": "sleep" }, "then": { "u_lose_effect": "sleep" } },
+          { "math": [ "NUM_LARVA = u_val('size')" ] },
+          {
+            "u_message": "<global_val:NUM_LARVA> dermatik larvae bursts out of the bulge of flesh on your <global_val:IMPREGNATED_BODYPART>!",
+            "type": "bad"
+          },
+          {
+            "u_spawn_monster": "mon_dermatik_larva",
+            "real_count": { "global_val": "NUM_LARVA" },
+            "min_radius": 1,
+            "max_radius": 4
+          },
+          { "u_set_field": "fd_blood", "radius": 1, "intensity": 3 },
+          {
+            "if": { "compare_string": [ "", { "global_val": "IMPREGNATED_BODYPART" } ] },
+            "then": { "set_string_var": "torso", "target_var": { "global_val": "IMPREGNATED_BODYPART" } }
+          },
+          {
+            "u_message": "The wound on your <global_val:IMPREGNATED_BODYPART> is a ragged mess, but you're still alive.",
+            "type": "bad"
+          },
+          { "math": [ "u_hp(IMPREGNATED_BODYPART) = max(1, u_hp(IMPREGNATED_BODYPART) - u_hp_max(IMPREGNATED_BODYPART) * 3 / 4)" ] },
+          { "math": [ "u_pain() += 40" ] },
+          { "u_add_effect": "bleed", "duration": "10 minutes", "target_part": { "global_val": "IMPREGNATED_BODYPART" } }
+        ],
+        "else": { "math": [ "u_vitamin('mutant_toxin') += u_vitamin('dermatik_larva_size') / 3" ] }
+      },
+      { "u_lose_effect": "dermatik_visible" },
+      { "math": [ "u_vitamin('dermatik_larva_size') = 0" ] }
+    ]
+  }
+]

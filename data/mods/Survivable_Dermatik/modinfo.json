@@ -1,0 +1,11 @@
+[
+  {
+    "type": "MOD_INFO",
+    "id": "survivable_dermatik",
+    "name": "Survivable Dermatik Larvae",
+    "authors": [ "personal" ],
+    "description": "Dermatik larvae hatching no longer kills you outright.  The body part that held the eggs is torn open instead: it drops to a quarter of its health or less (never below 1), you take heavy pain, and it bleeds until you treat it.",
+    "category": "rebalance",
+    "dependencies": [ "dda" ]
+  }
+]
