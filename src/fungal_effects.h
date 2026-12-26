@@ -23,6 +23,11 @@ class fungal_effects
         /** External option FUNGAL_SPAWNING (default true). When false, fungus creates no new
          *  fungal monsters at runtime (spores, blossoms, walls, hedgerows, tendrils). */
         static bool spawning_enabled();
+        /** A chance for fungus to spread by itself: terrain_spread_enabled(), then the
+         *  world's fungal spread rate (TUNE_FUNGAL_SPREAD_RATE). */
+        static bool terrain_spread_roll();
+        /** The same for fungus making a new fungal monster by itself. */
+        static bool spawning_roll();
 };
 
 #endif // CATA_SRC_FUNGAL_EFFECTS_H

@@ -2150,6 +2150,7 @@ void load_external_option( const JsonObject &jo )
     } else {
         jo.throw_error_at( "stype", "Unknown or unsupported stype for external option" );
     }
+    options_manager::note_external_base( name );
     options_manager::update_options_cache();
 }
 
