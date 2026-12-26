@@ -422,6 +422,14 @@ overmap terrain epoch, so nothing needs a flush.
 | `CATA_NO_VEH_SCENT_WALK=1` | on | Scent blockers walked without a vehicle list | same | now |
 | `CATA_NO_VEH_STABLE_ORDER=1` | on | Determinism fix: run-independent vehicle order | same | now; **changes results** (off is heap-address order) |
 
+### Waiting screen
+
+| switch | default | what it does | read where / when | in-game change |
+|---|---|---|---|---|
+| `CATA_NO_WAIT_REDRAW_CAP=1` | on | While sleeping, waiting or doing a long activity, the waiting screen's popup-only frames (one per game minute) are shown at most every `CATA_WAIT_REDRAW_MS` of wall time. Whole-screen redraws keep their game-time schedule (every 5 game minutes, 30 asleep; every turn while autodriving, 5 turns in first aid), because drawing the map also fills in map memory. The turn, its random numbers and map memory are unchanged; only frames are dropped. In a tiles build each frame's present waits for the display (vsync, 8–17 ms). Each wait logs a `Waiting screen:` line in `debug.log` (frames, whole-screen redraws, dropped, presents and the ms spent presenting). Test: `wait_redraw_cap_keeps_the_game_and_the_whole_screen_redraws` (same turns and next random number as the cap off, against a cap-off control run; same whole-screen redraw count) and `wait_redraw_cap_drops_popup_frames_that_come_too_soon` ([WAIT_REDRAW.md](WAIT_REDRAW.md)) | `do_turn.cpp` `game::handle_progress_ui` → `wait_ui::allow_frame` | now |
+| `CATA_WAIT_REDRAW_MS=N` | 250 (4 frames a second) | The shortest wall-clock gap between waiting-screen frames; 0 = no cap | same | now (range 0-2000) |
+| `CATA_DEBUG_EMULATE_VSYNC_HZ=N` | off | Measurement only, tiles builds: every present waits for the next tick of an N Hz clock, as a present with vsync on a real display does. For machines without a display (the container, the offscreen or dummy video driver), where presents never wait | `sdltiles.cpp` `refresh_display` | restart only (not in the menu) |
+
 ### Saving and loading
 
 | switch | default | what it does | read where / when | in-game change |

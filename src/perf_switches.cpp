@@ -13,6 +13,7 @@
 #include "crafting_gui_helpers.h"
 #include "debug.h"
 #include "display_stack_key.h"
+#include "do_turn.h"
 #include "efile_fastpath.h"
 #include "eoc_fastpath.h"
 #include "eoc_profile.h"
@@ -463,6 +464,12 @@ std::vector<entry> build()
         as( role::tuning, flip( PERF_INT( "CATA_SAVE_THREADS", "Save: compression threads",
                             "Threads compressing on save, main thread included (0: hardware default, up to 16).",
                             save_accel::thread_setting(), save_accel::set_threads, 0, 0, 64, now ), "2" ) ),
+        PERF_BOOL( "CATA_NO_WAIT_REDRAW_CAP", "Waiting screen: frame cap",
+                   "While sleeping, waiting or doing a long activity, progress-popup frames are shown at most every CATA_WAIT_REDRAW_MS of wall time; whole-screen redraws keep their game-time schedule.  Only the number of frames changes.",
+                   wait_ui::cap_enabled, 1, now ),
+        as( role::tuning, flip( PERF_INT( "CATA_WAIT_REDRAW_MS", "Waiting screen: shortest frame gap (ms)",
+                            "Shortest wall-clock gap between waiting-screen frames (0: no cap).",
+                            wait_ui::min_redraw_ms, wait_ui::set_min_redraw_ms, 250, 0, 2000, now ), "0" ) ),
         PERF_BOOL( "CATA_NO_BG_LOAD", "Background load at main menu",
                    "The main menu starts loading the last world's game data in the background.  Applies the next time the main menu opens.",
                    background_load::enabled, 1, next_load ),
