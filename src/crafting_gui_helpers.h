@@ -207,6 +207,14 @@ item get_recipe_result_item( const recipe &rec, Character &crafter );
 std::vector<iteminfo> recipe_result_info( const recipe &rec, Character &crafter,
         int batch_size, int panel_width, bool full_info = true );
 
+// Colors recipe_result_info's lines against what crafting can reach (inventory, worn and
+// nearby): the result line gets how many of the item are already nearby (yellow, or gray
+// for none), and each "Level N <quality>" line is colored green when nothing within reach
+// has the quality, yellow when the item would be an upgrade, gray when something within
+// reach is as good, with what you have in brackets.
+void color_result_info_by_reach( std::vector<iteminfo> &info, const recipe &rec,
+                                 const Character &crafter );
+
 // Return type for build_recipe_list().
 struct recipe_list_data {
     std::vector<const recipe *> entries;
