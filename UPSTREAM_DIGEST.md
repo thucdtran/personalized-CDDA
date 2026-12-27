@@ -1,9 +1,13 @@
-Upstream `d0700b4b9` against main `5a5158aa5`: 79 upstream changes waiting.
+Upstream `c88051ef4` against main `000e97c4b`: 90 upstream changes waiting.
 
-### To decide (25)
+### To decide (29)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#89902](https://github.com/CleverRaven/Cataclysm-DDA/pull/89902) | 2026-12-27 | change tiers for wounds from words to numbers (#89902) | changes rules | changes game data |
+| [#90111](https://github.com/CleverRaven/Cataclysm-DDA/pull/90111) | 2026-12-27 | multiple wound timer features (#90111) | changes rules | changes game code |
+| [#90115](https://github.com/CleverRaven/Cataclysm-DDA/pull/90115) | 2026-12-26 | Merge pull request #90115 from thaelina/auto-travel-resume | changes rules | changes game code |
+| [#90138](https://github.com/CleverRaven/Cataclysm-DDA/pull/90138) | 2026-12-26 | Merge pull request #90138 from thaelina/please-go-away-headaches | mod in the world | MindOverMatter |
 | [#90112](https://github.com/CleverRaven/Cataclysm-DDA/pull/90112) | 2026-12-25 | Remove `EOC_REGEN_MUTATIONS_CLEANING_WOUNDS_EFFECTS` (#90112) | removes content | removes or migrates content |
 | [#90116](https://github.com/CleverRaven/Cataclysm-DDA/pull/90116) | 2026-12-25 | [Xedra Evolved] Balthazar never loses power in XE | mod in the world | Xedra_Evolved |
 | [#90078](https://github.com/CleverRaven/Cataclysm-DDA/pull/90078) | 2026-12-23 | [MoM] Adjust teleportation sickness EoCs (#90078) | changes rules | changes game data |
@@ -38,8 +42,12 @@ Upstream `d0700b4b9` against main `5a5158aa5`: 79 upstream changes waiting.
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (19)
+### Content added or changed, no rules change flagged (23)
 
+- [#90131](https://github.com/CleverRaven/Cataclysm-DDA/pull/90131) things made of just rocks have at most grinding 1 (#90131)
+- [#90086](https://github.com/CleverRaven/Cataclysm-DDA/pull/90086) better hub armor is worth more. hub armor that needs an mds is worth less
+- [#90100](https://github.com/CleverRaven/Cataclysm-DDA/pull/90100) Add a new Nether monster: `ebon shrike` (#90100)
+- [#90099](https://github.com/CleverRaven/Cataclysm-DDA/pull/90099) Gozu Hell "tree" map extra (#90099)
 - [#90120](https://github.com/CleverRaven/Cataclysm-DDA/pull/90120) more axes (#90120)
 - [#90113](https://github.com/CleverRaven/Cataclysm-DDA/pull/90113) Add two flags to shoggoths
 - [#90094](https://github.com/CleverRaven/Cataclysm-DDA/pull/90094) pebbles don't deal ballistic damage (#90094)
@@ -60,8 +68,9 @@ Upstream `d0700b4b9` against main `5a5158aa5`: 79 upstream changes waiting.
 - [#90008](https://github.com/CleverRaven/Cataclysm-DDA/pull/90008) Give shoggoths a grab and an acidic engulf attack (#90008)
 - [#89958](https://github.com/CleverRaven/Cataclysm-DDA/pull/89958) give the iotv throat guard (ballistic collar) encumberance (#89958)
 
-### Bug fixes (18)
+### Bug fixes (19)
 
+- [#90090](https://github.com/CleverRaven/Cataclysm-DDA/pull/90090) fix encumbrance of various head armor I've added (#90090)
 - [#90077](https://github.com/CleverRaven/Cataclysm-DDA/pull/90077) Fix Gozu Hell/Portal Dungeon interactions (#90077)
 - [#90109](https://github.com/CleverRaven/Cataclysm-DDA/pull/90109) Update display of fixable wounds in sidebar and medical menu
 - [#89790](https://github.com/CleverRaven/Cataclysm-DDA/pull/89790) Fix segfault when drawing weapon (#89790)
@@ -81,14 +90,16 @@ Upstream `d0700b4b9` against main `5a5158aa5`: 79 upstream changes waiting.
 - [#90000](https://github.com/CleverRaven/Cataclysm-DDA/pull/90000) Fix neighboring faction camps being renamed during overmap generation
 - [#90002](https://github.com/CleverRaven/Cataclysm-DDA/pull/90002) Fix lockpick iexamine
 
-### Interface and text (3)
+### Interface and text (4)
 
+- [#90105](https://github.com/CleverRaven/Cataclysm-DDA/pull/90105) Merge pull request #90105 from kuutekitty/tips
 - [#90079](https://github.com/CleverRaven/Cataclysm-DDA/pull/90079) Fix inability to use wound fixes, and conflicts between provides_flags (#90079)
 - [#90016](https://github.com/CleverRaven/Cataclysm-DDA/pull/90016) Feral Cops don't use full sentences
 - [#90032](https://github.com/CleverRaven/Cataclysm-DDA/pull/90032) Add missing GLS tools to devcontainer
 
-### Build, tests, docs and mods not in the world (9)
+### Build, tests, docs and mods not in the world (10)
 
+- [#90137](https://github.com/CleverRaven/Cataclysm-DDA/pull/90137) Merge pull request #90137 from alef/better-cmake-presets
 - [#90119](https://github.com/CleverRaven/Cataclysm-DDA/pull/90119) [DDotD] More scenario exclusions (#90119) (mods not in the world: classic_zombies)
 - [#90102](https://github.com/CleverRaven/Cataclysm-DDA/pull/90102) Add tilesets artifact to release (#90102)
 - [#90058](https://github.com/CleverRaven/Cataclysm-DDA/pull/90058) Weekly Changelog 2026-12-14 to 2026-12-21 (#90058)

@@ -24,7 +24,9 @@ when its timer runs out. In two weeks it has had a string of follow-up fixes:
 - #90109: sidebar and medical menu display
 - #90095: timers weren't saved
 
-More are likely, so it's not finished. **Recommendation: hold the whole
+On 12-26 and 12-27 three more arrived: #90111 (more timer features),
+#89902 (wound tiers become numbers) and #90138 (MoM headaches). More are
+likely, so it's not finished. **Recommendation: hold the whole
 group.** Take it together once a week or so passes with no new wound fix
 PRs. Taking only part of it would leave a half-converted system.
 
@@ -37,6 +39,9 @@ PRs. Taking only part of it would leave a half-converted system.
 | #89948 | pending | Gunshot wounds: being shot gives a glancing, soft-tissue, arteriovenous or large wound, plus head versions, that bleeds until you stop it with pressure, bandages or an emergency bandage, then heals open. | The largest player-visible part (931 lines of data). Hold with the group. |
 | #90095 | pending | Wound timers are saved with the game, so treatment progress survives save and load. | Moved here from "code work": it fixes data loss in the group. Hold with the group. |
 | #90112 | pending | Removes the regeneration mutations' special wound-cleaning effects (and the MoM and Xedra versions); the new timers replace them. | Removes behaviour some mutations had. Hold with the group. |
+| #90111 | pending | More wound timer features: a timer can run scripts when it ends, and a new flag lets a wound kill the character when its timer runs out. | Code (wound.cpp, bodypart.cpp). The kill flag makes untreated wounds deadly once data uses it. Hold with the group. |
+| #89902 | pending | Wound tiers change from words to numbers; cut, stab and other wounds are re-tiered. | Data rework of the same system (383 lines). Hold with the group. |
+| #90138 | pending | MoM headaches now ease on their own over time, as intended. | A fix to how MoM's headaches use wound timers. Hold with the group, since it needs the timer flags. |
 
 ## Other flagged PRs
 
@@ -54,6 +59,9 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90039 | pending | New mutation in the Alpha and Yuggoth trees that prevents CBM installation. | Moved here from "content". Fixed once already (#90054). Recommend accept with #90054. |
 | #90078 | pending | MoM teleportation sickness: its effects move into EoCs that mods override, with conditions split per trait. | Should play the same; it touches portal dependence, and Personal Portal Storms is in the world. Recommend accept. |
 | #90033 | pending | MoM: Telepathic Shield makes you immune to the Crowned Ones' telepathy. | Recommend accept. |
+| #90115 | pending | Auto-travel resumes through the new travel activity (follow-up to #90006, the travel handler move). | Should play the same; it fixes resuming. Recommend accept, together with #90006. |
+| #90131 | pending | Tools made only of rock top out at grinding level 1 (was 2). | Moved here from "content": rock tools can no longer do level-2 grinding steps. Recommend accept. |
+| #90086 | pending | Better hub armour is worth more in trade; hub armour that needs a mech data system is worth less. | Moved here from "content": trade balance. Recommend accept. |
 
 ### Xedra Evolved (in the world)
 
