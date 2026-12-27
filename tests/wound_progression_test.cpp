@@ -14,11 +14,12 @@
 
 static const damage_type_id damage_bash( "bash" );
 
-static const wound_type_id wound_bruise_bad( "bruise_bad" );
-static const wound_type_id wound_bruise_terrible( "bruise_terrible" );
-static const wound_type_id wound_bleeding_laceration_medium( "bleeding_laceration_medium" );
+static const wound_type_id wound_bruise_bad( "bruise_3" );
+static const wound_type_id wound_bruise_terrible( "bruise_4" );
+static const wound_type_id wound_bleeding_laceration_medium( "bleeding_laceration_1" );
 
-// bruise_bad has two progressions (bruise_terrible 70%, bleeding_laceration_medium 50%).
+// bruise_3 (was bruise_bad before upstream #89902 numbered the tiers) has two progressions
+// (bruise_4 70%, bleeding_laceration_1 50%).
 // Once the first progression replaces the old wound, the next one must not dereference
 // a wound that no longer exists.
 TEST_CASE( "wound_with_multiple_progressions_does_not_crash", "[wounds]" )

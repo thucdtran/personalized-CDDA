@@ -104,6 +104,9 @@ TEST_CASE( "field_process_fast_path_is_equivalent_burning_city", "[field][fire]"
 // processes (tools/perf/DETERMINISM.md). The digest covers every field entry
 // on every z-level in iteration order (type, intensity, age) and the next
 // random roll. CATA_FIELD_DIGEST_PRINT=1 prints the values.
+// Re-recorded 2026-12-27 after upstream #90100 added a field type
+// (fd_ebon_shrike_shadow_spines): adding a field type changes these scenes, and
+// CATA_NO_FLAT_FIELDS=1 (the original storage) gives the same new values.
 TEST_CASE( "field_process_burning_city_matches_recorded_digest", "[field][fire]" )
 {
     struct variant {
@@ -114,9 +117,9 @@ TEST_CASE( "field_process_burning_city_matches_recorded_digest", "[field][fire]"
     };
     const bool print = std::getenv( "CATA_FIELD_DIGEST_PRINT" ) != nullptr;
     for( const variant &v : {
-             variant{ 3, 0, 60, 0x9ed97859d839218fULL },
-             variant{ 3, 30, 60, 0x1f236ff460a84414ULL },
-             variant{ 5, 10, 30, 0x1dcc6c3e528f1664ULL }
+             variant{ 3, 0, 60, 0x1265ffeda9b3750fULL },
+             variant{ 3, 30, 60, 0xd0e8e4407c9f22f9ULL },
+             variant{ 5, 10, 30, 0xab1a0b178c1e9273ULL }
          } ) {
         CAPTURE( v.houses, v.wind, v.turns );
         build_burning_city( v.houses, v.wind );
