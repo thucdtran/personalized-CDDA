@@ -743,3 +743,50 @@ from main's new "Verify caches" framework (761ffff2).
   - #90039 no-CBM mutation, with its #90054 fix
   - MoM: #90078 teleport sickness EoCs, #90033 Telepathic Shield
   - Xedra: #90069, #90025, #89991, #90116, #90047, #89986, #89956
+
+## 2026-12-27: daily sync (Sunday)
+- Upstream: `c88051ef` (merge `1d3e821c`), 20 commits. Among them:
+  - #90111, #89902, #90138 more wound system work (wound ids renamed)
+  - #90100 Ebon Shrike shadow spines (a new field type)
+  - #90115 auto-travel changes
+- Main: `000e97c4` (merge `7a0d42af`): the waiting screen's redraw cap.
+- Conflicts: none.
+- Perf areas: upstream's wound and bodypart code; a new field type, which
+  changes the recorded field digests.
+- Incremental build: clean. clang `-Werror` on the 10 changed .cpp files:
+  clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2480/2485 in 30 min.** Three new failures, all fixed and pushed:
+  - `field_process_equivalence`: digests re-recorded (`78b86fad`). Cause:
+    #90100 added `fd_ebon_shrike_shadow_spines`. The old digests come back
+    with that field removed, and `CATA_NO_FLAT_FIELDS=1` gives the new
+    ones.
+  - `wound_progression`: ids updated for #89902 (`78b86fad`).
+  - `wait_redraw_cap` (main's new test): order dependent. A wait can load
+    an overmap from disk (`overmap::unserialize` draws random numbers),
+    and which overmaps are already loaded depends on earlier tests. Fixed
+    with one uncompared warm-up wait (`0b0df4d5`). Passes alone, with its
+    tag, after tests 1813–2416 and after all 2416.
+    **Main still has the broken version.**
+- Still failing, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+
+### Sunday runs
+- `[slow]`: 17/17 pass in 11 min.
+- Portal sweep (300 landings): 0 bad, 0 with a debugmsg, 82 min. No
+  `board_vehicle` errors (fixed 12-21).
+  - The run still reports failure: once, after the landings, a basecamp is
+    added twice ("Tried to add a basecamp faction_camp at (-130,154) when
+    basecamp Isherwood Stables is already present", overmap.cpp:4088).
+  - Same error the dimension boarding test hit earlier today. Open, not
+    fixed: dimension travel seems to re-register an existing camp.
+
+### Digest
+- 90 upstream PRs wait (upstream `c88051ef` against main `000e97c4`).
+- 6 new rows in UPSTREAM_DECISIONS.md, all pending (34 rows in all, none
+  decided yet):
+  - Wound group (recommend hold): #90111, #89902 (wound ids renamed),
+    #90138.
+  - Accept: #90115 auto-travel, #90131, #90086.
