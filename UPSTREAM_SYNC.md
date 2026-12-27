@@ -787,6 +787,12 @@ from main's new "Verify caches" framework (761ffff2).
 - 90 upstream PRs wait (upstream `c88051ef` against main `000e97c4`).
 - 6 new rows in UPSTREAM_DECISIONS.md, all pending (34 rows in all, none
   decided yet):
-  - Wound group (recommend hold): #90111, #89902 (wound ids renamed),
-    #90138.
-  - Accept: #90115 auto-travel, #90131, #90086.
+  - Wound group (recommend hold):
+    - #90111 timers can run scripts when they end, and a flag lets an
+      untreated wound kill
+    - #89902 wound tiers become numbers (ids renamed)
+    - #90138 MoM headaches ease on their own
+  - Accept:
+    - #90115 auto-travel resumes through the new travel activity
+    - #90131 rock-only tools top out at grinding level 1
+    - #90086 hub armour trade values rebalanced
