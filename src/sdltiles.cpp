@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -27,6 +28,7 @@
 #include <set>
 #include <stack>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -43,6 +45,7 @@
 #include "color_loader.h"
 #include "cursesport.h"
 #include "debug.h"
+#include "present_stats.h"
 #include "filesystem.h"
 #include "flag.h"
 #include "font_loader.h"
@@ -1180,6 +1183,26 @@ static bool present_gate()
     return true;
 }
 
+// Measurement only, for machines without a display (a container, the offscreen video
+// driver), where a present never waits: CATA_DEBUG_EMULATE_VSYNC_HZ=60 makes each present
+// wait for the next tick of a 60 Hz clock, as a present with vsync on a real display does.
+static void emulate_vsync()
+{
+    static const int hz = []() {
+        const char *v = std::getenv( "CATA_DEBUG_EMULATE_VSYNC_HZ" );
+        const int n = v != nullptr ? std::atoi( v ) : 0;
+        return n > 0 && n <= 1000 ? n : 0;
+    }();
+    if( hz == 0 ) {
+        return;
+    }
+    using namespace std::chrono;
+    static const steady_clock::time_point epoch = steady_clock::now();
+    const nanoseconds period( 1000000000LL / hz );
+    const nanoseconds since = steady_clock::now() - epoch;
+    std::this_thread::sleep_until( epoch + ( since / period + 1 ) * period );
+}
+
 void refresh_display()
 {
     needupdate = false;
@@ -1237,7 +1260,12 @@ void refresh_display()
     draw_virtual_joystick();
 #endif
     draw_gamepad_radial_menu();
+    const std::chrono::steady_clock::time_point present_start = std::chrono::steady_clock::now();
     RenderPresent( renderer );
+    emulate_vsync();
+    ++present_stats::presents;
+    present_stats::present_ms += std::chrono::duration<double, std::milli>(
+                                     std::chrono::steady_clock::now() - present_start ).count();
 }
 
 // only update if the set interval has elapsed

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
@@ -63,6 +64,7 @@
 #include "pimpl.h"
 #include "player_activity.h"
 #include "point.h"
+#include "present_stats.h"
 #include "popup.h"
 #include "rng.h"
 #include "scent_map.h"
@@ -506,7 +508,15 @@ void game::handle_progress_ui()
     if( wait_redraw ) {
         if( first_redraw_since_waiting_started ||
             calendar::once_every( std::min( 1_minutes, wait_refresh_rate ) ) ) {
-            if( first_redraw_since_waiting_started || calendar::once_every( wait_refresh_rate ) ) {
+            const bool whole_screen = first_redraw_since_waiting_started ||
+                                      calendar::once_every( wait_refresh_rate );
+            // see wait_ui in do_turn.h: only popup-only frames are dropped
+            if( !wait_ui::allow_frame( whole_screen ) ) {
+                return;
+            }
+            ++wait_ui::counts.frames;
+            if( whole_screen ) {
+                ++wait_ui::counts.map_redraws;
                 ui_manager::redraw();
             }
 
@@ -531,8 +541,89 @@ void game::handle_progress_ui()
         // Nothing to wait for now
         wait_popup_reset();
         first_redraw_since_waiting_started = true;
+        wait_ui::reset();
     }
 }
+
+namespace wait_ui
+{
+namespace
+{
+bool env_set( const char *name )
+{
+    const char *v = std::getenv( name );
+    return v != nullptr && *v != '\0' && *v != '0';
+}
+
+int env_int( const char *name, int def )
+{
+    const char *v = std::getenv( name );
+    if( v == nullptr || *v == '\0' ) {
+        return def;
+    }
+    char *end = nullptr;
+    const long n = std::strtol( v, &end, 10 );
+    return end != v && n >= 0 && n <= 60000 ? static_cast<int>( n ) : def;
+}
+
+std::optional<clock::time_point> last_frame;
+
+// what one wait cost on screen, for the log line at its end
+struct wait_start {
+    clock::time_point wall;
+    frame_counts counts;
+    uint64_t presents = 0;
+    double present_ms = 0.0;
+};
+std::optional<wait_start> current_wait;
+} // namespace
+
+bool cap_enabled = !env_set( "CATA_NO_WAIT_REDRAW_CAP" );
+int min_redraw_ms = env_int( "CATA_WAIT_REDRAW_MS", 250 );
+std::optional<clock::time_point> fake_now;
+frame_counts counts;
+
+void set_min_redraw_ms( int ms )
+{
+    min_redraw_ms = std::max( 0, ms );
+}
+
+bool allow_frame( bool forced )
+{
+    const clock::time_point now = fake_now ? *fake_now : clock::now();
+    if( !current_wait ) {
+        current_wait = wait_start{ clock::now(), counts, present_stats::presents, present_stats::present_ms };
+    }
+    if( forced || !cap_enabled || min_redraw_ms <= 0 || !last_frame ||
+        now - *last_frame >= std::chrono::milliseconds( min_redraw_ms ) ) {
+        last_frame = now;
+        return true;
+    }
+    ++counts.skipped;
+    return false;
+}
+
+void reset()
+{
+    last_frame.reset();
+    if( !current_wait ) {
+        return;
+    }
+    // One line per wait in debug.log: how many frames the waiting screen showed, and
+    // (tiles builds) how many reached the screen and how long presenting them took.
+    const double wall_s = std::chrono::duration<double>( clock::now() - current_wait->wall ).count();
+    DebugLog( D_INFO, D_MAIN ) << string_format(
+                                   "Waiting screen: %.1f s, %d frames (%d whole-screen, %d dropped by the cap, "
+                                   "cap %s %d ms); presented %d frames in %.0f ms",
+                                   wall_s, static_cast<int>( counts.frames - current_wait->counts.frames ),
+                                   static_cast<int>( counts.map_redraws - current_wait->counts.map_redraws ),
+                                   static_cast<int>( counts.skipped - current_wait->counts.skipped ),
+                                   cap_enabled ? "on" : "off", min_redraw_ms,
+                                   static_cast<int>( present_stats::presents - current_wait->presents ),
+                                   present_stats::present_ms - current_wait->present_ms );
+    current_wait.reset();
+}
+} // namespace wait_ui
 
 bool game::do_turn()
 {
