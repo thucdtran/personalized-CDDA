@@ -172,6 +172,11 @@ TEST_CASE( "wait_redraw_cap_keeps_the_game_and_the_whole_screen_redraws", "[wait
     const char *tr = std::getenv( "CATA_WAIT_RNG_TRACE" );
     const std::string t1 = tr ? std::string( tr ) + ".1" : "";
     const std::string t2 = tr ? std::string( tr ) + ".2" : "";
+    // A warm-up run first, not compared. A wait can load an overmap from disk partway
+    // through (overmap::unserialize draws random numbers); which ones are already in
+    // memory depends on the tests that ran before. After one run, both control runs
+    // find the same overmaps loaded.
+    wait_hours( hours, 1 );
     // both from one call site, so RNG traces of the two compare stack for stack
     std::vector<wait_result> control;
     for( const std::string &t : { t1, t2 } ) {
