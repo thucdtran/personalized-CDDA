@@ -111,7 +111,7 @@ std::string effects_str( const Creature &c )
 {
     std::vector<std::string> v;
     for( const effect &e : c.get_effects() ) {
-        v.push_back( string_format( "%s:%s:%d:%d", e.get_id().str(), e.get_bp().id().str(),
+        v.push_back( string_format( "%s:%s:%d:%d", e.get_id().str(), e.get_bp().str(),
                                     to_turns<int>( e.get_duration() ), e.get_intensity() ) );
     }
     std::sort( v.begin(), v.end() );
