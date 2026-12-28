@@ -433,6 +433,11 @@ void map::drop_items( const tripoint_bub_ms &p )
                 add_msg_if_player_sees( creature_below->pos_bub(), _( "Falling %1$s misses %2$s!" ), i.tname(),
                                         creature_below->disp_name() );
             }
+            // A creature without a part of the chosen type (a monster with no arms) gets an
+            // empty id; before #90046 that was int id 0, a real part.  Hit the root part.
+            if( creature_hit_chance < 100 && hit_part.is_empty() ) {
+                hit_part = creature_below->get_root_body_part();
+            }
             // Did we hit at all? Then run the message.
             if( creature_hit_chance < 100 ) {
                 if( hit_part.is_valid() && !creature_below->is_monster() ) {
