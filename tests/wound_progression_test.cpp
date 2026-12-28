@@ -28,7 +28,7 @@ TEST_CASE( "wound_with_multiple_progressions_does_not_crash", "[wounds]" )
 
     clear_avatar();
     Character &u = get_player_character();
-    const bodypart_id bp = body_part_arm_l.id();
+    const bodypart_id bp = body_part_arm_l;
 
     int progressed = 0;
     for( int i = 0; i < 400; ++i ) {
@@ -38,8 +38,8 @@ TEST_CASE( "wound_with_multiple_progressions_does_not_crash", "[wounds]" )
         ddi.bp_hit = bp;
 
         // Same path as Character::apply_random_wound_from_damage (melee/ranged hits).
-        u.apply_wound( bp, wound( wound_bruise_bad, &u, bp.id(), ddi ), ddi );
-        u.apply_wound( bp, wound( wound_bruise_bad, &u, bp.id(), ddi ), ddi );
+        u.apply_wound( bp, wound( wound_bruise_bad, &u, bp, ddi ), ddi );
+        u.apply_wound( bp, wound( wound_bruise_bad, &u, bp, ddi ), ddi );
 
         const std::vector<wound> &wounds = u.wounds_on( body_part_arm_l );
         std::multiset<wound_type_id> types;

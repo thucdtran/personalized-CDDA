@@ -1064,7 +1064,7 @@ class portion_max_coverage
     public:
         explicit portion_max_coverage( const armor_portion_data &portion ) {
             for( const sub_bodypart_id &sbp : portion.sub_coverage ) {
-                std::pair<int, int> &sums = by_parent[sbp->parent.id()];
+                std::pair<int, int> &sums = by_parent[sbp->parent];
                 ( sbp->secondary ? sums.second : sums.first ) += sbp->max_coverage;
             }
         }
@@ -1073,7 +1073,7 @@ class portion_max_coverage
                 // as in max_coverage: a limb without sub-limbs is always fully covered
                 return 100;
             }
-            const auto found = by_parent.find( bp.id() );
+            const auto found = by_parent.find( bp );
             if( found == by_parent.end() ) {
                 return 0;
             }
