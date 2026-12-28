@@ -53,9 +53,8 @@ shared_ptr_fast<monster> creature_tracker::find( const tripoint_abs_ms &pos ) co
 
 monster *creature_tracker::living_monster_at( const tripoint_abs_ms &p ) const
 {
-    const auto iter = monsters_by_location.find( p );
-    return iter == monsters_by_location.end() || iter->second->is_dead() ? nullptr :
-           iter->second.get();
+    monster *const there = monsters_by_location.get( p );
+    return there == nullptr || there->is_dead() ? nullptr : there;
 }
 
 int creature_tracker::temporary_id( const monster &critter ) const
@@ -213,12 +212,8 @@ void creature_tracker::rebuild_cache()
 bool creature_tracker::is_present( Creature *creature ) const
 {
     if( creature->is_monster() ) {
-        if( const auto iter = monsters_by_location.find( creature->pos_abs() );
-            iter != monsters_by_location.end() ) {
-            if( static_cast<const Creature *>( iter->second.get() ) == creature ) {
-                return !iter->second->is_dead();
-            }
-        }
+        const monster *const there = monsters_by_location.get( creature->pos_abs() );
+        return static_cast<const Creature *>( there ) == creature && !there->is_dead();
     } else if( creature->is_avatar() ) {
         return true;
     } else if( creature->is_npc() ) {
@@ -357,41 +352,99 @@ namespace
 {
 
 /**
- * What the reachability fill asks about a tile.  The fill covers most of the
- * reality bubble, open sky included, so what can be read a submap at a time is.
- * Only lives for one fill, during which the map does not change.
+ * What the reachability fill asks about tiles, for flood_fill_visit_10_connected_rows.
+ * The fill covers most of the reality bubble, open sky included, so the answers are
+ * worked out for a row of submaps at a time.  Only lives for one fill, during which
+ * the map does not change.
  */
-class reachability_tiles
+class reachability_rows
 {
     public:
-        explicit reachability_tiles( map &here,
-                                     std::function<const submap *( const tripoint_rel_sm & )> submap_at )
-            : here( here ), submap_at( std::move( submap_at ) ) {
-            for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
-                transparent[z + OVERMAP_DEPTH] =
-                    &here.get_cache_ref( z ).transparent_cache_wo_fields;
+        reachability_rows( map &here,
+                           std::function<const submap *( const tripoint_rel_sm & )> submap_at )
+            : here( here ), submap_at( std::move( submap_at ) ),
+              levels( OVERMAP_LAYERS ), occupied( OVERMAP_LAYERS ) {
+        }
+
+        void occupy( const tripoint_bub_ms &p ) {
+            if( here.inbounds( p ) ) {
+                occupied[p.z() + OVERMAP_DEPTH][p.y()].set( p.x() );
             }
         }
 
-        // direction 0: is the tile part of the zone?  1 or -1: does the zone
-        // continue into this tile from the one below or above it?
-        bool operator()( const tripoint_bub_ms &loc, const int direction ) {
-            if( direction == 0 ) {
-                return here.inbounds( loc ) && ( is_transparent( loc ) || here.passable( loc ) );
+        // the tiles that can be part of a zone
+        const ff::tile_row &open( const int y, const int z ) {
+            return read_tiles( y, z ).open[y % SEEY];
+        }
+
+        // the tiles into which a zone continues from the level below (dz 1) or above (dz -1)
+        ff::tile_row enterable( const int y, const int z, const int dz ) {
+            // the level whose terrain has to be open for the two to connect
+            const int upper_z = dz == 1 ? z : z + 1;
+            if( upper_z > OVERMAP_HEIGHT ) {
+                return {};
             }
-            // the tile whose terrain has to be open for the two to connect
-            const tripoint_bub_ms upper = direction == 1 ? loc : loc + tripoint::above;
-            if( !here.inbounds( upper ) || !opens_down( upper ) ) {
-                return false;
+            const ff::tile_row &opens_down = read_openings( y, upper_z ).rows[y % SEEY];
+            const ff::tile_row &transparent = read_tiles( y, z ).transparent[y % SEEY];
+            ff::tile_row ret = opens_down & transparent;
+            const ff::tile_row opaque = opens_down & ~transparent;
+            for( int x = opaque.next( 0 ); x < MAPSIZE_X; x = opaque.next( x + 1 ) ) {
+                if( here.maptile_at( tripoint_bub_ms( x, y, upper_z ) ).get_ter_t().movecost != 0 &&
+                    here.maptile_at( tripoint_bub_ms( x, y, z ) ).get_furn_t().movecost >= 0 ) {
+                    ret.set( x );
+                }
             }
-            return is_transparent( loc ) ||
-                   ( here.maptile_at( upper ).get_ter_t().movecost != 0 &&
-                     here.maptile_at( loc ).get_furn_t().movecost >= 0 );
+            return ret;
+        }
+
+        // most tiles are empty: only those with a creature need a visit
+        const ff::tile_row &of_interest( const int y, const int z ) const {
+            return occupied[z + OVERMAP_DEPTH][y];
         }
 
     private:
-        bool is_transparent( const tripoint_bub_ms &p ) const {
-            return ( *transparent[p.z() + OVERMAP_DEPTH] )[p.x()][p.y()];
+        struct tiles {
+            bool known = false;
+            std::array<ff::tile_row, SEEY> transparent;
+            std::array<ff::tile_row, SEEY> open;
+        };
+        struct openings {
+            bool known = false;
+            std::array<ff::tile_row, SEEY> rows;
+        };
+        struct level {
+            std::array<tiles, MAPSIZE> tiles_at;
+            std::array<openings, MAPSIZE> openings_at;
+        };
+
+        const tiles &read_tiles( const int y, const int z ) {
+            tiles &ret = levels[z + OVERMAP_DEPTH].tiles_at[y / SEEY];
+            if( ret.known ) {
+                return ret;
+            }
+            ret.known = true;
+            const int first_y = y / SEEY * SEEY;
+            const auto &transparent = here.get_cache_ref( z ).transparent_cache_wo_fields;
+            const std::bitset<MAPSIZE_Y> column_of_submap( ( 1ULL << SEEY ) - 1 );
+            for( int x = 0; x < MAPSIZE_X; ++x ) {
+                const unsigned long long column =
+                    ( ( transparent[x] >> first_y ) & column_of_submap ).to_ullong();
+                for( int dy = 0; dy < SEEY; ++dy ) {
+                    if( ( column >> dy ) & 1 ) {
+                        ret.transparent[dy].set( x );
+                    }
+                }
+            }
+            for( int dy = 0; dy < SEEY; ++dy ) {
+                ret.open[dy] = ret.transparent[dy];
+                const ff::tile_row opaque = ~ret.transparent[dy];
+                for( int x = opaque.next( 0 ); x < MAPSIZE_X; x = opaque.next( x + 1 ) ) {
+                    if( here.passable( tripoint_bub_ms( x, first_y + dy, z ) ) ) {
+                        ret.open[dy].set( x );
+                    }
+                }
+            }
+            return ret;
         }
 
         static bool opens_down( const ter_t &ter ) {
@@ -399,39 +452,41 @@ class reachability_tiles
                                           ter.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) );
         }
 
-        bool opens_down( const tripoint_bub_ms &p ) {
-            const point sm( p.x() / SEEX, p.y() / SEEY );
-            const int z = p.z() + OVERMAP_DEPTH;
-            submap_openings &openings = read[z][sm.x][sm.y];
-            if( !openings.known ) {
-                openings.known = true;
-                if( const submap *const from = submap_at( tripoint_rel_sm( sm.x, sm.y, p.z() ) ) ) {
-                    if( from->is_uniform() ) {
-                        if( opens_down( from->get_ter( point_sm_ms::zero ).obj() ) ) {
-                            openings.open.set();
+        const openings &read_openings( const int y, const int z ) {
+            openings &ret = levels[z + OVERMAP_DEPTH].openings_at[y / SEEY];
+            if( ret.known ) {
+                return ret;
+            }
+            ret.known = true;
+            for( int sm_x = 0; sm_x < MAPSIZE; ++sm_x ) {
+                const submap *const from = submap_at( tripoint_rel_sm( sm_x, y / SEEY, z ) );
+                if( from == nullptr ) {
+                    continue;
+                }
+                const int first_x = sm_x * SEEX;
+                if( from->is_uniform() ) {
+                    if( opens_down( from->get_ter( point_sm_ms::zero ).obj() ) ) {
+                        for( ff::tile_row &row : ret.rows ) {
+                            row |= ff::tile_row::range( first_x, first_x + SEEX - 1 );
                         }
-                    } else {
-                        for( int x = 0; x < SEEX; ++x ) {
-                            for( int y = 0; y < SEEY; ++y ) {
-                                openings.open[x * SEEY + y] =
-                                    opens_down( from->get_ter( point_sm_ms( x, y ) ).obj() );
-                            }
+                    }
+                    continue;
+                }
+                for( int dx = 0; dx < SEEX; ++dx ) {
+                    for( int dy = 0; dy < SEEY; ++dy ) {
+                        if( opens_down( from->get_ter( point_sm_ms( dx, dy ) ).obj() ) ) {
+                            ret.rows[dy].set( first_x + dx );
                         }
                     }
                 }
             }
-            return openings.open[( p.x() % SEEX ) * SEEY + p.y() % SEEY];
+            return ret;
         }
-
-        struct submap_openings {
-            std::bitset<SEEX *SEEY> open;
-            bool known = false;
-        };
 
         map &here;
         std::function<const submap *( const tripoint_rel_sm & )> submap_at;
-        std::array<const std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X> *, OVERMAP_LAYERS> transparent;
-        std::array<std::array<std::array<submap_openings, MAPSIZE>, MAPSIZE>, OVERMAP_LAYERS> read;
+        std::vector<level> levels;
+        std::vector<std::array<ff::tile_row, MAPSIZE_Y>> occupied;
 };
 
 } // namespace
@@ -461,33 +516,19 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
     }
 
     map &here = get_map();
-    // most visited tiles are empty: note where the creatures are up front
-    std::array<std::array<std::bitset<MAPSIZE_X>, MAPSIZE_Y>, OVERMAP_LAYERS> occupied;
-    const auto occupy = [&here, &occupied]( const tripoint_abs_ms & where ) {
-        const tripoint_bub_ms p = here.get_bub( where );
-        if( here.inbounds( p ) ) {
-            occupied[p.z() + OVERMAP_DEPTH][p.y()].set( p.x() );
-        }
-    };
-    for( const monster_location_map::value_type &v : monsters_by_location ) {
-        occupy( v.first );
-    }
-    occupy( get_avatar().pos_abs() );
-    for( const shared_ptr_fast<npc> &guy : active_npc ) {
-        occupy( guy->pos_abs() );
-    }
-
-    reachability_tiles tiles( here, [&here]( const tripoint_rel_sm & p ) {
+    reachability_rows rows( here, [&here]( const tripoint_rel_sm & p ) {
         return here.get_submap_at_grid( p );
     } );
-    ff::flood_fill_visit_10_connected( origin.pos_bub(),
-    [&tiles]( const tripoint_bub_ms & loc, const int direction ) {
-        return tiles( loc, direction );
-    },
-    [this, &occupied]( const tripoint_bub_ms & loc ) {
-        if( !occupied[loc.z() + OVERMAP_DEPTH][loc.y()][loc.x()] ) {
-            return;
-        }
+    for( const monster_location_map::value_type &v : monsters_by_location ) {
+        rows.occupy( here.get_bub( v.first ) );
+    }
+    rows.occupy( get_avatar().pos_bub( here ) );
+    for( const shared_ptr_fast<npc> &guy : active_npc ) {
+        rows.occupy( guy->pos_bub( here ) );
+    }
+
+    ff::flood_fill_visit_10_connected_rows( origin.pos_bub(), rows,
+    [this]( const tripoint_bub_ms & loc ) {
         if( Creature *creature = this->creature_at<Creature>( loc, true ) ) {
             if( shared_ptr_fast<Creature> ptr = g->shared_from( *creature ) ) {
                 const int n = zone_number_ * zone_tick_;

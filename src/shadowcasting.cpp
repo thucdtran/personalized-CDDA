@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
+#include <limits>
 
 #include "coordinates.h"
 #include "cuboid_rectangle.h"
@@ -54,6 +55,16 @@ bool operator==( const slope &lhs, const slope &rhs )
 int first_reaching( const slope &start, const int distance )
 {
     return std::max( 0, ( start.rise * ( distance * 2 - 1 ) / start.run - 1 ) / 2 - 1 );
+}
+
+// The last tile of a scan whose trailing edge does not lie past `end`, -1 if there is none.
+int last_reached( const slope &end, const int distance )
+{
+    // the trailing edge of tile 0 lies before the axis, and so do some ends
+    if( end < slope( -1, distance * 2 + 1 ) ) {
+        return -1;
+    }
+    return ( end.rise * ( distance * 2 + 1 ) / end.run + 1 ) / 2;
 }
 
 template<typename T>
@@ -185,11 +196,6 @@ static void cast_horizontal_zlight_segment(
 
     constexpr int min_z = -OVERMAP_DEPTH;
     constexpr int max_z = OVERMAP_HEIGHT;
-    const half_open_rectangle<point_bub_ms> bounds( point_bub_ms::zero, point_bub_ms( MAPSIZE_X,
-            MAPSIZE_Y ) );
-
-    slope new_start_minor( 1, 1 );
-
     T last_intensity( 0.0 );
     // the arguments and result of the last call of calc
     int calc_distance = -1;
@@ -211,6 +217,17 @@ static void cast_horizontal_zlight_segment(
     // At each "depth", a.k.a. distance from the origin, we iterate once over the list of spans,
     // possibly splitting them.
     for( int distance = 1; distance <= radius; distance++ ) {
+        // Rows run along one axis, at this distance from the origin on the other
+        const point_bub_ms row_start( offset.x() + distance * xy_transform,
+                                      offset.y() + distance * yy_transform );
+        if( row_start.x() < 0 || row_start.x() >= MAPSIZE_X ||
+            row_start.y() < 0 || row_start.y() >= MAPSIZE_Y ) {
+            // Out of bounds, and so is everything farther away
+            break;
+        }
+        const int tiles_to_edge = xx_transform > 0 ? MAPSIZE_X - 1 - row_start.x() :
+                                  xx_transform < 0 ? row_start.x() :
+                                  yx_transform > 0 ? MAPSIZE_Y - 1 - row_start.y() : row_start.y();
         delta.y() = distance;
         T current_transparency( 0.0f );
 
@@ -263,87 +280,83 @@ static void cast_horizontal_zlight_segment(
                     break;
                 }
 
-                bool started_span = false;
                 const int z_index = current.z() + OVERMAP_DEPTH;
-                for( delta.x() = first_reaching( this_span->start_minor, distance ); delta.x() <= distance;
-                     delta.x()++ ) {
-                    current.x() = offset.x() + delta.x() * xx_transform + delta.y() * xy_transform;
-                    current.y() = offset.y() + delta.x() * yx_transform + delta.y() * yy_transform;
-                    // See definition of trailing_edge_major and leading_edge_major for clarification.
-                    const slope trailing_edge_minor( delta.x() * 2 - 1, delta.y() * 2 + 1 );
-                    const slope leading_edge_minor( delta.x() * 2 + 1, delta.y() * 2 - 1 );
-
-                    if( !bounds.contains( current.xy() ) ) {
-                        // Out of bounds, and so is the rest of the row
+                // The edges of tiles only get steeper along the row, so the tiles of the span
+                // are a range.  Splitting the span below moves its start, but never past the
+                // next tile.
+                int x = first_reaching( this_span->start_minor, distance );
+                for( ; x <= distance; ++x ) {
+                    const slope leading_edge_minor( x * 2 + 1, distance * 2 - 1 );
+                    // Tiles before the span.  If the split is due to two transparent squares with
+                    // different transparency, we want to check the blocks that are likely to cause
+                    // split only in B, rather than in B & C, which can lead to performance hit.
+                    if( !( this_span->start_minor > leading_edge_minor ||
+                           ( this_span->skip_first_column && this_span->start_minor == leading_edge_minor ) ) ) {
                         break;
                     }
-                    if( this_span->start_minor > leading_edge_minor ) {
-                        // Current tile comes before the span we're considering, advance to the next tile.
-                        continue;
+                }
+                const int first_x = x;
+                const int last_x = std::min( { distance, tiles_to_edge,
+                                               last_reached( this_span->end_minor, distance ) } );
+                if( first_x > last_x ) {
+                    if( !is_transparent( current_transparency, last_intensity ) ) {
+                        this_span->start_major = leading_edge_major;
                     }
-                    if( this_span->skip_first_column && this_span->start_minor == leading_edge_minor ) {
-                        // If the split is due to two transparent squares with different transparency,
-                        // We want to check the blocks that are likely to cause split only in B,
-                        // rather than in B & C, which can lead to performance hit.
-                        continue;
-                    }
+                    continue;
+                }
+                const int first_tile = row_start.x() * MAPSIZE_Y + row_start.y();
+                constexpr int stride = xx_transform * MAPSIZE_Y + yx_transform;
+                const T *const transparencies = &( *input_arrays[z_index] )[0][0] + first_tile;
+                T *const outputs = &( *output_caches[z_index] )[0][0] + first_tile;
+                // If we're looking at a tile with floor or roof from the floor/roof side,
+                // that tile is actually invisible to us.
+                // TODO: Revisit this logic and differentiate between "can see bottom of tile"
+                // and "can see majority of tile".
+                const bool *const floors = current.z() == offset.z() ? nullptr :
+                                           &( *floor_caches[current.z() < offset.z() ? z_index + 1 : z_index] )[0][0] + first_tile;
 
-                    if( this_span->end_minor < trailing_edge_minor ) {
-                        // Current tile is after the span we're considering, continue to next row.
-                        break;
-                    }
+                // rl_dist of the tile, and the square at which it gets one longer
+                const int row_square = distance * distance + delta.z() * delta.z();
+                int dist = rl_dist( tripoint_rel_ms::zero, tripoint_rel_ms( x, distance, delta.z() ) );
+                int next_square = trigdist ? ( dist + 1 ) * ( dist + 1 ) : std::numeric_limits<int>::max();
 
-                    T new_transparency = ( *input_arrays[z_index] )[current.x()][current.y()];
-
-                    // If we're looking at a tile with floor or roof from the floor/roof side,
-                    // that tile is actually invisible to us.
-                    // TODO: Revisit this logic and differentiate between "can see bottom of tile"
-                    // and "can see majority of tile".
-                    bool floor_block = false;
-                    if( current.z() < offset.z() ) {
-                        if( ( *floor_caches[z_index + 1] )[current.x()][current.y()] ) {
-                            floor_block = true;
-                            new_transparency = LIGHT_TRANSPARENCY_SOLID;
-                        }
-                    } else if( current.z() > offset.z() ) {
-                        if( ( *floor_caches[z_index] )[current.x()][current.y()] ) {
-                            floor_block = true;
-                            new_transparency = LIGHT_TRANSPARENCY_SOLID;
-                        }
-                    }
+                for( ; x <= last_x; ++x ) {
+                    const bool floor_block = floors != nullptr && floors[x * stride];
+                    const T new_transparency = floor_block ? T( LIGHT_TRANSPARENCY_SOLID ) :
+                                               transparencies[x * stride];
 
                     if( !started_block ) {
                         started_block = true;
                         current_transparency = new_transparency;
                     }
 
-                    const int dist = rl_dist( tripoint_rel_ms::zero, delta ) + offset_distance;
+                    if( x * x + row_square >= next_square ) {
+                        ++dist;
+                        next_square = ( dist + 1 ) * ( dist + 1 );
+                    }
                     // neighbours in a row are mostly at the same whole distance
                     if( dist != calc_distance || !( this_span->cumulative_value == calc_value ) ) {
                         calc_distance = dist;
                         calc_value = this_span->cumulative_value;
-                        calc_result = calc( numerator, calc_value, dist );
+                        calc_result = calc( numerator, calc_value, dist + offset_distance );
                     }
                     last_intensity = calc_result;
 
                     if( !floor_block ) {
-                        ( *output_caches[z_index] )[current.x()][current.y()] =
-                            std::max( ( *output_caches[z_index] )[current.x()][current.y()], last_intensity );
-                    }
-
-                    if( !started_span ) {
-                        // Need to reset minor slope, because we're starting a new line
-                        new_start_minor = leading_edge_minor;
-                        started_span = true;
+                        outputs[x * stride] = std::max( outputs[x * stride], last_intensity );
                     }
 
                     if( new_transparency == current_transparency ) {
                         // All in order, no need to split the span.
-                        new_start_minor = leading_edge_minor;
                         continue;
                     }
 
                     // Handle splitting the span into up to 4 separate spans
+                    // See definition of trailing_edge_major and leading_edge_major for clarification.
+                    const slope trailing_edge_minor( x * 2 - 1, distance * 2 + 1 );
+                    const slope leading_edge_minor( x * 2 + 1, distance * 2 - 1 );
+                    // leading edge of the previous tile in the span
+                    slope new_start_minor( std::max( x - 1, first_x ) * 2 + 1, distance * 2 - 1 );
                     split_span<T, is_transparent, accumulate>( spans, this_span, current_transparency,
                             new_transparency, last_intensity,
                             distance, new_start_minor,

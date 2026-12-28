@@ -323,7 +323,9 @@ void step_player()
                 return;
             }
         }
-        for( const point &d : { point::north, point::south } ) {
+        for( const point &d : {
+                 point::north, point::south
+             } ) {
             if( attempt == 1 && can_enter( from + d ) ) {
                 g->place_player( from + d );
                 you.set_moves( 0 );
@@ -353,7 +355,9 @@ void build_scene( const unsigned int seed, const bool night )
     avatar &you = get_avatar();
     map &here = get_map();
 
-    for( const trait_id &t : { trait_DEBUG_NODMG, trait_DEBUG_NOTEMP, trait_DEBUG_STAMINA } ) {
+    for( const trait_id &t : {
+             trait_DEBUG_NODMG, trait_DEBUG_NOTEMP, trait_DEBUG_STAMINA
+         } ) {
         you.set_mutation( t );
     }
     g->safe_mode = SAFE_MODE_OFF;
@@ -514,7 +518,8 @@ int run()
     bench->parity = env_int( "CATA_BENCH_PARITY", 0 ) != 0;
     bench->dump_dir = env( "CATA_BENCH_DUMP", "" );
     // comma separated bit sets, see apply_variant
-    for( const std::string &v : string_split( std::string( env( "CATA_BENCH_VARIANTS", "0" ) ), ',' ) ) {
+    for( const std::string &v : string_split( std::string( env( "CATA_BENCH_VARIANTS", "0" ) ),
+            ',' ) ) {
         bench->variants.push_back( std::atoi( v.c_str() ) );
     }
     const unsigned int seed = env_int( "CATA_BENCH_SEED", 12345 );

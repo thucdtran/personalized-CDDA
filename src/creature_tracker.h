@@ -25,8 +25,8 @@ class npc;
 
 /**
  * Living and recently dead monsters by position.  Callers mostly ask about
- * empty tiles, so a small table counting the monsters whose coordinates share
- * the low bits answers those without hashing.
+ * empty tiles, so a small table answers without hashing if at most one monster
+ * has coordinates with the same low bits.
  */
 class monster_location_map
 {
@@ -37,7 +37,19 @@ class monster_location_map
         using const_iterator = map_type::const_iterator;
 
         const_iterator find( const tripoint_abs_ms &p ) const {
-            return counts_[slot( p )] == 0 ? monsters_.end() : monsters_.find( p );
+            return get( p ) == nullptr ? monsters_.end() : monsters_.find( p );
+        }
+        // the monster at that position or nullptr
+        monster *get( const tripoint_abs_ms &p ) const {
+            const cell &c = cells_[slot( p )];
+            if( c.count == 0 ) {
+                return nullptr;
+            }
+            if( c.only != nullptr ) {
+                return c.only->first == p ? c.only->second.get() : nullptr;
+            }
+            const const_iterator iter = monsters_.find( p );
+            return iter == monsters_.end() ? nullptr : iter->second.get();
         }
         const_iterator begin() const {
             return monsters_.begin();
@@ -46,12 +58,17 @@ class monster_location_map
             return monsters_.end();
         }
         void set( const tripoint_abs_ms &p, const shared_ptr_fast<monster> &ptr ) {
-            if( monsters_.insert_or_assign( p, ptr ).second ) {
-                ++counts_[slot( p )];
+            // an entry keeps its address until it is erased
+            if( const auto [iter, inserted] = monsters_.insert_or_assign( p, ptr ); inserted ) {
+                cell &c = cells_[slot( p )];
+                c.only = c.count == 0 ? &*iter : nullptr;
+                ++c.count;
             }
         }
         void erase( const const_iterator &iter ) {
-            --counts_[slot( iter->first )];
+            cell &c = cells_[slot( iter->first )];
+            --c.count;
+            c.only = nullptr;
             monsters_.erase( iter );
         }
         void erase( const tripoint_abs_ms &p ) {
@@ -61,7 +78,7 @@ class monster_location_map
         }
         void clear() {
             monsters_.clear();
-            counts_.fill( 0 );
+            cells_.fill( {} );
         }
 
     private:
@@ -71,8 +88,14 @@ class monster_location_map
             return ( p.x() & side_mask ) | ( ( p.y() & side_mask ) << side_bits );
         }
 
+        struct cell {
+            // the entry if it is known to be the only one, to spare hashing
+            const value_type *only;
+            uint32_t count;
+        };
+
         map_type monsters_;
-        std::array < uint16_t, 1 << ( 2 * side_bits ) > counts_ = {};
+        std::array < cell, 1 << ( 2 * side_bits ) > cells_ = {};
 };
 
 class creature_tracker

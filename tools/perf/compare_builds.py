@@ -5,13 +5,12 @@
 
 Every run has to simulate the same world and draw the same frames, turn by
 turn; any difference is reported and the exit status is 1.  Times are per turn,
-taking for each turn its median over the runs, so that the percentiles describe
+taking for each turn its shortest over the runs, so that the percentiles describe
 turns and not disturbances of the machine.  NAME=VALUE goes to run_bench.sh.
 """
 import argparse
 import csv
 import os
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -71,7 +70,7 @@ def main():
         len(reference), args.runs, "NOT identical" if bad else "identical world and frames"))
 
     def times(name, sections):
-        return [statistics.median(sum(float(one[t][s + "_us"]) for s in sections) / 1000
+        return [min(sum(float(one[t][s + "_us"]) for s in sections) / 1000
                                   for one in turns[name]) for t in range(len(reference))]
 
     print("%-10s %26s   %26s   %s" % ("ms", "old p50/p95/p99", "new p50/p95/p99", "p50 / mean"))

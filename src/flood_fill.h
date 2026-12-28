@@ -218,6 +218,231 @@ void flood_fill_visit_10_connected( const tripoint_bub_ms &starting_point, Unary
         }
     }
 }
+
+// One row of the reality bubble along x, a bit per tile.
+class tile_row
+{
+    public:
+        bool operator[]( const int x ) const {
+            return ( words[x / 64] >> ( x % 64 ) ) & 1;
+        }
+        void set( const int x ) {
+            words[x / 64] |= uint64_t{ 1 } << ( x % 64 );
+        }
+        // the tiles of [from, to], which has to be within the row
+        static tile_row range( const int from, const int to ) {
+            tile_row ret = starts()[to + 1];
+            const tile_row &excluded = starts()[from];
+            for( int i = 0; i < num_words; ++i ) {
+                ret.words[i] &= ~excluded.words[i];
+            }
+            return ret;
+        }
+        // first tile at or after x that is set, MAPSIZE_X if none is
+        int next( const int x ) const {
+            for( int i = x / 64; i < num_words; ++i ) {
+                const uint64_t word = i == x / 64 ? words[i] & ( ~uint64_t{ 0 } << ( x % 64 ) ) : words[i];
+                if( word != 0 ) {
+                    return i * 64 + lowest_bit( word );
+                }
+            }
+            return MAPSIZE_X;
+        }
+        // last tile at or before x that is set, -1 if none is
+        int previous( const int x ) const {
+            for( int i = x < 0 ? -1 : x / 64; i >= 0; --i ) {
+                const uint64_t word = i == x / 64 ? words[i] & ( ~uint64_t{ 0 } >> ( 63 - x % 64 ) ) : words[i];
+                if( word != 0 ) {
+                    return i * 64 + highest_bit( word );
+                }
+            }
+            return -1;
+        }
+        tile_row operator~() const {
+            // bits past the edge stay clear, so none is ever found there
+            tile_row ret = starts()[MAPSIZE_X];
+            for( int i = 0; i < num_words; ++i ) {
+                ret.words[i] &= ~words[i];
+            }
+            return ret;
+        }
+        tile_row &operator&=( const tile_row &rhs ) {
+            for( int i = 0; i < num_words; ++i ) {
+                words[i] &= rhs.words[i];
+            }
+            return *this;
+        }
+        tile_row &operator|=( const tile_row &rhs ) {
+            for( int i = 0; i < num_words; ++i ) {
+                words[i] |= rhs.words[i];
+            }
+            return *this;
+        }
+        friend tile_row operator&( tile_row lhs, const tile_row &rhs ) {
+            return lhs &= rhs;
+        }
+        friend tile_row operator|( tile_row lhs, const tile_row &rhs ) {
+            return lhs |= rhs;
+        }
+
+    private:
+        static constexpr int num_words = ( MAPSIZE_X + 63 ) / 64;
+
+        // by n: the first n tiles of a row
+        static const std::array < tile_row, MAPSIZE_X + 1 > &starts() {
+            static const std::array < tile_row, MAPSIZE_X + 1 > rows = []() {
+                std::array < tile_row, MAPSIZE_X + 1 > ret;
+                for( int n = 0; n < MAPSIZE_X; ++n ) {
+                    ret[n + 1] = ret[n];
+                    ret[n + 1].set( n );
+                }
+                return ret;
+            }
+            ();
+            return rows;
+        }
+
+        // of a word that is not 0
+        static int highest_bit( uint64_t word ) {
+#if defined(__GNUC__)
+            return 63 - __builtin_clzll( word );
+#else
+            int ret = 0;
+            for( int step = 32; step > 0; step /= 2 ) {
+                if( word >> step ) {
+                    word >>= step;
+                    ret += step;
+                }
+            }
+            return ret;
+#endif
+        }
+        static int lowest_bit( const uint64_t word ) {
+#if defined(__GNUC__)
+            return __builtin_ctzll( word );
+#else
+            return highest_bit( word & ( ~word + 1 ) );
+#endif
+        }
+
+        std::array<uint64_t, num_words> words = {};
+};
+
+/**
+ * flood_fill_visit_10_connected on whole rows of tiles.  Calls the visitor for
+ * the same tiles in the same order, except that it skips tiles not of interest.
+ *
+ * Rows has to provide, each answer constant during the fill,
+ *   const tile_row &open( int y, int z ): tiles where predicate( tile, 0 ) holds
+ *   tile_row enterable( int y, int z, int dz ): where predicate( tile, dz ) holds
+ *   const tile_row &of_interest( int y, int z ): the tiles to call the visitor for
+ */
+template<typename Rows, typename UnaryVisitor>
+void flood_fill_visit_10_connected_rows( const tripoint_bub_ms &starting_point, Rows &rows,
+        UnaryVisitor visitor )
+{
+    std::array<std::array<tile_row, MAPSIZE_Y>, OVERMAP_LAYERS> visited;
+    std::array<std::array<tile_row, MAPSIZE_Y>, OVERMAP_LAYERS> visited_vertically;
+    std::array<std::vector<span>, OVERMAP_LAYERS> spans_to_process;
+    int current_z = starting_point.z();
+    add_span( spans_to_process[current_z + OVERMAP_DEPTH], starting_point.x(), starting_point.x(),
+              starting_point.y(), 1, starting_point.z(), 0 );
+    add_span( spans_to_process[current_z + OVERMAP_DEPTH], starting_point.x(), starting_point.x(),
+              starting_point.y() - 1, -1, starting_point.z(), 0 );
+    while( true ) {
+        if( spans_to_process[current_z + OVERMAP_DEPTH].empty() ) {
+            current_z = OVERMAP_HEIGHT;
+            while( current_z >= -OVERMAP_DEPTH && spans_to_process[current_z + OVERMAP_DEPTH].empty() ) {
+                current_z--;
+            }
+            if( current_z < -OVERMAP_DEPTH ) {
+                break;
+            }
+        }
+        std::vector<span> &spans = spans_to_process[current_z + OVERMAP_DEPTH];
+        const span current_span = spans.back();
+        spans.pop_back();
+        const int y = current_span.y;
+        const int z = current_span.z;
+        const int start_x = current_span.startX;
+        const int end_x = current_span.endX;
+
+        // Spans with a vertical offset: each run of tiles the fill can enter
+        // becomes a span on this level.
+        if( current_span.dz != 0 ) {
+            tile_row &seen = visited_vertically[z + OVERMAP_DEPTH][y];
+            tile_row fresh = tile_row::range( start_x, end_x ) & ~seen;
+            if( fresh.next( 0 ) == MAPSIZE_X ) {
+                continue;
+            }
+            fresh &= rows.enterable( y, z, current_span.dz );
+            seen |= fresh;
+            const tile_row gaps = ~fresh;
+            for( int x = fresh.next( start_x ); x < MAPSIZE_X; ) {
+                const int run_end = gaps.next( x );
+                add_span( spans, x, run_end - 1, y, 1, z, 0 );
+                add_span( spans, x, run_end - 1, y - 1, -1, z, 0 );
+                x = run_end < MAPSIZE_X ? fresh.next( run_end ) : MAPSIZE_X;
+            }
+            continue;
+        }
+
+        const tile_row &open = rows.open( y, z );
+        const tile_row &interesting = rows.of_interest( y, z );
+        tile_row &seen = visited[z + OVERMAP_DEPTH][y];
+        int x = start_x;
+        // Scan to the left of the leftmost point in the current span.
+        const tile_row blocked = ~( open & ~seen );
+        if( !blocked[start_x] ) {
+            x = blocked.previous( start_x - 1 ) + 1;
+            if( x < start_x ) {
+                const tile_row run = tile_row::range( x, start_x - 1 );
+                const tile_row to_visit = run & interesting;
+                for( int i = to_visit.previous( start_x - 1 ); i >= 0; i = to_visit.previous( i - 1 ) ) {
+                    visitor( tripoint_bub_ms( i, y, z ) );
+                }
+                seen |= run;
+                // Tiles to the left of the span: go around corners.
+                add_span( spans, x - 1, start_x - 1, y - current_span.dy, -current_span.dy, z, 0 );
+            }
+        }
+        int furthest_x = x;
+        x = start_x;
+        // Scan the span itself, running off the edge to the right if possible.
+        while( x <= end_x ) {
+            const int run_end = blocked.next( x );
+            if( run_end > x ) {
+                const tile_row run = tile_row::range( x, run_end - 1 );
+                const tile_row to_visit = run & interesting;
+                for( int i = to_visit.next( x ); i < MAPSIZE_X; i = to_visit.next( i + 1 ) ) {
+                    visitor( tripoint_bub_ms( i, y, z ) );
+                }
+                seen |= run;
+                x = run_end;
+            }
+            // Progress: continue in the initial y direction and in both vertical ones.
+            if( x > furthest_x ) {
+                add_span( spans, furthest_x - 1, x, y + current_span.dy, current_span.dy, z, 0 );
+                if( current_z + 1 < OVERMAP_HEIGHT ) {
+                    add_span( spans_to_process[current_z + OVERMAP_DEPTH + 1], furthest_x, x - 1, y, 0, z + 1, 1 );
+                }
+                if( current_z - 1 >= -OVERMAP_DEPTH ) {
+                    add_span( spans_to_process[current_z + OVERMAP_DEPTH - 1], furthest_x, x - 1, y, 0, z - 1, -1 );
+                }
+            }
+            // Tiles to the right of the span: go around corners.
+            if( x - 1 > end_x ) {
+                add_span( spans, end_x + 1, x, y - current_span.dy, -current_span.dy, z, 0 );
+            }
+            // The tile at x is not visitable, nor are those up to the next open one.
+            x++;
+            if( x < end_x ) {
+                x = std::min( open.next( x ), end_x );
+            }
+            furthest_x = x;
+        }
+    }
+}
 } // namespace ff
 
 #endif // CATA_SRC_FLOOD_FILL_H
