@@ -1,3 +1,4 @@
+#include "apparent_light.h"
 #include "lightmap.h" // IWYU pragma: associated
 #include "shadowcasting.h" // IWYU pragma: associated
 
@@ -1021,16 +1022,29 @@ float map::light_transparency( const tripoint_bub_ms &p ) const
 
 // End of tile light/transparency
 
-map::apparent_light_info map::apparent_light_helper( const level_cache &map_cache,
-        const tripoint_bub_ms &p )
+namespace
 {
-    avatar const &u = get_avatar();
-    // static, so its callers' level caches are the reality bubble's
-    const tripoint_bub_ms u_pos = u.pos_bub();
+// what the apparent light of every tile depends on, looked up once
+struct light_viewer {
+    explicit light_viewer( const avatar &you ) :
+        you( you ), pos( you.pos_bub() ), range( you.unimpaired_range() ),
+        aiming( you.recoil < MAX_RECOIL ) {}
+    const avatar &you;
+    tripoint_bub_ms pos;
+    int range;
+    bool aiming;
+};
+} // namespace
+
+static map::apparent_light_info apparent_light_for( const light_viewer &viewer,
+        const level_cache &map_cache, const tripoint_bub_ms &p )
+{
+    // the level caches are the reality bubble's, as the viewer's position is
+    const tripoint_bub_ms &u_pos = viewer.pos;
     const int dist = rl_dist( u_pos, p );
     const float abs_vis =
         std::max( map_cache.seen_cache[p.x()][p.y()], map_cache.camera_cache[p.x()][p.y()] );
-    const float vis = dist > u.unimpaired_range() ? map_cache.camera_cache[p.x()][p.y()] : abs_vis;
+    const float vis = dist > viewer.range ? map_cache.camera_cache[p.x()][p.y()] : abs_vis;
     const bool obstructed = vis <= LIGHT_TRANSPARENCY_SOLID + 0.1;
     const bool abs_obstructed = abs_vis <= LIGHT_TRANSPARENCY_SOLID + 0.1;
 
@@ -1045,8 +1059,8 @@ map::apparent_light_info map::apparent_light_helper( const level_cache &map_cach
     };
 
     // possibly reduce view if aiming (also blocks light)
-    if( get_avatar().recoil < MAX_RECOIL ) {
-        if( get_avatar().cant_see( p ) ) {
+    if( viewer.aiming ) {
+        if( viewer.you.cant_see( p ) ) {
             return { true, true, 0.0 };
         }
     }
@@ -1084,7 +1098,7 @@ map::apparent_light_info map::apparent_light_helper( const level_cache &map_cach
             if( is_opaque( neighbour ) ) {
                 continue;
             }
-            if( ( rl_dist( u_pos.xy(), neighbour ) > u.unimpaired_range() &&
+            if( ( rl_dist( u_pos.xy(), neighbour ) > viewer.range &&
                   map_cache.camera_cache[neighbour.x()][neighbour.y()] == 0 ) ||
                 ( map_cache.seen_cache[neighbour.x()][neighbour.y()] == 0 &&
                   map_cache.camera_cache[neighbour.x()][neighbour.y()] == 0 ) ) {
@@ -1104,25 +1118,21 @@ map::apparent_light_info map::apparent_light_helper( const level_cache &map_cach
     return { obstructed, abs_obstructed, apparent_light };
 }
 
-lit_level map::apparent_light_at( const tripoint_bub_ms &p,
-                                  const visibility_variables &cache ) const
+map::apparent_light_info map::apparent_light_helper( const level_cache &map_cache,
+        const tripoint_bub_ms &p )
 {
-    Character &player_character = get_player_character();
-    const int dist = rl_dist( player_character.pos_bub( *this ), p );
+    return apparent_light_for( light_viewer( get_avatar() ), map_cache, p );
+}
 
-    // Clairvoyance overrides everything.
-    if( cache.u_clairvoyance > 0 && dist <= cache.u_clairvoyance ) {
-        return lit_level::BRIGHT;
-    }
-    if( cache.clairvoyance_field && field_at( p ).find_field( *cache.clairvoyance_field ) ) {
-        return lit_level::BRIGHT;
-    }
-    const level_cache &map_cache = get_cache_ref( p.z() );
-    const apparent_light_info a = apparent_light_helper( map_cache, p );
+// `dist` is from the player to `p` on the map being classified
+static lit_level classify_apparent_light( const light_viewer &viewer, const level_cache &map_cache,
+        const tripoint_bub_ms &p, const int dist, const visibility_variables &cache )
+{
+    const map::apparent_light_info a = apparent_light_for( viewer, map_cache, p );
 
     // Unimpaired range is an override to strictly limit vision range based on various conditions,
     // but the player can still see light sources
-    if( dist > player_character.unimpaired_range() && map_cache.camera_cache[p.x()][p.y()] == 0.0 ) {
+    if( dist > viewer.range && map_cache.camera_cache[p.x()][p.y()] == 0.0 ) {
         if( !a.abs_obstructed && map_cache.sm[p.x()][p.y()] > 0.0 ) {
             return lit_level::BRIGHT_ONLY;
         }
@@ -1150,6 +1160,43 @@ lit_level map::apparent_light_at( const tripoint_bub_ms &p,
         return lit_level::LOW;
     } else {
         return lit_level::BLANK;
+    }
+}
+
+lit_level map::apparent_light_at( const tripoint_bub_ms &p,
+                                  const visibility_variables &cache ) const
+{
+    const int dist = rl_dist( get_player_character().pos_bub( *this ), p );
+
+    // Clairvoyance overrides everything.
+    if( cache.u_clairvoyance > 0 && dist <= cache.u_clairvoyance ) {
+        return lit_level::BRIGHT;
+    }
+    if( cache.clairvoyance_field && field_at( p ).find_field( *cache.clairvoyance_field ) ) {
+        return lit_level::BRIGHT;
+    }
+    return classify_apparent_light( light_viewer( get_avatar() ), get_cache_ref( p.z() ), p, dist,
+                                    cache );
+}
+
+void apparent_light_of_level( const map &here, const int zlev, const visibility_variables &cache,
+                              cata::mdarray<lit_level, point_bub_ms> &out )
+{
+    const light_viewer viewer( get_avatar() );
+    const tripoint_bub_ms player_pos = get_player_character().pos_bub( here );
+    const level_cache &map_cache = here.get_cache_ref( zlev );
+    for( int x = 0; x < MAPSIZE_X; x++ ) {
+        for( int y = 0; y < MAPSIZE_Y; y++ ) {
+            const tripoint_bub_ms p( x, y, zlev );
+            const int dist = rl_dist( player_pos, p );
+            if( ( cache.u_clairvoyance > 0 && dist <= cache.u_clairvoyance ) ||
+                ( cache.clairvoyance_field && here.has_field_at( p, false ) &&
+                  here.field_at( p ).find_field( *cache.clairvoyance_field ) ) ) {
+                out[x][y] = lit_level::BRIGHT;
+            } else {
+                out[x][y] = classify_apparent_light( viewer, map_cache, p, dist, cache );
+            }
+        }
     }
 }
 

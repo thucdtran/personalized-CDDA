@@ -16,10 +16,13 @@ void quad_batch::append( const float x, const float y, const float w, const floa
                          const float u1, const float v1 )
 {
     const int base = vertex_count();
-    vertices_.push_back( SDL_Vertex{ SDL_FPoint{ x, y }, color, SDL_FPoint{ u0, v0 } } );
-    vertices_.push_back( SDL_Vertex{ SDL_FPoint{ x + w, y }, color, SDL_FPoint{ u1, v0 } } );
-    vertices_.push_back( SDL_Vertex{ SDL_FPoint{ x + w, y + h }, color, SDL_FPoint{ u1, v1 } } );
-    vertices_.push_back( SDL_Vertex{ SDL_FPoint{ x, y + h }, color, SDL_FPoint{ u0, v1 } } );
+    const SDL_Vertex quad_vertices[4] = {
+        { { x, y }, color, { u0, v0 } },
+        { { x + w, y }, color, { u1, v0 } },
+        { { x + w, y + h }, color, { u1, v1 } },
+        { { x, y + h }, color, { u0, v1 } },
+    };
+    vertices_.insert( vertices_.end(), std::begin( quad_vertices ), std::end( quad_vertices ) );
     const int quad_indices[6] = { base, base + 1, base + 2, base, base + 2, base + 3 };
     indices_.insert( indices_.end(), std::begin( quad_indices ), std::end( quad_indices ) );
 }

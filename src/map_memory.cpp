@@ -226,7 +226,12 @@ void map_memory::set_tile_terrain( const tripoint_abs_ms &pos, std::string_view 
     if( !sm.is_valid() ) {
         return;
     }
-    memorized_tile mt = sm.get_tile( p.loc );
+    const memorized_tile &old = sm.get_tile( p.loc );
+    if( !sm.is_empty() && old.get_ter_subtile() == subtile && old.get_ter_rotation() == rotation &&
+        old.get_ter_id() == id ) {
+        return;
+    }
+    memorized_tile mt = old;
     mt.set_ter_id( id );
     mt.set_ter_subtile( subtile );
     mt.set_ter_rotation( rotation );

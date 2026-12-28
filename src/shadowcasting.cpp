@@ -1,5 +1,6 @@
 #include "shadowcasting.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
@@ -45,6 +46,14 @@ bool operator==( const slope &lhs, const slope &rhs )
 {
     // a/b == c/d <=> a*d == c*b
     return lhs.rise * rhs.run == rhs.rise * lhs.run;
+}
+
+// Rows are scanned from the axis outward.  No tile before the returned one has a
+// leading edge that reaches `start`, so a scan may begin there.  Rounded down:
+// the caller still compares slopes.
+int first_reaching( const slope &start, const int distance )
+{
+    return std::max( 0, ( start.rise * ( distance * 2 - 1 ) / start.run - 1 ) / 2 - 1 );
 }
 
 template<typename T>
@@ -176,12 +185,16 @@ static void cast_horizontal_zlight_segment(
 
     constexpr int min_z = -OVERMAP_DEPTH;
     constexpr int max_z = OVERMAP_HEIGHT;
-    static half_open_rectangle<point_bub_ms> bounds( point_bub_ms::zero, point_bub_ms( MAPSIZE_X,
+    const half_open_rectangle<point_bub_ms> bounds( point_bub_ms::zero, point_bub_ms( MAPSIZE_X,
             MAPSIZE_Y ) );
 
     slope new_start_minor( 1, 1 );
 
     T last_intensity( 0.0 );
+    // the arguments and result of the last call of calc
+    int calc_distance = -1;
+    T calc_value( 0.0 );
+    T calc_result( 0.0 );
     tripoint_rel_ms delta;
     tripoint_bub_ms current;
 
@@ -204,7 +217,8 @@ static void cast_horizontal_zlight_segment(
         for( auto this_span = spans.begin(); this_span != spans.end(); ) {
             bool started_block = false;
             // TODO: Precalculate min/max delta.z based on start/end and distance
-            for( delta.z() = 0; delta.z() <= distance; delta.z()++ ) {
+            for( delta.z() = first_reaching( this_span->start_major, distance ); delta.z() <= distance;
+                 delta.z()++ ) {
                 // Shadowcasting sweeps from the cardinal to the most extreme edge of the octant
                 // XXXX
                 // --->
@@ -225,8 +239,8 @@ static void cast_horizontal_zlight_segment(
                 const slope leading_edge_major( delta.z() * 2 + 1, delta.y() * 2 - 1 );
                 current.z() = offset.z() + delta.z() * z_transform;
                 if( current.z() > max_z || current.z() < min_z ) {
-                    // Current tile is out of bounds, advance to the next tile.
-                    continue;
+                    // Out of bounds, and so is the rest: the origin is in bounds
+                    break;
                 }
                 if( this_span->start_major > leading_edge_major ) {
                     // Current span has a higher z-value,
@@ -251,7 +265,8 @@ static void cast_horizontal_zlight_segment(
 
                 bool started_span = false;
                 const int z_index = current.z() + OVERMAP_DEPTH;
-                for( delta.x() = 0; delta.x() <= distance; delta.x()++ ) {
+                for( delta.x() = first_reaching( this_span->start_minor, distance ); delta.x() <= distance;
+                     delta.x()++ ) {
                     current.x() = offset.x() + delta.x() * xx_transform + delta.y() * xy_transform;
                     current.y() = offset.y() + delta.x() * yx_transform + delta.y() * yy_transform;
                     // See definition of trailing_edge_major and leading_edge_major for clarification.
@@ -259,8 +274,8 @@ static void cast_horizontal_zlight_segment(
                     const slope leading_edge_minor( delta.x() * 2 + 1, delta.y() * 2 - 1 );
 
                     if( !bounds.contains( current.xy() ) ) {
-                        // Current tile is out of bounds, advance to the next tile.
-                        continue;
+                        // Out of bounds, and so is the rest of the row
+                        break;
                     }
                     if( this_span->start_minor > leading_edge_minor ) {
                         // Current tile comes before the span we're considering, advance to the next tile.
@@ -303,7 +318,13 @@ static void cast_horizontal_zlight_segment(
                     }
 
                     const int dist = rl_dist( tripoint_rel_ms::zero, delta ) + offset_distance;
-                    last_intensity = calc( numerator, this_span->cumulative_value, dist );
+                    // neighbours in a row are mostly at the same whole distance
+                    if( dist != calc_distance || !( this_span->cumulative_value == calc_value ) ) {
+                        calc_distance = dist;
+                        calc_value = this_span->cumulative_value;
+                        calc_result = calc( numerator, calc_value, dist );
+                    }
+                    last_intensity = calc_result;
 
                     if( !floor_block ) {
                         ( *output_caches[z_index] )[current.x()][current.y()] =
@@ -377,6 +398,10 @@ static void cast_vertical_zlight_segment(
     slope new_start_minor( 1, 1 );
 
     T last_intensity( 0.0 );
+    // the arguments and result of the last call of calc
+    int calc_distance = -1;
+    T calc_value( 0.0 );
+    T calc_result( 0.0 );
     tripoint_rel_ms delta;
     tripoint_bub_ms current;
 
@@ -398,14 +423,15 @@ static void cast_vertical_zlight_segment(
 
         for( auto this_span = spans.begin(); this_span != spans.end(); ) {
             bool started_block = false;
-            for( delta.y() = 0; delta.y() <= distance; delta.y()++ ) {
+            for( delta.y() = first_reaching( this_span->start_major, distance ); delta.y() <= distance;
+                 delta.y()++ ) {
                 // See comment above trailing_edge_major and leading_edge_major in above function.
                 const slope trailing_edge_major( delta.y() * 2 - 1, delta.z() * 2 + 1 );
                 const slope leading_edge_major( delta.y() * 2 + 1, delta.z() * 2 - 1 );
                 current.y() = offset.y() + delta.y() * y_transform;
                 if( current.y() < 0 || current.y() >= MAPSIZE_Y ) {
-                    // Current tile is out of bounds, advance to the next tile.
-                    continue;
+                    // Out of bounds, and so is the rest: the origin is in bounds
+                    break;
                 }
                 if( this_span->start_major > leading_edge_major ) {
                     // Current span has a higher z-value,
@@ -429,7 +455,8 @@ static void cast_vertical_zlight_segment(
                 }
 
                 bool started_span = false;
-                for( delta.x() = 0; delta.x() <= distance; delta.x()++ ) {
+                for( delta.x() = first_reaching( this_span->start_minor, distance ); delta.x() <= distance;
+                     delta.x()++ ) {
                     current.x() = offset.x() + delta.x() * x_transform;
                     current.z() = offset.z() + delta.z() * z_transform;
                     // See comment above trailing_edge_major and leading_edge_major in above function.
@@ -438,8 +465,8 @@ static void cast_vertical_zlight_segment(
 
                     if( current.x() < 0 || current.x() >= MAPSIZE_X ||
                         current.z() > max_z || current.z() < min_z ) {
-                        // Current tile is out of bounds, advance to the next tile.
-                        continue;
+                        // Out of bounds, and so is the rest of the row
+                        break;
                     }
                     if( this_span->start_minor > leading_edge_minor ) {
                         // Current tile comes before the span we're considering, advance to the next tile.
@@ -475,7 +502,13 @@ static void cast_vertical_zlight_segment(
                     }
 
                     const int dist = rl_dist( tripoint_rel_ms::zero, delta ) + offset_distance;
-                    last_intensity = calc( numerator, this_span->cumulative_value, dist );
+                    // neighbours in a row are mostly at the same whole distance
+                    if( dist != calc_distance || !( this_span->cumulative_value == calc_value ) ) {
+                        calc_distance = dist;
+                        calc_value = this_span->cumulative_value;
+                        calc_result = calc( numerator, calc_value, dist );
+                    }
+                    last_intensity = calc_result;
 
                     if( !floor_block ) {
                         ( *output_caches[z_index] )[current.x()][current.y()] =

@@ -16,6 +16,7 @@ This file is for the most important map cache operations only.
 #include <utility>
 #include <vector>
 
+#include "apparent_light.h"
 #include "avatar.h"
 #include "cached_options.h"
 #include "character.h"
@@ -134,14 +135,10 @@ void map::update_visibility_cache( const int zlev )
         if( level_reads_as_blank( z, inputs.clairvoyance ) ) {
             visibility_cache.fill( lit_level::BLANK );
         } else {
-            tripoint_bub_ms p;
-            p.z() = z;
-            int &x = p.x();
-            int &y = p.y();
-            for( x = 0; x < MAPSIZE_X; x++ ) {
-                for( y = 0; y < MAPSIZE_Y; y++ ) {
-                    lit_level ll = apparent_light_at( p, visibility_variables_cache );
-                    visibility_cache[x][y] = ll;
+            apparent_light_of_level( *this, z, visibility_variables_cache, visibility_cache );
+            for( int x = 0; x < MAPSIZE_X; x++ ) {
+                for( int y = 0; y < MAPSIZE_Y; y++ ) {
+                    const lit_level ll = visibility_cache[x][y];
                     sm_squares_seen[ x / SEEX ][ y / SEEY ] += ( ll == lit_level::BRIGHT || ll == lit_level::LIT );
                 }
             }

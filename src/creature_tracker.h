@@ -2,7 +2,9 @@
 #ifndef CATA_SRC_CREATURE_TRACKER_H
 #define CATA_SRC_CREATURE_TRACKER_H
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <list>
 #include <memory>
 #include <unordered_map>
@@ -20,6 +22,58 @@ class JsonOut;
 class game;
 class monster;
 class npc;
+
+/**
+ * Living and recently dead monsters by position.  Callers mostly ask about
+ * empty tiles, so a small table counting the monsters whose coordinates share
+ * the low bits answers those without hashing.
+ */
+class monster_location_map
+{
+        using map_type = std::unordered_map<tripoint_abs_ms, shared_ptr_fast<monster>>;
+
+    public:
+        using value_type = map_type::value_type;
+        using const_iterator = map_type::const_iterator;
+
+        const_iterator find( const tripoint_abs_ms &p ) const {
+            return counts_[slot( p )] == 0 ? monsters_.end() : monsters_.find( p );
+        }
+        const_iterator begin() const {
+            return monsters_.begin();
+        }
+        const_iterator end() const {
+            return monsters_.end();
+        }
+        void set( const tripoint_abs_ms &p, const shared_ptr_fast<monster> &ptr ) {
+            if( monsters_.insert_or_assign( p, ptr ).second ) {
+                ++counts_[slot( p )];
+            }
+        }
+        void erase( const const_iterator &iter ) {
+            --counts_[slot( iter->first )];
+            monsters_.erase( iter );
+        }
+        void erase( const tripoint_abs_ms &p ) {
+            if( const const_iterator iter = find( p ); iter != end() ) {
+                erase( iter );
+            }
+        }
+        void clear() {
+            monsters_.clear();
+            counts_.fill( 0 );
+        }
+
+    private:
+        static constexpr int side_bits = 6;
+        static constexpr int side_mask = ( 1 << side_bits ) - 1;
+        static size_t slot( const tripoint_abs_ms &p ) {
+            return ( p.x() & side_mask ) | ( ( p.y() & side_mask ) << side_bits );
+        }
+
+        map_type monsters_;
+        std::array < uint16_t, 1 << ( 2 * side_bits ) > counts_ = {};
+};
 
 class creature_tracker
 {
@@ -141,13 +195,16 @@ class creature_tracker
 
         void rebuild_cache();
 
+        // the living monster there; no reference is taken
+        monster *living_monster_at( const tripoint_abs_ms &p ) const;
+
         // If the creature is in the tracker.
         bool is_present( Creature *creature ) const;
 
         std::list<shared_ptr_fast<npc>> active_npc; // NOLINT(cata-serialize)
         std::vector<shared_ptr_fast<monster>> monsters_list;
         // NOLINTNEXTLINE(cata-serialize)
-        std::unordered_map<tripoint_abs_ms, shared_ptr_fast<monster>> monsters_by_location;
+        monster_location_map monsters_by_location;
 
         /**
          * Creatures that get removed via @ref remove are stored here until the end of the turn.

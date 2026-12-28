@@ -23,6 +23,7 @@
 #include "active_item_cache.h"
 #include "bodypart.h"
 #include "calendar.h"
+#include "cata_assert.h"
 #include "cata_small_literal_vector.h"
 #include "cata_type_traits.h"
 #include "cata_utility.h"
@@ -478,6 +479,7 @@ class map
         // add_spawn is private; these classes need it for data-driven spawning
         // (JSON mapgen and monster reproduction). Mapgen code should use place_spawns() instead.
         friend class jmapgen_monster;
+        friend class creature_tracker;
         friend class monster;
 
         // for testing
@@ -1967,7 +1969,14 @@ class map
         point_bub_ms get_bub( const point_abs_ms &p ) const {
             return get_bub( tripoint_abs_ms( p, abs_sub.z() ) ).xy();
         }
-        bool inbounds( const tripoint_bub_ms &p ) const;
+        // Cannot let inbounds check the bounds for maps not supporting Z levels, as
+        // tests explicitly expect other Z level coordinates to return t_null when read
+        // and write terrain to the Z level of the map rather than fail or do nothing.
+        bool inbounds( const tripoint_bub_ms &p ) const {
+            return p.x() >= 0 && p.x() < my_MAPSIZE * SEEX &&
+                   p.y() >= 0 && p.y() < my_MAPSIZE * SEEY &&
+                   p.z() >= -OVERMAP_DEPTH && p.z() <= OVERMAP_HEIGHT;
+        }
         bool inbounds( const tripoint_abs_ms &p ) const;
         bool inbounds( const tripoint_abs_sm &p ) const {
             return inbounds( project_to<coords::omt>( p ) );
@@ -2203,14 +2212,26 @@ class map
         /**
          * Get the submap pointer with given index in @ref grid, the index must be valid!
          */
-        submap *getsubmap( size_t grididx );
-        const submap *getsubmap( size_t grididx ) const;
+        submap *getsubmap( size_t grididx ) {
+            return grididx < grid.size() ? grid[grididx] : invalid_grid_index( grididx );
+        }
+        const submap *getsubmap( size_t grididx ) const {
+            return grididx < grid.size() ? grid[grididx] : invalid_grid_index( grididx );
+        }
+        // reports the bad index, returns nullptr
+        submap *invalid_grid_index( size_t grididx ) const;
         /**
          * Get the submap pointer containing the specified position within the reality bubble.
          * (p) must be a valid coordinate, check with @ref inbounds.
          */
-        submap *unsafe_get_submap_at( const tripoint_bub_ms &p );
-        const submap *unsafe_get_submap_at( const tripoint_bub_ms &p ) const;
+        submap *unsafe_get_submap_at( const tripoint_bub_ms &p ) {
+            cata_assert( inbounds( p ) );
+            return get_submap_at_grid( tripoint_rel_sm{ p.x() / SEEX, p.y() / SEEY, p.z() } );
+        }
+        const submap *unsafe_get_submap_at( const tripoint_bub_ms &p ) const {
+            cata_assert( inbounds( p ) );
+            return get_submap_at_grid( tripoint_rel_sm{ p.x() / SEEX, p.y() / SEEY, p.z() } );
+        }
         submap *get_submap_at( const tripoint_bub_ms &p );
         const submap *get_submap_at( const tripoint_bub_ms &p ) const;
         /**
@@ -2247,14 +2268,31 @@ class map
         submap *get_submap_at_grid( const point_rel_sm &gridp ) {
             return getsubmap( get_nonant( gridp ) );
         }
-        submap *get_submap_at_grid( const tripoint_rel_sm &gridp );
-        const submap *get_submap_at_grid( const tripoint_rel_sm &gridp ) const;
+        submap *get_submap_at_grid( const tripoint_rel_sm &gridp ) {
+            return getsubmap( get_nonant( gridp ) );
+        }
+        const submap *get_submap_at_grid( const tripoint_rel_sm &gridp ) const {
+            return getsubmap( get_nonant( gridp ) );
+        }
         /**
          * Get the index of a submap pointer in the grid given by grid coordinates. The grid
          * coordinates must be valid: 0 <= x < my_MAPSIZE, same for y.
          * Version with z-levels checks for z between -OVERMAP_DEPTH and OVERMAP_HEIGHT
          */
-        size_t get_nonant( const tripoint_rel_sm &gridp ) const;
+        size_t get_nonant( const tripoint_rel_sm &gridp ) const {
+            if( gridp.x() < 0 || gridp.x() >= my_MAPSIZE ||
+                gridp.y() < 0 || gridp.y() >= my_MAPSIZE ||
+                gridp.z() < -OVERMAP_DEPTH || gridp.z() > OVERMAP_HEIGHT ) {
+                return invalid_nonant( gridp );
+            }
+            if( zlevels ) {
+                const int indexz = gridp.z() + OVERMAP_DEPTH; // Can't be lower than 0
+                return indexz + ( gridp.x() + gridp.y() * my_MAPSIZE ) * OVERMAP_LAYERS;
+            }
+            return gridp.x() + gridp.y() * my_MAPSIZE;
+        }
+        // reports the bad position, returns index 0
+        size_t invalid_nonant( const tripoint_rel_sm &gridp ) const;
         size_t get_nonant( const point_rel_sm &gridp ) const {
             return get_nonant( tripoint_rel_sm{ gridp.x(), gridp.y(), abs_sub.z()} );
         }

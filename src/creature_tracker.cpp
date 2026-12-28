@@ -1,6 +1,9 @@
 #include "creature_tracker.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
+#include <functional>
 #include <limits>
 #include <ostream>
 #include <string>
@@ -12,7 +15,9 @@
 #include "debug.h"
 #include "flood_fill.h"
 #include "game.h"
+#include "level_cache.h"
 #include "map.h"
+#include "map_scale_constants.h"
 #include "mapdata.h"
 #include "maptile_fwd.h"
 #include "mongroup.h"
@@ -44,6 +49,13 @@ shared_ptr_fast<monster> creature_tracker::find( const tripoint_abs_ms &pos ) co
         }
     }
     return nullptr;
+}
+
+monster *creature_tracker::living_monster_at( const tripoint_abs_ms &p ) const
+{
+    const auto iter = monsters_by_location.find( p );
+    return iter == monsters_by_location.end() || iter->second->is_dead() ? nullptr :
+           iter->second.get();
 }
 
 int creature_tracker::temporary_id( const monster &critter ) const
@@ -95,7 +107,7 @@ bool creature_tracker::add( const shared_ptr_fast<monster> &critter_ptr )
     }
 
     monsters_list.emplace_back( critter_ptr );
-    monsters_by_location[critter.pos_abs()] = critter_ptr;
+    monsters_by_location.set( critter.pos_abs(), critter_ptr );
     return true;
 }
 
@@ -133,7 +145,7 @@ bool creature_tracker::update_pos( const monster &critter, const tripoint_abs_ms
     } );
     if( iter != monsters_list.end() ) {
         monsters_by_location.erase( old_pos );
-        monsters_by_location[new_pos] = *iter;
+        monsters_by_location.set( new_pos, *iter );
         return true;
     } else {
         // We're changing the x/y/z coordinates of a zombie that hasn't been added
@@ -194,7 +206,7 @@ void creature_tracker::rebuild_cache()
 {
     monsters_by_location.clear();
     for( const shared_ptr_fast<monster> &mon_ptr : monsters_list ) {
-        monsters_by_location[mon_ptr->pos_abs()] = mon_ptr;
+        monsters_by_location.set( mon_ptr->pos_abs(), mon_ptr );
     }
 }
 
@@ -253,10 +265,10 @@ void creature_tracker::swap_positions( monster &first, monster &second )
 
     // If the pointers have been taken out of the list, put them back in.
     if( first_ptr ) {
-        monsters_by_location[first.pos_abs()] = first_ptr;
+        monsters_by_location.set( first.pos_abs(), first_ptr );
     }
     if( second_ptr ) {
-        monsters_by_location[second.pos_abs()] = second_ptr;
+        monsters_by_location.set( second.pos_abs(), second_ptr );
     }
 }
 
@@ -309,7 +321,7 @@ T *creature_tracker::creature_at( const tripoint_bub_ms &p, bool allow_hallucina
 template<typename T>
 T *creature_tracker::creature_at( const tripoint_abs_ms &p, bool allow_hallucination )
 {
-    if( const shared_ptr_fast<monster> mon_ptr = find( p ) ) {
+    if( monster *const mon_ptr = living_monster_at( p ) ) {
         if( !allow_hallucination && mon_ptr->is_hallucination() ) {
             return nullptr;
         }
@@ -323,7 +335,7 @@ T *creature_tracker::creature_at( const tripoint_abs_ms &p, bool allow_hallucina
         if( !mon_ptr->has_effect( effect_ridden ) || ( std::is_same_v<T, monster> ||
                 std::is_same_v<T, Creature> || std::is_same_v<T, const monster> ||
                 std::is_same_v<T, const Creature> ) ) {
-            return dynamic_cast<T *>( mon_ptr.get() );
+            return dynamic_cast<T *>( mon_ptr );
         }
     }
     constexpr bool is_npc = std::is_same_v<T, npc> || std::is_same_v<T, const npc>;
@@ -340,6 +352,89 @@ T *creature_tracker::creature_at( const tripoint_abs_ms &p, bool allow_hallucina
     }
     return nullptr;
 }
+
+namespace
+{
+
+/**
+ * What the reachability fill asks about a tile.  The fill covers most of the
+ * reality bubble, open sky included, so what can be read a submap at a time is.
+ * Only lives for one fill, during which the map does not change.
+ */
+class reachability_tiles
+{
+    public:
+        explicit reachability_tiles( map &here,
+                                     std::function<const submap *( const tripoint_rel_sm & )> submap_at )
+            : here( here ), submap_at( std::move( submap_at ) ) {
+            for( int z = -OVERMAP_DEPTH; z <= OVERMAP_HEIGHT; ++z ) {
+                transparent[z + OVERMAP_DEPTH] =
+                    &here.get_cache_ref( z ).transparent_cache_wo_fields;
+            }
+        }
+
+        // direction 0: is the tile part of the zone?  1 or -1: does the zone
+        // continue into this tile from the one below or above it?
+        bool operator()( const tripoint_bub_ms &loc, const int direction ) {
+            if( direction == 0 ) {
+                return here.inbounds( loc ) && ( is_transparent( loc ) || here.passable( loc ) );
+            }
+            // the tile whose terrain has to be open for the two to connect
+            const tripoint_bub_ms upper = direction == 1 ? loc : loc + tripoint::above;
+            if( !here.inbounds( upper ) || !opens_down( upper ) ) {
+                return false;
+            }
+            return is_transparent( loc ) ||
+                   ( here.maptile_at( upper ).get_ter_t().movecost != 0 &&
+                     here.maptile_at( loc ).get_furn_t().movecost >= 0 );
+        }
+
+    private:
+        bool is_transparent( const tripoint_bub_ms &p ) const {
+            return ( *transparent[p.z() + OVERMAP_DEPTH] )[p.x()][p.y()];
+        }
+
+        static bool opens_down( const ter_t &ter ) {
+            return !ter.id.is_null() && ( ter.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
+                                          ter.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) );
+        }
+
+        bool opens_down( const tripoint_bub_ms &p ) {
+            const point sm( p.x() / SEEX, p.y() / SEEY );
+            const int z = p.z() + OVERMAP_DEPTH;
+            submap_openings &openings = read[z][sm.x][sm.y];
+            if( !openings.known ) {
+                openings.known = true;
+                if( const submap *const from = submap_at( tripoint_rel_sm( sm.x, sm.y, p.z() ) ) ) {
+                    if( from->is_uniform() ) {
+                        if( opens_down( from->get_ter( point_sm_ms::zero ).obj() ) ) {
+                            openings.open.set();
+                        }
+                    } else {
+                        for( int x = 0; x < SEEX; ++x ) {
+                            for( int y = 0; y < SEEY; ++y ) {
+                                openings.open[x * SEEY + y] =
+                                    opens_down( from->get_ter( point_sm_ms( x, y ) ).obj() );
+                            }
+                        }
+                    }
+                }
+            }
+            return openings.open[( p.x() % SEEX ) * SEEY + p.y() % SEEY];
+        }
+
+        struct submap_openings {
+            std::bitset<SEEX *SEEY> open;
+            bool known = false;
+        };
+
+        map &here;
+        std::function<const submap *( const tripoint_rel_sm & )> submap_at;
+        std::array<const std::array<std::bitset<MAPSIZE_Y>, MAPSIZE_X> *, OVERMAP_LAYERS> transparent;
+        std::array<std::array<std::array<submap_openings, MAPSIZE>, MAPSIZE>, OVERMAP_LAYERS> read;
+};
+
+} // namespace
 
 /** This is lazily evaluated on demand. Each creature in a zone is visited
  * as it flood fills, then the zone number is incremented. At the end all creatures in
@@ -366,48 +461,33 @@ void creature_tracker::flood_fill_zone( const Creature &origin )
     }
 
     map &here = get_map();
+    // most visited tiles are empty: note where the creatures are up front
+    std::array<std::array<std::bitset<MAPSIZE_X>, MAPSIZE_Y>, OVERMAP_LAYERS> occupied;
+    const auto occupy = [&here, &occupied]( const tripoint_abs_ms & where ) {
+        const tripoint_bub_ms p = here.get_bub( where );
+        if( here.inbounds( p ) ) {
+            occupied[p.z() + OVERMAP_DEPTH][p.y()].set( p.x() );
+        }
+    };
+    for( const monster_location_map::value_type &v : monsters_by_location ) {
+        occupy( v.first );
+    }
+    occupy( get_avatar().pos_abs() );
+    for( const shared_ptr_fast<npc> &guy : active_npc ) {
+        occupy( guy->pos_abs() );
+    }
+
+    reachability_tiles tiles( here, [&here]( const tripoint_rel_sm & p ) {
+        return here.get_submap_at_grid( p );
+    } );
     ff::flood_fill_visit_10_connected( origin.pos_bub(),
-    [&here]( const tripoint_bub_ms & loc, int direction ) {
-        if( direction == 0 ) {
-            return here.inbounds( loc ) && ( here.is_transparent_wo_fields( loc ) ||
-                                             here.passable( loc ) );
-        }
-
-        auto check_location_passable_down = [loc, &here]( const maptile & mt, const ter_t & ter ) {
-            return ( ( ter.movecost != 0 && mt.get_furn_t().movecost >= 0 ) ||
-                     here.is_transparent_wo_fields( loc ) ) &&
-                   ( ter.has_flag( ter_furn_flag::TFLAG_NO_FLOOR ) ||
-                     ter.has_flag( ter_furn_flag::TFLAG_GOES_DOWN ) );
-        };
-
-        if( direction == 1 ) {
-            const maptile &up = here.maptile_at( loc );
-            const ter_t &up_ter = up.get_ter_t();
-            if( up_ter.id.is_null() ) {
-                return false;
-            }
-            if( check_location_passable_down( up, up_ter ) ) {
-                return true;
-            }
-        }
-        if( direction == -1 ) {
-            const maptile &up = here.maptile_at( loc + tripoint::above );
-            const ter_t &up_ter = up.get_ter_t();
-            if( up_ter.id.is_null() ) {
-                return false;
-            }
-            const maptile &down = here.maptile_at( loc );
-            const ter_t &down_ter = up.get_ter_t();
-            if( down_ter.id.is_null() ) {
-                return false;
-            }
-            if( check_location_passable_down( down, down_ter ) ) {
-                return true;
-            }
-        }
-        return false;
+    [&tiles]( const tripoint_bub_ms & loc, const int direction ) {
+        return tiles( loc, direction );
     },
-    [this]( const tripoint_bub_ms & loc ) {
+    [this, &occupied]( const tripoint_bub_ms & loc ) {
+        if( !occupied[loc.z() + OVERMAP_DEPTH][loc.y()][loc.x()] ) {
+            return;
+        }
         if( Creature *creature = this->creature_at<Creature>( loc, true ) ) {
             if( shared_ptr_fast<Creature> ptr = g->shared_from( *creature ) ) {
                 const int n = zone_number_ * zone_tick_;

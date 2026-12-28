@@ -146,23 +146,16 @@ uint8_t map::get_known_connections( const tripoint_bub_ms &p,
 
     const level_cache &ch = access_cache( p.z() );
     uint8_t val = 0;
-    std::function<bool( const tripoint_bub_ms & )> is_memorized;
-    avatar &player_character = get_avatar();
+    const avatar &player_character = get_avatar();
+    const auto is_memorized = [&]( const tripoint_bub_ms & q ) {
+        const memorized_tile &mt = player_character.get_memorized_tile( get_abs( q ) );
 #ifdef TILES
-    if( use_tiles ) {
-        is_memorized =
-        [&]( const tripoint_bub_ms & q ) {
-            return !player_character.get_memorized_tile( get_abs( q ) ).get_ter_id().empty();
-        };
-    } else {
+        if( use_tiles ) {
+            return !mt.get_ter_id().empty();
+        }
 #endif
-        is_memorized =
-        [&]( const tripoint_bub_ms & q ) {
-            return player_character.get_memorized_tile( get_abs( q ) ).symbol != 0;
-        };
-#ifdef TILES
-    }
-#endif
+        return mt.symbol != 0;
+    };
 
     const bool overridden = override.find( p ) != override.end();
     const bool is_transparent = ch.transparency_cache[p.x()][p.y()] > LIGHT_TRANSPARENCY_SOLID;
@@ -232,21 +225,16 @@ uint8_t map::get_known_connections_f( const tripoint_bub_ms &p,
 
     const level_cache &ch = access_cache( p.z() );
     uint8_t val = 0;
-    std::function<bool( const tripoint_bub_ms & )> is_memorized;
-    avatar &player_character = get_avatar();
+    const avatar &player_character = get_avatar();
+    const auto is_memorized = [&]( const tripoint_bub_ms & q ) {
+        const memorized_tile &mt = player_character.get_memorized_tile( get_abs( q ) );
 #ifdef TILES
-    if( use_tiles ) {
-        is_memorized = [&]( const tripoint_bub_ms & q ) {
-            return !player_character.get_memorized_tile( get_abs( q ) ).get_dec_id().empty();
-        };
-    } else {
+        if( use_tiles ) {
+            return !mt.get_dec_id().empty();
+        }
 #endif
-        is_memorized = [&]( const tripoint_bub_ms & q ) {
-            return player_character.get_memorized_tile( get_abs( q ) ).symbol != 0;
-        };
-#ifdef TILES
-    }
-#endif
+        return mt.symbol != 0;
+    };
 
     const bool overridden = override.find( p ) != override.end();
     const bool is_transparent = ch.transparency_cache[p.x()][p.y()] > LIGHT_TRANSPARENCY_SOLID;
@@ -1395,17 +1383,6 @@ bool map::inbounds( const tripoint_abs_ms &p ) const
     return inbounds( get_bub( p ) );
 }
 
-bool map::inbounds( const tripoint_bub_ms &p ) const
-{
-    return p.x() >= 0 && p.x() < my_MAPSIZE * SEEX &&
-           p.y() >= 0 && p.y() < my_MAPSIZE * SEEY &&
-           p.z() >= -OVERMAP_DEPTH && p.z() <= OVERMAP_HEIGHT;
-    // && ( zlevels || p.z == get_abs_sub().z() );
-    // Cannot actually let inbounds check the bounds for maps not supporting Z levels, as
-    // tests explicitly expect other Z level coordinates to return t_null when read
-    // and write terrain to the Z level of the map rather than fail or do nothing.
-}
-
 bool map::inbounds( const tripoint_abs_omt &p ) const
 {
     const tripoint_abs_omt map_origin = project_to<coords::omt>( abs_sub );
@@ -1527,37 +1504,10 @@ tripoint_abs_sm map::get_abs_sub() const
     return abs_sub;
 }
 
-template<typename Array>
-static cata::copy_const<Array, submap> *getsubmap_helper(
-    const Array &grid, const size_t grididx )
+submap *map::invalid_grid_index( const size_t grididx ) const
 {
-    if( grididx >= grid.size() ) {
-        debugmsg( "Tried to access invalid grid index %d. Grid size: %d", grididx, grid.size() );
-        return nullptr;
-    }
-    return grid[grididx];
-}
-
-submap *map::getsubmap( const size_t grididx )
-{
-    return getsubmap_helper( grid, grididx );
-}
-
-const submap *map::getsubmap( const size_t grididx ) const
-{
-    return getsubmap_helper( grid, grididx );
-}
-
-submap *map::unsafe_get_submap_at( const tripoint_bub_ms &p )
-{
-    cata_assert( inbounds( p ) );
-    return get_submap_at_grid( tripoint_rel_sm{ p.x() / SEEX, p.y() / SEEY, p.z() } );
-}
-
-const submap *map::unsafe_get_submap_at( const tripoint_bub_ms &p ) const
-{
-    cata_assert( inbounds( p ) );
-    return get_submap_at_grid( { p.x() / SEEX, p.y() / SEEY, p.z() } );
+    debugmsg( "Tried to access invalid grid index %d. Grid size: %d", grididx, grid.size() );
+    return nullptr;
 }
 
 void map::setsubmap( const size_t grididx, submap *const smap )
@@ -1590,32 +1540,11 @@ const submap *map::get_submap_at( const tripoint_bub_ms &p ) const
     return unsafe_get_submap_at( p );
 }
 
-submap *map::get_submap_at_grid( const tripoint_rel_sm &gridp )
+size_t map::invalid_nonant( const tripoint_rel_sm &gridp ) const
 {
-    return getsubmap( get_nonant( gridp ) );
-}
-
-const submap *map::get_submap_at_grid( const tripoint_rel_sm &gridp ) const
-{
-    return getsubmap( get_nonant( gridp ) );
-}
-
-size_t map::get_nonant( const tripoint_rel_sm &gridp ) const
-{
-    if( gridp.x() < 0 || gridp.x() >= my_MAPSIZE ||
-        gridp.y() < 0 || gridp.y() >= my_MAPSIZE ||
-        gridp.z() < -OVERMAP_DEPTH || gridp.z() > OVERMAP_HEIGHT ) {
-        debugmsg( "Tried to access invalid map position at grid (%d,%d,%d)", gridp.x(), gridp.y(),
-                  gridp.z() );
-        return 0;
-    }
-
-    if( zlevels ) {
-        const int indexz = gridp.z() + OVERMAP_DEPTH; // Can't be lower than 0
-        return indexz + ( gridp.x() + gridp.y() * my_MAPSIZE ) * OVERMAP_LAYERS;
-    } else {
-        return gridp.x() + gridp.y() * my_MAPSIZE;
-    }
+    debugmsg( "Tried to access invalid map position at grid (%d,%d,%d)", gridp.x(), gridp.y(),
+              gridp.z() );
+    return 0;
 }
 
 void map::draw_line_ter( const ter_id &type, const point_bub_ms &p1, const point_bub_ms &p2,

@@ -2712,7 +2712,8 @@ unsigned int cata_tiles::get_variant_seed( const tile_type &display_tile, TILE_C
         case TILE_CATEGORY::MONSTER:
             // FIXME: add persistent id to Creature type, instead of using monster pointer address
             if( monster_override.find( tripoint_bub_ms( pos ) ) == monster_override.end() ) {
-                seed = reinterpret_cast<uintptr_t>( creatures.creature_at<monster>( pos ) );
+                seed = perf_bench::active() ? simple_point_hash( here.get_abs( pos ).raw().xy() ) :
+                       reinterpret_cast<uintptr_t>( creatures.creature_at<monster>( pos ) );
             }
             break;
         default:
@@ -3599,7 +3600,7 @@ bool cata_tiles::draw_terrain( const tripoint_bub_ms &p, const lit_level ll, int
     const auto override = terrain_override.find( p );
     const bool overridden = override != terrain_override.end();
     bool neighborhood_overridden = overridden;
-    if( !neighborhood_overridden ) {
+    if( !neighborhood_overridden && !terrain_override.empty() ) {
         for( const point &dir : neighborhood ) {
             if( terrain_override.find( p + dir ) != terrain_override.end() ) {
                 neighborhood_overridden = true;
@@ -3620,6 +3621,11 @@ bool cata_tiles::draw_terrain( const tripoint_bub_ms &p, const lit_level ll, int
         const std::bitset<NUM_TERCONN> &connect_group = t.obj().connect_to_groups;
         const std::bitset<NUM_TERCONN> &rotate_group = t.obj().rotate_to_groups;
 
+        if( memorize_only && connect_group.none() && !overridden && !neighborhood_overridden &&
+            !here.memory_cache_ter_is_dirty( p ) ) {
+            // nothing to draw and nothing new to memorize
+            return false;
+        }
         if( connect_group.any() ) {
             get_connect_values( p, subtile, rotation, connect_group, rotate_group, {} );
             // re-memorize previously seen terrain in case new connections have been seen

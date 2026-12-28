@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "item.h"
 #include "main_menu.h"
 #include "map.h"
+#include "map_memory.h"
 #include "map_iterator.h"
 #include "mod_manager.h"
 #include "monster.h"
@@ -144,6 +146,7 @@ struct bench_state {
     point_rel_ms heading = point_rel_ms::east;
     std::vector<frame_row> rows;
     std::vector<uint64_t> state_hashes;
+    std::map<int, uint64_t> frame_hashes;
 };
 std::unique_ptr<bench_state> bench;
 
@@ -230,6 +233,16 @@ uint64_t hash_world()
         }
     }
     mix( hash, fields );
+    // map memory is written by drawing
+    for( const tripoint_bub_ms &p : here.points_on_zlevel( where.z() ) ) {
+        const memorized_tile &mt = get_avatar().get_memorized_tile( here.get_abs( p ) );
+        mix( hash, std::hash<std::string> {}( mt.get_ter_id() ) );
+        mix( hash, mt.get_ter_subtile() );
+        mix( hash, mt.get_ter_rotation() );
+        mix( hash, std::hash<std::string> {}( mt.get_dec_id() ) );
+        mix( hash, mt.get_dec_subtile() );
+        mix( hash, mt.get_dec_rotation() );
+    }
     return hash;
 }
 
@@ -254,6 +267,11 @@ void compare_variants()
                              std::to_string( variant ) + ".png" );
         }
         if( reference.empty() ) {
+            // compared between builds, where the variants cannot be
+            uint64_t &frame_hash = bench->frame_hashes[bench->turn];
+            for( const uint32_t pixel : pixels ) {
+                mix( frame_hash, pixel );
+            }
             reference = std::move( pixels );
             continue;
         }
@@ -410,7 +428,7 @@ bool write_csv( const std::string &path )
     for( const char *name : sdl_counters::names ) {
         out << ",sdl_" << name;
     }
-    out << ",pixels_differing,max_channel_delta,world_hash\n";
+    out << ",pixels_differing,max_channel_delta,world_hash,frame_hash\n";
     for( const frame_row &r : bench->rows ) {
         out << r.turn << ',' << r.kind << ',' << r.variant << ',' << r.sim_ns / 1000.0;
         for( const int64_t ns : r.ns ) {
@@ -422,7 +440,8 @@ bool write_csv( const std::string &path )
         }
         out << ',' << r.pixels_differing << ',' << r.max_channel_delta << ','
             << ( static_cast<size_t>( r.turn ) < bench->state_hashes.size() ?
-                 bench->state_hashes[r.turn] : 0 ) << '\n';
+                 bench->state_hashes[r.turn] : 0 ) << ','
+            << bench->frame_hashes[r.turn] << '\n';
     }
     return static_cast<bool>( out );
 }
