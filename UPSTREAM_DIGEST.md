@@ -1,9 +1,19 @@
-Upstream `c88051ef4` against main `000e97c4b`: 90 upstream changes waiting.
+Upstream `8c231cf83` against main `000e97c4b`: 104 upstream changes waiting.
 
-### To decide (29)
+### To decide (39)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#90148](https://github.com/CleverRaven/Cataclysm-DDA/pull/90148) | 2026-12-27 | Merge pull request #90148 from Standing-Storm/xp-paraclesian-fix | mod in the world | Xedra_Evolved |
+| [#90154](https://github.com/CleverRaven/Cataclysm-DDA/pull/90154) | 2026-12-27 | Merge pull request #90154 from Tektolnes/headaches-helpin-out | mod in the world | MindOverMatter |
+| [#90162](https://github.com/CleverRaven/Cataclysm-DDA/pull/90162) | 2026-12-27 | Merge pull request #90162 from Standing-Storm/anathema-eoc-to-spell | mod in the world | Xedra_Evolved |
+| [#90046](https://github.com/CleverRaven/Cataclysm-DDA/pull/90046) | 2026-12-28 | abolish int_id<body_part_type> (#90046) | changes rules | changes game code |
+| [#90003](https://github.com/CleverRaven/Cataclysm-DDA/pull/90003) | 2026-12-27 | Working on the overovermap- part 1 (#90003) | changes rules | changes game code |
+| [#90125](https://github.com/CleverRaven/Cataclysm-DDA/pull/90125) | 2026-12-27 | work on faults and making fault repair proper (#90125) | changes rules | changes 486 lines of game data |
+| [#90135](https://github.com/CleverRaven/Cataclysm-DDA/pull/90135) | 2026-12-27 | Merge pull request #90135 from GuardianDll/random_stuff | changes rules | changes game code |
+| [#90136](https://github.com/CleverRaven/Cataclysm-DDA/pull/90136) | 2026-12-27 | not having metalworking proficiencies comes with big skill penalties but minimal time increases (#90136) | changes rules | changes game data |
+| [#90139](https://github.com/CleverRaven/Cataclysm-DDA/pull/90139) | 2026-12-27 | Containers reverberation (#90139) | changes rules | changes 557 lines of game data |
+| [#90149](https://github.com/CleverRaven/Cataclysm-DDA/pull/90149) | 2026-12-27 | Add rifle-butt technique to knock target off-balance/down (#90149) | changes rules | changes game data |
 | [#89902](https://github.com/CleverRaven/Cataclysm-DDA/pull/89902) | 2026-12-27 | change tiers for wounds from words to numbers (#89902) | changes rules | changes game data |
 | [#90111](https://github.com/CleverRaven/Cataclysm-DDA/pull/90111) | 2026-12-27 | multiple wound timer features (#90111) | changes rules | changes game code |
 | [#90115](https://github.com/CleverRaven/Cataclysm-DDA/pull/90115) | 2026-12-26 | Merge pull request #90115 from thaelina/auto-travel-resume | changes rules | changes game code |
@@ -42,8 +52,11 @@ Upstream `c88051ef4` against main `000e97c4b`: 90 upstream changes waiting.
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (23)
+### Content added or changed, no rules change flagged (26)
 
+- [#90129](https://github.com/CleverRaven/Cataclysm-DDA/pull/90129) Merge pull request #90129 from kuutekitty/bandagy
+- [#90145](https://github.com/CleverRaven/Cataclysm-DDA/pull/90145) Whetstone set (#90145)
+- [#90056](https://github.com/CleverRaven/Cataclysm-DDA/pull/90056) Perfect Alpha trait morale effect (#90056)
 - [#90131](https://github.com/CleverRaven/Cataclysm-DDA/pull/90131) things made of just rocks have at most grinding 1 (#90131)
 - [#90086](https://github.com/CleverRaven/Cataclysm-DDA/pull/90086) better hub armor is worth more. hub armor that needs an mds is worth less
 - [#90100](https://github.com/CleverRaven/Cataclysm-DDA/pull/90100) Add a new Nether monster: `ebon shrike` (#90100)
@@ -68,8 +81,9 @@ Upstream `c88051ef4` against main `000e97c4b`: 90 upstream changes waiting.
 - [#90008](https://github.com/CleverRaven/Cataclysm-DDA/pull/90008) Give shoggoths a grab and an acidic engulf attack (#90008)
 - [#89958](https://github.com/CleverRaven/Cataclysm-DDA/pull/89958) give the iotv throat guard (ballistic collar) encumberance (#89958)
 
-### Bug fixes (19)
+### Bug fixes (20)
 
+- [#90104](https://github.com/CleverRaven/Cataclysm-DDA/pull/90104) Make wound fix names and descriptions more clear, and consistent (#90104)
 - [#90090](https://github.com/CleverRaven/Cataclysm-DDA/pull/90090) fix encumbrance of various head armor I've added (#90090)
 - [#90077](https://github.com/CleverRaven/Cataclysm-DDA/pull/90077) Fix Gozu Hell/Portal Dungeon interactions (#90077)
 - [#90109](https://github.com/CleverRaven/Cataclysm-DDA/pull/90109) Update display of fixable wounds in sidebar and medical menu

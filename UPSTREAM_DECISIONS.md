@@ -26,7 +26,8 @@ when its timer runs out. In two weeks it has had a string of follow-up fixes:
 
 On 12-26 and 12-27 three more arrived: #90111 (more timer features),
 #89902 (wound tiers become numbers) and #90138 (MoM headaches). More are
-likely, so it's not finished. **Recommendation: hold the whole
+likely, so it's not finished. On 12-28 two more: #90154 (MoM headache
+timer flags) and #90129 (any bandage treats small wounds). **Recommendation: hold the whole
 group.** Take it together once a week or so passes with no new wound fix
 PRs. Taking only part of it would leave a half-converted system.
 
@@ -42,6 +43,8 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90111 | pending | More wound timer features: a timer can run scripts when it ends, and a new flag lets a wound kill the character when its timer runs out. | Code (wound.cpp, bodypart.cpp). The kill flag makes untreated wounds deadly once data uses it. Hold with the group. |
 | #89902 | pending | Wound tiers change from words to numbers; cut, stab and other wounds are re-tiered. | Data rework of the same system (383 lines). Hold with the group. |
 | #90138 | pending | MoM headaches now ease on their own over time, as intended. | A fix to how MoM's headaches use wound timers. Hold with the group, since it needs the timer flags. |
+| #90154 | pending | MoM headaches: the headache wound's timers get the main-timer and delete flags, so headaches clear when their timer ends. | Another fix to #90138, so still settling. Hold with the group. |
+| #90129 | pending | Small wounds can be bandaged with any one bandage (adhesive, regular or makeshift), not only adhesive or listed wound bandages. | Data for the new wound fixes. Hold with the group. |
 
 ## Other flagged PRs
 
@@ -62,6 +65,15 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90115 | pending | Auto-travel resumes through the new travel activity (follow-up to #90006, the travel handler move). | Should play the same; it fixes resuming. Recommend accept, together with #90006. |
 | #90131 | pending | Tools made only of rock top out at grinding level 1 (was 2). | Moved here from "content": rock tools can no longer do level-2 grinding steps. Recommend accept. |
 | #90086 | pending | Better hub armour is worth more in trade; hub armour that needs a mech data system is worth less. | Moved here from "content": trade balance. Recommend accept. |
+| #90046 | pending | No change for players: body parts are looked up by name instead of by number (143 files). | Code only, already in the sync branch; it broke four spots in the fork's caches and tests (fixed 12-28). One new "invalid body part id" debug message in the tests is being traced. Main needs the same fork fixes when it takes this. Recommend accept. |
+| #90003 | pending | Groundwork for placing specials at planned spots in a dimension ("overmap landmarks"); in the base game, two specials lose their city distance and size limits. | Part 1 of a series, mostly test data and code. Recommend hold until more parts land, then decide. |
+| #90125 | pending | Melee weapons and tools get new faults (e.g. loose or damaged heads) and proper repair steps for them. | Content, 437 lines. Recommend accept. |
+| #90135 | pending | Grenades and explosives no longer show a "Shrapnel" size in their info (debug mode shows safe range instead); crafting tool lists tidied. | Moved here from flagged code: interface and debug text. Recommend accept. |
+| #90136 | pending | Missing metalworking proficiencies now cost much more skill (1–2 levels) but less time (×1.2, was ×1.5–2). | Crafting balance. Recommend accept. |
+| #90139 | pending | New Reverberation dimension areas: container yards, with weather and an anomalous MP3 tie-in. | Content in the portal dimensions. Recommend accept. |
+| #90149 | pending | New "Rifle-butt Strike" technique for rifles (melee 2, rifle 3): a chance to stagger the target. | New combat option. Recommend accept. |
+| #90145 | pending | New whetstone set tool, found in houses and tool spawns. | Moved here from "content". Recommend accept. |
+| #90056 | pending | Perfect Alpha trait gets a morale effect. | Moved here from "content". Recommend accept. |
 
 ### Xedra Evolved (in the world)
 
@@ -76,3 +88,5 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90047 | pending | Fae meat counts as meat in cooking recipes, with name changes for dishes made from it. | Recommend accept. |
 | #89986 | pending | Paraclesian traits become scenario-only. | Affects character creation only. Recommend accept. |
 | #89956 | pending | Fixes to the Gracken scenario. | Recommend accept. |
+| #90148 | pending | Fixes a typo that stopped Arvore and Salamander spells from gaining passive XP. | A bug fix. Recommend accept. |
+| #90162 | pending | Anathema escaping is now a spell instead of a scripted event; the messages stay the same. | Should play the same. Recommend accept. |
