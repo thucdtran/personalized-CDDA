@@ -79,6 +79,7 @@
 #include "panels.h"
 #include "pathfinding.h"
 #include "perf.h"
+#include "perf_bench.h"
 #include "point.h"
 #include "popup.h"
 #include "ranged.h"
@@ -3183,6 +3184,9 @@ bool game::do_regular_action( action_id &act, avatar &player_character,
 bool game::handle_action()
 {
     cata_timer handle_action_timer( "handle_action" );
+    if( perf_bench::active() ) {
+        return perf_bench::scripted_action();
+    }
     map &here = get_map();
 
     std::string action;

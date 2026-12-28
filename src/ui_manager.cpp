@@ -10,6 +10,7 @@
 #include "cata_imgui.h"
 #include "cata_scope_helpers.h"
 #include "cursesdef.h"
+#include "perf_bench.h"
 #include "point.h"
 
 #if defined(EMSCRIPTEN)
@@ -588,11 +589,13 @@ void invalidate( const rectangle<point> &rect, const bool reenable_uis_below )
 
 void redraw()
 {
+    const perf_bench::section_timer timer( perf_bench::section::ui );
     ui_adaptor::redraw();
 }
 
 void redraw_invalidated()
 {
+    const perf_bench::section_timer timer( perf_bench::section::ui );
     ui_adaptor::redraw_invalidated();
 }
 

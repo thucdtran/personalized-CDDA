@@ -57,6 +57,7 @@
 #include "output.h"
 #include "path_info.h"
 #include "perf.h"
+#include "perf_bench.h"
 #include "rng.h"
 #include "system_locale.h"
 #include "translations.h"
@@ -949,6 +950,12 @@ int main( int argc, const char *argv[] )
 
     select_initial_language();
     replay_buffered_debugmsg_prompts();
+
+    if( perf_bench::requested() ) {
+        const int result = perf_bench::run();
+        // skip the save and quit prompts
+        std::_Exit( result );
+    }
 
     run_game_loop( cli );
 

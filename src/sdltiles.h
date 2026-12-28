@@ -199,6 +199,12 @@ class display_buffer_draw_scope
         bool active_ = false;
 };
 
+// Copy of the display buffer, one 32 bit pixel per element; false if it cannot be read
+bool read_display_buffer( std::vector<uint32_t> &pixels );
+// Block until the GPU, or the software rasterizer behind it, has finished every
+// submitted frame.  For the benchmark only.
+void perf_bench_wait_for_gpu();
+
 #endif // TILES
 
 // Text level, valid only for a point relative to the window, not a point in overall space.

@@ -3,6 +3,7 @@
 
 #include "cata_shader.h"
 #include "cuboid_rectangle.h"
+#include "perf_bench.h"
 #include "point.h"
 
 #if defined(TILES)
@@ -1154,6 +1155,7 @@ static bool present_gate()
 
 void refresh_display()
 {
+    const perf_bench::section_timer refresh_timer( perf_bench::section::refresh );
     needupdate = false;
     lastupdate = GetTicks();
 
@@ -1209,7 +1211,10 @@ void refresh_display()
     draw_virtual_joystick();
 #endif
     draw_gamepad_radial_menu();
-    RenderPresent( renderer );
+    {
+        const perf_bench::section_timer present_timer( perf_bench::section::present );
+        RenderPresent( renderer );
+    }
 }
 
 // only update if the set interval has elapsed
@@ -7549,6 +7554,34 @@ bool save_screenshot( const std::string &file_path )
     }
 
     return true;
+}
+
+bool read_display_buffer( std::vector<uint32_t> &pixels )
+{
+    display_buffer_draw_scope draw_scope;
+    if( !draw_scope.should_draw() ) {
+        return false;
+    }
+    SDL_Rect viewport;
+    RenderGetViewport( renderer, &viewport );
+    pixels.assign( static_cast<size_t>( viewport.w ) * viewport.h, 0 );
+    return RenderReadPixels( renderer, nullptr, SDL_PIXELFORMAT_RGBA32, pixels.data(),
+                             viewport.w * 4 );
+}
+
+void perf_bench_wait_for_gpu()
+{
+    if( SDL_GPUDevice *const device = SDL_GetGPURendererDevice( renderer.get() ) ) {
+        SDL_WaitForGPUIdle( device );
+        return;
+    }
+    // other backends expose no fence; a one pixel read back waits as well
+    const SDL_Rect one = { 0, 0, 1, 1 };
+    uint32_t pixel = 0;
+    display_buffer_draw_scope draw_scope;
+    if( draw_scope.should_draw() ) {
+        RenderReadPixels( renderer, &one, SDL_PIXELFORMAT_RGBA32, &pixel, 4 );
+    }
 }
 
 #ifdef _WIN32

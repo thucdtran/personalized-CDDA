@@ -1073,6 +1073,13 @@ bool main_menu::new_character_tab()
     return false;
 }
 
+bool main_menu::start_game_now()
+{
+    g->gamemode = nullptr;
+    g->setup();
+    return get_avatar().create( character_type::NOW ) && g->start_game();
+}
+
 bool main_menu::load_game( std::string const &worldname, save_t const &savegame )
 {
     avatar &pc = get_avatar();

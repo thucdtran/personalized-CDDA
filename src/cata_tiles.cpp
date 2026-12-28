@@ -73,6 +73,7 @@
 #include "output.h"
 #include "overlay_ordering.h"
 #include "overmap.h"
+#include "perf_bench.h"
 #include "pixel_minimap.h"
 #include "scent_map.h"
 #include "sdl_renderer_recovery.h"
@@ -592,6 +593,9 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
                        std::multimap<point, formatted_text> &overlay_strings,
                        color_block_overlay_container &color_blocks )
 {
+    using perf_bench::section;
+    using perf_bench::section_timer;
+    const section_timer draw_timer( section::tiles );
     display_buffer_draw_scope draw_scope;
     if( display_buffer_scope_is_invalid() || !g ||
         get_player_character().activity_limits_rendering() ) {
@@ -763,6 +767,7 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
         }
     }
 
+    section_timer points_timer( section::tiles_points );
     const bool draw_points_rebuilt = here.draw_points_cache_dirty;
     if( here.draw_points_cache_dirty ) {
         here.draw_points_cache_dirty = false;
@@ -1037,6 +1042,7 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
     }
     overlay_strings = here.overlay_strings_cache;
     color_blocks = here.color_blocks_cache;
+    points_timer.stop();
 
     // List all layers for a single z-level
     const std::array<decltype( &cata_tiles::draw_furniture ), 11> drawing_layers = {{
@@ -1056,8 +1062,11 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
 
     const half_open_rectangle<point> light_fill_area = smooth_lighting::lightmap_fill_area(
                 min_visible, max_visible, screen_min, screen_max );
+    section_timer lightmap_timer( section::tiles_lightmap );
     const bool lit_this_frame = begin_smooth_lighting( cache, light_fill_area, draw_min_z,
                                 center.z() );
+    lightmap_timer.stop();
+    section_timer layers_timer( section::tiles_layers );
     // lit states must not reach the overmap or UI sprites drawn after the map
     on_out_of_scope end_smooth_lighting( [this, lit_this_frame]() {
         smooth_lighting_active = false;
@@ -1456,6 +1465,7 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
         }
         cur_zlevel += 1;
     }
+    layers_timer.stop();
     m_zlev_tint_bound = false;
     // The prompt redraws the UI, so it must run outside every render target scope
     if( invalid_silhouette_sprite ) {
@@ -1501,6 +1511,7 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
     void_vpart_override();
     void_monster_override();
 
+    section_timer memorize_timer( section::tiles_memorize );
     // memorize everything the character just saw, even if not displayed. the
     // sweep reads the visibility cache (a change rebuilds the draw points), the
     // map (its writers dirty the memory cache) and its own region; if none of
@@ -1546,6 +1557,7 @@ void cata_tiles::draw( const point &dest, const tripoint_bub_ms &center, int wid
     }
     here.prev_memory_sweep_origin = sweep_origin;
     here.access_cache( center.z() ).map_memory_sweep_pending = false;
+    memorize_timer.stop();
 
     // cursors, targeting, hit effects, weather and scrolling text draw over
     // the map whatever its light
@@ -2748,7 +2760,7 @@ unsigned int cata_tiles::get_variant_seed( const tile_type &display_tile, TILE_C
         has_animated_tiles_ = true;
         // idle animations run during the user's turn, and the animation speed
         // needs to be defined by the tileset to look good, so we use system clock:
-        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point now = perf_bench::animation_now();
         auto now_ms = std::chrono::time_point_cast<std::chrono::milliseconds>( now );
         std::chrono::milliseconds value = now_ms.time_since_epoch();
         // aiming roughly at the standard 60 frames per second:

@@ -24,6 +24,10 @@ class main_menu
 
         static std::string queued_world_to_load;
         static std::string queued_save_id_to_load;
+
+        // Start a game with a "play now" character in the active world, without
+        // showing the menu.  For the frame time benchmark.
+        static bool start_game_now();
     private:
         // ASCII art that says "Cataclysm Dark Days Ahead"
         std::vector<std::string> mmenu_title;
