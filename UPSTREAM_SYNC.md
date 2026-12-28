@@ -796,3 +796,65 @@ from main's new "Verify caches" framework (761ffff2).
     - #90115 auto-travel resumes through the new travel activity
     - #90131 rock-only tools top out at grinding level 1
     - #90086 hub armour trade values rebalanced
+
+## 2026-12-28: daily sync
+- Upstream: `8c231cf8` (merge `c7daee39`), 22 commits. Among them:
+  - #90046 removes the int id for body parts: `bodypart_id` is now the
+    string id, and `bodypart_str_id` is gone (143 files)
+  - #90003 overmap landmarks, part 1
+  - #90125 melee and tool faults with repairs
+  - #90139 Reverberation container yards
+  - #90149 rifle-butt strike
+- Main: unchanged (`000e97c4`).
+- Conflicts: 7 files, all from #90046 or the landmark code.
+  - item_factory.cpp and itype.h: kept the fork's flat_set sub_coverage
+    and armour coverage memo, renamed to `bodypart_id` / `sub_bodypart_id`.
+  - consumption.cpp, item_degrade.cpp, monmove.cpp: includes from both sides.
+  - overmap_worldgen.{h,cpp}: kept the fork's dimension `reset()` next to
+    upstream's landmark code.
+- Build fixes for #90046 (`69751a38`, `83f650a1`): the coverage memo and
+  four fork tests still called `.id()` on body part ids.
+- Perf areas: #90046 changes body part lookups everywhere (string id
+  instead of int id). No fast path broke; equivalence tests pass.
+- Incremental build: clean (near full rebuild). clang `-Werror` on the 122
+  changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2492/2494 in 27 min.** Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- One new logged error, "invalid body part id \"\"", in
+  `reachability_fast_predicate_same_lists` after
+  `Default_anatomy_body_part_hit_chances` (bisected).
+  - Cause: an upstream bug that #90046 exposed. A falling item picks a
+    random part of a type (arm, leg...) of the creature below; for a
+    monster without that type the pick is empty. Before, the empty int id
+    0 was a real part; now `deal_damage` looks up `""`.
+  - Fix (`ec0afdba`): hit the root body part instead. Rerun: 2492/2494,
+    error gone.
+  - 17 other callers of `get_random_body_part_of_type` may have the same
+    gap; none showed up in the tests.
+- Portal smoke test (10 landings): 0 bad.
+- **Main** will need the #90046 fork fixes and this one when it takes
+  upstream, plus the wait_redraw warm-up from 12-27.
+
+### Digest
+- 104 upstream PRs wait (upstream `8c231cf8` against main `000e97c4`).
+- 13 new rows in UPSTREAM_DECISIONS.md, all pending (47 in all, none
+  decided yet):
+  - Wound group (hold):
+    - #90154 MoM headache timers clear the wound when they end
+    - #90129 any bandage treats small wounds
+  - Hold: #90003 overmap landmarks, part 1 of a series; two base specials
+    lose their city distance and size limits.
+  - Accept:
+    - #90046 body part ids by name (no player change)
+    - #90125 melee and tool faults with repair steps
+    - #90135 grenades no longer show shrapnel size; tool lists tidied
+    - #90136 missing metalworking proficiencies cost more skill, less time
+    - #90139 Reverberation container yards
+    - #90149 rifle-butt strike that can stagger
+    - #90145 whetstone set
+    - #90056 Perfect Alpha morale effect
+    - Xedra: #90148 Arvore and Salamander spell XP typo fix, #90162
+      anathema escape becomes a spell
