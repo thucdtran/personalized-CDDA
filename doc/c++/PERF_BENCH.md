@@ -21,6 +21,16 @@ and an installed UltimateCataclysm tileset, or pass `OPT_TILES=<id>`.
 | `CATA_BENCH_PARITY` | 0 | 1 compares the variants pixel by pixel |
 | `CATA_BENCH_DUMP` | | directory for screenshots, needs parity |
 
+`TIMEOUT` (300) is the limit for one run in seconds.
+
+`tools/perf/compare_builds.py <old> <new>` runs two executables in turn and
+fails if any turn differs in the simulated world or in the drawn frame. Matching
+runs only cover this scene. Sections that a change cannot affect, such as
+`present_us`, show how much the machine drifted.
+
+When editing headers, build with `PCH=0`: headers in the precompiled header are
+missing from the recorded dependencies, so their users are not rebuilt.
+
 Row kinds: `turn` is the frame drawn by `do_turn`; `rebuild` redraws the same
 world with draw points rebuilt; `idle` redraws it with nothing changed.
 `sim_us` is `do_turn` without UI drawing and presentation. `world_hash` is equal
