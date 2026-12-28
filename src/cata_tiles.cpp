@@ -4965,7 +4965,7 @@ void cata_tiles::init_draw_bullet( const tripoint_bub_ms &p, std::string name )
 void cata_tiles::init_draw_hit( const Creature &critter )
 {
     hit_animation hit;
-    hit.timestamp = std::chrono::steady_clock::now();
+    hit.timestamp = perf_bench::animation_now();
     hit.creature_ptr = g->shared_from( critter );
     do_draw_hit = true;
     hit_animations.push_front( hit );
@@ -5075,7 +5075,7 @@ void cata_tiles::void_bullet()
 void cata_tiles::void_hit()
 {
     const std::chrono::milliseconds max_age = std::chrono::milliseconds( 50 );
-    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    const std::chrono::steady_clock::time_point now = perf_bench::animation_now();
     while( !hit_animations.empty() && now - hit_animations.back().timestamp > max_age ) {
         hit_animations.pop_back();
     }

@@ -44,7 +44,7 @@
 static const itype_id itype_2x4( "2x4" );
 static const itype_id itype_backpack( "backpack" );
 static const itype_id itype_can_beans( "can_beans" );
-static const itype_id itype_rag( "rag" );
+static const itype_id itype_cotton_patchwork( "cotton_patchwork" );
 static const itype_id itype_rock( "rock" );
 
 static const mod_id mod_dda( "dda" );
@@ -237,8 +237,10 @@ uint64_t hash_world()
 void compare_variants()
 {
     std::vector<uint32_t> reference;
+    const cata_default_random_engine engine = rng_get_engine();
     for( const int variant : bench->variants ) {
         apply_variant( variant );
+        rng_get_engine() = engine;
         frame_row row = measure_frame( "parity", variant, []() {
             draw_world( true );
         } );
@@ -257,16 +259,22 @@ void compare_variants()
         }
         row.pixels_differing = 0;
         row.max_channel_delta = 0;
+        size_t first = 0;
         for( size_t i = 0; i < pixels.size() && i < reference.size(); ++i ) {
             if( pixels[i] == reference[i] ) {
                 continue;
             }
+            first = row.pixels_differing == 0 ? i : first;
             ++row.pixels_differing;
             for( int shift = 0; shift < 32; shift += 8 ) {
                 const int a = ( pixels[i] >> shift ) & 0xff;
                 const int b = ( reference[i] >> shift ) & 0xff;
                 row.max_channel_delta = std::max( row.max_channel_delta, std::abs( a - b ) );
             }
+        }
+        if( row.pixels_differing > 0 ) {
+            std::cerr << "perf_bench: turn " << bench->turn << " variant " << variant << ": "
+                      << row.pixels_differing << " pixels differ, the first at index " << first << "\n";
         }
         bench->rows.push_back( row );
     }
@@ -365,7 +373,7 @@ void build_scene( const unsigned int seed, const bool night )
         }
     }
     const std::array<itype_id, 5> items = { {
-            itype_2x4, itype_rock, itype_rag, itype_backpack, itype_can_beans
+            itype_2x4, itype_rock, itype_cotton_patchwork, itype_backpack, itype_can_beans
         }
     };
     int dropped = 0;

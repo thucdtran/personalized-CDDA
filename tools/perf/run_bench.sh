@@ -16,7 +16,7 @@ trap 'rm -rf "$userdir"' EXIT
 mkdir -p "$userdir/config"
 
 declare -A opts=( [TERMINAL_X]=240 [TERMINAL_Y]=67 [TILES]=UltimateCataclysm [AUTOSAVE]=false
-                  [LIGHTING_MODE]=smooth [FULLSCREEN]=no [ANIMATIONS]=true )
+                  [LIGHTING_MODE]=smooth [FULLSCREEN]=no [ANIMATIONS]=true [SKIP_VERIFICATION]=true [PIXEL_MINIMAP_BLINK]=0 )
 envs=( CATA_PERF_BENCH=1 "CATA_BENCH_CSV=$csv" SDL_RENDER_VSYNC=0 LC_ALL=C.UTF-8 )
 wrap=""
 for arg in "$@"; do
@@ -41,7 +41,8 @@ if [[ -z ${DISPLAY:-} ]]; then
 fi
 # setarch -R: no address randomization, so pointer seeded sprite choices repeat
 # shellcheck disable=SC2086
-env "${envs[@]}" "${run[@]}" setarch -R $wrap "${BIN:-./cataclysm-tiles}" --userdir "$userdir/" \
+# a game error waits for a key press that never comes, hence the timeout
+timeout "${TIMEOUT:-300}" env "${envs[@]}" "${run[@]}" setarch -R $wrap "${BIN:-./cataclysm-tiles}" --userdir "$userdir/" \
     || { tail -n 30 "$userdir/config/debug.log" >&2; exit 1; }
 if [[ -n ${KEEP_LOG:-} ]]; then
     cp "$userdir/config/debug.log" "$KEEP_LOG"
