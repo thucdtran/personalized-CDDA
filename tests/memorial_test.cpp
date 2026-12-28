@@ -143,10 +143,10 @@ TEST_CASE( "memorials", "[memorial]" )
         m,  "Became wanted by the police!", ch );
 
     check_memorial<event_type::broken_bone>(
-        m,  "Broke her right arm.", ch, bodypart_id( "arm_r" ) );
+        m,  "Broke her right arm.", ch, body_part_arm_r );
 
     check_memorial<event_type::broken_bone_mends>(
-        m,  "Broken right arm began to mend.", ch, bodypart_id( "arm_r" ) );
+        m,  "Broken right arm began to mend.", ch, body_part_arm_r );
 
     check_memorial<event_type::buries_corpse>(
         m,  "You buried monster_name.", ch, mon, "monster_name" );
@@ -155,7 +155,7 @@ TEST_CASE( "memorials", "[memorial]" )
         m,  "Caused a resonance cascade." );
 
     check_memorial<event_type::character_gains_effect>(
-        m,  "Caught on fire.", ch, bodypart_id( "arm_r" ), eff, 1 );
+        m,  "Caught on fire.", ch, body_part_arm_r, eff, 1 );
 
     check_memorial<event_type::character_kills_character>(
         m, "Killed an innocent person, victim_name, in cold blood and felt terrible "
@@ -169,7 +169,7 @@ TEST_CASE( "memorials", "[memorial]" )
     } );
 
     check_memorial<event_type::character_loses_effect>(
-        m,  "Put out the fire.", ch, bodypart_id( "arm_r" ), eff );
+        m,  "Put out the fire.", ch, body_part_arm_r, eff );
 
     check_memorial<event_type::character_triggers_trap>(
         m,  "Fell in a pit.", ch, tr_pit );

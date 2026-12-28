@@ -842,8 +842,8 @@ std::string effect::disp_name() const
             }
         }
     }
-    if( bp != bodypart_str_id::NULL_ID() ) {
-        ret += string_format( " (%s)", body_part_name( bp.id() ) );
+    if( bp != bodypart_id::NULL_ID() ) {
+        ret += string_format( " (%s)", body_part_name( bp ) );
     }
 
     return ret;
@@ -1035,7 +1035,7 @@ std::string effect::disp_desc( bool reduced ) const
     }
     // Then print the effect description
     if( use_part_descs() ) {
-        ret += string_format( tmp_str, body_part_name( bp.id() ) );
+        ret += string_format( tmp_str, body_part_name( bp ) );
     } else {
         if( !tmp_str.empty() ) {
             ret += tmp_str;
@@ -1101,7 +1101,7 @@ void effect::decay( std::vector<efftype_id> &rem_ids, std::vector<bodypart_id> &
         }
         if( intensity <= 0 ) {
             rem_ids.push_back( get_id() );
-            rem_bps.push_back( bp.id() );
+            rem_bps.push_back( bp );
         }
     }
 
@@ -1109,7 +1109,7 @@ void effect::decay( std::vector<efftype_id> &rem_ids, std::vector<bodypart_id> &
     // Decay duration if not permanent
     if( duration <= 0_turns ) {
         rem_ids.push_back( get_id() );
-        rem_bps.push_back( bp.id() );
+        rem_bps.push_back( bp );
     } else if( !is_permanent() ) {
         mod_duration( -1_turns, player );
     }
@@ -1219,9 +1219,9 @@ time_point effect::get_start_time() const
 
 bodypart_id effect::get_bp() const
 {
-    return bp.id();
+    return bp;
 }
-void effect::set_bp( const bodypart_str_id &part )
+void effect::set_bp( const bodypart_id &part )
 {
     bp = part;
 }

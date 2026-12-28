@@ -46,6 +46,7 @@
 #include "overmap.h"
 #include "overmap_connection.h"
 #include "overmap_types.h"
+#include "overmap_worldgen.h"
 #include "path_info.h"
 #include "perf.h"
 #include "point.h"
@@ -311,6 +312,13 @@ void overmap_global_state::clear()
     placed_regions.clear();
     overmap_count = 0;
     major_river_count = 0;
+    planned_landmarks.clear();
+    landmarks_planned = false;
+}
+
+void overmap_global_state::reset()
+{
+    overmap_global_state::clear();
 }
 
 const region_settings &overmapbuffer::get_settings( const tripoint_abs_omt &p )
@@ -1346,6 +1354,39 @@ bool overmapbuffer::is_findable_location( const tripoint_abs_omt &location,
     }
 
     return true;
+}
+
+const planned_landmark *overmapbuffer::get_planned_landmark( const overmap_landmark_id &id ) const
+{
+    const auto it = global_state.planned_landmarks.find( id );
+    return it != global_state.planned_landmarks.end() ? &it->second : nullptr;
+}
+
+std::vector<const planned_landmark *> overmapbuffer::get_planned_landmarks_at(
+    const point_abs_om &om_pos ) const
+{
+    std::vector<const planned_landmark *> result;
+    for( const auto &entry : global_state.planned_landmarks ) {
+        if( entry.second.location == om_pos ) {
+            result.push_back( &entry.second );
+        }
+    }
+    std::sort( result.begin(), result.end(),
+    []( const planned_landmark * lhs, const planned_landmark * rhs ) {
+        return lhs->id < rhs->id;
+    } );
+    return result;
+}
+
+void overmapbuffer::set_planned_landmark_status( const overmap_landmark_id &id,
+        planned_landmark_status status )
+{
+    const auto it = global_state.planned_landmarks.find( id );
+    if( it == global_state.planned_landmarks.end() ) {
+        debugmsg( "Attempted to update status of unknown planned_landmark %s", id.str() );
+        return;
+    }
+    it->second.status = status;
 }
 
 tripoint_abs_omt overmapbuffer::find_closest(

@@ -715,12 +715,12 @@ void describe_portion( const armor_portion_data &p, std::string &out )
            " breath " + std::to_string( p.breathability ) + " mods " +
            std::to_string( p.encumber_modifiers.size() ) + " covers";
     if( p.covers ) {
-        for( const bodypart_str_id &bp : *p.covers ) {
+        for( const bodypart_id &bp : *p.covers ) {
             out += " " + bp.str();
         }
     }
     out += " sub";
-    for( const sub_bodypart_str_id &sbp : p.sub_coverage ) {
+    for( const sub_bodypart_id &sbp : p.sub_coverage ) {
         out += " " + sbp.str();
     }
     out += " layers";

@@ -293,7 +293,7 @@ static bool assign_coverage_from_json( const JsonObject &jo, const std::string &
                                        body_part_set &parts )
 {
     auto parse = [&parts]( const std::string & val ) {
-        parts.set( bodypart_str_id( val ) );
+        parts.set( bodypart_id( val ) );
     };
 
     if( jo.has_array( key ) ) {
@@ -1063,12 +1063,12 @@ class portion_max_coverage
 {
     public:
         explicit portion_max_coverage( const armor_portion_data &portion ) {
-            for( const sub_bodypart_str_id &sbp : portion.sub_coverage ) {
+            for( const sub_bodypart_id &sbp : portion.sub_coverage ) {
                 std::pair<int, int> &sums = by_parent[sbp->parent.id()];
                 ( sbp->secondary ? sums.second : sums.first ) += sbp->max_coverage;
             }
         }
-        int operator()( const bodypart_str_id &bp ) const {
+        int operator()( const bodypart_id &bp ) const {
             if( bp->sub_parts.empty() ) {
                 // as in max_coverage: a limb without sub-limbs is always fully covered
                 return 100;
@@ -1099,8 +1099,8 @@ void Item_factory::finalize_post_armor( itype &obj )
     for( armor_portion_data &data : obj.armor->sub_data ) {
         body_part_set similar_bp;
         if( data.covers.has_value() ) {
-            for( const bodypart_str_id &bp : data.covers.value() ) {
-                for( const bodypart_str_id &combined : bp->get_all_combined_similar_bodyparts() ) {
+            for( const bodypart_id &bp : data.covers.value() ) {
+                for( const bodypart_id &combined : bp->get_all_combined_similar_bodyparts() ) {
                     // skip if already explicitly covered in any portion
                     if( all_explicit_covers.test( combined ) ) {
                         continue;
@@ -1108,7 +1108,7 @@ void Item_factory::finalize_post_armor( itype &obj )
                     // skip if this similar BP bridges multiple portions:
                     // its own similar BPs include explicit BPs from a different portion
                     bool bridges_portions = false;
-                    for( const bodypart_str_id &sibling :
+                    for( const bodypart_id &sibling :
                          combined->get_all_combined_similar_bodyparts() ) {
                         if( all_explicit_covers.test( sibling ) &&
                             !data.covers.value().test( sibling ) ) {
@@ -1129,8 +1129,8 @@ void Item_factory::finalize_post_armor( itype &obj )
     for( armor_portion_data &data : obj.armor->sub_data ) {
         // if no sub locations are specified assume it covers everything
         if( data.covers.has_value() && data.sub_coverage.empty() ) {
-            for( const bodypart_str_id &bp : data.covers.value() ) {
-                for( const sub_bodypart_str_id &sbp : bp->sub_parts ) {
+            for( const bodypart_id &bp : data.covers.value() ) {
+                for( const sub_bodypart_id &sbp : bp->sub_parts ) {
                     // only assume to add the non hanging locations
                     if( !sbp->secondary ) {
                         data.sub_coverage.insert( sbp );
@@ -1141,7 +1141,7 @@ void Item_factory::finalize_post_armor( itype &obj )
     }
 
     // Collect all explicitly-covered sub-BPs across all armor portions
-    std::set<sub_bodypart_str_id> all_explicit_sub_covers;
+    std::set<sub_bodypart_id> all_explicit_sub_covers;
     for( const armor_portion_data &data : obj.armor->sub_data ) {
         all_explicit_sub_covers.insert( data.sub_coverage.begin(), data.sub_coverage.end() );
     }
@@ -1149,17 +1149,17 @@ void Item_factory::finalize_post_armor( itype &obj )
 
     // Include similar sublimbs as well (after populating sub coverage)
     for( armor_portion_data &data : obj.armor->sub_data ) {
-        std::set<sub_bodypart_str_id> similar_sbp;
+        std::set<sub_bodypart_id> similar_sbp;
         if( !data.sub_coverage.empty() ) {
-            for( const sub_bodypart_str_id &sbp : data.sub_coverage ) {
-                for( const sub_bodypart_str_id &combined : sbp->get_all_combined_similar_sub_bodyparts() ) {
+            for( const sub_bodypart_id &sbp : data.sub_coverage ) {
+                for( const sub_bodypart_id &combined : sbp->get_all_combined_similar_sub_bodyparts() ) {
                     // skip if already covered in any portion
                     if( all_explicit_sub_covers.count( combined ) ) {
                         continue;
                     }
                     // skip if this similar sub-BP bridges multiple portions
                     bool bridges_portions = false;
-                    for( const sub_bodypart_str_id &sibling :
+                    for( const sub_bodypart_id &sibling :
                          combined->get_all_combined_similar_sub_bodyparts() ) {
                         if( all_explicit_sub_covers.count( sibling ) &&
                             !data.sub_coverage.count( sibling ) ) {
@@ -1178,7 +1178,7 @@ void Item_factory::finalize_post_armor( itype &obj )
         // We populated substitutes
         // Handle incomplete matches (ie defined sub coverage without parent coverage)
         if( !data.sub_coverage.empty() ) {
-            for( const sub_bodypart_str_id &sbp : data.sub_coverage ) {
+            for( const sub_bodypart_id &sbp : data.sub_coverage ) {
                 if( !data.covers->test( sbp->parent ) ) {
                     data.covers->set( sbp->parent );
                 }
@@ -1281,10 +1281,10 @@ void Item_factory::finalize_post_armor( itype &obj )
                 sub_armor_max.emplace( sub_armor );
             }
             // sub_armor.max_coverage( bp ); also the new limb's, which has the same sub-limbs
-            const auto sub_armor_max_coverage = [&]( const bodypart_str_id & bp ) {
+            const auto sub_armor_max_coverage = [&]( const bodypart_id & bp ) {
                 return sub_armor_max ? ( *sub_armor_max )( bp ) : sub_armor.max_coverage( bp );
             };
-            for( const bodypart_str_id &bp : sub_armor.covers.value() ) {
+            for( const bodypart_id &bp : sub_armor.covers.value() ) {
                 bool found = false;
                 // go through and find if the body part already exists
 
@@ -1379,7 +1379,7 @@ void Item_factory::finalize_post_armor( itype &obj )
                         }
 
                         // add additional sub coverage locations to the original list
-                        for( const sub_bodypart_str_id &sbp : sub_armor.sub_coverage ) {
+                        for( const sub_bodypart_id &sbp : sub_armor.sub_coverage ) {
                             it.sub_coverage.insert( sbp );
                         }
                     }
@@ -1476,13 +1476,13 @@ void Item_factory::finalize_post_armor( itype &obj )
             // if UI should be displayed
 
             // each armor data entry covers exactly 1 body part
-            for( const sub_bodypart_str_id &compare_sbp : armor_data.covers->begin()->obj().sub_parts ) {
+            for( const sub_bodypart_id &compare_sbp : armor_data.covers->begin()->obj().sub_parts ) {
                 if( compare_sbp->secondary ) {
                     // don't care about secondary locations
                     continue;
                 }
                 bool found = false;
-                for( const sub_bodypart_str_id &sbp : armor_data.sub_coverage ) {
+                for( const sub_bodypart_id &sbp : armor_data.sub_coverage ) {
                     if( compare_sbp == sbp ) {
                         found = true;
                     }
@@ -2593,10 +2593,10 @@ void Item_factory::check_definitions() const
         }
 
         if( type->armor ) {
-            cata::flat_set<bodypart_str_id> observed_bps;
+            cata::flat_set<bodypart_id> observed_bps;
             for( const armor_portion_data &portion : type->armor->data ) {
                 if( portion.covers.has_value() ) {
-                    for( const bodypart_str_id &bp : *portion.covers ) {
+                    for( const bodypart_id &bp : *portion.covers ) {
                         if( portion.covers->test( bp ) ) {
                             if( observed_bps.count( bp ) ) {
                                 msg += string_format(
@@ -2613,9 +2613,9 @@ void Item_factory::check_definitions() const
             }
 
             // do tests for the sub bp armor data arrays
-            std::vector<sub_bodypart_str_id> observed_sub_bps;
+            std::vector<sub_bodypart_id> observed_sub_bps;
             for( const armor_portion_data &portion : type->armor->sub_data ) {
-                for( const sub_bodypart_str_id &bp : portion.sub_coverage ) {
+                for( const sub_bodypart_id &bp : portion.sub_coverage ) {
                     if( std::find( observed_sub_bps.begin(), observed_sub_bps.end(), bp ) != observed_sub_bps.end() ) {
                         msg += string_format(
                                    "multiple portions with same sub_body_part %s defined\n",
@@ -2632,7 +2632,7 @@ void Item_factory::check_definitions() const
             if( std::find( type->armor->all_layers.begin(), type->armor->all_layers.end(),
                            layer_level::BELTED ) == type->armor->all_layers.end() ) {
                 for( const armor_portion_data &portion : type->armor->sub_data ) {
-                    for( const sub_bodypart_str_id &sbp : portion.sub_coverage ) {
+                    for( const sub_bodypart_id &sbp : portion.sub_coverage ) {
                         if( sbp->secondary ) {
                             msg += string_format( "Secondary hanging locations should only be used on the BELTED layer: %s\n",
                                                   sbp.str() );

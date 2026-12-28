@@ -19,6 +19,7 @@
 
 #include "behavior.h"
 #include "bionics.h"
+#include "bodypart.h"
 #include "cache_verify.h"
 #include "cata_assert.h"
 #include "cata_utility.h"

@@ -18,7 +18,6 @@
 #include <vector>
 
 #include "body_part_set.h"
-#include "bodypart.h"
 #include "calendar.h"
 #include "color.h" // nc_color
 #include "coords_fwd.h"
@@ -438,7 +437,7 @@ struct armor_portion_data {
 
     // A sorted vector (same order and contents as a std::set): armor setup copies a
     // portion for every limb it covers, and a set allocated a node per sub-limb.
-    cata::flat_set<sub_bodypart_str_id> sub_coverage;
+    cata::flat_set<sub_bodypart_id> sub_coverage;
 
     // What layer does it cover if any
     std::set<layer_level> layers;
@@ -478,7 +477,7 @@ struct armor_portion_data {
      * to body part coverage values. EX: shin guards cover the whole shin 100%
      * coverage. However only cover 35% of the overall leg.
      */
-    int max_coverage( bodypart_str_id bp ) const;
+    int max_coverage( bodypart_id bp ) const;
 
     // checks if two entries are similar enough to be consolidated
     static bool should_consolidate( const armor_portion_data &l, const armor_portion_data &r );
@@ -934,7 +933,7 @@ struct islot_gun : common_ranged_data {
     /**
      * Used for the skullgun cbm. Hurts the bodypart by that much when fired
      */
-    std::map<bodypart_str_id, int> hurt_part_when_fired;
+    std::map<bodypart_id, int> hurt_part_when_fired;
 };
 
 /// The type of gun. The second "_type" suffix is only to distinguish it from `item::gun_type`.
