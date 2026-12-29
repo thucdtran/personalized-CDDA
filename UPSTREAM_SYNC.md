@@ -858,3 +858,40 @@ from main's new "Verify caches" framework (761ffff2).
     - #90056 Perfect Alpha morale effect
     - Xedra: #90148 Arvore and Salamander spell XP typo fix, #90162
       anathema escape becomes a spell
+
+## 2026-12-29: daily sync
+- Upstream: `2fa0787a` (merge `5e377765`), 8 commits:
+  - #90141 specific treatments for serious wounds
+  - #90174 scarlet atmosphere wounds clear
+  - #90167 Armus serum vs torso gunshots
+  - #90180 vehicle control rewrite (game.cpp)
+  - #90176 turkey vulture
+  - #90161 DinoMod sauropod legs
+- Main: unchanged (`000e97c4`).
+- Conflicts: none. The only code change is upstream's
+  `game::control_vehicle`; the fork's boarding fix in
+  `travel_to_dimension` is untouched.
+- Perf areas: none touched.
+- Incremental build: clean. clang `-Werror` on game.cpp: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2492/2494 in 28 min.** Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- Portal smoke test (10 landings): 0 bad.
+- The duplicate basecamp error from 12-27 showed again ("Tried to add a
+  basecamp … when basecamp Isherwood Stables is already present",
+  overmap.cpp:4242). Still open.
+
+### Digest
+- 110 upstream PRs wait (upstream `2fa0787a` against main `000e97c4`).
+- 5 new rows in UPSTREAM_DECISIONS.md, all pending (52 in all, none
+  decided yet):
+  - Wound group (hold):
+    - #90141 serious cuts, bashes, stabs and gunshots need a specific
+      treatment; a rinse or bandage only helps a little
+    - #90174 scarlet atmosphere wounds go away when their timer ends
+    - #90167 the Armus serum prevents catastrophic torso gunshots
+  - Accept:
+    - #90180 vehicle controls only from inside, on the controls tile
+    - #90176 turkey vulture

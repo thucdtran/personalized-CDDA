@@ -1,9 +1,12 @@
-Upstream `8c231cf83` against main `000e97c4b`: 104 upstream changes waiting.
+Upstream `2fa0787ab` against main `000e97c4b`: 110 upstream changes waiting.
 
-### To decide (39)
+### To decide (42)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#90174](https://github.com/CleverRaven/Cataclysm-DDA/pull/90174) | 2026-12-29 | Add DELETE_WOUND to scarlet atmosphere wounds | removes content |  |
+| [#90180](https://github.com/CleverRaven/Cataclysm-DDA/pull/90180) | 2026-12-28 | Merge pull request #90180 from FarFarLakeSea/runyourselfnover | changes rules | changes game code |
+| [#90141](https://github.com/CleverRaven/Cataclysm-DDA/pull/90141) | 2026-12-28 | Specific treatments for serious cut, bash, stab, and gunshot wounds (#90141) | removes content |  |
 | [#90148](https://github.com/CleverRaven/Cataclysm-DDA/pull/90148) | 2026-12-27 | Merge pull request #90148 from Standing-Storm/xp-paraclesian-fix | mod in the world | Xedra_Evolved |
 | [#90154](https://github.com/CleverRaven/Cataclysm-DDA/pull/90154) | 2026-12-27 | Merge pull request #90154 from Tektolnes/headaches-helpin-out | mod in the world | MindOverMatter |
 | [#90162](https://github.com/CleverRaven/Cataclysm-DDA/pull/90162) | 2026-12-27 | Merge pull request #90162 from Standing-Storm/anathema-eoc-to-spell | mod in the world | Xedra_Evolved |
@@ -52,8 +55,10 @@ Upstream `8c231cf83` against main `000e97c4b`: 104 upstream changes waiting.
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (26)
+### Content added or changed, no rules change flagged (28)
 
+- [#90167](https://github.com/CleverRaven/Cataclysm-DDA/pull/90167) `16x-"Armus"` prevents catastrophic torso gunshots (#90167)
+- [#90176](https://github.com/CleverRaven/Cataclysm-DDA/pull/90176) turkey vulture (#90176)
 - [#90129](https://github.com/CleverRaven/Cataclysm-DDA/pull/90129) Merge pull request #90129 from kuutekitty/bandagy
 - [#90145](https://github.com/CleverRaven/Cataclysm-DDA/pull/90145) Whetstone set (#90145)
 - [#90056](https://github.com/CleverRaven/Cataclysm-DDA/pull/90056) Perfect Alpha trait morale effect (#90056)
@@ -111,8 +116,9 @@ Upstream `8c231cf83` against main `000e97c4b`: 104 upstream changes waiting.
 - [#90016](https://github.com/CleverRaven/Cataclysm-DDA/pull/90016) Feral Cops don't use full sentences
 - [#90032](https://github.com/CleverRaven/Cataclysm-DDA/pull/90032) Add missing GLS tools to devcontainer
 
-### Build, tests, docs and mods not in the world (10)
+### Build, tests, docs and mods not in the world (11)
 
+- [#90161](https://github.com/CleverRaven/Cataclysm-DDA/pull/90161) [DinoMod] define broken sauropod legs (#90161) (mods not in the world: DinoMod)
 - [#90137](https://github.com/CleverRaven/Cataclysm-DDA/pull/90137) Merge pull request #90137 from alef/better-cmake-presets
 - [#90119](https://github.com/CleverRaven/Cataclysm-DDA/pull/90119) [DDotD] More scenario exclusions (#90119) (mods not in the world: classic_zombies)
 - [#90102](https://github.com/CleverRaven/Cataclysm-DDA/pull/90102) Add tilesets artifact to release (#90102)
