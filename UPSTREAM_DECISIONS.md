@@ -27,7 +27,10 @@ when its timer runs out. In two weeks it has had a string of follow-up fixes:
 On 12-26 and 12-27 three more arrived: #90111 (more timer features),
 #89902 (wound tiers become numbers) and #90138 (MoM headaches). More are
 likely, so it's not finished. On 12-28 two more: #90154 (MoM headache
-timer flags) and #90129 (any bandage treats small wounds). **Recommendation: hold the whole
+timer flags) and #90129 (any bandage treats small wounds).
+On 12-29 three more: #90141 (serious wounds need specific treatments),
+#90174 (scarlet atmosphere wounds clear) and #90167 (Armus serum vs torso
+gunshots). **Recommendation: hold the whole
 group.** Take it together once a week or so passes with no new wound fix
 PRs. Taking only part of it would leave a half-converted system.
 
@@ -45,6 +48,9 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90138 | pending | MoM headaches now ease on their own over time, as intended. | A fix to how MoM's headaches use wound timers. Hold with the group, since it needs the timer flags. |
 | #90154 | pending | MoM headaches: the headache wound's timers get the main-timer and delete flags, so headaches clear when their timer ends. | Another fix to #90138, so still settling. Hold with the group. |
 | #90129 | pending | Small wounds can be bandaged with any one bandage (adhesive, regular or makeshift), not only adhesive or listed wound bandages. | Data for the new wound fixes. Hold with the group. |
+| #90141 | pending | Serious cuts, bashes, stabs and gunshot wounds need a specific treatment (e.g. flushing a life-threatening gash with a syringe and clean water); a plain rinse or bandage only helps a little. | Large data change to the same system. Hold with the group. |
+| #90174 | pending | Scarlet atmosphere wounds now go away when their timer ends. | Another DELETE_WOUND follow-up, a sign it's still settling. Hold with the group. |
+| #90167 | pending | The Armus resilience serum prevents catastrophic torso gunshot wounds. | Moved here from "content"; needs #89948 gunshot wounds. Hold with the group. |
 
 ## Other flagged PRs
 
@@ -74,6 +80,8 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90149 | pending | New "Rifle-butt Strike" technique for rifles (melee 2, rifle 3): a chance to stagger the target. | New combat option. Recommend accept. |
 | #90145 | pending | New whetstone set tool, found in houses and tool spawns. | Moved here from "content". Recommend accept. |
 | #90056 | pending | Perfect Alpha trait gets a morale effect. | Moved here from "content". Recommend accept. |
+| #90180 | pending | You can only take a vehicle's controls while inside it on the controls tile; driving now also lets go cleanly if the controls are gone. | Small rewrite of vehicle control in game.cpp. It touches nothing the fork changed (the fork's boarding fix is elsewhere). Recommend accept. |
+| #90176 | pending | New monster: the turkey vulture. | Moved here from "content". Recommend accept. |
 
 ### Xedra Evolved (in the world)
 
