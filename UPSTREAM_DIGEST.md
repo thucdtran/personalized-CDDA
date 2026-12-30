@@ -1,9 +1,10 @@
-Upstream `2fa0787ab` against main `000e97c4b`: 110 upstream changes waiting.
+Upstream `c75354624` against main `000e97c4b`: 115 upstream changes waiting.
 
-### To decide (42)
+### To decide (43)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#90181](https://github.com/CleverRaven/Cataclysm-DDA/pull/90181) | 2026-12-30 | ball bearings can't be crafted, moves existing ball bearing recipe to separate ammo (#90181) | changes rules | changes game data |
 | [#90174](https://github.com/CleverRaven/Cataclysm-DDA/pull/90174) | 2026-12-29 | Add DELETE_WOUND to scarlet atmosphere wounds | removes content |  |
 | [#90180](https://github.com/CleverRaven/Cataclysm-DDA/pull/90180) | 2026-12-28 | Merge pull request #90180 from FarFarLakeSea/runyourselfnover | changes rules | changes game code |
 | [#90141](https://github.com/CleverRaven/Cataclysm-DDA/pull/90141) | 2026-12-28 | Specific treatments for serious cut, bash, stab, and gunshot wounds (#90141) | removes content |  |
@@ -55,8 +56,10 @@ Upstream `2fa0787ab` against main `000e97c4b`: 110 upstream changes waiting.
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (28)
+### Content added or changed, no rules change flagged (30)
 
+- [#90197](https://github.com/CleverRaven/Cataclysm-DDA/pull/90197) Actually plug in the labyrinth achievement
+- [#90190](https://github.com/CleverRaven/Cataclysm-DDA/pull/90190) Zombies corpses still aren't useful (#90190)
 - [#90167](https://github.com/CleverRaven/Cataclysm-DDA/pull/90167) `16x-"Armus"` prevents catastrophic torso gunshots (#90167)
 - [#90176](https://github.com/CleverRaven/Cataclysm-DDA/pull/90176) turkey vulture (#90176)
 - [#90129](https://github.com/CleverRaven/Cataclysm-DDA/pull/90129) Merge pull request #90129 from kuutekitty/bandagy
@@ -116,8 +119,10 @@ Upstream `2fa0787ab` against main `000e97c4b`: 110 upstream changes waiting.
 - [#90016](https://github.com/CleverRaven/Cataclysm-DDA/pull/90016) Feral Cops don't use full sentences
 - [#90032](https://github.com/CleverRaven/Cataclysm-DDA/pull/90032) Add missing GLS tools to devcontainer
 
-### Build, tests, docs and mods not in the world (11)
+### Build, tests, docs and mods not in the world (13)
 
+- [#90191](https://github.com/CleverRaven/Cataclysm-DDA/pull/90191) Fix ARMUS_GUNSHOT_PROTECTION doc description (#90191)
+- [#90182](https://github.com/CleverRaven/Cataclysm-DDA/pull/90182) Cut forest threshold by 1/3rd (#90182) (mods not in the world: classic_zombies)
 - [#90161](https://github.com/CleverRaven/Cataclysm-DDA/pull/90161) [DinoMod] define broken sauropod legs (#90161) (mods not in the world: DinoMod)
 - [#90137](https://github.com/CleverRaven/Cataclysm-DDA/pull/90137) Merge pull request #90137 from alef/better-cmake-presets
 - [#90119](https://github.com/CleverRaven/Cataclysm-DDA/pull/90119) [DDotD] More scenario exclusions (#90119) (mods not in the world: classic_zombies)

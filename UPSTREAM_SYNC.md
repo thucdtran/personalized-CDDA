@@ -895,3 +895,40 @@ from main's new "Verify caches" framework (761ffff2).
   - Accept:
     - #90180 vehicle controls only from inside, on the controls tile
     - #90176 turkey vulture
+
+## 2026-12-30: daily sync
+- Upstream: `c7535462` (merge `2a99f98c`), 5 commits, all game data:
+  - #90181 ball bearings split from steel-ball slingshot ammo
+  - #90190 weak glue needs edible bones
+  - #90191 Armus flag doc fix
+  - #90182 classic_zombies forest threshold (mod not in the world)
+  - labyrinth achievement on arrival
+- Main: unchanged (`000e97c4`).
+- Conflicts: none. No code changed, so no clang check needed. Build: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2491/2494 in 33 min.** Failures:
+  - `available_reloadables` and `random_actions_fast_paths_on_and_off_agree`
+    (known, also on main)
+  - `zone_jobs_match_legacy` (main's test): **intermittent**, not caused
+    by this merge.
+    - The legacy run's scene differs from the new path's (item variants
+      such as a t-shirt's colour, the RNG roll after the job). The repeat
+      run always matches the new path.
+    - Passes alone, and with its two sibling zone tests.
+    - The same ordered list (all tests through the zone tests) failed once
+      and passed once, so it is not just test order. Something outside
+      the RNG seed, perhaps heap or pointer order or the background load,
+      changes the legacy path.
+    - It failed the same way in older full runs, before main's 12-17 fix.
+    - Not fixed; worth a closer look if it keeps happening.
+- Portal smoke test (10 landings): 0 bad.
+- The duplicate basecamp error (open since 12-27) showed again.
+
+### Digest
+- 115 upstream PRs wait (upstream `c7535462` against main `000e97c4`).
+- 2 new rows in UPSTREAM_DECISIONS.md, both pending (54 in all, none
+  decided yet). Both recommend accept:
+  - #90181 ball bearings can't be crafted; the old recipe makes steel-ball
+    slingshot ammo instead
+  - #90190 weak glue from bones needs edible bones, not zombie bones
