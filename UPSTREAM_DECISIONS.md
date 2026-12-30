@@ -82,6 +82,8 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90056 | pending | Perfect Alpha trait gets a morale effect. | Moved here from "content". Recommend accept. |
 | #90180 | pending | You can only take a vehicle's controls while inside it on the controls tile; driving now also lets go cleanly if the controls are gone. | Small rewrite of vehicle control in game.cpp. It touches nothing the fork changed (the fork's boarding fix is elsewhere). Recommend accept. |
 | #90176 | pending | New monster: the turkey vulture. | Moved here from "content". Recommend accept. |
+| #90181 | pending | Ball bearings can no longer be crafted; the old recipe now makes a separate "steel ball" slingshot ammo, and basecamps craft steel balls instead. | Small item and recipe split. Recommend accept. |
+| #90190 | pending | Boiling weak glue from bones now needs edible bones, so zombie bones no longer work. | Moved here from "content". Recommend accept. |
 
 ### Xedra Evolved (in the world)
 
