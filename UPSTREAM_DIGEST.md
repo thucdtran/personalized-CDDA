@@ -1,9 +1,12 @@
-Upstream `c75354624` against main `000e97c4b`: 115 upstream changes waiting.
+Upstream `47a9e442f` against main `000e97c4b`: 123 upstream changes waiting.
 
-### To decide (43)
+### To decide (46)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#90213](https://github.com/CleverRaven/Cataclysm-DDA/pull/90213) | 2026-12-31 | Change to visitables to check efile pockets as well by default (#90213) | changes rules | changes game code |
+| [#90043](https://github.com/CleverRaven/Cataclysm-DDA/pull/90043) | 2026-12-30 | [Xedra Evolved] Make lilin asking followers for ruach less deterministic (#90043) | mod in the world | Xedra_Evolved |
+| [#90186](https://github.com/CleverRaven/Cataclysm-DDA/pull/90186) | 2026-12-30 | Nerf price of atlatls (#90186) | changes rules | changes game data |
 | [#90181](https://github.com/CleverRaven/Cataclysm-DDA/pull/90181) | 2026-12-30 | ball bearings can't be crafted, moves existing ball bearing recipe to separate ammo (#90181) | changes rules | changes game data |
 | [#90174](https://github.com/CleverRaven/Cataclysm-DDA/pull/90174) | 2026-12-29 | Add DELETE_WOUND to scarlet atmosphere wounds | removes content |  |
 | [#90180](https://github.com/CleverRaven/Cataclysm-DDA/pull/90180) | 2026-12-28 | Merge pull request #90180 from FarFarLakeSea/runyourselfnover | changes rules | changes game code |
@@ -56,8 +59,10 @@ Upstream `c75354624` against main `000e97c4b`: 115 upstream changes waiting.
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (30)
+### Content added or changed, no rules change flagged (32)
 
+- [#90193](https://github.com/CleverRaven/Cataclysm-DDA/pull/90193) Sinew processing (#90193)
+- [#90171](https://github.com/CleverRaven/Cataclysm-DDA/pull/90171) Move thresholds in mutation ordering (#90171)
 - [#90197](https://github.com/CleverRaven/Cataclysm-DDA/pull/90197) Actually plug in the labyrinth achievement
 - [#90190](https://github.com/CleverRaven/Cataclysm-DDA/pull/90190) Zombies corpses still aren't useful (#90190)
 - [#90167](https://github.com/CleverRaven/Cataclysm-DDA/pull/90167) `16x-"Armus"` prevents catastrophic torso gunshots (#90167)
@@ -89,8 +94,9 @@ Upstream `c75354624` against main `000e97c4b`: 115 upstream changes waiting.
 - [#90008](https://github.com/CleverRaven/Cataclysm-DDA/pull/90008) Give shoggoths a grab and an acidic engulf attack (#90008)
 - [#89958](https://github.com/CleverRaven/Cataclysm-DDA/pull/89958) give the iotv throat guard (ballistic collar) encumberance (#89958)
 
-### Bug fixes (20)
+### Bug fixes (21)
 
+- [#90210](https://github.com/CleverRaven/Cataclysm-DDA/pull/90210) Numerous wound features, bugfixes and tests (#90210)
 - [#90104](https://github.com/CleverRaven/Cataclysm-DDA/pull/90104) Make wound fix names and descriptions more clear, and consistent (#90104)
 - [#90090](https://github.com/CleverRaven/Cataclysm-DDA/pull/90090) fix encumbrance of various head armor I've added (#90090)
 - [#90077](https://github.com/CleverRaven/Cataclysm-DDA/pull/90077) Fix Gozu Hell/Portal Dungeon interactions (#90077)
@@ -119,8 +125,10 @@ Upstream `c75354624` against main `000e97c4b`: 115 upstream changes waiting.
 - [#90016](https://github.com/CleverRaven/Cataclysm-DDA/pull/90016) Feral Cops don't use full sentences
 - [#90032](https://github.com/CleverRaven/Cataclysm-DDA/pull/90032) Add missing GLS tools to devcontainer
 
-### Build, tests, docs and mods not in the world (13)
+### Build, tests, docs and mods not in the world (15)
 
+- [#90206](https://github.com/CleverRaven/Cataclysm-DDA/pull/90206) no deadnaming maya in the pr review guide (#90206)
+- [#90203](https://github.com/CleverRaven/Cataclysm-DDA/pull/90203) Enable Android builds on forks
 - [#90191](https://github.com/CleverRaven/Cataclysm-DDA/pull/90191) Fix ARMUS_GUNSHOT_PROTECTION doc description (#90191)
 - [#90182](https://github.com/CleverRaven/Cataclysm-DDA/pull/90182) Cut forest threshold by 1/3rd (#90182) (mods not in the world: classic_zombies)
 - [#90161](https://github.com/CleverRaven/Cataclysm-DDA/pull/90161) [DinoMod] define broken sauropod legs (#90161) (mods not in the world: DinoMod)

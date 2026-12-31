@@ -932,3 +932,50 @@ from main's new "Verify caches" framework (761ffff2).
   - #90181 ball bearings can't be crafted; the old recipe makes steel-ball
     slingshot ammo instead
   - #90190 weak glue from bones needs edible bones, not zombie bones
+
+## 2026-12-31: daily sync
+- Upstream: `47a9e442` (merge `6aab9e83`), 10 commits. Among them:
+  - #90210 wound pain and penalties change gradually, many fixes, a large
+    wound test
+  - #90213 item visiting also searches e-file storage by default
+  - #90193 sinew processing (raw tendons)
+  - #90186 atlatl price nerf
+  - #90043 Xedra lilin ruach dialogue
+  - Android release signing changes (not in the build here)
+- Main: unchanged (`000e97c4`).
+- Conflicts: wound.cpp includes only; kept both sides. The fork's
+  `wound_timers_all.clear()` in `reset()` is still there.
+- Perf areas: #90213 widens the default pocket set for item visiting,
+  next to the fork's item weight and pocket sum caches. Cache and
+  equivalence tests pass.
+- Incremental build: clean. clang `-Werror` on the changed .cpp files:
+  clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2503/2506 in 20 min.** 12 new tests from upstream's wound test pass.
+- New failure, fixed (`44c82e481e`): `type_tname_memo_same_names`.
+  - The test samples every tenth item type and compares names with and
+    without the name memo. #90193's new items moved the sample onto the
+    nanofab exoskeleton template.
+  - Each template picks a random target when made, so two copies got
+    different names. Templates are now skipped, like items with
+    variants. `[names]`: 11/11 pass.
+- Still failing, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- `zone_jobs_match_legacy` (intermittent on 12-30) passed today.
+- Portal smoke test (10 landings): 0 bad. No duplicate basecamp error
+  today.
+
+### Digest
+- 123 upstream PRs wait (upstream `47a9e442` against main `000e97c4`).
+- 5 new rows in UPSTREAM_DECISIONS.md, all pending (59 in all, none
+  decided yet):
+  - Wound group (hold): #90210 pain and limb penalties change
+    gradually as a wound heals or worsens; many wound fixes.
+  - Accept:
+    - #90213 item searches also look in e-file storage
+    - #90186 atlatls are worth much less, and traders avoid them
+    - #90193 butchering gives raw tendons, which you process into sinew
+    - #90043 Xedra: asking followers for ruach can fail, and followers
+      may leave
