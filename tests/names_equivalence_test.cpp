@@ -19,6 +19,7 @@
 #include "cata_catch.h"
 #include "cata_utility.h"
 #include "crafting_gui_helpers.h"
+#include "flag.h"
 #include "game.h"
 #include "inventory_ui.h"
 #include "item.h"
@@ -277,6 +278,9 @@ TEST_CASE( "type_tname_memo_same_names", "[names][item]" )
         }
         if( !t->variants.empty() ) {
             continue; // a random variant is picked for each temporary item
+        }
+        if( t->has_flag( flag_NANOFAB_TEMPLATE ) ) {
+            continue; // each temporary item picks a random target from its group
         }
         {
             fastpath_switch off( false );
