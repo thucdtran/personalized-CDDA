@@ -30,7 +30,9 @@ likely, so it's not finished. On 12-28 two more: #90154 (MoM headache
 timer flags) and #90129 (any bandage treats small wounds).
 On 12-29 three more: #90141 (serious wounds need specific treatments),
 #90174 (scarlet atmosphere wounds clear) and #90167 (Armus serum vs torso
-gunshots). **Recommendation: hold the whole
+gunshots).
+On 12-31 #90210 (wound pain and penalties ease in smoothly, many fixes,
+and a 1000-line wound test). **Recommendation: hold the whole
 group.** Take it together once a week or so passes with no new wound fix
 PRs. Taking only part of it would leave a half-converted system.
 
@@ -51,6 +53,7 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90141 | pending | Serious cuts, bashes, stabs and gunshot wounds need a specific treatment (e.g. flushing a life-threatening gash with a syringe and clean water); a plain rinse or bandage only helps a little. | Large data change to the same system. Hold with the group. |
 | #90174 | pending | Scarlet atmosphere wounds now go away when their timer ends. | Another DELETE_WOUND follow-up, a sign it's still settling. Hold with the group. |
 | #90167 | pending | The Armus resilience serum prevents catastrophic torso gunshot wounds. | Moved here from "content"; needs #89948 gunshot wounds. Hold with the group. |
+| #90210 | pending | A wound's pain and limb penalties now change gradually as it heals or worsens, some pain lingers after a fix, and many wound bugs are fixed. | Code (wound.cpp, bodypart.cpp, character_health.cpp) plus a large new wound test. Still settling. Hold with the group. |
 
 ## Other flagged PRs
 
@@ -84,6 +87,9 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90176 | pending | New monster: the turkey vulture. | Moved here from "content". Recommend accept. |
 | #90181 | pending | Ball bearings can no longer be crafted; the old recipe now makes a separate "steel ball" slingshot ammo, and basecamps craft steel balls instead. | Small item and recipe split. Recommend accept. |
 | #90190 | pending | Boiling weak glue from bones now needs edible bones, so zombie bones no longer work. | Moved here from "content". Recommend accept. |
+| #90213 | pending | Searching inside items now also looks in e-file storage by default, so files on devices count where contents are checked. | Code: the default pocket set for item visiting grows. The fork's item caches and pocket sums sit nearby; the daily tests check them. Recommend accept. |
+| #90186 | pending | Atlatls are worth much less (7.50 to 1.50 USD) and traders avoid them. | Trade balance. Recommend accept. |
+| #90193 | pending | Butchering gives raw tendons, which must be processed into sinew; sinew thread is a separate item. | Moved here from "content": an extra crafting step. Recommend accept. |
 
 ### Xedra Evolved (in the world)
 
@@ -100,3 +106,4 @@ PRs. Taking only part of it would leave a half-converted system.
 | #89956 | pending | Fixes to the Gracken scenario. | Recommend accept. |
 | #90148 | pending | Fixes a typo that stopped Arvore and Salamander spells from gaining passive XP. | A bug fix. Recommend accept. |
 | #90162 | pending | Anathema escaping is now a spell instead of a scripted event; the messages stay the same. | Should play the same. Recommend accept. |
+| #90043 | pending | Asking followers for ruach as a lilin now has a chance to fail, with more dialogue, and followers may leave. | Recommend accept. |
