@@ -407,9 +407,11 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
     map &here = get_map();
     get_globals().clear_global_values();
     u.get_values().clear();
-    // clear_avatar() keeps the weariness tracker: an earlier test (or run) can
-    // leave enough recorded exertion for a weary_0 effect to come and go
+    // clear_avatar() keeps the weariness tracker and the last weariness level:
+    // a run (or an earlier test) that ends even a little weary makes the next
+    // one start by adding weary_0 with a "better rested" message
     u.activity_history = activity_tracker();
+    u.old_weary_level = 0;
     Messages::clear_messages();
     // what outlives the map clearing (as tests/determinism_test.cpp resets it):
     // scent left by earlier runs changes which tiles monsters follow (and with
