@@ -1352,8 +1352,10 @@ TEST_CASE( "reveal_route_bounds_overmap_generation", "[overmap][landmark]" )
         overmap_buffer.clear();
         overmap_buffer.global_state.landmarks_planned = true;
 
-        const point_abs_om source_om( 0, 0 );
-        const point_abs_om far_om( 5, 0 );
+        // Far from (0,0): overmapbuffer::has() also loads an overmap saved on
+        // disk, and earlier tests in a full run save the ones near the origin.
+        const point_abs_om source_om( 60, 60 );
+        const point_abs_om far_om( 65, 60 );
         const tripoint_abs_omt src =
             project_combine( source_om, tripoint_om_omt( 90, 90, 0 ) );
         const tripoint_abs_omt dst =
@@ -1363,7 +1365,7 @@ TEST_CASE( "reveal_route_bounds_overmap_generation", "[overmap][landmark]" )
         CHECK_FALSE( overmap_buffer.reveal_route( src, dst, 1, true ) );
         CHECK( overmap_buffer.global_state.overmap_count == count_before );
         CHECK_FALSE( overmap_buffer.has( source_om ) );
-        CHECK_FALSE( overmap_buffer.has( point_abs_om( 1, 0 ) ) );
+        CHECK_FALSE( overmap_buffer.has( point_abs_om( 61, 60 ) ) );
         CHECK_FALSE( overmap_buffer.has( far_om ) );
     }
 

@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "activity_tracker.h"
 #include "avatar.h"
 #include "avatar_action.h"
 #include "calendar.h"
@@ -406,6 +407,9 @@ std::string whole_run( bool fast, int turns, bool with_monsters = true )
     map &here = get_map();
     get_globals().clear_global_values();
     u.get_values().clear();
+    // clear_avatar() keeps the weariness tracker: an earlier test (or run) can
+    // leave enough recorded exertion for a weary_0 effect to come and go
+    u.activity_history = activity_tracker();
     Messages::clear_messages();
     // what outlives the map clearing (as tests/determinism_test.cpp resets it):
     // scent left by earlier runs changes which tiles monsters follow (and with

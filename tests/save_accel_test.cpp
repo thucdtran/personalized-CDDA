@@ -554,6 +554,8 @@ static std::string item_json_sample()
 // io::JsonObjectOutputArchive takes member names as string_view now (it took
 // const std::string &, building a string per member per item). The expected
 // text below was produced by the build before that change.
+// 01-01: upstream #89995 stores a corpse's reanimation window as item vars
+// ("maximium" is upstream's spelling); added to the corpse below.
 TEST_CASE( "save_accel_item_json_matches_previous_build", "[save][json]" )
 {
     const std::string got = item_json_sample();
@@ -582,7 +584,8 @@ TEST_CASE( "save_accel_item_json_matches_previous_build", "[save][json]" )
         R"golden(ntents":[],"_sealed":false,"no_rigid":[]},{"pocket_type":0,"contents":[],"_sealed":false,")golden"
         R"golden(no_rigid":[]},{"pocket_type":0,"contents":[],"_sealed":false,"no_rigid":[]},{"pocket_type")golden"
         R"golden(:8,"contents":[],"_sealed":false,"no_rigid":[]}],"additional_pockets":[]}},{"typeid":"corp)golden"
-        R"golden(se","bday":277200,"item_vars":{"upgrade_time":-1.000000},"active":true,"last_temp_check":2)golden"
+        R"golden(se","bday":277200,"item_vars":{"maximium_reanimation_hours":48.000000,"minimum_reanim)golden"
+        R"golden(ation_hours":7.000000,"upgrade_time":-1.000000},"active":true,"last_temp_check":2)golden"
         R"golden(77200,"template_traits":[],"ethereal":false,"corpse":"mon_zombie"},{"typeid":"rock","charg)golden"
         R"golden(es":1,"bday":277200,"item_vars":{"note \"quoted\"":{"str":"a/b\\c"}},"active":true,"templa)golden"
         R"golden(te_traits":[],"ethereal":false}])golden";
