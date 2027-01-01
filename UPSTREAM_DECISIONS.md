@@ -32,7 +32,10 @@ On 12-29 three more: #90141 (serious wounds need specific treatments),
 #90174 (scarlet atmosphere wounds clear) and #90167 (Armus serum vs torso
 gunshots).
 On 12-31 #90210 (wound pain and penalties ease in smoothly, many fixes,
-and a 1000-line wound test). **Recommendation: hold the whole
+and a 1000-line wound test).
+On 01-01 three more: #90183 (more wound timers clear the wound), #90179
+(supernatural healing uses wound timers) and #90215 (mods can extend wound
+values). **Recommendation: hold the whole
 group.** Take it together once a week or so passes with no new wound fix
 PRs. Taking only part of it would leave a half-converted system.
 
@@ -54,6 +57,9 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90174 | pending | Scarlet atmosphere wounds now go away when their timer ends. | Another DELETE_WOUND follow-up, a sign it's still settling. Hold with the group. |
 | #90167 | pending | The Armus resilience serum prevents catastrophic torso gunshot wounds. | Moved here from "content"; needs #89948 gunshot wounds. Hold with the group. |
 | #90210 | pending | A wound's pain and limb penalties now change gradually as it heals or worsens, some pain lingers after a fix, and many wound bugs are fixed. | Code (wound.cpp, bodypart.cpp, character_health.cpp) plus a large new wound test. Still settling. Hold with the group. |
+| #90183 | pending | Treated cut, stab, bash and gunshot wounds now go away when their treatment timer ends. | Another DELETE_WOUND follow-up across five wound files. Hold with the group. |
+| #90179 | pending | Supernatural wound healing (regeneration traits and mods) now clears 2 to 5 wounds over one to six days instead of drawing on a healing pool. | Rewrites the healing EoC (981 lines removed). Hold with the group. |
+| #90215 | pending | No change for players: mods can extend a wound's modifier values. | Small code change. Hold with the group. |
 
 ## Other flagged PRs
 
@@ -90,6 +96,15 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90213 | pending | Searching inside items now also looks in e-file storage by default, so files on devices count where contents are checked. | Code: the default pocket set for item visiting grows. The fork's item caches and pocket sums sit nearby; the daily tests check them. Recommend accept. |
 | #90186 | pending | Atlatls are worth much less (7.50 to 1.50 USD) and traders avoid them. | Trade balance. Recommend accept. |
 | #90193 | pending | Butchering gives raw tendons, which must be processed into sinew; sinew thread is a separate item. | Moved here from "content": an extra crafting step. Recommend accept. |
+| #90143 | pending | Mostly no change for players: item handling is faster. Stacks in a pocket merge through a new path, so which stack absorbs a new item can differ. | Code, already in the sync branch with the fork's caches re-applied (01-01). It replaces two fork speed-ups (moving loaded contents, the reconcile walk). Main needs the same merge work. Recommend accept. |
+| #90091 | pending | Parrots check for danger with one roll per turn instead of one per nearby creature, and the cub threat check no longer always passes. | Moved here from "bug fixes": fewer parrot warnings. It replaces a fork speed-up for the same code. Recommend accept. |
+| #90159 | pending | Buckshot can no longer be crafted (its recipes are removed), and dragon's breath shells' pellets do no damage (they still set fires and hit for a little). | Removes crafting options. Recommend accept, or hold if you rely on crafting buckshot. |
+| #90169 | pending | New ballistic carrier; ballistic vests get more encumbrance (1 to 4) and some warmth. | Armour balance. Recommend accept. |
+| #90074 | pending | Lens helmet and its accessories are re-priced, and some go into a "useless to survivors" group. | Trade balance. Recommend accept. |
+| #90142 | pending | Budget steel now triggers the iron allergy, worn or wielded. | Recommend accept. |
+| #89995 | pending | No change for players: corpse reanimation times (7 to 48 hours) move into monster data. | Defaults keep the old times. Recommend accept. |
+| #90170 | pending | Missions can send you to planned overmap landmarks; mission route reveals only reach two overmaps away. | Pass 2 of the landmark series (#90003). Recommend hold with #90003 until the series settles. |
+| #90155 | pending | Innawood: a bronze hammer recipe that doesn't need a bronze knife first. | Fixes a circular recipe. Recommend accept. |
 
 ### Xedra Evolved (in the world)
 
@@ -107,3 +122,4 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90148 | pending | Fixes a typo that stopped Arvore and Salamander spells from gaining passive XP. | A bug fix. Recommend accept. |
 | #90162 | pending | Anathema escaping is now a spell instead of a scripted event; the messages stay the same. | Should play the same. Recommend accept. |
 | #90043 | pending | Asking followers for ruach as a lilin now has a chance to fail, with more dialogue, and followers may leave. | Recommend accept. |
+| #89957 | pending | Paraclesian starts get new scenario offsets and a new "Paraclesian Birth" scenario. | Character creation only. Recommend accept. |
