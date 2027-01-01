@@ -979,3 +979,88 @@ from main's new "Verify caches" framework (761ffff2).
     - #90193 butchering gives raw tendons, which you process into sinew
     - #90043 Xedra: asking followers for ruach can fail, and followers
       may leave
+
+## 2027-01-01: daily sync
+- Upstream: `82d5aa4e` (merge `0d00d73a`), 24 commits. Among them:
+  - #90143 a batch of item and pocket speed-ups
+  - #90091 parrot danger check fix
+  - #90183, #90179, #90215 more wound work
+  - #90170 overmap landmarks, pass 2 (missions)
+  - #90159 buckshot recipes removed
+  - #90169 ballistic carrier
+  - #89995 reanimation times in monster data
+- Main: unchanged (`000e97c4`).
+- Conflicts: 26 hunks in 10 files, nearly all from #90143, which reworked
+  the same item and pocket code the fork caches. Resolved (details in the
+  merge commit):
+  - item_pocket: upstream's restack order, `restack_inserted`, moving `add`
+    and `insert_item`, and `splice_item`. Re-applied the fork's
+    incremental weight cache, pocket sum invalidation (now also on
+    `restack_inserted` merges and splices), charge-item early exit and
+    insert precheck. `splice_item` takes the fork's tracked list, so a
+    splice bumps the weight epoch.
+  - item_contents and savegame_json: upstream now moves loaded contents
+    into pockets (`combine(&&)`), as the fork's `combine_moving` did.
+    Upstream keeps moved items' uids, so the fork's uid renumbering is
+    removed to match upstream.
+  - map_items: upstream's prefiltered reconcile walk replaces the fork's
+    candidate walk. `CATA_RECONCILE_FULL_WALK` still turns the prefilter
+    off, so the fork's equivalence test still compares both. add_items:
+    upstream's slot check and final move, with the fork's batch volume
+    memo.
+  - creature: upstream's new truesight rule for monsters, in the fork's
+    cheap-check-first order.
+  - monattack: upstream's single `one_in( 20 )` for the parrot replaces
+    the fork's per-creature roll run. The `danger_roll_run` switch stays,
+    unused.
+  - includes in activity_actor.cpp, item_wakeup.cpp; both names kept for
+    the new "test handlers registered" query.
+- Perf areas: item weight and pocket sum caches, nested-container load,
+  reconcile walk, monster danger rolls. All their equivalence and
+  cache-verify tests pass.
+- Build: clean. clang `-Werror` on the 28 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- First run 2502/2507. Three new failures, fixed (`e5621f13`, `ea13dfc6`):
+  - `save_accel_item_json_matches_previous_build`: #89995 saves a corpse's
+    reanimation window as item vars; added to the recorded JSON.
+  - `reveal_route_bounds_overmap_generation` (upstream's new test): passes
+    alone. `overmapbuffer::has()` loads overmaps saved on disk, and
+    earlier tests save the ones near (0,0). The section now uses overmaps
+    around (60,60).
+  - `eoc_fastpaths_whole_run_matches_original`: the test's own repeat
+    check failed, so the scene wasn't deterministic. `clear_avatar()`
+    keeps the weariness tracker and `old_weary_level`, so a `weary_0`
+    effect came and went depending on what ran before. Each run now resets
+    both. Tests 1–627 in suite order: all pass.
+- **Rerun: 2504/2507 in 25 min** with the first two fixes; the EOC test's
+  second fix was verified with the 627-test run above.
+  - Failures, both known and also on main: `available_reloadables` and
+    `random_actions_fast_paths_on_and_off_agree`.
+- Portal smoke test (10 landings): 0 bad. The duplicate basecamp error
+  showed again (open).
+- **Main**: when it takes upstream it will hit the same 26 hunks. This
+  merge commit is a worked example. Main also needs the test fixes from
+  12-27, 12-28, 12-31 and today.
+
+### Digest
+- 143 upstream PRs wait (upstream `82d5aa4e` against main `000e97c4`).
+- 13 new rows in UPSTREAM_DECISIONS.md, all pending (72 in all, none
+  decided yet):
+  - Wound group (hold):
+    - #90183 treated wounds clear when their timer ends
+    - #90179 supernatural healing clears 2 to 5 wounds over 1 to 6 days
+    - #90215 mods can extend wound values (no player change)
+  - Hold: #90170 landmark missions, pass 2 of #90003.
+  - Accept:
+    - #90143 item handling speed-ups; which stack absorbs a new item can
+      differ
+    - #90091 parrots roll once per turn for danger
+    - #90159 buckshot can't be crafted; dragon's breath pellets do no
+      damage
+    - #90169 ballistic carrier; ballistic vests encumber more
+    - #90074 lens helmet re-priced
+    - #90142 budget steel triggers the iron allergy
+    - #89995 reanimation times move into data (same times)
+    - #90155 Innawood bronze hammer recipe fix
+    - #89957 Xedra Paraclesian Birth scenario

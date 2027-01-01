@@ -1,9 +1,20 @@
-Upstream `47a9e442f` against main `000e97c4b`: 123 upstream changes waiting.
+Upstream `82d5aa4eb` against main `000e97c4b`: 143 upstream changes waiting.
 
-### To decide (46)
+### To decide (57)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#90074](https://github.com/CleverRaven/Cataclysm-DDA/pull/90074) | 2027-01-01 | adjust price of lens helmet and accesories (#90074) | changes rules | changes game data |
+| [#90215](https://github.com/CleverRaven/Cataclysm-DDA/pull/90215) | 2026-12-31 | add extend support for wound_mod_values | new mechanic | adds game code |
+| [#89957](https://github.com/CleverRaven/Cataclysm-DDA/pull/89957) | 2026-12-31 | [Xedra Evolved] Change the scenario offsets for Paraclesian starts (#89957) | mod in the world | XedraWood, Xedra_Evolved |
+| [#90159](https://github.com/CleverRaven/Cataclysm-DDA/pull/90159) | 2026-12-31 | remove recipes that make buckshot, dragons breath does no damage (#90159) | removes content |  |
+| [#90155](https://github.com/CleverRaven/Cataclysm-DDA/pull/90155) | 2026-12-31 | [Innawood] Corrects circular dependency between bronze hammer and bronze knife (#90155) | mod in the world | innawood |
+| [#90179](https://github.com/CleverRaven/Cataclysm-DDA/pull/90179) | 2026-12-31 | Update `EOC_GENERIC_SUPERNATURAL_WOUND_HEALING` to use `u_mod_wounds` (#90179) | changes rules | changes 927 lines of game data |
+| [#89995](https://github.com/CleverRaven/Cataclysm-DDA/pull/89995) | 2026-12-31 | Expose reanimation times to json (#89995) | changes rules | changes game code |
+| [#90142](https://github.com/CleverRaven/Cataclysm-DDA/pull/90142) | 2026-12-31 | Add budget steel to the iron allergies (#90142) | mod in the world | Xedra_Evolved |
+| [#90170](https://github.com/CleverRaven/Cataclysm-DDA/pull/90170) | 2026-12-31 | Landmarks Pass 2 - Wiring missions (#90170) | changes rules | changes game code |
+| [#90169](https://github.com/CleverRaven/Cataclysm-DDA/pull/90169) | 2026-12-31 | add ballistic carrier, adjust enc for ballitsic vests (#90169) | changes rules | changes game data |
+| [#90183](https://github.com/CleverRaven/Cataclysm-DDA/pull/90183) | 2026-12-31 | add timers and DELETE_WOUND everywhere it's needed | removes content |  |
 | [#90213](https://github.com/CleverRaven/Cataclysm-DDA/pull/90213) | 2026-12-31 | Change to visitables to check efile pockets as well by default (#90213) | changes rules | changes game code |
 | [#90043](https://github.com/CleverRaven/Cataclysm-DDA/pull/90043) | 2026-12-30 | [Xedra Evolved] Make lilin asking followers for ruach less deterministic (#90043) | mod in the world | Xedra_Evolved |
 | [#90186](https://github.com/CleverRaven/Cataclysm-DDA/pull/90186) | 2026-12-30 | Nerf price of atlatls (#90186) | changes rules | changes game data |
@@ -51,16 +62,20 @@ Upstream `47a9e442f` against main `000e97c4b`: 123 upstream changes waiting.
 | [#89951](https://github.com/CleverRaven/Cataclysm-DDA/pull/89951) | 2026-12-16 | Merge pull request #89951 from GuardianDll/limbification_of_the_code_2 | changes rules | changes game code |
 | [#89991](https://github.com/CleverRaven/Cataclysm-DDA/pull/89991) | 2026-12-16 | Merge pull request #89991 from Standing-Storm/no-scaredy-lilin | mod in the world | Xedra_Evolved |
 
-### Code work said to keep behaviour (check for side effects) (5)
+### Code work said to keep behaviour (check for side effects) (6)
 
+- [#90143](https://github.com/CleverRaven/Cataclysm-DDA/pull/90143) A slew of performance improvements to item and pocket handling (#90143)
 - [#90095](https://github.com/CleverRaven/Cataclysm-DDA/pull/90095) Deserialize wound timers
 - [#89665](https://github.com/CleverRaven/Cataclysm-DDA/pull/89665) continue a crusade of item_location stuff (#89665)
 - [#90048](https://github.com/CleverRaven/Cataclysm-DDA/pull/90048) replace ad-hoc constructed bodyparts with static definition
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (32)
+### Content added or changed, no rules change flagged (35)
 
+- [#90196](https://github.com/CleverRaven/Cataclysm-DDA/pull/90196) dehydrated meat has iron and calcium (#90196)
+- [#90097](https://github.com/CleverRaven/Cataclysm-DDA/pull/90097) knife weilding feral
+- [#90172](https://github.com/CleverRaven/Cataclysm-DDA/pull/90172) sanify stats on lunar veil and Hub 01 LENS helmet (#90172)
 - [#90193](https://github.com/CleverRaven/Cataclysm-DDA/pull/90193) Sinew processing (#90193)
 - [#90171](https://github.com/CleverRaven/Cataclysm-DDA/pull/90171) Move thresholds in mutation ordering (#90171)
 - [#90197](https://github.com/CleverRaven/Cataclysm-DDA/pull/90197) Actually plug in the labyrinth achievement
@@ -94,8 +109,11 @@ Upstream `47a9e442f` against main `000e97c4b`: 123 upstream changes waiting.
 - [#90008](https://github.com/CleverRaven/Cataclysm-DDA/pull/90008) Give shoggoths a grab and an acidic engulf attack (#90008)
 - [#89958](https://github.com/CleverRaven/Cataclysm-DDA/pull/89958) give the iotv throat guard (ballistic collar) encumberance (#89958)
 
-### Bug fixes (21)
+### Bug fixes (24)
 
+- [#90091](https://github.com/CleverRaven/Cataclysm-DDA/pull/90091) Fix parrot_at performance sink and cub_threaten always evaluating true (#90091)
+- [#90156](https://github.com/CleverRaven/Cataclysm-DDA/pull/90156) Fix greenhouse terrain zone farming
+- [#90185](https://github.com/CleverRaven/Cataclysm-DDA/pull/90185) Fix free nuts and bolts after dismantling some appliance form solar panels (#90185)
 - [#90210](https://github.com/CleverRaven/Cataclysm-DDA/pull/90210) Numerous wound features, bugfixes and tests (#90210)
 - [#90104](https://github.com/CleverRaven/Cataclysm-DDA/pull/90104) Make wound fix names and descriptions more clear, and consistent (#90104)
 - [#90090](https://github.com/CleverRaven/Cataclysm-DDA/pull/90090) fix encumbrance of various head armor I've added (#90090)
@@ -125,8 +143,10 @@ Upstream `47a9e442f` against main `000e97c4b`: 123 upstream changes waiting.
 - [#90016](https://github.com/CleverRaven/Cataclysm-DDA/pull/90016) Feral Cops don't use full sentences
 - [#90032](https://github.com/CleverRaven/Cataclysm-DDA/pull/90032) Add missing GLS tools to devcontainer
 
-### Build, tests, docs and mods not in the world (15)
+### Build, tests, docs and mods not in the world (17)
 
+- [#90152](https://github.com/CleverRaven/Cataclysm-DDA/pull/90152) [DDotD] Add `Evasion` default martial art (#90152) (mods not in the world: classic_zombies)
+- [#90173](https://github.com/CleverRaven/Cataclysm-DDA/pull/90173) Timeout basic build after 2 hours to ameliorate pain from mystery hang. (#90173)
 - [#90206](https://github.com/CleverRaven/Cataclysm-DDA/pull/90206) no deadnaming maya in the pr review guide (#90206)
 - [#90203](https://github.com/CleverRaven/Cataclysm-DDA/pull/90203) Enable Android builds on forks
 - [#90191](https://github.com/CleverRaven/Cataclysm-DDA/pull/90191) Fix ARMUS_GUNSHOT_PROTECTION doc description (#90191)
