@@ -57,6 +57,7 @@
 #include "dialogue.h"
 #include "effect_on_condition.h"
 #include "efile_fastpath.h"
+#include "enum_bitset.h"
 #include "enum_conversions.h"
 #include "enums.h"
 #include "event.h"

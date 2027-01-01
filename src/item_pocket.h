@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "coords_fwd.h"
+#include "enum_bitset.h"
 #include "enums.h"
 #include "item_location.h"
 #include "flat_set.h"
@@ -138,7 +139,7 @@ class item_pocket
         bool has_any_with( const std::function<bool( const item & )> &filter ) const;
 
         bool is_type( pocket_type ptype ) const;
-        bool is_type( const std::set<pocket_type> &ptype ) const;
+        bool is_type( enum_bitset<pocket_type> ptype ) const;
         bool is_ablative() const;
         bool is_holster() const;
         // checks if the pocket is a holster and if it has something in it
@@ -348,17 +349,21 @@ class item_pocket
         // tries to put an item in the pocket. returns false if failure
         ret_val<item *> insert_item( const item &it, bool into_bottom = false,
                                      bool restack_charges = true, bool ignore_contents = false );
-        // the same, moving the item in (it is left as it was when it doesn't fit);
-        // the item and its contents then draw new uids as a copy would have
+        // Leaves `it` untouched if insertion fails.
         ret_val<item *> insert_item( item &&it, bool into_bottom = false,
                                      bool restack_charges = true, bool ignore_contents = false );
+        // Moves a single node from `src` into this pocket without allocation or item copy/move.
+        // Leaves `src` and `src_iter` untouched if insertion fails.
+        ret_val<item *> splice_item( weight_tracked<std::list<item>> &src,
+                                     std::list<item>::iterator src_iter,
+                                     bool into_bottom = false, bool restack_charges = true,
+                                     bool ignore_contents = false );
         /**
           * adds an item to the pocket with no checks
           * may create a new pocket
           */
         void add( const item &it, item **ret = nullptr );
-        // item::renumber_uids_as_copied() for every item in here, in copy order
-        void renumber_uids_as_copied();
+        void add( item &&it, item **ret = nullptr );
         void add( const item &it, int copies, std::vector<item *> &added );
         bool can_unload_liquid() const;
 
@@ -381,6 +386,9 @@ class item_pocket
 
         // only available to help with migration from previous usage of std::list<item>
         weight_tracked<std::list<item>> &edit_contents();
+        const std::list<item> &get_contents() const {
+            return contents.get();
+        }
 
         // cost of getting an item from this pocket
         // @TODO: make move cost vary based on other contained items
@@ -392,9 +400,11 @@ class item_pocket
         // @relates visitable
         // the "parent is the item location who's contents you're visiting.
         VisitResponse visit_contents( const std::function<VisitResponse( const item_location & )> &func,
-                                      const item_location &parent, const std::set<pocket_type> &allowed_pockets );
+                                      const item_location &parent,
+                                      enum_bitset<pocket_type> allowed_pockets );
         VisitResponse visit_contents_legacy( const std::function<VisitResponse( item *, item * )> &func,
-                                             item *parent, const std::set<pocket_type> &allowed_pockets = { pocket_type::CONTAINER, pocket_type::E_FILE_STORAGE } );
+                                             item *parent,
+                                             enum_bitset<pocket_type> allowed_pockets = { pocket_type::CONTAINER, pocket_type::E_FILE_STORAGE } );
 
         void general_info( std::vector<iteminfo> &info, int pocket_number, bool disp_pocket_number ) const;
         void contents_info( std::vector<iteminfo> &info, int pocket_number, bool disp_pocket_number ) const;
@@ -412,6 +422,7 @@ class item_pocket
         /** same as restack(), except returns the stack where input item was placed */
         item *restack( /*const*/ item *it );
         bool has_item_stacks_with( const item &it ) const;
+        bool all_items_stack_with_first( const item *&first ) const;
 
         /**
          * Whether another pocket is a better fit for an item.
@@ -419,6 +430,8 @@ class item_pocket
          * This assumes that both pockets are able to and allowed to contain the item.
          */
         bool better_pocket( const item_pocket &rhs, const item &it, bool nested = false ) const;
+
+        void preserve_location( const tripoint_abs_ms &location );
 
         bool operator==( const item_pocket &rhs ) const;
 
@@ -491,9 +504,6 @@ class item_pocket
             }
         };
     private:
-        template<typename Item>
-        ret_val<item *> insert_item_impl( Item &&it, bool into_bottom, bool restack_charges,
-                                          bool ignore_contents );
         mutable contents_sums sums_cache; // NOLINT(cata-serialize)
         // the sums: cached ones, computing them first if needed; nullptr when the cache is off
         const contents_sums *cached_sums() const;
@@ -514,6 +524,13 @@ class item_pocket
 
         ret_val<contain_code> _can_contain( const item &it, int &copies_remaining,
                                             bool ignore_contents ) const;
+
+        template<typename ItemRef>
+        ret_val<item *> insert_item_impl( ItemRef &&it, bool into_bottom,
+                                          bool restack_charges, bool ignore_contents );
+        template<typename ItemRef>
+        void add_impl( ItemRef &&it, item **ret );
+        item *restack_inserted( std::list<item>::iterator inserted_iter );
 };
 
 /**

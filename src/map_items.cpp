@@ -1,7 +1,6 @@
 #include "map.h" // IWYU pragma: associated
 
 #include <algorithm>
-#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -37,12 +36,15 @@
 #include "game_constants.h"
 #include "item.h"
 #include "item_category.h"
+#include "item_contents.h"
 #include "item_factory.h"
 #include "item_location.h"
+#include "item_pocket.h"
 #include "item_processing_fastpath.h"
 #include "item_stack.h"
 #include "item_stack_use_charges.h"
 #include "item_transformation.h"
+#include "item_uid.h"
 #include "item_wakeup.h"
 #include "itype.h"
 #include "iuse.h"
@@ -58,6 +60,7 @@
 #include "npc.h"
 #include "overmapbuffer.h"
 #include "pathfinding.h"
+#include "pocket_type.h"
 #include "point.h"
 #include "reconcile_walk.h"
 #include "relic.h"
@@ -556,10 +559,18 @@ std::pair<item *, tripoint_bub_ms> map::_add_item_or_charges( const tripoint_bub
 
     // Get how many copies of the item can fit in a tile
     auto how_many_copies_fit = [&]( const tripoint_bub_ms & e ) {
-        return std::min( { copies_remaining,
-                           obj.volume() == 0_ml ? INT_MAX : ( batch ? max_volume( e ) - batch_stored_volume( e ) :
-                                   free_volume( e ) ) / obj.volume(),
-                           static_cast<int>( MAX_ITEM_IN_SQUARE - i_at( e ).size() ) } );
+        const int slots_free = static_cast<int>( MAX_ITEM_IN_SQUARE - i_at( e ).size() );
+        if( slots_free <= 0 ) {
+            return 0;
+        }
+        const int max_by_slots = std::min( copies_remaining, slots_free );
+        const units::volume item_vol = obj.volume();
+        if( item_vol == 0_ml ) {
+            return max_by_slots;
+        }
+        const units::volume free = batch ? max_volume( e ) - batch_stored_volume( e ) :
+                                   free_volume( e );
+        return std::min( max_by_slots, free / item_vol );
     };
 
     // Performs the actual insertion of the object onto the map
@@ -588,7 +599,9 @@ std::pair<item *, tripoint_bub_ms> map::_add_item_or_charges( const tripoint_bub
         // add_item processes temperature-tracked items, which may spawn or change
         // other items (rotting, countdown actions): don't trust the memo after that.
         const bool may_touch_tile = obj.has_temperature() && !obj.is_corpse();
-        item &added = add_item( tile, obj, copies );
+        // the last placement may move obj: nothing reads it after this one
+        item &added = copies_remaining == 0 ? add_item( tile, std::move( obj ), copies ) :
+                      add_item( tile, obj, copies );
         if( batch )
         {
             if( may_touch_tile ) {
@@ -723,9 +736,11 @@ void map::invalidate_add_items_batch()
 
 float map::item_category_spawn_rate( const item &itm )
 {
+    if( !item_category_spawn_rates::get_item_category_spawn_rates().has_non_default_rates() ) {
+        return 1.0f;
+    }
     const item_category_id &cat = itm.get_category_of_contents().id;
     const float spawn_rate = cat.obj().get_spawn_rate();
-
     return spawn_rate > 1.0f ? roll_remainder( spawn_rate ) : spawn_rate;
 }
 
@@ -793,10 +808,11 @@ item &map::add_item( const tripoint_bub_ms &p, item new_item, int copies )
         set_lightmap_cache_dirty( p.z() );
     }
 
-    const map_stack::iterator new_pos = current_submap->get_items( l ).insert( new_item );
     while( --copies > 0 ) {
         current_submap->get_items( l ).insert( new_item );
     }
+    const map_stack::iterator new_pos =
+        current_submap->get_items( l ).insert( std::move( new_item ) );
 
     if( current_submap->active_items.add( *new_pos, l ) ) {
         // TODO: fix point types
@@ -1917,72 +1933,22 @@ void map::for_each_visible_item( const tripoint_bub_ms &center, int radius,
     }
 }
 
+// Personal fork switch (reconcile_walk.h): on, upstream's pre-filter skips item
+// trees with no reconcile work; off, every item is visited as before it.
 bool reconcile_fast_walk = std::getenv( "CATA_RECONCILE_FULL_WALK" ) == nullptr;
 
-namespace
+void map::reconcile_loaded_items( const reconcile_scope scope )
 {
-
-// The walk item_location::visit_items does from a map tile (the item, then the
-// contents of its CONTAINER pockets, depth first), calling visit only for the
-// items that can have reconcile work, each with the location visit_items would
-// have given it. Every other item is a no-op for the visitor: not a craft, no
-// wakeup producer (none registered when this runs), no wakeup entry to drop,
-// and the wakeup queue's top is already live after any of its operations. So
-// skipping their location (two allocations each) and the call leaves the same
-// state, and the crafts are visited in the same order.
-void visit_reconcile_candidates( const map_cursor &cur, item &top,
-                                 const std::function<VisitResponse( const item_location & )> &visit )
-{
-    const item_wakeup_manager &wakeups = get_item_wakeups();
-    const auto has_work = [&wakeups]( const item & it ) {
-        if( it.is_craft() ) {
-            return true;
-        }
-        // asked per item: a craft visited earlier may have queued entries
-        if( wakeups.get_stats().total_pending == 0 ) {
-            return false;
-        }
-        const int64_t uid = it.uid().get_value();
-        for( int k = 0; k < static_cast<int>( item_wakeup_kind::last ); ++k ) {
-            if( wakeups.is_scheduled( uid, static_cast<item_wakeup_kind>( k ) ) ) {
-                return true;
-            }
-        }
-        return false;
-    };
-    // the path from the tile's item down to the item being visited; locations
-    // built only once something on the path needs one
-    struct frame {
-        item *it;
-        std::optional<item_location> loc;
-    };
-    std::vector<frame> path;
-    top.visit_items( [&]( item * node, item * parent ) {
-        while( !path.empty() && path.back().it != parent ) {
-            path.pop_back();
-        }
-        path.push_back( { node, std::nullopt } );
-        if( !has_work( *node ) ) {
-            return VisitResponse::NEXT;
-        }
-        for( size_t i = 0; i < path.size(); ++i ) {
-            if( !path[i].loc ) {
-                path[i].loc = i == 0 ? item_location( cur, path[i].it ) :
-                              item_location( *path[i - 1].loc, path[i].it );
-            }
-        }
-        const item_location &loc = *path.back().loc;
-        // as visit_items: an invalid location is neither visited nor entered
-        if( !loc.valid() ) {
-            return VisitResponse::SKIP;
-        }
-        return visit( loc );
-    } );
+    reconcile_loaded_items_impl( scope, nullptr );
 }
 
-} // namespace
+void map::reconcile_loaded_items( const std::vector<tripoint_rel_sm> &grids )
+{
+    reconcile_loaded_items_impl( reconcile_scope::additive, &grids );
+}
 
-void map::reconcile_loaded_items( const reconcile_scope scope )
+void map::reconcile_loaded_items_impl( const reconcile_scope scope,
+                                       const std::vector<tripoint_rel_sm> *grids )
 {
     item_wakeup_manager &wakeups = get_item_wakeups();
     craft_reservation_index &index = get_craft_reservations();
@@ -1991,11 +1957,44 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
     }
 
     std::vector<int64_t> seen;
-    auto reconcile_recursive = [&wakeups, &index, &seen]( item_location loc ) -> VisitResponse {
-        if( !loc.valid() )
-        {
-            return VisitResponse::SKIP;
+
+    const bool has_test_handlers = has_test_enumerate_handlers();
+
+    // Pre-filter before building item_location trees so mundane items cost no allocations.
+    const auto item_needs_reconcile = [&wakeups, has_test_handlers]( const item & it ) {
+        if( it.is_craft() ) {
+            return true;
         }
+        if( has_test_handlers && may_have_scheduled_wakeups( it ) ) {
+            return true;
+        }
+        return !wakeups.empty() && wakeups.has_any_for( it.uid().get_value() );
+    };
+    // Direct CONTAINER/E_FILE_STORAGE pocket recursion rather than item::has_item_with, avoiding
+    // visit_internal_legacy's std::function.
+    const auto tree_needs_reconcile = [&item_needs_reconcile]( const auto & self,
+    const item & it ) -> bool {
+        if( item_needs_reconcile( it ) )
+        {
+            return true;
+        }
+        for( const item_pocket &pocket : it.get_contents().get_all_pockets() )
+        {
+            if( !pocket.is_type( pocket_type::CONTAINER ) &&
+                !pocket.is_type( pocket_type::E_FILE_STORAGE ) ) {
+                continue;
+            }
+            for( const item &contained : pocket.get_contents() ) {
+                if( self( self, contained ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    auto reconcile_recursive = [&wakeups, &index, &seen,
+              &item_needs_reconcile]( item_location loc ) -> VisitResponse {
         if( loc->is_craft() )
         {
             // On the token as well as the live step: the stale branch keeps the token and
@@ -2016,62 +2015,86 @@ void map::reconcile_loaded_items( const reconcile_scope scope )
                 }
             }
         }
-        wakeups.rebuild_for_item( loc );
+        if( item_needs_reconcile( *loc ) )
+        {
+            wakeups.rebuild_for_item( loc );
+        }
         return VisitResponse::NEXT;
     };
 
-    // a registered test producer may want wakeups for any item
-    const bool fast_walk = reconcile_fast_walk && !item_wakeup_test_enumerators_registered();
-    // Submaps rather than tiles, and the z range guarded by zlevels: get_nonant drops the z
-    // index on a map that does not support z levels, so every level would alias the one the
-    // map holds and the walk would repeat itself once per level.
-    for( int gridx = 0; gridx < my_MAPSIZE; gridx++ ) {
-        for( int gridy = 0; gridy < my_MAPSIZE; gridy++ ) {
-            const int zmin = zlevels ? -OVERMAP_DEPTH : abs_sub.z();
-            const int zmax = zlevels ? OVERMAP_HEIGHT : abs_sub.z();
-            for( int gridz = zmin; gridz <= zmax; gridz++ ) {
-                const tripoint_rel_sm grid( gridx, gridy, gridz );
-                submap *const sm = get_submap_at_grid( grid );
-                if( sm == nullptr ) {
-                    continue;
-                }
-                for( int sx = 0; sx < SEEX; ++sx ) {
-                    for( int sy = 0; sy < SEEY; ++sy ) {
-                        const tripoint_bub_ms p( sx + gridx * SEEX,
-                                                 sy + gridy * SEEY, gridz );
-                        // the cursor costs a coordinate conversion; most tiles hold nothing
-                        if( fast_walk && sm->get_items( { sx, sy } ).empty() ) {
+    const auto reconcile_submap = [&]( const tripoint_rel_sm & grid ) {
+        submap *const sm = get_submap_at_grid( grid );
+        if( sm == nullptr ) {
+            return;
+        }
+        if( !sm->is_uniform() ) {
+            for( int sx = 0; sx < SEEX; ++sx ) {
+                for( int sy = 0; sy < SEEY; ++sy ) {
+                    cata::colony<item> &items = sm->get_items( { sx, sy } );
+                    if( items.empty() ) {
+                        continue;
+                    }
+                    // rather than visiting the map_cursor, we need to pull the items out
+                    // otherwise we get an infinite loop with reconcile since map_cursor::visit
+                    // loads a tinymap off-bubble, and that load reconciles again
+                    for( item &it : items ) {
+                        if( reconcile_fast_walk && !tree_needs_reconcile( tree_needs_reconcile, it ) ) {
                             continue;
                         }
+                        const tripoint_bub_ms p( sx + grid.x() * SEEX,
+                                                 sy + grid.y() * SEEY, grid.z() );
                         const map_cursor cur( this, p );
-                        // rather than visiting the map_cursor, we need to pull the items out
-                        // otherwise we get an infinite loop with reconcile since map_cursor::visit
-                        // loads a tinymap off-bubble, and that load reconciles again
-                        for( item &it : sm->get_items( { sx, sy } ) ) {
-                            if( fast_walk ) {
-                                visit_reconcile_candidates( cur, it, reconcile_recursive );
-                            } else {
-                                item_location( cur, &it ).visit_items( reconcile_recursive );
-                            }
-                        }
+                        item_location( cur, &it ).visit_items( reconcile_recursive );
                     }
                 }
             }
         }
-    }
-
-    for( wrapped_vehicle &wv : get_vehicles() ) {
-        if( wv.v == nullptr ) {
-            continue;
+        // Every part that holds items, not vehicle_cursor::visit_items (which redirects every
+        // part on a mount to the first CARGO part, re-walking it per stacked part and skipping
+        // any second cargo part at the same mount).
+        for( const std::unique_ptr<vehicle> &veh : sm->vehicles ) {
+            if( veh == nullptr ) {
+                continue;
+            }
+            for( const vpart_reference &vpr : veh->get_all_parts() ) {
+                vehicle_part &vp = veh->part( vpr.part_index() );
+                vehicle_stack items = veh->get_items( vp );
+                if( items.empty() ) {
+                    continue;
+                }
+                const vehicle_cursor cur( *veh, vpr.part_index() );
+                for( item &it : items ) {
+                    if( reconcile_fast_walk && !tree_needs_reconcile( tree_needs_reconcile, it ) ) {
+                        continue;
+                    }
+                    item_location( cur, &it ).visit_items( reconcile_recursive );
+                }
+            }
         }
-        for( const vpart_reference &vpr : wv.v->get_all_parts() ) {
-            vehicle_cursor( *wv.v, vpr.part_index() ).visit_items( reconcile_recursive );
-        }
-    }
+    };
 
-    get_avatar().visit_carried( reconcile_recursive );
-    for( npc &n : g->all_npcs() ) {
-        n.visit_carried( reconcile_recursive );
+    if( grids != nullptr ) {
+        for( const tripoint_rel_sm &grid : *grids ) {
+            reconcile_submap( grid );
+        }
+    } else {
+        // Submaps, not tiles and the z range guarded by zlevels. get_nonant drops the z
+        // index on a map that does not support z levels, so every level would alias the one the
+        // map holds and the walk would repeat itself once per level.
+        const int zmin = zlevels ? -OVERMAP_DEPTH : abs_sub.z();
+        const int zmax = zlevels ? OVERMAP_HEIGHT : abs_sub.z();
+        for( int gridx = 0; gridx < my_MAPSIZE; gridx++ ) {
+            for( int gridy = 0; gridy < my_MAPSIZE; gridy++ ) {
+                for( int gridz = zmin; gridz <= zmax; gridz++ ) {
+                    reconcile_submap( tripoint_rel_sm( gridx, gridy, gridz ) );
+                }
+            }
+        }
+
+        get_avatar().visit_carried( reconcile_recursive );
+        for( npc &n : g->all_npcs() ) {
+            n.visit_carried( reconcile_recursive );
+        }
     }
 
     // Crafts this pass did not walk are left alone: the index retains earlier entries.

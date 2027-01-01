@@ -19,6 +19,7 @@
 #include "bodypart.h"
 #include "cache_verify.h"
 #include "calendar.h"
+#include "cata_assert.h"
 #include "cata_path.h"
 #include "cata_utility.h"
 #include "character.h"
@@ -425,54 +426,7 @@ void item_pocket::note_appended( std::list<item>::const_iterator first )
 
 void item_pocket::restack()
 {
-    if( contents.size() <= 1 ) {
-        return;
-    }
-    if( is_type( pocket_type::MAGAZINE ) ) {
-        // Restack magazine contents in a way that preserves order of items
-        for( auto iter = contents.begin(); iter != contents.end(); ) {
-            if( !iter->count_by_charges() ) {
-                continue;
-            }
-
-            auto next = std::next( iter, 1 );
-            if( next == contents.end() ) {
-                break;
-            }
-
-            if( iter->combine( *next ) ) {
-                pocket_sum_cache::invalidate_all();
-                iter = contents.erase( next );
-            } else {
-                ++iter;
-            }
-        }
-        return;
-    }
-    // Only charge-counted items combine; with fewer than two the loops below do nothing.
-    if( const contents_sums *sums = valid_sums() ) {
-        if( sums->charge_items < 2 ) {
-            return;
-        }
-    }
-    for( auto outer_iter = contents.begin(); outer_iter != contents.end(); ++outer_iter ) {
-        if( !outer_iter->count_by_charges() ) {
-            continue;
-        }
-        for( auto inner_iter = contents.begin(); inner_iter != contents.end(); ) {
-            if( outer_iter == inner_iter || !inner_iter->count_by_charges() ) {
-                ++inner_iter;
-                continue;
-            }
-            if( outer_iter->combine( *inner_iter ) ) {
-                pocket_sum_cache::invalidate_all();
-                inner_iter = contents.erase( inner_iter );
-                outer_iter = contents.begin();
-            } else {
-                ++inner_iter;
-            }
-        }
-    }
+    restack( nullptr );
 }
 
 item *item_pocket::restack( /*const*/ item *it )
@@ -485,6 +439,7 @@ item *item_pocket::restack( /*const*/ item *it )
         // Restack magazine contents in a way that preserves order of items
         for( auto iter = contents.begin(); iter != contents.end(); ) {
             if( !iter->count_by_charges() ) {
+                ++iter;
                 continue;
             }
 
@@ -512,12 +467,14 @@ item *item_pocket::restack( /*const*/ item *it )
             return ret;
         }
     }
-    for( auto outer_iter = contents.begin(); outer_iter != contents.end(); ++outer_iter ) {
+    for( auto outer_iter = contents.begin(); outer_iter != contents.end(); ) {
         if( !outer_iter->count_by_charges() ) {
+            ++outer_iter;
             continue;
         }
-        for( auto inner_iter = contents.begin(); inner_iter != contents.end(); ) {
-            if( outer_iter == inner_iter || !inner_iter->count_by_charges() ) {
+        bool restart = false;
+        for( auto inner_iter = std::next( outer_iter ); inner_iter != contents.end(); ) {
+            if( !inner_iter->count_by_charges() ) {
                 ++inner_iter;
                 continue;
             }
@@ -528,10 +485,48 @@ item *item_pocket::restack( /*const*/ item *it )
                     ret = &( *outer_iter );
                 }
                 inner_iter = contents.erase( inner_iter );
-                outer_iter = contents.begin();
+                if( outer_iter->has_temperature() ) {
+                    restart = true;
+                    break;
+                }
             } else {
                 ++inner_iter;
             }
+        }
+        if( restart ) {
+            outer_iter = contents.begin();
+        } else {
+            ++outer_iter;
+        }
+    }
+    return ret;
+}
+
+item *item_pocket::restack_inserted( std::list<item>::iterator inserted_iter )
+{
+    item *ret = &( *inserted_iter );
+    if( contents.size() <= 1 ) {
+        return ret;
+    }
+    if( is_type( pocket_type::MAGAZINE ) ) {
+        return restack( ret );
+    }
+    if( !inserted_iter->count_by_charges() ) {
+        return ret;
+    }
+    for( auto iter = contents.begin(); iter != contents.end(); ++iter ) {
+        if( iter == inserted_iter || !iter->count_by_charges() ) {
+            continue;
+        }
+        if( iter->combine( *inserted_iter ) ) {
+            pocket_sum_cache::invalidate_all();
+            contents.erase( inserted_iter );
+            ret = &( *iter );
+            if( iter->has_temperature() ) {
+                // Check for changes in temp/rot
+                return restack_inserted( iter );
+            }
+            return ret;
         }
     }
     return ret;
@@ -552,6 +547,18 @@ bool item_pocket::has_item_stacks_with( const item &it ) const
         }
     }
     return false;
+}
+
+bool item_pocket::all_items_stack_with_first( const item *&first ) const
+{
+    for( const item &it : contents ) {
+        if( first == nullptr ) {
+            first = &it;
+        } else if( it.typeId() != first->typeId() || !it.stacks_with( *first ) ) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool item_pocket::better_pocket( const item_pocket &rhs, const item &it, bool nested ) const
@@ -674,13 +681,6 @@ bool item_pocket::is_funnel_container( units::volume &bigger_than ) const
 bool item_pocket::is_restricted() const
 {
     return !data->get_flag_restrictions().empty() || !data->ammo_restriction.empty();
-}
-
-void item_pocket::renumber_uids_as_copied()
-{
-    for( item &it : contents ) {
-        it.renumber_uids_as_copied();
-    }
 }
 
 std::list<item *> item_pocket::all_items_top()
@@ -1106,6 +1106,13 @@ int item_pocket::remaining_ammo_capacity( const ammotype &ammo ) const
     // A capacity-shrinking mod (or removing a boost mod) can leave a pocket
     // overfilled; grandfather the overflow rather than report negative space.
     return std::max( 0, total_capacity - ammo_count );
+}
+
+void item_pocket::preserve_location( const tripoint_abs_ms &location )
+{
+    for( item &it : contents ) {
+        it.preserve_location( location );
+    }
 }
 
 std::set<ammotype> item_pocket::ammo_types() const
@@ -2482,34 +2489,46 @@ const pocket_data *item_pocket::get_pocket_data() const
     return data;
 }
 
-void item_pocket::add( const item &it, item **ret )
+template<typename ItemRef>
+void item_pocket::add_impl( ItemRef &&it, item **ret )
 {
+    const units::volume delta_vol = bulk_fill_volume ? it.volume() : units::volume();
+    const units::mass delta_wt = bulk_fill_volume ? it.weight() : 0_gram;
     // incremental cached-weight update as in insert_item()
     const uint64_t epoch_before = item_weight_epoch::value;
     const bool sum_current = item_weight_epoch::cache_enabled() &&
                              cached_contains_weight_stamp == epoch_before;
     item_weight_epoch::bump();
     const uint64_t epoch_inserted = item_weight_epoch::value;
-    contents.untracked().push_back( it );
-    item *added = &contents.untracked().back();
-    note_appended( std::prev( contents.untracked().end() ) );
-    if( ret == nullptr ) {
-        restack();
-    } else {
-        *ret = restack( added );
+    contents.untracked().push_back( std::forward<ItemRef>( it ) );
+    const auto added_iter = std::prev( contents.untracked().end() );
+    note_appended( added_iter );
+    item *stacked = restack_inserted( added_iter );
+    if( ret != nullptr ) {
+        *ret = stacked;
     }
-    // restack() bumps the epoch if it merged anything (then `added` is gone)
+    // restack_inserted() bumps the epoch if it merged anything
     if( sum_current && item_weight_epoch::value == epoch_inserted ) {
-        const units::mass w = added->weight();
+        const units::mass w = stacked->weight();
         if( item_weight_epoch::value == epoch_inserted ) {
             cached_contains_weight += w;
             cached_contains_weight_stamp = epoch_inserted;
         }
     }
     if( bulk_fill_volume ) {
-        *bulk_fill_volume += it.volume();
-        *bulk_fill_weight += it.weight();
+        *bulk_fill_volume += delta_vol;
+        *bulk_fill_weight += delta_wt;
     }
+}
+
+void item_pocket::add( const item &it, item **ret )
+{
+    add_impl( it, ret );
+}
+
+void item_pocket::add( item &&it, item **ret )
+{
+    add_impl( std::move( it ), ret );
 }
 
 void item_pocket::add( const item &it, const int copies, std::vector<item *> &added )
@@ -2590,26 +2609,14 @@ weight_tracked<std::list<item>> &item_pocket::edit_contents()
     return contents;
 }
 
-ret_val<item *> item_pocket::insert_item( const item &it,
-        const bool into_bottom, bool restack_charges, bool ignore_contents )
-{
-    return insert_item_impl( it, into_bottom, restack_charges, ignore_contents );
-}
-
-ret_val<item *> item_pocket::insert_item( item &&it,
-        const bool into_bottom, bool restack_charges, bool ignore_contents )
-{
-    return insert_item_impl( std::move( it ), into_bottom, restack_charges, ignore_contents );
-}
-
 bool item_pocket_perf::insert_one_check = std::getenv( "CATA_NO_POCKET_INSERT_ONE_CHECK" ) ==
         nullptr;
 thread_local const item_pocket *item_pocket_perf::prechecked_pocket = nullptr;
 thread_local const item *item_pocket_perf::prechecked_item = nullptr;
 
-// Item is const item & (copied in) or item (moved in; left as it was on failure).
-template<typename Item>
-ret_val<item *> item_pocket::insert_item_impl( Item &&it,
+// ItemRef is const item & (copied in) or item (moved in; left as it was on failure).
+template<typename ItemRef>
+ret_val<item *> item_pocket::insert_item_impl( ItemRef &&it,
         const bool into_bottom, bool restack_charges, bool ignore_contents )
 {
     const bool prechecked = item_pocket_perf::prechecked_pocket == this &&
@@ -2624,39 +2631,32 @@ ret_val<item *> item_pocket::insert_item_impl( Item &&it,
         }
     }
 
+    const units::volume delta_vol = bulk_fill_volume ? it.volume() : units::volume();
+    const units::mass delta_wt = bulk_fill_volume ? it.weight() : 0_gram;
+
     // If the cached contents weight is current, the insertion is the only
     // change to this pocket: add the new item's weight instead of re-weighing
     // everything (filling a pocket item by item was O(n^2) in weight() calls).
     // The sum is of int64 masses, so the order doesn't matter. Not done when
-    // restacking runs, which may merge the item into another stack.
+    // restacking merges the item into another stack (that bumps the epoch).
     const uint64_t epoch_before = item_weight_epoch::value;
     const bool sum_current = item_weight_epoch::cache_enabled() &&
                              cached_contains_weight_stamp == epoch_before;
     item_weight_epoch::bump();
     const uint64_t epoch_inserted = item_weight_epoch::value;
-    item *inserted = nullptr;
     pocket_sum_cache::invalidate_all();
-    // read before `it` may be moved from
-    const bool restack_it = restack_charges && it.count_by_charges();
-    std::optional<units::volume> it_volume;
-    std::optional<units::mass> it_weight;
-    if( bulk_fill_volume ) {
-        it_volume = it.volume();
-        it_weight = it.weight();
-    }
+
+    std::list<item>::iterator inserted_iter;
     if( !into_bottom ) {
-        contents.untracked().push_front( std::forward<Item>( it ) );
-        inserted = &contents.untracked().front();
+        contents.untracked().push_front( std::forward<ItemRef>( it ) );
+        inserted_iter = contents.untracked().begin();
     } else {
-        contents.untracked().push_back( std::forward<Item>( it ) );
-        inserted = &contents.untracked().back();
+        contents.untracked().push_back( std::forward<ItemRef>( it ) );
+        inserted_iter = std::prev( contents.untracked().end() );
     }
-    if constexpr( std::is_same_v<Item, item> ) {
-        // the original code copied the item in here, which draws new uids
-        inserted->renumber_uids_as_copied();
-    }
-    if( restack_it ) {
-        inserted = restack( inserted );
+    item *inserted = &( *inserted_iter );
+    if( restack_charges && inserted->count_by_charges() ) {
+        inserted = restack_inserted( inserted_iter );
     }
     if( sum_current && item_weight_epoch::value == epoch_inserted ) {
         const units::mass added = inserted->weight();
@@ -2668,8 +2668,52 @@ ret_val<item *> item_pocket::insert_item_impl( Item &&it,
     if( bulk_fill_volume ) {
         // restack conserves total volume/weight, so the inserted item's own
         // contribution is the delta regardless of any merge.
-        *bulk_fill_volume += *it_volume;
-        *bulk_fill_weight += *it_weight;
+        *bulk_fill_volume += delta_vol;
+        *bulk_fill_weight += delta_wt;
+    }
+    return ret_val<item *>::make_success( inserted );
+}
+
+ret_val<item *> item_pocket::insert_item( const item &it,
+        const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
+    return insert_item_impl( it, into_bottom, restack_charges, ignore_contents );
+}
+
+ret_val<item *> item_pocket::insert_item( item &&it,
+        const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
+    return insert_item_impl( std::move( it ), into_bottom, restack_charges, ignore_contents );
+}
+
+ret_val<item *> item_pocket::splice_item( weight_tracked<std::list<item>> &src,
+        std::list<item>::iterator src_iter,
+        const bool into_bottom, bool restack_charges, bool ignore_contents )
+{
+    cata_assert( &src != &contents );
+    ret_val<item_pocket::contain_code> containable = can_contain( *src_iter, ignore_contents );
+
+    if( !containable.success() ) {
+        return ret_val<item *>::make_failure( nullptr, containable.str() );
+    }
+
+    const units::volume delta_vol = bulk_fill_volume ? src_iter->volume() : units::volume();
+    const units::mass delta_wt = bulk_fill_volume ? src_iter->weight() : 0_gram;
+
+    // both lists change: the tracked splice bumps the weight epoch
+    pocket_sum_cache::invalidate_all();
+    if( !into_bottom ) {
+        contents.splice( contents.begin(), src, src_iter );
+    } else {
+        contents.splice( contents.end(), src, src_iter );
+    }
+    item *inserted = &( *src_iter );
+    if( restack_charges && inserted->count_by_charges() ) {
+        inserted = restack_inserted( src_iter );
+    }
+    if( bulk_fill_volume ) {
+        *bulk_fill_volume += delta_vol;
+        *bulk_fill_weight += delta_wt;
     }
     return ret_val<item *>::make_success( inserted );
 }
@@ -2723,9 +2767,10 @@ bool item_pocket::is_type( pocket_type ptype ) const
     return ptype == data->type;
 }
 
-bool item_pocket::is_type( const std::set<pocket_type> &ptype ) const
+bool item_pocket::is_type( const enum_bitset<pocket_type> ptype ) const
 {
-    return ptype.count( data->type ) == 1;
+    return static_cast<size_t>( data->type ) < enum_bitset<pocket_type>::size() &&
+           ptype[data->type];
 }
 
 bool item_pocket::is_ablative() const

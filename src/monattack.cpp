@@ -62,7 +62,6 @@
 #include "mission.h"
 #include "monfaction.h"
 #include "monster.h"
-#include "monster_perf.h"
 #include "mtype.h"
 #include "output.h"
 #include "pathfinding.h"
@@ -3445,26 +3444,27 @@ bool mattack::parrot_at_danger( monster *parrot )
 {
     const map &here = get_map();
 
-    // Same creatures, same order, same rolls. On the fast path the rolls go
-    // through one run that fetches the engine once (PARALLEL_MONSTERS.md §5).
-    const bool roll_run = monster_perf::on( monster_perf::fast::danger_roll_run );
-    one_in_run rolls( roll_run ? 20 : 1 );
-    Creature *other = get_creature_tracker().find_reachable( *parrot, [parrot,
-    &here, roll_run, &rolls]( Creature * creature ) {
-        if( !creature->is_hallucination() && ( roll_run ? rolls.roll() : one_in( 20 ) ) ) {
-            if( creature->is_avatar() || creature->is_npc() ) {
-                Character *character = creature->as_character();
-                return character->attitude_to( *parrot ) == Creature::Attitude::HOSTILE &&
-                       parrot->sees( here, *character );
-            } else {
-                monster *monster = creature->as_monster();
-                return ( monster->faction->attitude( parrot->faction ) == mf_attitude::MFA_HATE ||
-                         ( monster->anger > 0 &&
-                           monster->faction->attitude( parrot->faction ) == mf_attitude::MFA_BY_MOOD ) ) &&
-                       parrot->sees( here, *monster );
-            }
-        }
+    if( !one_in( 20 ) ) {
         return false;
+    }
+
+    // We already have faction id bucket so why not use it
+    mfaction_id parrot_faction = parrot->get_monster_faction();
+    Creature *other = get_creature_tracker().find_reachable( *parrot,
+    [parrot_faction]( const mfaction_id & other_fac ) {
+        const mf_attitude att = other_fac->attitude( parrot_faction );
+        return att == mf_attitude::MFA_HATE || att == mf_attitude::MFA_BY_MOOD;
+    },
+    [parrot, parrot_faction, &here]( Creature * creature ) {
+        monster *mon = creature->as_monster();
+        if( mon == nullptr || mon == parrot || mon->is_hallucination() ) {
+            return false;
+        }
+        if( mon->anger <= 0 &&
+            mon->faction->attitude( parrot_faction ) != mf_attitude::MFA_HATE ) {
+            return false;
+        }
+        return parrot->sees( here, *mon );
     } );
 
     if( other ) {

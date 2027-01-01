@@ -405,19 +405,6 @@ item::item( const recipe *rec, int qty, item &component )
 item::item( const item & ) = default;
 item::item( item && ) noexcept = default;
 
-// The defaulted copy constructor copies the members in declaration order:
-// components, then contents (the pockets' items, then the additional pockets),
-// then uid_. Each copied item draws its uid after everything inside it.
-void item::renumber_uids_as_copied()
-{
-    for( item_components::type_vector_pair &tvp : components ) {
-        for( item &it : tvp.second ) {
-            it.renumber_uids_as_copied();
-        }
-    }
-    contents.renumber_uids_as_copied();
-    uid_ = item_uid( generate_next_item_uid() );
-}
 item::~item() = default;
 item &item::operator=( const item & ) = default;
 item &item::operator=( item && ) noexcept = default;
@@ -474,6 +461,15 @@ item item::make_corpse( const mtype_id &mt, time_point turn, const std::string &
 
     if( !mt->zombify_into.is_empty() && get_option<bool>( "ZOMBIFY_INTO_ENABLED" ) ) {
         result.set_var( "zombie_form", mt->zombify_into.c_str() );
+    }
+
+    if( !mt.is_null() ) {
+        result.set_var( "minimum_reanimation_hours", mt->reanimation_hours.first );
+        result.set_var( "maximium_reanimation_hours", mt->reanimation_hours.second );
+    } else {
+        // If we don't have a mtpy passed, assume its an NPC so use human mtype
+        result.set_var( "minimum_reanimation_hours", mon_human->reanimation_hours.first );
+        result.set_var( "maximium_reanimation_hours", mon_human->reanimation_hours.second );
     }
 
     // This is unconditional because the const itemructor above sets result.name to
@@ -3014,14 +3010,19 @@ bool item::ready_to_revive( map &here, const tripoint_bub_ms &pos ) const
     if( damage_level() > 0 ) {
         age_in_hours /= ( damage_level() + 1 );
     }
-    int rez_factor = 48 - age_in_hours;
+
+    // Default values for existing corpses in the world prior to this change, based on old hardcoded values
+    int min_rez_hours = get_var( "minimum_reanimation_hours", 7 );
+    int max_rez_hours = get_var( "maximium_reanimation_hours", 48 );
+    int rez_factor = max_rez_hours - age_in_hours;
 
     // Arbitrary limit allowing you to take breaks to eat, instruct companions, etc., but not long enough to
     // easily be abused to keep corpses from rising as a strategy.
     bool butchery_block = calendar::turn - ( calendar::start_of_cataclysm +
                           time_duration::from_turns<double>(
                               get_var( butcher_progress_time_var(), 0.0 ) ) ) < 30_minutes;
-    if( age_in_hours > 6 && !butchery_block && ( rez_factor <= 0 || one_in( rez_factor ) ) ) {
+    if( age_in_hours >= min_rez_hours && !butchery_block && ( rez_factor <= 0 ||
+            one_in( rez_factor ) ) ) {
         // If we're a special revival zombie, wait to get up until the player is nearby.
         const bool isReviveSpecial = has_flag( flag_REVIVE_SPECIAL );
         if( isReviveSpecial ) {
@@ -5416,9 +5417,7 @@ void item::preserve_location( const tripoint_abs_ms &location )
             set_var( "spawn_location", location );
         }
     }
-    for( item *subitem : all_items_ptr() ) {
-        subitem->preserve_location( location );
-    }
+    contents.preserve_location( location );
 }
 
 bool item::is_seed() const

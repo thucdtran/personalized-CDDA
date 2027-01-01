@@ -34,9 +34,10 @@ enum class fast : int {
     // only asks whether one exists and only reads ("same_level_first",
     // tools/perf/PARALLEL_MONSTERS.md)
     same_level_first,
-    // the danger call (PARROT_AT_DANGER) rolls its one_in( 20 ) per creature
-    // through one_in_run, which fetches the engine once per scan; same rolls
-    // in the same order ("danger_roll_run")
+    // was: the danger call (PARROT_AT_DANGER) rolled its one_in( 20 ) per
+    // creature through one_in_run. Upstream #90091 now rolls once before the
+    // scan, so nothing reads this switch; kept so CATA_NO_FAST_MONSTER and the
+    // tests that name it still parse ("danger_roll_run")
     danger_roll_run,
     num
 };

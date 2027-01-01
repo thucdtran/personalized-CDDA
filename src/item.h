@@ -25,6 +25,7 @@
 #include "craft_command.h"
 #include "craft_reservation.h"
 #include "crafting_enums.h"
+#include "enum_bitset.h"
 #include "enums.h"
 #include "flat_set.h"
 #include "global_vars.h"
@@ -268,11 +269,6 @@ class item : public item_assign_hook
         const item_uid &uid() const {
             return uid_;
         }
-        /**
-         * Draws new uids for this item and everything in it, in the order a copy
-         * of it would (copying an item draws fresh uids; moving keeps them): for an
-         * item moved where the original code copied it (nested_load_fastpath.h). */
-        void renumber_uids_as_copied();
 
         /**
          * Filter converting this instance to another type preserving all other aspects
@@ -1100,7 +1096,12 @@ class item : public item_assign_hook
         ret_val<void> put_in( const item &payload, pocket_type pk_type,
                               bool unseal_pockets = false, Character *carrier = nullptr,
                               bool quiet = false );
+        // Leaves `payload` untouched if insertion fails.
+        ret_val<void> put_in( item &&payload, pocket_type pk_type,
+                              bool unseal_pockets = false, Character *carrier = nullptr,
+                              bool quiet = false );
         void force_insert_item( const item &it, pocket_type pk_type );
+        void force_insert_item( item &&it, pocket_type pk_type );
 
         /**
          * Returns this item into its default container. If it does not have a default container,
@@ -3421,9 +3422,11 @@ class item : public item_assign_hook
 
         // "parent" will be self plus the required other ref for the item_location constructor
         VisitResponse visit_contents( const std::function<VisitResponse( const item_location & )> &func,
-                                      const item_location &parent, const std::set<pocket_type> &allowed_pockets = { pocket_type::CONTAINER, pocket_type::E_FILE_STORAGE } );
+                                      const item_location &parent,
+                                      enum_bitset<pocket_type> allowed_pockets = { pocket_type::CONTAINER, pocket_type::E_FILE_STORAGE } );
         VisitResponse visit_contents_legacy( const std::function<VisitResponse( item *, item * )> &func,
-                                             item *parent, const std::set<pocket_type> &allowed_pockets = { pocket_type::CONTAINER, pocket_type::E_FILE_STORAGE } );
+                                             item *parent,
+                                             enum_bitset<pocket_type> allowed_pockets = { pocket_type::CONTAINER, pocket_type::E_FILE_STORAGE } );
         std::vector<const item *> items_with( const item_filter &filter ) const;
         bool has_quality( const quality_id &qual, int level = 1, int qty = 1 ) const;
         bool has_item_with( const std::function<bool( const item & )> &filter ) const;
@@ -3630,6 +3633,9 @@ class item : public item_assign_hook
         const mtype *get_corpse_mon() const;
 
     private:
+        template<typename ItemRef>
+        ret_val<void> put_in_impl( ItemRef &&payload, pocket_type pk_type,
+                                   bool unseal_pockets, Character *carrier, bool quiet );
         item_contents contents;
         /**
          * `true` if item has any of the flags that require processing in item::process_internal.
