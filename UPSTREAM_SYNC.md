@@ -1064,3 +1064,38 @@ from main's new "Verify caches" framework (761ffff2).
     - #89995 reanimation times move into data (same times)
     - #90155 Innawood bronze hammer recipe fix
     - #89957 Xedra Paraclesian Birth scenario
+
+## 2027-01-02: daily sync
+- Upstream: `f7e2ee1b` (merge `80f68900`), 4 commits:
+  - #90028 first real overmap landmarks (refugee center, Tacoma ranch,
+    Hub 01, Exodii base at planned spots)
+  - #90224 `derive_wounds` for damage types
+  - #89050 PVC pipe bombs
+  - #90061 battery chemistry warning fix
+- Main: unchanged (`000e97c4`).
+- Conflicts: none. Code changes are small (bodypart.cpp, damage.{h,cpp},
+  a battery test line).
+- Perf areas: none touched.
+- Build: clean. clang `-Werror` on the 3 changed .cpp files: clean.
+
+### Tests (daily suite `'~[.]~[slow]'`, `--rng-seed 1`)
+- **2505/2507 in 25 min.** This is the first full run with the 01-01 EOC
+  weariness fix; all of yesterday's fixes hold. The worldgen change in
+  #90028 broke no overmap test.
+- Failures, both known and also on main:
+  - `available_reloadables`
+  - `random_actions_fast_paths_on_and_off_agree`
+- Portal smoke test (10 landings): 0 bad. The duplicate basecamp error
+  showed again (open).
+
+### Digest
+- 147 upstream PRs wait (upstream `f7e2ee1b` against main `000e97c4`).
+- 3 new rows in UPSTREAM_DECISIONS.md, all pending (75 in all, none
+  decided yet):
+  - Hold: #90028 the refugee center, Tacoma ranch, Hub 01 and Exodii
+    base each appear once, at planned spots a few overmaps from the start,
+    instead of on every overmap. Upstream calls the coordinates "half
+    intended". Switch if you want it early.
+  - Wound group (hold): #90224 damage types can opt out of deriving
+    wounds (no player change yet).
+  - Accept: #89050 PVC pipe bombs.

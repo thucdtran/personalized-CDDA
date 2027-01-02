@@ -1,9 +1,10 @@
-Upstream `82d5aa4eb` against main `000e97c4b`: 143 upstream changes waiting.
+Upstream `f7e2ee1b2` against main `000e97c4b`: 147 upstream changes waiting.
 
-### To decide (57)
+### To decide (58)
 
 | PR | Date | Title | Kind | Why |
 | --- | --- | --- | --- | --- |
+| [#90224](https://github.com/CleverRaven/Cataclysm-DDA/pull/90224) | 2027-01-02 | add derive_wounds field to damage_type (#90224) | new mechanic | adds game code |
 | [#90074](https://github.com/CleverRaven/Cataclysm-DDA/pull/90074) | 2027-01-01 | adjust price of lens helmet and accesories (#90074) | changes rules | changes game data |
 | [#90215](https://github.com/CleverRaven/Cataclysm-DDA/pull/90215) | 2026-12-31 | add extend support for wound_mod_values | new mechanic | adds game code |
 | [#89957](https://github.com/CleverRaven/Cataclysm-DDA/pull/89957) | 2026-12-31 | [Xedra Evolved] Change the scenario offsets for Paraclesian starts (#89957) | mod in the world | XedraWood, Xedra_Evolved |
@@ -71,8 +72,10 @@ Upstream `82d5aa4eb` against main `000e97c4b`: 143 upstream changes waiting.
 - [#90006](https://github.com/CleverRaven/Cataclysm-DDA/pull/90006) Move ACT_TRAVELLING handler to autotravel_activity_actor (#90006)
 - [#90001](https://github.com/CleverRaven/Cataclysm-DDA/pull/90001) Stop translating debugmsgs (#90001)
 
-### Content added or changed, no rules change flagged (35)
+### Content added or changed, no rules change flagged (37)
 
+- [#90028](https://github.com/CleverRaven/Cataclysm-DDA/pull/90028) Initial landmark definitions (#90028)
+- [#89050](https://github.com/CleverRaven/Cataclysm-DDA/pull/89050) pvc pipe bombs (#89050)
 - [#90196](https://github.com/CleverRaven/Cataclysm-DDA/pull/90196) dehydrated meat has iron and calcium (#90196)
 - [#90097](https://github.com/CleverRaven/Cataclysm-DDA/pull/90097) knife weilding feral
 - [#90172](https://github.com/CleverRaven/Cataclysm-DDA/pull/90172) sanify stats on lunar veil and Hub 01 LENS helmet (#90172)
@@ -109,8 +112,9 @@ Upstream `82d5aa4eb` against main `000e97c4b`: 143 upstream changes waiting.
 - [#90008](https://github.com/CleverRaven/Cataclysm-DDA/pull/90008) Give shoggoths a grab and an acidic engulf attack (#90008)
 - [#89958](https://github.com/CleverRaven/Cataclysm-DDA/pull/89958) give the iotv throat guard (ballistic collar) encumberance (#89958)
 
-### Bug fixes (24)
+### Bug fixes (25)
 
+- [#90061](https://github.com/CleverRaven/Cataclysm-DDA/pull/90061) fix battery chemistry warn (#90061)
 - [#90091](https://github.com/CleverRaven/Cataclysm-DDA/pull/90091) Fix parrot_at performance sink and cub_threaten always evaluating true (#90091)
 - [#90156](https://github.com/CleverRaven/Cataclysm-DDA/pull/90156) Fix greenhouse terrain zone farming
 - [#90185](https://github.com/CleverRaven/Cataclysm-DDA/pull/90185) Fix free nuts and bolts after dismantling some appliance form solar panels (#90185)
