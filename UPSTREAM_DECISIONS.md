@@ -35,7 +35,8 @@ On 12-31 #90210 (wound pain and penalties ease in smoothly, many fixes,
 and a 1000-line wound test).
 On 01-01 three more: #90183 (more wound timers clear the wound), #90179
 (supernatural healing uses wound timers) and #90215 (mods can extend wound
-values). **Recommendation: hold the whole
+values).
+On 01-02 #90224 (damage types can opt out of deriving wounds). **Recommendation: hold the whole
 group.** Take it together once a week or so passes with no new wound fix
 PRs. Taking only part of it would leave a half-converted system.
 
@@ -60,6 +61,7 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90183 | pending | Treated cut, stab, bash and gunshot wounds now go away when their treatment timer ends. | Another DELETE_WOUND follow-up across five wound files. Hold with the group. |
 | #90179 | pending | Supernatural wound healing (regeneration traits and mods) now clears 2 to 5 wounds over one to six days instead of drawing on a healing pool. | Rewrites the healing EoC (981 lines removed). Hold with the group. |
 | #90215 | pending | No change for players: mods can extend a wound's modifier values. | Small code change. Hold with the group. |
+| #90224 | pending | No change for players yet: a damage type can be set not to roll wounds for the type it derives from (every type keeps the old behaviour by default). | Small code change. Hold with the group. |
 
 ## Other flagged PRs
 
@@ -104,6 +106,8 @@ PRs. Taking only part of it would leave a half-converted system.
 | #90142 | pending | Budget steel now triggers the iron allergy, worn or wielded. | Recommend accept. |
 | #89995 | pending | No change for players: corpse reanimation times (7 to 48 hours) move into monster data. | Defaults keep the old times. Recommend accept. |
 | #90170 | pending | Missions can send you to planned overmap landmarks; mission route reveals only reach two overmaps away. | Pass 2 of the landmark series (#90003). Recommend hold with #90003 until the series settles. |
+| #90028 | pending | The refugee center, Tacoma ranch, Hub 01 and the Exodii base are no longer scattered on every overmap: each appears once, at a planned spot a few overmaps from the start (the refugee center 2 overmaps out, never on the starting overmap or its neighbours). Missions point to these spots. | Moved here from "content": a big worldgen change. Upstream's own comment says the coordinates are "half intended until autotravel/highway placement improvements". Part 3 of the landmark series (#90003, #90170). Recommend hold; switch if you want it early (behind a world setting, default upstream). |
+| #89050 | pending | PVC pipe bombs: a new craftable pipe bomb made from PVC pipe, with spawns and uncrafting. | Moved here from "content". Recommend accept. |
 | #90155 | pending | Innawood: a bronze hammer recipe that doesn't need a bronze knife first. | Fixes a circular recipe. Recommend accept. |
 
 ### Xedra Evolved (in the world)
